@@ -1,6 +1,7 @@
 import type { GitRemote, GitSshSigner, SshHostKeyPolicy } from "../../git-credentials";
 import { sshErrorCodes, SshTransportError } from "./errors";
 import { requireHostKey, type SshHostKey } from "./host-key";
+import { TcpSshSessionFactory } from "./client";
 
 export type SshExecCommand = "git-upload-pack" | "git-receive-pack";
 
@@ -20,7 +21,7 @@ export interface SshSessionFactory {
   connect(remote: GitRemote, signer: GitSshSigner, hostKeyPolicy: SshHostKeyPolicy, signal?: AbortSignal): Promise<SshSession>;
 }
 
-export type SshGitTransportOptions = { factory?: SshSessionFactory };
+export type SshGitTransportOptions = { factory?: SshSessionFactory; tcp?: boolean };
 
 /** Contract-only transport boundary. KEX and encrypted channel implementation are supplied by a later transport stage. */
 export class SshGitTransport {
@@ -31,8 +32,9 @@ export class SshGitTransport {
   }
 
   async exec(remote: GitRemote, signer: GitSshSigner, hostKeyPolicy: SshHostKeyPolicy, command: SshExecCommand, signal?: AbortSignal) {
-    if (!this.options.factory) throw new SshTransportError(sshErrorCodes.unsupported, "SSH transport is not available in this build");
-    const session = await this.options.factory.connect(remote, signer, hostKeyPolicy, signal);
+    const factory = this.options.factory ?? (this.options.tcp ? new TcpSshSessionFactory() : undefined);
+    if (!factory) throw new SshTransportError(sshErrorCodes.unsupported, "SSH transport is not available in this build");
+    const session = await factory.connect(remote, signer, hostKeyPolicy, signal);
     try { return await session.exec(sshGitExecCommand(command, remote.repositoryPath), signal); }
     finally { await session.close(); }
   }

@@ -49,6 +49,10 @@ Operator 可以在当前任务内申请观察、调整关注范围和结束监�
 - 实现：`backend/src/perception-runtime.ts#checkCanvas`
 - 实现：`backend/src/perception-runtime.ts#receiveMigrations`
 - 实现：`backend/src/perception-runtime.ts#publish`
+- 实现：`backend/src/perception-runtime.ts#PerceptionSignalDispatchContext`
+- 实现：`backend/src/perception-signals.ts#PerceptionSignalService`
+- 实现：`backend/src/perception-signals-migration.ts#perceptionSignalsSchema`
+- 实现：`backend/src/crossdesk-mcu.ts#crossDeskMcu`
 - 实现：`backend/src/perception-runtime.ts#restoreWatch`
 - 实现：`backend/src/platform-contract.ts#openOperatorMailbox`
 - 实现：`backend/src/execution-authority.ts#VerifiedExecutionScope`
@@ -108,11 +112,21 @@ Operator 可以在当前任务内申请观察、调整关注范围和结束监�
 | `mcu.recover` | 用 `recovery: {segmentId}` 请求原执行段对账 |
 | `mcu.experience` | 用 `experience: {experienceId, version}` 请求宿主重新绑定已核实的执行经验 |
 
+### 3.1.1 MCU 信号订阅
+
+`mcu.watch` 继续表示 MCU 的感知适应、拓扑维护和 Agent 纠正。`mcu.signal.subscribe` 只登记已经由 MCU 感知确认的状态边沿。持续采集、视觉推理、控件关系维护和 MCU 侧防抖都留在 MCU 内部，MAO 不接收原始视频或持续采样流。
+
+信号订阅只能在 `continuous` 租约中创建。请求包含类型化的 `target`、`condition`、`debounce`、`dispatch` 和合并窗口。目标使用 `objectId`、`instanceId`、`relationId`、`structureRevision` 与 `sourceGeneration` 绑定，坐标只能作为 MCU 的内部定位辅助。注册先写入 `baseline_pending`，宿主调用原生会话的信号注册接口并完成基线后才进入 `active`。`mcu.signal.baseline` 是 Agent 显式要求 MCU 重新建立基线的入口，重建期间不补发历史事件。
+
+`dispatch` 可以列出多个脚本、Agent 或 Harness 接收方。脚本接收方通过受信宿主提供的 `signalDispatch` 适配器按登记的脚本 ID 调用，不把任意路径交给 MCU。没有外部适配器时，未指定会话的 Agent 和 Harness 接收方会投影到同一租约的持久事件流。`notify_agent` 只进入下一次事件读取，`wake_agent` 还通过已有唤醒调度器请求恢复会话。多个接收方共享同一个 `eventId`，各自拥有独立的 `deliveryId`、尝试次数和状态。
+
+MCU 先按 `stableForMs`、`clearForMs`、`cooldownMs`、`minSamples` 和边沿模式防抖。MAO 再按 `mergeWindowMs` 合并同一订阅的重复边沿，并在队列、接收方和因果链上继续做保护。因果标识和深度由 MAO 生成或递增，不能由脚本或 Agent 自行伪造。达到 `maxChainDepth` 时订阅进入 `circuit_open`。来源代次失效时订阅进入 `uncertain`，租约主动结束时关闭订阅。该机制不新增 Agent Token 预算，Agent 仍沿用已有 Harness 事件和回合调度。
+
 同一作用域同时只允许一份租约。申请时必须给出模式与非空用途，`focus` 为至多 64 个非空字符串，`durationMs` 是正整数毫秒。`observe`、`execute` 和 `executeAsync` 可使用 `perception` 意图对象代替 `leaseId`。相同意图可复用现有租约。更新意图会清空旧观察依据，因此执行前先用目标意图观察。首次启动或更新的回执含 `leaseId`、`mode`、`purpose`、`focus`、`status`、`expiresAt`、`rates` 和 `capabilities`。
 
 ### 3.2 宿主与驱动
 
-`PerceptionRuntimeOptions.authorize` 在受信端返回 `PerceptionRuntimeGrant`，包含来源代次、隔离域、控制域、任务修订、授权代次、权限、预算与共享策略。`host.open` 接收已核验作用域、来源代次和绑定信息。返回的会话实现 `observe`、`execute`、`recover`、`close`，可选的 `correct` 在当前工作区接受 `{frame, structureRevision, change}` 和控制参数。可用 `onEvent` 递交异步异常。每次调用的控制参数含取消信号、实时权限检查和决策依据。底层驱动须把这些检查延续至真正的输入边界。
+`PerceptionRuntimeOptions.authorize` 在受信端返回 `PerceptionRuntimeGrant`，包含来源代次、隔离域、控制域、任务修订、授权代次、权限、预算与共享策略。`host.open` 接收已核验作用域、来源代次和绑定信息。返回的会话实现 `observe`、`execute`、`recover`、`close`，可选的 `correct` 在当前工作区接受 `{frame, structureRevision, change}` 和控制参数。可用 `onEvent` 递交异步异常。信号宿主还可实现 `signalSubscribe`、`signalPause`、`signalResume`、`signalBaseline`、`signalUnsubscribe` 和 `onSignal`。`onSignal` 只递交已确认的信号边沿，不能递交原始采样。每次调用的控制参数含取消信号、实时权限检查和决策依据。底层驱动须把这些检查延续至真正的输入边界。
 
 ## 4. 数据格式
 
@@ -136,6 +150,8 @@ Operator 可以在当前任务内申请观察、调整关注范围和结束监�
 ### 4.2 持久事件
 
 `perception_event_subscriptions` 按订阅保留作用域、来源代次、状态、下一个序号 `next_sequence`、连续确认位置及缺口范围。`perception_events` 按订阅和序号记录事件，事件 ID 唯一，载荷、证据引用、优先级和可选帧、动作关联分别保存。证据引用仍受当前授权与保留期约束。
+
+`perception_signal_subscriptions` 保存类型化目标、条件、防抖配置、接收方列表、合并窗口、基线和来源代次。`perception_signal_events` 表示一次确认后的状态边沿，`coalesced_count` 记录合并数量。`perception_signal_deliveries` 为每个接收方保存独立的幂等键、领取次数、重试时间和交付状态。已有数据库若带有早期的 `(subscription_id,event_key)` 唯一约束，迁移会重建事件表以恢复按时间窗口合并的语义。
 
 宿主在 `wake` 中传入共享同一事件服务的 `PerceptionWakeScheduler`。`perception_wake_waits` 保存尝试范围、订阅、原会话、授权摘要、来源及代次、租约期限、监听开始时间、条件和通知类型。等待登记与事件确认分开保存。
 
@@ -184,6 +200,8 @@ Operator 可以在当前任务内申请观察、调整关注范围和结束监�
 | P4 | 不影响任务的动画等低优先级变化 |
 
 发生关键事件或失联后重新观察，禁止沿用异常前的成功候选。完成事件落库失败时仍保留候选，不能依据该次观察宣告成功。驱动的 `onEvent` 直接上报 `VERIFIED` 时只记为 `COMPLETION_CANDIDATE`。驱动应在执行期间持续上报短暂异常及相关 `actionId`。运行时立即使受阻决定失效并请求中断在途执行。必须在动作提交前复查控制状态。
+
+MCU 信号事件只在基线建立且订阅处于 `active` 时进入 MAO。一次确认边沿最多创建一份事件，随后为所有登记接收方独立派发。合并或重试不能重新运行 MCU 视觉判断。脚本、Agent 和 Harness 的失败只改变各自的 delivery 状态，不改变事件本身。Agent 收到信号后仍需重新观察当前目标，事件不能授予输入权限或直接证明业务结果。
 
 `beginCompletion` 暂缓同一事件服务内对该订阅的并发读取。运行时写入待确认的 `VERIFIED` 后重新检查阻断状态。若写入期间出现新阻断，`demoteCompletion` 将仍未确认且匹配原记录的事件改为 `COMPLETION_CANDIDATE`，沿用原事件标识、顺序、优先级与确认要求。候选和新阻断均可读后再继续唤醒。不得重建已消费的记录或回退确认位置。
 
@@ -330,6 +348,8 @@ V6.2.1 的 `mcu.correct({surfaceId, kind: "desktop", leaseId, frame, structureRe
 
 `MCU_WAKE_UNAVAILABLE` 表示调用方无法续接原会话。`MCU_AGENT_WAITING` 表示工位正在等待事件或确认原会话。`PERCEPTION_WAKE_DUPLICATE` 表示同一租约的唤醒序号未推进，应核对原事件与确认位置。
 
+`PERCEPTION_SIGNAL_DISABLED` 表示没有注入信号服务。`PERCEPTION_SIGNAL_NATIVE_UNAVAILABLE` 表示当前 MCU 会话没有信号注册能力。`PERCEPTION_SIGNAL_SUBSCRIPTION_INVALID` 表示租约、来源代次或订阅状态不匹配。`PERCEPTION_SIGNAL_CIRCUIT_OPEN` 由持久状态表示，达到因果深度上限后必须重新确认订阅。信号投递失败只重试对应接收方，不能让其他接收方重复执行。
+
 `PERCEPTION_WAKE_DISABLED` 时检查持久化授权及等待调度器。`PERCEPTION_WAIT_EXISTS` 时检查当前尝试已有的自动等待。`PERCEPTION_WAKE_INTERRUPTED` 时重新核验原会话、租期、来源和待处理事件，不得以新会话冒充原会话。
 
 `PERCEPTION_SESSION_UNAVAILABLE` 表示无法确认继续执行所需的原会话。`PERCEPTION_SESSION_MISMATCH` 表示恢复的会话标识不符。停止自动续接并检查领取、原始会话和待处理事件。
@@ -366,6 +386,11 @@ V6.2.1 的 `mcu.correct({surfaceId, kind: "desktop", leaseId, frame, structureRe
 - 验收：`backend/tests/operator-perception.test.ts#Operator MCU mailbox binds issued plans to a live attempt and rotates on handoff on SQLite`
 - 验收：`backend/tests/operator-perception.test.ts#Operator MCU mailbox binds issued plans to a live attempt and rotates on handoff on async SQLite`
 - 验收：`backend/tests/operator-perception.test.ts#Operator MCU tool arguments and result deltas stay out of public logs`
+- 验收：`backend/tests/perception-signals.test.ts#signal subscriptions establish a baseline before producing events`
+- 验收：`backend/tests/perception-signals.test.ts#events coalesce within the merge window and create a new edge after it`
+- 验收：`backend/tests/perception-signals.test.ts#legacy event uniqueness is removed so merge windows can create later edges`
+- 验收：`backend/tests/perception-runtime-signals.test.ts#runtime registers MCU signals, projects confirmed edges, and dispatches recipients independently`
+- 验收：`backend/tests/perception-runtime-signals.test.ts#runtime owns causal depth instead of trusting an incoming source depth`
 - 验收：`backend/tests/operator-perception.test.ts#Operator MCU turn boundaries deliver an explicit wake boundary and unwind on failure`
 - 验收：`backend/tests/perception-runtime.test.ts#continuous sampling proceeds through model reasoning without starting decisions or draining events`
 - 验收：`backend/tests/perception-runtime.test.ts#continuous frame reads return the exact appended structure and authorized PNG within the active turn`

@@ -46,6 +46,8 @@
 
 `mcu.operations` 表示可调用入口。宿主在租约 `capabilities` 中声明该来源上实际可用的动作、证据、总步数、输入步数和时限。当任务中的 `mcu.waitForWake` 为真时，才可用 `mcu.watch` 的 `waitForWake` 参数请求续接原会话。恢复后在 `productionTask.perceptionWake` 或 `operator.task.get` 的 `perceptionWake` 中读取通知，按已处理事件确认。
 
+持续感知租约还可以提供 `mcu.signal.subscribe`、`mcu.signal.status`、`mcu.signal.pause`、`mcu.signal.resume`、`mcu.signal.baseline` 和 `mcu.signal.unsubscribe`。这些入口只管理 MCU 已确认的类型化信号，不开放持续采集、原始视频或 MCU 内部模型。一个订阅可以登记多个脚本、Agent 和 Harness 接收方。`notify_agent` 使用已有事件流，`wake_agent` 追加回合唤醒。接收方由独立 delivery 记录和幂等键隔离，脚本 ID 只交给受信宿主适配器解析。
+
 工位邮箱接受 `mcu.correct`，参数为 `{surfaceId, kind, leaseId, frame, structureRevision, change}`。仅限同一租约的桌面区域。邮箱拒绝越权字段，并在等待宿主纠正时保留停止和中断入口。纠正不会触发鼠标或键盘输入，详见[区域纠正](perception-runtime.md#56-桌面区域纠正)。
 
 厂长在原主 Machine 故障或资源申请轮次内，可用 `management.help` 查询 `business.run.rebuild`。邮箱只接受 `systemId`、`runId`、`unitRunId` 和正整数 `attempt`。平台从当前领取权传递轮次与项目范围，校验原申请，沿用平台保存的输入。资源申请轮不能通过 `business.run` 另起运行。

@@ -280,6 +280,23 @@ For a longer task, keep the lease open while doing the following.
 3. For separately approved input, check `capabilities` in `mcu.perception.status(target)` for `supportedActions`, `supportedEvidence`, `maxSteps`, `maxInputSteps` and `maxDurationMs`. Without action monitoring a plan can contain at most one input step. Use a current, unblocked observation with no continuity gap or pending changes. Copy its `scope` and `decision` into the plan's `scope` and `basis`. Submit the plan with `mcu.execute({...target, plan})`. When `supportsAsync` is true, call `mcu.executeAsync`, keep the returned `executionId` and use `mcu.execution.status({...target, executionId})` or `mcu.execution.interrupt`.
 4. Stop new input on takeover, timeout or an `unknown` result. Cancelling a local wait cannot undo dispatched input. Reauthorize and check the source and journal. When `supportsRecovery` is true, request reconciliation with `mcu.recover({...target, recovery: {segmentId}})` for the original segment. If the result is unclear, seek human review before any further action. Never resend an unconfirmed action.
 
+Use `mcu.signal.subscribe` when a script or Agent must react quickly to a confirmed screen or control state. It registers MCU-confirmed state edges without exposing continuous capture or raw video. The subscription requires a `continuous` lease and a typed `target`, `condition`, `debounce` and multiple `dispatch` recipients. The MCU establishes a baseline before the subscription becomes `active`. `notify_agent` places the signal in the existing event stream. `wake_agent` also requests resumption of the original session. Script recipients are resolved by a trusted host using the registered script ID. Manage the lifecycle with `mcu.signal.pause`, `resume`, `baseline` and `unsubscribe`. MCU-side debouncing is followed by MAO merge-window deduplication and independent retries for each recipient, which prevents repeated triggers and broadcast storms.
+
+```js
+const signal = await mcu.signal.subscribe({
+  ...target,
+  subscription: {
+    target: { objectId: "confirm-dialog", sourceGeneration: view.sourceGeneration },
+    condition: { kind: "dialog_appeared" },
+    debounce: { stableForMs: 500, clearForMs: 1000, cooldownMs: 5000, minSamples: 3, mode: "edge" },
+    dispatch: [
+      { kind: "script", id: "capture-dialog-state" },
+      { kind: "agent", id: "current", policy: "wake_agent" },
+    ],
+  },
+})
+```
+
 To reuse verified experience, obtain a valid observation while execution is idle and call `mcu.experience({...target, experience: {experienceId, version}})`. For `unavailable`, check the version and observe again. Review targets and conditions in any `planSuggestion`. Input still requires separate approval.
 
 ### Correct a region within the current desktop lease

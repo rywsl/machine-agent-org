@@ -19,6 +19,15 @@ import type { PerceptionTrace } from "./perception-trace";
 import { traceTool, PerceptionTraceAdapter, type MarkAction } from "./perception-trace-adapter";
 import { samplePerceptionWatch, type PerceptionWatchObservation, type PerceptionWatchRequest, type PerceptionWatchSnapshot } from "./perception-watch";
 import type { PerceptionWakeScheduler } from "./perception-wake";
+import type {
+  PerceptionSignalDelivery,
+  PerceptionSignalEvent,
+  PerceptionSignalService,
+  PerceptionSignalSourceEvent,
+  PerceptionSignalSubscription,
+  CreatePerceptionSignalInput,
+  PerceptionSignalRegistrationResult,
+} from "./perception-signals";
 
 type Args = Record<string, unknown>;
 export type PerceptionRuntimeScope = Omit<VerifiedExecutionScope, "kind" | "surfaceId">;
@@ -90,6 +99,19 @@ export type PerceptionRuntimeEvent = Readonly<{
   evidenceRefs?: readonly string[];
   requiresAck?: boolean;
 }>;
+
+export type PerceptionSignalDispatchContext = Readonly<{
+  scope: VerifiedExecutionScope;
+  subscription: PerceptionSignalSubscription;
+  event: PerceptionSignalEvent;
+  delivery: PerceptionSignalDelivery;
+}>;
+export type PerceptionSignalDispatchHandler = (context: PerceptionSignalDispatchContext) => Promise<void> | void;
+export type PerceptionSignalDispatchers = Readonly<Partial<{
+  script: PerceptionSignalDispatchHandler;
+  agent: PerceptionSignalDispatchHandler;
+  harness: PerceptionSignalDispatchHandler;
+}>>;
 export interface PerceptionRuntimeSession {
   readonly metered?: boolean;
   readonly relationVersion?: 1 | 2;
@@ -101,6 +123,12 @@ export interface PerceptionRuntimeSession {
     control: PerceptionRuntimeControl): Promise<{ status: string; structureRevision?: number; relation?: unknown }>;
   execute(plan: unknown, control: PerceptionRuntimeControl): Promise<{status:string}>;
   recover(request: {segmentId:string}, control: PerceptionRuntimeControl): Promise<{status:string}>;
+  signalSubscribe?(subscription: PerceptionSignalSubscription, control: PerceptionRuntimeControl): Promise<PerceptionSignalRegistrationResult | void>;
+  signalPause?(subscriptionId: string, control: PerceptionRuntimeControl): Promise<void>;
+  signalResume?(subscriptionId: string, control: PerceptionRuntimeControl): Promise<void>;
+  signalUnsubscribe?(subscriptionId: string, control: PerceptionRuntimeControl): Promise<void>;
+  signalBaseline?(subscriptionId: string, control: PerceptionRuntimeControl): Promise<void>;
+  onSignal?(listener: (event: PerceptionSignalSourceEvent) => void): () => void;
   close(): Promise<void>;
   onEvent?(listener: (event: PerceptionRuntimeEvent) => void): () => void;
 }
@@ -116,6 +144,8 @@ export type PerceptionRuntimeOptions = Readonly<{
   authority?: ExecutionAuthority;
   events?: PerceptionEventService;
   wake?: PerceptionWakeScheduler;
+  signals?: PerceptionSignalService;
+  signalDispatch?: PerceptionSignalDispatchers;
   clock?: () => number;
   scheduler?: PerceptionScheduler;
   sharing?: PerceptionSharing;
@@ -189,6 +219,10 @@ type Binding = {
   blockingWrites: number;
   failure: boolean;
   watch?: { request: PerceptionWatchRequest; sample: PerceptionWatchSnapshot; terminalThrough?: number };
+  signalListener?: () => void;
+  signalSubscriptions: Set<string>;
+  signalCausation: Map<string, number>;
+  signalProjectedEvents: Map<string, PerceptionEvent>;
   waiting?: boolean;
   wakeThrough?: number;
   backgroundSnapshot?: {
@@ -225,6 +259,8 @@ const operations: Record<string, string[]> = {
   executeAsync: ["plan", "perception"], executionStatus: ["executionId"], interrupt: ["executionId"],
   recover: ["recovery"], experience: ["experience"],
   correct: ["frame", "structureRevision", "change"],
+  signalSubscribe: ["subscription"], signalStatus: ["subscriptionId"], signalPause: ["subscriptionId"],
+  signalResume: ["subscriptionId"], signalUnsubscribe: ["subscriptionId"], signalBaseline: ["subscriptionId"],
 };
 
 function requireValue(value: unknown, code = "PERCEPTION_INVALID"): asserts value {
@@ -414,6 +450,11 @@ function validate(args: Args) {
     fields(args.experience, ["experienceId","version"]);
     requireValue(id(args.experience.experienceId) && count(args.experience.version));
   }
+  if (op === "signalSubscribe") {
+    fields(args.subscription, ["target", "condition", "debounce", "dispatch", "mergeWindowMs", "origin", "maxChainDepth", "selfTriggerPolicy", "baseline"]);
+    requireValue(args.subscription && typeof args.subscription === "object" && !Array.isArray(args.subscription));
+  }
+  if (["signalStatus", "signalPause", "signalResume", "signalUnsubscribe", "signalBaseline"].includes(String(op))) requireValue(id(args.subscriptionId));
   if (op === "executionStatus" || op === "interrupt") requireValue(id(args.executionId));
   if (op === "ack") requireValue(count(args.through));
   if (args.after !== undefined) requireValue(count(args.after));
@@ -455,6 +496,159 @@ export class PerceptionRuntime {
 
   get supportsWake() { return !!this.options.wake && !this.closed; }
 
+  private signalControl(entry: Binding) {
+    return this.control(entry, entry.controller.signal, () => this.live(entry));
+  }
+
+  private async dispatchSignalDelivery(entry: Binding, subscription: PerceptionSignalSubscription,
+    event: PerceptionSignalEvent, delivery: PerceptionSignalDelivery) {
+    const signals = this.options.signals;
+    if (!signals) return;
+    const handler = this.options.signalDispatch?.[delivery.recipientKind];
+    if (handler) {
+      const claimed = await signals.claim(delivery.deliveryId);
+      if (!claimed) return;
+      try {
+        await handler({ scope: entry.scope, subscription, event, delivery: claimed });
+        await signals.settle(claimed.deliveryId, { status: "COMPLETED" });
+      } catch (error) {
+        await Promise.resolve(signals.settle(claimed.deliveryId, {
+          status: "RETRYING",
+          error: error instanceof Error ? error.message.slice(0, 2048) : "signal delivery failed",
+          nextAttemptAt: this.now() + 1_000,
+        })).catch(() => {});
+      }
+      return;
+    }
+
+    // Agent and Harness recipients without an injected external dispatcher are
+    // projected into the existing durable perception event stream. A session
+    // specific recipient remains pending for its owning dispatcher.
+    if ((delivery.recipientKind !== "agent" && delivery.recipientKind !== "harness") || delivery.recipientSession !== undefined) return;
+    const claimed = await signals.claim(delivery.deliveryId);
+    if (!claimed) return;
+    const previous = entry.signalProjectedEvents.get(event.eventId);
+    const projected = previous !== undefined;
+    try {
+      let saved: PerceptionEvent | undefined = previous;
+      if (!projected) {
+        saved = await this.options.events!.append(entry.subscription, {
+          type: "MCU_SIGNAL",
+          priority: event.priority,
+          requiresAck: delivery.policy === "wake_agent" || event.priority === "P0" || event.priority === "P1",
+          sourceGeneration: event.sourceGeneration,
+          ...(event.frameId !== undefined && { frameId: event.frameId }),
+          actionId: event.eventId,
+          observedAt: event.observedAt,
+          evidenceRefs: event.frameId === undefined ? [] : [`mcu-frame:${event.frameId}`],
+          payload: {
+            eventId: event.eventId, deliveryId: delivery.deliveryId, subscriptionId: event.subscriptionId,
+            eventKey: event.eventKey, signal: event.signal, state: event.state, payload: event.payload,
+          },
+        });
+        entry.signalProjectedEvents.set(event.eventId, saved);
+        if (entry.signalProjectedEvents.size > 512) entry.signalProjectedEvents.delete(entry.signalProjectedEvents.keys().next().value!);
+      }
+      if (delivery.policy === "wake_agent" && saved) {
+        await this.options.wake?.event(attemptScope(entry.scope), entry.subscription, saved);
+      }
+      await signals.settle(delivery.deliveryId, { status: "ACCEPTED" });
+    } catch (error) {
+      if (!projected) entry.signalProjectedEvents.delete(event.eventId);
+      await Promise.resolve(signals.settle(delivery.deliveryId, {
+        status: "RETRYING",
+        error: error instanceof Error ? error.message.slice(0, 2048) : "signal projection failed",
+        nextAttemptAt: this.now() + 1_000,
+      })).catch(() => {});
+    }
+  }
+
+  private async receiveSignal(entry: Binding, source: PerceptionSignalSourceEvent) {
+    const signals = this.options.signals;
+    if (!signals || !entry.signalSubscriptions.has(source.subscriptionId) || source.sourceGeneration !== entry.grant.sourceGeneration) return;
+    const subscription = await signals.get(source.subscriptionId);
+    if (!subscription || subscription.leaseId !== entry.id || subscription.sourceGeneration !== entry.grant.sourceGeneration) return;
+    const parentDepth = source.causationId === undefined ? undefined : entry.signalCausation.get(source.causationId);
+    const causationId = parentDepth === undefined ? randomUuid() : source.causationId!;
+    const chainDepth = parentDepth === undefined ? 0 : parentDepth + 1;
+    entry.signalCausation.set(causationId, chainDepth);
+    if (entry.signalCausation.size > 512) entry.signalCausation.delete(entry.signalCausation.keys().next().value!);
+    const result = await signals.append({
+      subscriptionId: source.subscriptionId, eventKey: source.eventKey, signal: source.signal,
+      state: source.state, priority: source.priority, sourceGeneration: source.sourceGeneration,
+      frameId: source.frameId, structureRevision: source.structureRevision,
+      observedAt: source.observedAt ?? this.now(), causationId, origin: source.origin,
+      chainDepth, payload: source.payload,
+    });
+    if (result.status !== "created" || !result.event) return;
+    for (const delivery of result.deliveries) await this.dispatchSignalDelivery(entry, subscription, result.event, delivery);
+  }
+
+  private async signalOperation(entry: Binding, op: string, args: Args): Promise<Args> {
+    const signals = this.options.signals;
+    requireValue(signals, "PERCEPTION_SIGNAL_DISABLED");
+    entry.manager.assert(entry.id, entry.leaseScope, "continuous");
+    if (op === "signalSubscribe") {
+      requireValue(entry.session.signalSubscribe, "PERCEPTION_SIGNAL_NATIVE_UNAVAILABLE");
+      fields(args.subscription, ["target", "condition", "debounce", "dispatch", "mergeWindowMs", "origin", "maxChainDepth", "selfTriggerPolicy", "baseline"]);
+      const subscription = args.subscription as CreatePerceptionSignalInput;
+      requireValue(subscription.target && typeof subscription.target === "object" && !Array.isArray(subscription.target), "PERCEPTION_SIGNAL_SUBSCRIPTION_INVALID");
+      requireValue(subscription.condition && typeof subscription.condition === "object" && !Array.isArray(subscription.condition), "PERCEPTION_SIGNAL_SUBSCRIPTION_INVALID");
+      requireValue(Array.isArray(subscription.dispatch), "PERCEPTION_SIGNAL_SUBSCRIPTION_INVALID");
+      const created = await signals.create({
+        scope: {
+          businessSystemId: entry.scope.businessSystemId, projectId: entry.scope.projectId, unitId: entry.scope.unitId,
+          runId: entry.scope.runId, unitRunId: entry.scope.unitRunId, attempt: String(entry.scope.attempt), isolationDomain: entry.grant.isolationDomain,
+        },
+        leaseId: entry.id, surfaceId: entry.scope.surfaceId, kind: entry.scope.kind, sourceGeneration: entry.grant.sourceGeneration,
+        target: subscription.target, condition: subscription.condition, debounce: subscription.debounce, dispatch: subscription.dispatch,
+        mergeWindowMs: subscription.mergeWindowMs, origin: subscription.origin, maxChainDepth: subscription.maxChainDepth,
+        selfTriggerPolicy: subscription.selfTriggerPolicy, baseline: "pending",
+      });
+      entry.signalSubscriptions.add(created.subscriptionId);
+      try {
+        const registration = await entry.session.signalSubscribe!(created, this.signalControl(entry));
+        const activated = registration?.baseline === "pending" ? created : await signals.establishBaseline(created.subscriptionId);
+        return { leaseId: entry.id, subscription: activated };
+      } catch (error) {
+        entry.signalSubscriptions.delete(created.subscriptionId);
+        await Promise.resolve(signals.close(created.subscriptionId)).catch(() => {});
+        throw error;
+      }
+    }
+    const subscriptionId = args.subscriptionId;
+    requireValue(id(subscriptionId), "PERCEPTION_SIGNAL_SUBSCRIPTION_INVALID");
+    const current = await signals.get(subscriptionId);
+    requireValue(current && current.leaseId === entry.id && current.sourceGeneration === entry.grant.sourceGeneration, "PERCEPTION_SIGNAL_SUBSCRIPTION_INVALID");
+    if (op === "signalStatus") return { subscription: current };
+    if (op === "signalPause") {
+      requireValue(current.status === "active", "PERCEPTION_SIGNAL_SUBSCRIPTION_INVALID");
+      requireValue(entry.session.signalPause, "PERCEPTION_SIGNAL_NATIVE_UNAVAILABLE");
+      await entry.session.signalPause!(subscriptionId, this.signalControl(entry));
+      return { subscription: await signals.pause(subscriptionId) };
+    }
+    if (op === "signalResume") {
+      requireValue(current.status === "paused", "PERCEPTION_SIGNAL_SUBSCRIPTION_INVALID");
+      requireValue(entry.session.signalResume, "PERCEPTION_SIGNAL_NATIVE_UNAVAILABLE");
+      await entry.session.signalResume!(subscriptionId, this.signalControl(entry));
+      return { subscription: await signals.resume(subscriptionId) };
+    }
+    if (op === "signalBaseline") {
+      requireValue(current.status === "baseline_pending" || current.status === "uncertain", "PERCEPTION_SIGNAL_SUBSCRIPTION_INVALID");
+      requireValue(entry.session.signalBaseline, "PERCEPTION_SIGNAL_NATIVE_UNAVAILABLE");
+      await entry.session.signalBaseline!(subscriptionId, this.signalControl(entry));
+      return { subscription: await signals.establishBaseline(subscriptionId) };
+    }
+    if (op === "signalUnsubscribe") {
+      requireValue(current.status !== "closed" && current.status !== "expired", "PERCEPTION_SIGNAL_SUBSCRIPTION_INVALID");
+      requireValue(entry.session.signalUnsubscribe, "PERCEPTION_SIGNAL_NATIVE_UNAVAILABLE");
+      await entry.session.signalUnsubscribe!(subscriptionId, this.signalControl(entry));
+      entry.signalSubscriptions.delete(subscriptionId);
+      return { subscription: await signals.close(subscriptionId) };
+    }
+    throw new FactoryError("PERCEPTION_SIGNAL_INVALID", "未知信号操作");
+  }
+
   constructor(private readonly options: PerceptionRuntimeOptions = {}) {
     this.authority = options.authority ?? new ExecutionAuthority(options.approval ?? { approve: async () => false });
     this.scheduler = options.scheduler ?? new PerceptionScheduler();
@@ -479,6 +673,22 @@ export class PerceptionRuntime {
     entry.contextVersion++;
   }
 
+  private disposeSignals(entry: Binding, cancelled: boolean) {
+    try { entry.signalListener?.(); } catch { /* Already detached. */ }
+    entry.signalListener = undefined;
+    const signals = this.options.signals;
+    if (!signals) return;
+    for (const subscriptionId of entry.signalSubscriptions) {
+      entry.signalSubscriptions.delete(subscriptionId);
+      const control = this.signalControl(entry);
+      void Promise.resolve(entry.session.signalUnsubscribe?.(subscriptionId, control)).finally(() => {
+        void Promise.resolve().then(() => cancelled
+          ? signals.close(subscriptionId)
+          : signals.closeForSource(subscriptionId, entry.grant.sourceGeneration)).catch(() => {});
+      }).catch(() => {});
+    }
+  }
+
   private dispose(entry: Binding, cancelled = false) {
     if (!this.entries.delete(entry.id)) return;
     clearTimeout(entry.expiry);
@@ -489,6 +699,7 @@ export class PerceptionRuntime {
       void this.options.wake?.release(attemptScope(entry.scope)).catch(() => {});
     }
     entry.manager.close();
+    this.disposeSignals(entry, cancelled);
     this.reset(entry);
     try { entry.unsubscribe?.(); } catch { /* Already detached. */ }
     void Promise.resolve().then(() => entry.session.close()).catch(() => {});
@@ -719,10 +930,14 @@ export class PerceptionRuntime {
         controller: new AbortController(), sampling: false, anomaly: false, needsFresh: page.blocked || page.acknowledgedThrough > 0,
         stable: 0, cursor: page.highWatermark,
         images: new PerceptionImageDelivery(), pending: Promise.resolve(), queue: [], draining: false, blockingWrites: 0, failure: false,
+        signalSubscriptions: new Set(), signalCausation: new Map(), signalProjectedEvents: new Map(),
       };
       entry = created;
       this.entries.set(lease.leaseId, created);
       created.unsubscribe = session.onEvent?.(event => this.publish(created, event));
+      created.signalListener = session.onSignal?.(event => {
+        void this.receiveSignal(created!, event).catch(() => {});
+      });
       requireValue(await this.live(created), "PERCEPTION_REVOKED");
       this.schedule(created);
       return created;
@@ -2004,6 +2219,7 @@ export class PerceptionRuntime {
     }
     requireValue(manager.status(leaseId)?.mode !== "off", "PERCEPTION_DISABLED");
     if (op === "observe" || op === "experience" || op === "correct") requireValue(entry.decisionId === decisionId, "PERCEPTION_BUDGET");
+    if (typeof op === "string" && op.startsWith("signal")) return this.signalOperation(entry, op, args);
     if (op === "watch" || op === "observe" && !args.frameSource) this.unpin(entry);
     if (op === "correct") return this.correct(entry, args, decisionId);
     if (op === "watch") {

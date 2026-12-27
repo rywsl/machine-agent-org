@@ -166,6 +166,7 @@ export function openOperatorMailbox(onSignal?: (args: Record<string, unknown>) =
         "mcu.perception.start", "mcu.perception.update", "mcu.perception.status", "mcu.perception.stop",
         "mcu.perception.pause", "mcu.perception.resume", "mcu.observe", "mcu.correct", "mcu.watch", "mcu.events.read", "mcu.events.ack",
         "mcu.execute", "mcu.executeAsync", "mcu.execution.status", "mcu.execution.interrupt", "mcu.recover", "mcu.experience",
+        "mcu.signal.subscribe", "mcu.signal.status", "mcu.signal.pause", "mcu.signal.resume", "mcu.signal.unsubscribe", "mcu.signal.baseline",
         "machine.browser.watch", "machine.browser.captcha", "browser.operator", "browser.session.list", "browser.session.observe", "browser.session.step","browser.session.watch", "browser.session.captcha",
         "browser.research.open", "browser.research.observe", "browser.research.step", "browser.research.screenshot", "browser.research.close",
         "browser.watch.next","browser.watch.nextNotice","browser.watch.frame","browser.watch.notify","browser.watch.unmount"].includes(op)

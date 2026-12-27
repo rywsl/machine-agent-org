@@ -31,7 +31,7 @@ test("signal subscriptions establish a baseline before producing events", () => 
     expect(result.status).toBe("created");
     expect(result.event).toMatchObject({ signal: "object.visible", state: "VERIFIED", coalescedCount: 0 });
     expect(result.deliveries).toHaveLength(2);
-    expect(new Set(result.deliveries.map(item => item.recipientKind))).toEqual(new Set(["script", "agent"]));
+    expect(new Set(result.deliveries.map((item: { recipientKind: string }) => item.recipientKind))).toEqual(new Set(["script", "agent"]));
   } finally { f.db.close(); }
 });
 
@@ -78,4 +78,30 @@ test("causal depth opens a circuit and source changes make subscriptions uncerta
     const next = f.service.create({ ...input, leaseId: "lease-2" });
     expect(f.service.closeForSource(next.subscriptionId, input.sourceGeneration).status).toBe("uncertain");
   } finally { f.db.close(); }
+});
+
+test("legacy event uniqueness is removed so merge windows can create later edges", () => {
+  const db = new ManagedDatabase(":memory:");
+  db.exec(`CREATE TABLE perception_signal_subscriptions (
+    subscription_id VARCHAR(128) PRIMARY KEY, scope_json TEXT NOT NULL, lease_id VARCHAR(128) NOT NULL,
+    surface_id VARCHAR(128) NOT NULL, kind VARCHAR(16) NOT NULL, source_generation VARCHAR(256) NOT NULL,
+    target_json TEXT NOT NULL, condition_json TEXT NOT NULL, debounce_json TEXT NOT NULL, dispatch_json TEXT NOT NULL,
+    merge_window_ms BIGINT NOT NULL, status VARCHAR(32) NOT NULL, baseline VARCHAR(32) NOT NULL, origin VARCHAR(255),
+    max_chain_depth INTEGER NOT NULL, self_trigger_policy VARCHAR(16) NOT NULL, created_at BIGINT NOT NULL, updated_at BIGINT NOT NULL
+  )`);
+  db.exec(`CREATE TABLE perception_signal_events (
+    event_id VARCHAR(128) PRIMARY KEY, subscription_id VARCHAR(128) NOT NULL, event_key VARCHAR(512) NOT NULL,
+    signal VARCHAR(255) NOT NULL, state VARCHAR(16) NOT NULL, priority VARCHAR(2) NOT NULL, source_generation VARCHAR(256) NOT NULL,
+    frame_id BIGINT, structure_revision BIGINT, observed_at BIGINT NOT NULL, causation_id VARCHAR(128), origin VARCHAR(255),
+    chain_depth INTEGER NOT NULL, max_chain_depth INTEGER NOT NULL, coalesced_count BIGINT NOT NULL DEFAULT 0,
+    payload_json TEXT NOT NULL, created_at BIGINT NOT NULL, UNIQUE(subscription_id,event_key),
+    FOREIGN KEY(subscription_id) REFERENCES perception_signal_subscriptions(subscription_id) ON DELETE CASCADE
+  )`);
+  try {
+    const service = new PerceptionSignalService(new SyncPerceptionSignalStore(db), () => 10_000);
+    const subscription = service.create({ ...input, mergeWindowMs: 1000 });
+    service.establishBaseline(subscription.subscriptionId);
+    expect(service.append({ subscriptionId: subscription.subscriptionId, eventKey: "visible", signal: "object.visible", sourceGeneration: input.sourceGeneration, observedAt: 10_000 }).status).toBe("created");
+    expect(service.append({ subscriptionId: subscription.subscriptionId, eventKey: "visible", signal: "object.visible", sourceGeneration: input.sourceGeneration, observedAt: 12_000 }).status).toBe("created");
+  } finally { db.close(); }
 });

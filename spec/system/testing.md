@@ -181,6 +181,8 @@
 | `backend/tests/perception-lease.test.ts` | 校验尝试和代次绑定、租约过期与撤销、权限隔离、恢复重授权、预算原子扣减和续期保留用量、可信决策切换、迟到扣费与同编号重入 |
 | `backend/tests/desktop-execution.test.ts` | 在审批前检查宿主能力交集、逐步证据、输入与等待上限、签发记录淘汰和异步结束回执 |
 | `backend/tests/perception-runtime.test.ts` | 使用模拟来源和 SQLite，校验授权、在途撤销、桌面纠正、画布重置与迟到交付、图片和计划失效、标注迁移与撤销、回执绑定与旧依据失效、已交付的决策依据、动作审批、异步中断与恢复、重开租约的用量和游标、计时、经验重绑、受信检查点、短时监听、跨来源工位预算、监听详情与事件分页、迟到扣费、并发等待、提前确认、完成写入时的阻断竞争与重启恢复，以及持续帧摘要注入、同回合读取配对 PNG、缓存授权撤销和同一回合预算 |
+| `backend/tests/perception-runtime-signals.test.ts` | 核对 MCU 信号注册、基线、确认边沿回传、脚本与 Agent 并行投递、合并窗口、暂停恢复、事件投影和 MAO 因果深度保护 |
+| `backend/tests/perception-signals.test.ts` | 核对信号订阅持久化、基线门控、时间窗口合并、独立 delivery、重试、因果断路器、来源失效和旧唯一约束迁移 |
 | `backend/tests/operator-perception.test.ts` | 经 Operator 文件邮箱和同步、异步 SQLite 核对感知操作目录、持续帧读取参数传递、桌面区域纠正的同租约授权和修订检查、计划依据、防篡改与防重放、交接后租约失效和撤权、本地 Harness 生命周期、原会话唤醒、防止重复恢复与日志脱敏 |
 | `backend/tests/perception-scheduler.test.ts` | 校验调度与专家预算、每租约串行、资源限额、公平性和取消，以及兼容来源的采集合并、撤权和历史隔离 |
 | `backend/tests/perception-sharing-stress.test.ts` | 32 个模拟 Agent 对照私有与共享采集，核对逆序并发、撤权取消、失败重试、过载拒绝及资源回收 |

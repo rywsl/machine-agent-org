@@ -24,6 +24,7 @@ export type PerceptionEvent = Readonly<{
   observedAt: number;
   evidenceRefs: string[];
   requiresAck: boolean;
+  payload?: Record<string, unknown>;
 }>;
 export type NewPerceptionEvent = Omit<PerceptionEvent, "eventId" | "subscriptionId" | "sequence">;
 export type PerceptionEventRead = Readonly<{
@@ -260,7 +261,7 @@ export class PerceptionEventService {
   constructor(readonly store: PerceptionEventStore, private readonly options: { maxBufferedEvents?: number; maxReadEvents?: number } = {}) {}
   bind(scope: PerceptionEventScope, sourceGeneration: string, createdAt = perceptionWallMs()) { return this.store.bind(scope, sourceGeneration, createdAt); }
   append(subscriptionId: string, event: NewPerceptionEvent) {
-    if (!event.type || event.type.length > 255 || !event.sourceGeneration || event.sourceGeneration.length > 256 || event.actionId !== undefined && event.actionId.length > 128 || event.frameId !== undefined && !Number.isSafeInteger(event.frameId) || !Number.isSafeInteger(event.observedAt) || !Array.isArray(event.evidenceRefs) || event.evidenceRefs.some(ref => typeof ref !== "string") || !["P0","P1","P2","P3","P4"].includes(event.priority)) throw new Error("PERCEPTION_EVENT_INVALID");
+    if (!event.type || event.type.length > 255 || !event.sourceGeneration || event.sourceGeneration.length > 256 || event.actionId !== undefined && event.actionId.length > 128 || event.frameId !== undefined && !Number.isSafeInteger(event.frameId) || !Number.isSafeInteger(event.observedAt) || !Array.isArray(event.evidenceRefs) || event.evidenceRefs.some(ref => typeof ref !== "string") || !["P0","P1","P2","P3","P4"].includes(event.priority) || event.payload !== undefined && (!event.payload || typeof event.payload !== "object" || Array.isArray(event.payload))) throw new Error("PERCEPTION_EVENT_INVALID");
     return this.store.append(subscriptionId, event, this.options.maxBufferedEvents ?? 1024);
   }
   demoteCompletion(event: PerceptionEvent) {

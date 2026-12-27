@@ -5,6 +5,7 @@ import type { ControlGeometry, DesktopBinding, DesktopObservation, DesktopRuntim
 import type { ExecutionApproval, VerifiedExecutionScope } from "./execution-authority";
 import { PerceptionRuntime, type PerceptionRuntimeGrant, type PerceptionRuntimeHost,
   type PerceptionRuntimeOptions, type PerceptionRuntimeSnapshot } from "./perception-runtime";
+import type { PerceptionSignalRegistrationResult, PerceptionSignalSourceEvent, PerceptionSignalSubscription } from "./perception-signals";
 
 type Target=NonNullable<ReturnType<DesktopBinding["source"]>>;
 type NativeBinding=Parameters<PerceptionRuntimeHost["open"]>[2];
@@ -24,6 +25,12 @@ type Driver={
   capabilities:{orderedCapture:true;independentObservation:true;focusDetection?:boolean};
   onInput?(listener:(event:{kind:"takeover"})=>void):()=>void;
   review?(request:{targetId?:string;action?:InputProof}):Promise<object>;
+  signalSubscribe?(subscription:PerceptionSignalSubscription,context:DispatchContext):Promise<PerceptionSignalRegistrationResult|void>;
+  signalPause?(subscriptionId:string,context:DispatchContext):Promise<void>;
+  signalResume?(subscriptionId:string,context:DispatchContext):Promise<void>;
+  signalUnsubscribe?(subscriptionId:string,context:DispatchContext):Promise<void>;
+  signalBaseline?(subscriptionId:string,context:DispatchContext):Promise<void>;
+  onSignal?(listener:(event:PerceptionSignalSourceEvent)=>void):()=>void;
   input?:{
     kind:"desktop";journalPath:string;existing:boolean;maxTargetAgeMs:number;
     policy:{maxSteps:number;maxDeadlineMs:number;supported:["type"];approve(step:Step):"low"|undefined};
@@ -40,6 +47,8 @@ export type DesktopModel={
   createHost(connect:CrossDeskConnect):PerceptionRuntimeHost;
   authorize(scope:VerifiedExecutionScope,source:Target):Promise<Access|undefined>;
   events:NonNullable<PerceptionRuntimeOptions["events"]>;
+  signals?: import("./perception-signals").PerceptionSignalService;
+  signalDispatch?: NonNullable<PerceptionRuntimeOptions["signalDispatch"]>;
 };
 
 function revoked():never { throw new FactoryError("PERCEPTION_REVOKED","桌面观察授权已结束"); }
@@ -213,6 +222,12 @@ export function crossDeskMcu(model:DesktopModel):DesktopRuntimeFactory {
         return {
           capabilities:session.capabilities,
           onEvent:session.onEvent?.bind(session),
+          onSignal:session.onSignal?.bind(session),
+          signalSubscribe:session.signalSubscribe?.bind(session),
+          signalPause:session.signalPause?.bind(session),
+          signalResume:session.signalResume?.bind(session),
+          signalUnsubscribe:session.signalUnsubscribe?.bind(session),
+          signalBaseline:session.signalBaseline?.bind(session),
           async observe(request,control){
             const observed=await session.observe(request,control);
             const sample=observed.snapshot;
@@ -235,6 +250,6 @@ export function crossDeskMcu(model:DesktopModel):DesktopRuntimeFactory {
         };
       },
     };
-    return new PerceptionRuntime({host,authorize,events:model.events,approval:model.approval});
+    return new PerceptionRuntime({host,authorize,events:model.events,signals:model.signals,signalDispatch:model.signalDispatch,approval:model.approval});
   };
 }

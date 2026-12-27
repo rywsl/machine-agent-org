@@ -27,6 +27,12 @@ const operations = {
   "mcu.execution.interrupt": ["interrupt", "executionId"],
   "mcu.recover": ["recover", "recovery"],
   "mcu.experience": ["experience", "experience"],
+  "mcu.signal.subscribe": ["signalSubscribe", "subscription"],
+  "mcu.signal.status": ["signalStatus", "subscriptionId"],
+  "mcu.signal.pause": ["signalPause", "subscriptionId"],
+  "mcu.signal.resume": ["signalResume", "subscriptionId"],
+  "mcu.signal.unsubscribe": ["signalUnsubscribe", "subscriptionId"],
+  "mcu.signal.baseline": ["signalBaseline", "subscriptionId"],
 } as const;
 
 export function perceptionTools(harness?: PerceptionHarnessCapabilities, supportsWake = false) {

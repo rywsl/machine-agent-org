@@ -61,4 +61,12 @@ export declare const mcu: Readonly<{
   execution: Readonly<{ status: Call<Execution>; interrupt: Call<Execution> }>;
   recover: Call<Lease & { recovery: { segmentId: string } }>;
   experience: Call<Lease & { experience: { experienceId: string; version: number } }>;
+  signal: Readonly<{
+    subscribe: Call<Lease & { subscription: object }>;
+    status: Call<Lease & { subscriptionId: string }>;
+    pause: Call<Lease & { subscriptionId: string }>;
+    resume: Call<Lease & { subscriptionId: string }>;
+    unsubscribe: Call<Lease & { subscriptionId: string }>;
+    baseline: Call<Lease & { subscriptionId: string }>;
+  }>;
 }>;

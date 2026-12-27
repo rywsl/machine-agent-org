@@ -72,10 +72,76 @@ const perceptionSignalMigrationStatements = [
 
 export const perceptionSignalsSchema = perceptionSignalMigrationStatements.join("\n");
 
+const eventTable = `CREATE TABLE perception_signal_events_rebuild (
+  event_id VARCHAR(128) PRIMARY KEY,
+  subscription_id VARCHAR(128) NOT NULL,
+  event_key VARCHAR(512) NOT NULL,
+  signal VARCHAR(255) NOT NULL,
+  state VARCHAR(16) NOT NULL,
+  priority VARCHAR(2) NOT NULL,
+  source_generation VARCHAR(256) NOT NULL,
+  frame_id BIGINT,
+  structure_revision BIGINT,
+  observed_at BIGINT NOT NULL,
+  causation_id VARCHAR(128),
+  origin VARCHAR(255),
+  chain_depth INTEGER NOT NULL,
+  max_chain_depth INTEGER NOT NULL,
+  coalesced_count BIGINT NOT NULL DEFAULT 0,
+  payload_json TEXT NOT NULL,
+  created_at BIGINT NOT NULL,
+  FOREIGN KEY(subscription_id) REFERENCES perception_signal_subscriptions(subscription_id) ON DELETE CASCADE
+)`;
+function repairLegacyEventUniqueness(db: StateDatabase): void {
+  if (db.dialect === "sqlite" || db.dialect === undefined) {
+    const row = db.query<{ sql: string }>("SELECT sql FROM sqlite_master WHERE type='table' AND name=?").get("perception_signal_events");
+    if (!row?.sql || !/UNIQUE\s*\(\s*subscription_id\s*,\s*event_key\s*\)/i.test(row.sql)) return;
+    // SQLite cannot drop an unnamed table constraint. Rebuild only this table
+    // and keep all existing event IDs and delivery foreign keys intact.
+    db.exec("PRAGMA foreign_keys=OFF");
+    try {
+      db.transaction(() => {
+        db.exec(eventTable);
+        db.exec("INSERT INTO perception_signal_events_rebuild(event_id,subscription_id,event_key,signal,state,priority,source_generation,frame_id,structure_revision,observed_at,causation_id,origin,chain_depth,max_chain_depth,coalesced_count,payload_json,created_at) SELECT event_id,subscription_id,event_key,signal,state,priority,source_generation,frame_id,structure_revision,observed_at,causation_id,origin,chain_depth,max_chain_depth,coalesced_count,payload_json,created_at FROM perception_signal_events");
+        db.exec("DROP TABLE perception_signal_events");
+        db.exec("ALTER TABLE perception_signal_events_rebuild RENAME TO perception_signal_events");
+        db.exec("CREATE INDEX IF NOT EXISTS perception_signal_events_subscription ON perception_signal_events(subscription_id, observed_at, event_id)");
+        db.exec("CREATE INDEX IF NOT EXISTS perception_signal_events_merge ON perception_signal_events(subscription_id, event_key, observed_at)");
+      }).immediate();
+    } finally {
+      db.exec("PRAGMA foreign_keys=ON");
+    }
+    return;
+  }
+}
+
+async function repairLegacyEventUniquenessAsync(db: AsyncStateDatabase): Promise<void> {
+  if (db.dialect === "sqlite" || db.dialect === undefined) {
+    const row = await db.query<{ sql: string }>("SELECT sql FROM sqlite_master WHERE type='table' AND name=?").get("perception_signal_events");
+    if (!row?.sql || !/UNIQUE\s*\(\s*subscription_id\s*,\s*event_key\s*\)/i.test(row.sql)) return;
+    await db.exec("PRAGMA foreign_keys=OFF");
+    try {
+      await db.transaction(async tx => {
+        await tx.exec(eventTable);
+        await tx.exec("INSERT INTO perception_signal_events_rebuild(event_id,subscription_id,event_key,signal,state,priority,source_generation,frame_id,structure_revision,observed_at,causation_id,origin,chain_depth,max_chain_depth,coalesced_count,payload_json,created_at) SELECT event_id,subscription_id,event_key,signal,state,priority,source_generation,frame_id,structure_revision,observed_at,causation_id,origin,chain_depth,max_chain_depth,coalesced_count,payload_json,created_at FROM perception_signal_events");
+        await tx.exec("DROP TABLE perception_signal_events");
+        await tx.exec("ALTER TABLE perception_signal_events_rebuild RENAME TO perception_signal_events");
+        await tx.exec("CREATE INDEX IF NOT EXISTS perception_signal_events_subscription ON perception_signal_events(subscription_id, observed_at, event_id)");
+        await tx.exec("CREATE INDEX IF NOT EXISTS perception_signal_events_merge ON perception_signal_events(subscription_id, event_key, observed_at)");
+      });
+    } finally {
+      await db.exec("PRAGMA foreign_keys=ON");
+    }
+    return;
+  }
+}
+
 export function migratePerceptionSignals(db: StateDatabase): void {
   for (const statement of perceptionSignalMigrationStatements) db.exec(statement);
+  repairLegacyEventUniqueness(db);
 }
 
 export async function migratePerceptionSignalsAsync(db: AsyncStateDatabase): Promise<void> {
   for (const statement of perceptionSignalMigrationStatements) await db.exec(statement);
+  await repairLegacyEventUniquenessAsync(db);
 }

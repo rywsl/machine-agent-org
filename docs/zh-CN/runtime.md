@@ -349,6 +349,23 @@ export async function inspectSurface(surfaceId, kind = "desktop") {
 3. 需要输入时先取得独立授权。查看 `mcu.perception.status(target)` 的 `capabilities`，先核对 `supportedActions`、`supportedEvidence`、`maxSteps`、`maxInputSteps` 和 `maxDurationMs`。未开启动作期监控时，单份计划最多含一个输入步骤。确认观察未阻断、没有缺口和待处理变化，用本租约观察中的 `scope` 和 `decision` 作为计划的 `scope` 和 `basis`。把通过宿主条件检查的计划交给 `mcu.execute({...target, plan})`。`supportsAsync` 为真时，长任务可使用 `mcu.executeAsync`，保存 `executionId`，用 `mcu.execution.status({...target, executionId})` 查看进度或用 `mcu.execution.interrupt` 请求中断。
 4. 发生接管、超时或返回 `unknown` 时停止新输入。取消脚本等待不会撤回已派发动作。重新取得授权、核对来源与未决日志后，在 `supportsRecovery` 为真时用 `mcu.recover({...target, recovery: {segmentId}})` 请求原执行段对账。结果不明时交由人工核验，禁止重新发送原动作。
 
+需要让脚本或 Agent 快速响应已确认的画面或控件状态时，使用 `mcu.signal.subscribe`。它只登记 MCU 已确认的状态边沿，不打开持续采集或原始视频。订阅必须使用 `continuous` 租约，并提供 `target`、类型化 `condition`、`debounce` 和多个 `dispatch` 接收方。MCU 完成基线后才会变为 `active`。`notify_agent` 把信号放入现有事件流，`wake_agent` 还会请求恢复原会话。脚本接收方由受信宿主按登记的脚本 ID 调用。用 `mcu.signal.pause`、`resume`、`baseline` 和 `unsubscribe` 管理生命周期。MCU 侧防抖之后，MAO 还会按合并窗口去重，并为每个接收方独立重试，避免重复触发和广播风暴。
+
+```js
+const signal = await mcu.signal.subscribe({
+  ...target,
+  subscription: {
+    target: { objectId: "confirm-dialog", sourceGeneration: view.sourceGeneration },
+    condition: { kind: "dialog_appeared" },
+    debounce: { stableForMs: 500, clearForMs: 1000, cooldownMs: 5000, minSamples: 3, mode: "edge" },
+    dispatch: [
+      { kind: "script", id: "capture-dialog-state" },
+      { kind: "agent", id: "current", policy: "wake_agent" },
+    ],
+  },
+})
+```
+
 如有可复用的已核实经验，在执行空闲且已取得有效观察时调用 `mcu.experience({...target, experience: {experienceId, version}})`。`unavailable` 时重新核对版本和当前画面。返回 `planSuggestion` 时先检查目标和条件。建议本身不授予输入权限。
 
 ### 在当前桌面租约内纠正区域

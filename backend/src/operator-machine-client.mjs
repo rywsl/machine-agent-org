@@ -60,6 +60,14 @@ export const mcu = Object.freeze({
   }),
   recover: mcuCall("mcu.recover"),
   experience: mcuCall("mcu.experience"),
+  signal: Object.freeze({
+    subscribe: mcuCall("mcu.signal.subscribe"),
+    status: mcuCall("mcu.signal.status"),
+    pause: mcuCall("mcu.signal.pause"),
+    resume: mcuCall("mcu.signal.resume"),
+    unsubscribe: mcuCall("mcu.signal.unsubscribe"),
+    baseline: mcuCall("mcu.signal.baseline"),
+  }),
 });
 
 // One logical delivery. Multi-stage programs retain control of their own batching and checkpoints.

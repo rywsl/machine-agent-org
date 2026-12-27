@@ -121,6 +121,28 @@ export type PerceptionSignalDelivery = Readonly<{
   updatedAt: number;
 }>;
 
+/** A confirmed edge emitted by the private MCU collector. Raw frames and
+ * sampling details never cross this boundary. */
+export type PerceptionSignalSourceEvent = Readonly<{
+  subscriptionId: string;
+  eventKey: string;
+  signal: string;
+  state?: PerceptionSignalEventState;
+  priority?: PerceptionPriority;
+  sourceGeneration: string;
+  frameId?: number;
+  structureRevision?: number;
+  observedAt?: number;
+  causationId?: string;
+  origin?: string;
+  chainDepth?: number;
+  payload?: Record<string, unknown>;
+}>;
+
+export type PerceptionSignalRegistrationResult = Readonly<{
+  baseline: "pending" | "established";
+}>;
+
 export type CreatePerceptionSignalInput = Readonly<{
   scope: PerceptionEventScope;
   leaseId: string;
@@ -173,6 +195,9 @@ export interface PerceptionSignalStore {
   establishBaseline(subscriptionId: string, now: number): PerceptionSignalSubscription;
   append(input: AppendPerceptionSignalInput, now: number): SignalAppendResult;
   listPending(now: number, limit: number): PerceptionSignalDelivery[];
+  listRecipientPending(recipientKind: PerceptionSignalRecipient["kind"], recipientId: string, recipientSession: string | undefined, now: number, limit: number): PerceptionSignalDelivery[];
+  getDelivery(deliveryId: string): PerceptionSignalDelivery | undefined;
+  getEvent(eventId: string): PerceptionSignalEvent | undefined;
   claim(deliveryId: string, now: number): PerceptionSignalDelivery | undefined;
   settle(deliveryId: string, outcome: PerceptionSignalDeliveryOutcome, now: number): PerceptionSignalDelivery;
   closeForSource(subscriptionId: string, sourceGeneration: string, now: number): PerceptionSignalSubscription;
@@ -187,6 +212,9 @@ export interface AsyncPerceptionSignalStore {
   establishBaseline(subscriptionId: string, now: number): Promise<PerceptionSignalSubscription>;
   append(input: AppendPerceptionSignalInput, now: number): Promise<SignalAppendResult>;
   listPending(now: number, limit: number): Promise<PerceptionSignalDelivery[]>;
+  listRecipientPending(recipientKind: PerceptionSignalRecipient["kind"], recipientId: string, recipientSession: string | undefined, now: number, limit: number): Promise<PerceptionSignalDelivery[]>;
+  getDelivery(deliveryId: string): Promise<PerceptionSignalDelivery | undefined>;
+  getEvent(eventId: string): Promise<PerceptionSignalEvent | undefined>;
   claim(deliveryId: string, now: number): Promise<PerceptionSignalDelivery | undefined>;
   settle(deliveryId: string, outcome: PerceptionSignalDeliveryOutcome, now: number): Promise<PerceptionSignalDelivery>;
   closeForSource(subscriptionId: string, sourceGeneration: string, now: number): Promise<PerceptionSignalSubscription>;
@@ -250,9 +278,9 @@ function normalizeRecipients(input: readonly PerceptionSignalRecipient[]) {
     const policy = recipient.policy ?? (recipient.kind === "script" ? "invoke" : "notify_agent");
     if (!recipientPolicies.has(policy) || recipient.kind === "script" && policy !== "invoke")
       throw new Error("PERCEPTION_SIGNAL_DISPATCH_INVALID");
-    if (recipient.session !== undefined && !text(recipient.session, 255)) throw new Error("PERCEPTION_SIGNAL_DISPATCH_INVALID");
+    if ("session" in recipient && recipient.session !== undefined && !text(recipient.session, 255)) throw new Error("PERCEPTION_SIGNAL_DISPATCH_INVALID");
     const normalized = Object.freeze({ ...recipient, id: recipient.id ?? "signal-default", policy }) as PerceptionSignalRecipient;
-    const key = [normalized.kind, normalized.id ?? "", normalized.session ?? "", normalized.policy].join("\u0000");
+    const key = [normalized.kind, normalized.id ?? "", "session" in normalized ? normalized.session ?? "" : "", normalized.policy].join("\u0000");
     unique.set(key, normalized);
   }
   return Object.freeze([...unique.values()]);
@@ -288,10 +316,10 @@ function normalizeCreate(input: CreatePerceptionSignalInput, now: number): Creat
 
 function parseSubscription(row: Record<string, unknown>): PerceptionSignalSubscription {
   return Object.freeze({
-    subscriptionId: String(row.subscription_id), scope: parse(row.scope_json, {}), leaseId: String(row.lease_id),
+    subscriptionId: String(row.subscription_id), scope: parse<PerceptionEventScope>(row.scope_json, {}), leaseId: String(row.lease_id),
     surfaceId: String(row.surface_id), kind: row.kind === "browser" ? "browser" : "desktop",
-    sourceGeneration: String(row.source_generation), target: parse(row.target_json, {}), condition: parse(row.condition_json, {}),
-    debounce: parse(row.debounce_json, normalizeDebounce()), dispatch: parse(row.dispatch_json, []),
+    sourceGeneration: String(row.source_generation), target: parse<PerceptionSignalTarget>(row.target_json, { sourceGeneration: String(row.source_generation) }), condition: parse<PerceptionSignalCondition>(row.condition_json, { kind: "object_visible" }),
+    debounce: parse<PerceptionSignalDebounce>(row.debounce_json, normalizeDebounce()), dispatch: parse<readonly PerceptionSignalRecipient[]>(row.dispatch_json, []),
     mergeWindowMs: Number(row.merge_window_ms), status: String(row.status) as PerceptionSignalSubscriptionStatus,
     baseline: row.baseline === "established" ? "established" : "pending", origin: row.origin == null ? undefined : String(row.origin),
     maxChainDepth: Number(row.max_chain_depth), selfTriggerPolicy: String(row.self_trigger_policy) as PerceptionSignalSubscription["selfTriggerPolicy"],
@@ -326,7 +354,7 @@ function subscriptionRow(input: CreatePerceptionSignalInput & { subscriptionId: 
   const normalized = normalizeCreate(input, input.now);
   return { normalized, row: [input.subscriptionId, json(normalized.scope), normalized.leaseId, normalized.surfaceId, normalized.kind,
     normalized.sourceGeneration, json(normalized.target), json(normalized.condition), json(normalized.debounce), json(normalized.dispatch),
-    normalized.mergeWindowMs, normalized.status ?? "baseline_pending", normalized.baseline, normalized.origin ?? null, normalized.maxChainDepth,
+    normalized.mergeWindowMs, "baseline_pending", normalized.baseline, normalized.origin ?? null, normalized.maxChainDepth,
     normalized.selfTriggerPolicy, input.now, input.now] as const };
 }
 
@@ -355,10 +383,10 @@ function appendSql(db: StateDatabase, input: AppendPerceptionSignalInput, now: n
     const checked = appendValidated(input, subscription);
     if (checked.circuit) {
       db.query("UPDATE perception_signal_subscriptions SET status='circuit_open',updated_at=? WHERE subscription_id=?").run(now, subscription.subscriptionId);
-      return { status: "circuit_open", deliveries: [] };
+      return { status: "circuit_open" as const, deliveries: [] };
     }
-    if (checked.suppressed) return { status: "suppressed", deliveries: [] };
-    if (subscription.status !== "active" || subscription.baseline !== "established") return { status: "suppressed", deliveries: [] };
+    if (checked.suppressed) return { status: "suppressed" as const, deliveries: [] };
+    if (subscription.status !== "active" || subscription.baseline !== "established") return { status: "suppressed" as const, deliveries: [] };
     const existing = db.query<Record<string, unknown>>(
       "SELECT * FROM perception_signal_events WHERE subscription_id=? AND event_key=? AND observed_at>=? ORDER BY observed_at DESC LIMIT 1",
     ).get(subscription.subscriptionId, input.eventKey, input.observedAt - subscription.mergeWindowMs);
@@ -366,7 +394,7 @@ function appendSql(db: StateDatabase, input: AppendPerceptionSignalInput, now: n
       db.query("UPDATE perception_signal_events SET coalesced_count=coalesced_count+1 WHERE event_id=?").run(existing.event_id);
       const event = parseEvent({ ...existing, coalesced_count: Number(existing.coalesced_count ?? 0) + 1 });
       const deliveries = db.query<Record<string, unknown>>("SELECT * FROM perception_signal_deliveries WHERE event_id=? ORDER BY created_at,delivery_id").all(event.eventId).map(parseDelivery);
-      return { status: "coalesced", event, deliveries };
+      return { status: "coalesced" as const, event, deliveries };
     }
     const eventId = randomUuid();
     db.query(`INSERT INTO perception_signal_events(event_id,subscription_id,event_key,signal,state,priority,source_generation,frame_id,structure_revision,observed_at,causation_id,origin,chain_depth,max_chain_depth,coalesced_count,payload_json,created_at)
@@ -384,7 +412,7 @@ function appendSql(db: StateDatabase, input: AppendPerceptionSignalInput, now: n
     }
     const created = db.query<Record<string, unknown>>("SELECT * FROM perception_signal_events WHERE event_id=?").get(eventId)!;
     const deliveries = db.query<Record<string, unknown>>("SELECT * FROM perception_signal_deliveries WHERE event_id=? ORDER BY created_at,delivery_id").all(eventId).map(parseDelivery);
-    return { status: "created", event: parseEvent(created), deliveries };
+    return { status: "created" as const, event: parseEvent(created), deliveries };
   }).immediate();
 }
 
@@ -411,6 +439,15 @@ function listPendingSql(db: StateDatabase, now: number, limit: number) {
   return db.query<Record<string, unknown>>(`SELECT * FROM perception_signal_deliveries
     WHERE (status='PENDING' OR status='RETRYING') AND (next_attempt_at IS NULL OR next_attempt_at<=?)
     ORDER BY created_at,delivery_id LIMIT ?`).all(now, limit).map(parseDelivery);
+}
+
+function listRecipientPendingSql(db: StateDatabase, recipientKind: PerceptionSignalRecipient["kind"], recipientId: string, recipientSession: string | undefined, now: number, limit: number) {
+  if (!recipientKinds.has(recipientKind) || !text(recipientId, 255) || recipientSession !== undefined && !text(recipientSession, 255)) throw new Error("PERCEPTION_SIGNAL_RECIPIENT_INVALID");
+  if (!finite(limit) || limit < 1 || limit > 4096) throw new Error("PERCEPTION_SIGNAL_DELIVERY_LIMIT_INVALID");
+  return db.query<Record<string, unknown>>(`SELECT * FROM perception_signal_deliveries
+    WHERE recipient_kind=? AND recipient_id=? AND (recipient_session=? OR (recipient_session IS NULL AND ? IS NULL))
+      AND (status='PENDING' OR status='RETRYING') AND (next_attempt_at IS NULL OR next_attempt_at<=?)
+    ORDER BY created_at,delivery_id LIMIT ?`).all(recipientKind, recipientId, recipientSession ?? null, recipientSession ?? null, now, limit).map(parseDelivery);
 }
 
 function claimSql(db: StateDatabase, deliveryId: string, now: number) {
@@ -440,6 +477,9 @@ export class SyncPerceptionSignalStore implements PerceptionSignalStore {
   }
   append(input: AppendPerceptionSignalInput, now: number) { return appendSql(this.db, input, now); }
   listPending(now: number, limit: number) { return listPendingSql(this.db, now, limit); }
+  listRecipientPending(recipientKind: PerceptionSignalRecipient["kind"], recipientId: string, recipientSession: string | undefined, now: number, limit: number) { return listRecipientPendingSql(this.db, recipientKind, recipientId, recipientSession, now, limit); }
+  getDelivery(deliveryId: string) { const row = this.db.query<Record<string, unknown>>("SELECT * FROM perception_signal_deliveries WHERE delivery_id=?").get(deliveryId); return row ? parseDelivery(row) : undefined; }
+  getEvent(eventId: string) { const row = this.db.query<Record<string, unknown>>("SELECT * FROM perception_signal_events WHERE event_id=?").get(eventId); return row ? parseEvent(row) : undefined; }
   claim(deliveryId: string, now: number) { return claimSql(this.db, deliveryId, now); }
   settle(deliveryId: string, outcome: PerceptionSignalDeliveryOutcome, now: number) { return settleSql(this.db, deliveryId, outcome, now); }
   closeForSource(subscriptionId: string, sourceGeneration: string, now: number) {
@@ -457,9 +497,9 @@ async function appendAsync(db: AsyncStateDatabase, input: AppendPerceptionSignal
     const checked = appendValidated(input, subscription);
     if (checked.circuit) {
       await tx.query("UPDATE perception_signal_subscriptions SET status='circuit_open',updated_at=? WHERE subscription_id=?").run(now, subscription.subscriptionId);
-      return { status: "circuit_open", deliveries: [] };
+      return { status: "circuit_open" as const, deliveries: [] };
     }
-    if (checked.suppressed || subscription.status !== "active" || subscription.baseline !== "established") return { status: "suppressed", deliveries: [] };
+    if (checked.suppressed || subscription.status !== "active" || subscription.baseline !== "established") return { status: "suppressed" as const, deliveries: [] };
     const existing = await tx.query<Record<string, unknown>>(
       "SELECT * FROM perception_signal_events WHERE subscription_id=? AND event_key=? AND observed_at>=? ORDER BY observed_at DESC LIMIT 1",
     ).get(subscription.subscriptionId, input.eventKey, input.observedAt - subscription.mergeWindowMs);
@@ -467,7 +507,7 @@ async function appendAsync(db: AsyncStateDatabase, input: AppendPerceptionSignal
       await tx.query("UPDATE perception_signal_events SET coalesced_count=coalesced_count+1 WHERE event_id=?").run(existing.event_id);
       const event = parseEvent({ ...existing, coalesced_count: Number(existing.coalesced_count ?? 0) + 1 });
       const deliveries = (await tx.query<Record<string, unknown>>("SELECT * FROM perception_signal_deliveries WHERE event_id=? ORDER BY created_at,delivery_id").all(event.eventId)).map(parseDelivery);
-      return { status: "coalesced", event, deliveries };
+      return { status: "coalesced" as const, event, deliveries };
     }
     const eventId = randomUuid();
     await tx.query(`INSERT INTO perception_signal_events(event_id,subscription_id,event_key,signal,state,priority,source_generation,frame_id,structure_revision,observed_at,causation_id,origin,chain_depth,max_chain_depth,coalesced_count,payload_json,created_at)
@@ -484,7 +524,7 @@ async function appendAsync(db: AsyncStateDatabase, input: AppendPerceptionSignal
     }
     const created = await tx.query<Record<string, unknown>>("SELECT * FROM perception_signal_events WHERE event_id=?").get(eventId);
     const deliveries = (await tx.query<Record<string, unknown>>("SELECT * FROM perception_signal_deliveries WHERE event_id=? ORDER BY created_at,delivery_id").all(eventId)).map(parseDelivery);
-    return { status: "created", event: parseEvent(created!), deliveries };
+    return { status: "created" as const, event: parseEvent(created!), deliveries };
   });
 }
 
@@ -520,6 +560,16 @@ export class AsyncPerceptionSignalStore implements AsyncPerceptionSignalStore {
       WHERE (status='PENDING' OR status='RETRYING') AND (next_attempt_at IS NULL OR next_attempt_at<=?)
       ORDER BY created_at,delivery_id LIMIT ?`).all(now, limit)).map(parseDelivery);
   }
+  async listRecipientPending(recipientKind: PerceptionSignalRecipient["kind"], recipientId: string, recipientSession: string | undefined, now: number, limit: number) {
+    if (!recipientKinds.has(recipientKind) || !text(recipientId, 255) || recipientSession !== undefined && !text(recipientSession, 255)) throw new Error("PERCEPTION_SIGNAL_RECIPIENT_INVALID");
+    if (!finite(limit) || limit < 1 || limit > 4096) throw new Error("PERCEPTION_SIGNAL_DELIVERY_LIMIT_INVALID");
+    return (await this.db.query<Record<string, unknown>>(`SELECT * FROM perception_signal_deliveries
+      WHERE recipient_kind=? AND recipient_id=? AND (recipient_session=? OR (recipient_session IS NULL AND ? IS NULL))
+        AND (status='PENDING' OR status='RETRYING') AND (next_attempt_at IS NULL OR next_attempt_at<=?)
+      ORDER BY created_at,delivery_id LIMIT ?`).all(recipientKind, recipientId, recipientSession ?? null, recipientSession ?? null, now, limit)).map(parseDelivery);
+  }
+  async getDelivery(deliveryId: string) { const row = await this.db.query<Record<string, unknown>>("SELECT * FROM perception_signal_deliveries WHERE delivery_id=?").get(deliveryId); return row ? parseDelivery(row) : undefined; }
+  async getEvent(eventId: string) { const row = await this.db.query<Record<string, unknown>>("SELECT * FROM perception_signal_events WHERE event_id=?").get(eventId); return row ? parseEvent(row) : undefined; }
   async claim(deliveryId: string, now: number) {
     const result = await this.db.query("UPDATE perception_signal_deliveries SET status='DELIVERED',attempts=attempts+1,updated_at=? WHERE delivery_id=? AND (status='PENDING' OR status='RETRYING') AND (next_attempt_at IS NULL OR next_attempt_at<=?)").run(now, deliveryId, now);
     if ((result.changes ?? 0) !== 1) return undefined;
@@ -542,19 +592,24 @@ export class AsyncPerceptionSignalStore implements AsyncPerceptionSignalStore {
 
 export class PerceptionSignalService {
   constructor(readonly store: PerceptionSignalStore | AsyncPerceptionSignalStore, private readonly now: () => number = Date.now) {}
-  create(input: CreatePerceptionSignalInput) { return this.store.create(input, this.now()); }
-  get(subscriptionId: string) { return this.store.get(subscriptionId); }
-  activate(subscriptionId: string) { return this.store.updateStatus(subscriptionId, "active", this.now()); }
-  establishBaseline(subscriptionId: string) { return this.store.establishBaseline(subscriptionId, this.now()); }
-  pause(subscriptionId: string) { return this.store.updateStatus(subscriptionId, "paused", this.now()); }
-  resume(subscriptionId: string) { return this.store.updateStatus(subscriptionId, "active", this.now()); }
-  close(subscriptionId: string) { return this.store.updateStatus(subscriptionId, "closed", this.now()); }
-  uncertain(subscriptionId: string) { return this.store.updateStatus(subscriptionId, "uncertain", this.now()); }
-  append(input: AppendPerceptionSignalInput) { return this.store.append(input, this.now()); }
-  pending(limit = 128) { return this.store.listPending(this.now(), limit); }
-  claim(deliveryId: string) { return this.store.claim(deliveryId, this.now()); }
-  settle(deliveryId: string, outcome: PerceptionSignalDeliveryOutcome) { return this.store.settle(deliveryId, outcome, this.now()); }
-  closeForSource(subscriptionId: string, sourceGeneration: string) { return this.store.closeForSource(subscriptionId, sourceGeneration, this.now()); }
+  create(input: CreatePerceptionSignalInput): any { return this.store.create(input, this.now()); }
+  get(subscriptionId: string): any { return this.store.get(subscriptionId); }
+  activate(subscriptionId: string): any { return this.store.updateStatus(subscriptionId, "active", this.now()); }
+  establishBaseline(subscriptionId: string): any { return this.store.establishBaseline(subscriptionId, this.now()); }
+  pause(subscriptionId: string): any { return this.store.updateStatus(subscriptionId, "paused", this.now()); }
+  resume(subscriptionId: string): any { return this.store.updateStatus(subscriptionId, "active", this.now()); }
+  close(subscriptionId: string): any { return this.store.updateStatus(subscriptionId, "closed", this.now()); }
+  uncertain(subscriptionId: string): any { return this.store.updateStatus(subscriptionId, "uncertain", this.now()); }
+  append(input: AppendPerceptionSignalInput): any { return this.store.append(input, this.now()); }
+  pending(limit = 128): any { return this.store.listPending(this.now(), limit); }
+  pendingFor(recipientKind: PerceptionSignalRecipient["kind"], recipientId: string, recipientSession?: string, limit = 128): any {
+    return this.store.listRecipientPending(recipientKind, recipientId, recipientSession, this.now(), limit);
+  }
+  delivery(deliveryId: string): any { return this.store.getDelivery(deliveryId); }
+  event(eventId: string): any { return this.store.getEvent(eventId); }
+  claim(deliveryId: string): any { return this.store.claim(deliveryId, this.now()); }
+  settle(deliveryId: string, outcome: PerceptionSignalDeliveryOutcome): any { return this.store.settle(deliveryId, outcome, this.now()); }
+  closeForSource(subscriptionId: string, sourceGeneration: string): any { return this.store.closeForSource(subscriptionId, sourceGeneration, this.now()); }
 
   async dispatchPending(
     handler: (delivery: PerceptionSignalDelivery) => Promise<PerceptionSignalDeliveryOutcome> | PerceptionSignalDeliveryOutcome,

@@ -32,6 +32,7 @@ function driverFixture(dir: string) {
   write("driver/index.js", "export default { launch() {} }");
   write("frontend/package.json", JSON.stringify({ name: "@mao/web", version: "0.1.0", scripts: { build: "bun build.ts" } }));
   write("frontend/build.ts", 'await Bun.write("dist/index.html", "built")');
+  write("apps/interactive-interface/package.json", JSON.stringify({ name: "@mao/interactive-interface", version: "0.1.0" }));
   run("install", "--lockfile-only", "--ignore-scripts");
   return { run, write, installed: join(dir, "node_modules", name), version };
 }

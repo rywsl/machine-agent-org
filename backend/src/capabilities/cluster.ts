@@ -623,9 +623,10 @@ export function httpClusterCapabilityRelayClient(registration: ClusterCapability
   const projection = registration;
   const reconcileEndpoint = (() => {
     const url = new URL(projection.endpoint);
-    url.pathname = url.pathname.endsWith("/relay")
-      ? `${url.pathname.slice(0, -"/relay".length)}/reconcile`
-      : `${url.pathname.replace(/\/$/, "")}/reconcile`;
+    const pathname = url.pathname.replace(/\/+$/, "");
+    url.pathname = pathname.endsWith("/relay")
+      ? `${pathname.slice(0, -"/relay".length)}/reconcile`
+      : `${pathname}/reconcile`;
     return url.href;
   })();
   const base = { projectionId: projection.projectionId, clusterId: projection.clusterId, nodeId: projection.nodeId, machineId: projection.machineId,

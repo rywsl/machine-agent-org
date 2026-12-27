@@ -161,14 +161,18 @@ export class InductiveKernel {
     groupNames.add(declaration.name);
     const parameterNames = new Set<string>();
     for (const parameter of declaration.parameters ?? []) {
-      if (parameter.name === undefined || parameterNames.has(parameter.name)) error("MRL-IND-PARAM", `invalid or duplicated parameter in ${declaration.name}`);
-      parameterNames.add(parameter.name);
+      if (parameter.name === undefined) error("MRL-IND-PARAM", `invalid or duplicated parameter in ${declaration.name}`);
+      const name = parameter.name!;
+      if (parameterNames.has(name)) error("MRL-IND-PARAM", `invalid or duplicated parameter in ${declaration.name}`);
+      parameterNames.add(name);
       this.validateField(parameter, declaration.name, new Set([...knownNames, ...parameterNames]), recursiveNames);
     }
     const indexNames = new Set<string>();
     for (const index of declaration.indices ?? []) {
-      if (index.name === undefined || parameterNames.has(index.name) || indexNames.has(index.name)) error("MRL-IND-INDEX", `invalid or duplicated index in ${declaration.name}`);
-      indexNames.add(index.name);
+      if (index.name === undefined) error("MRL-IND-INDEX", `invalid or duplicated index in ${declaration.name}`);
+      const name = index.name!;
+      if (parameterNames.has(name) || indexNames.has(name)) error("MRL-IND-INDEX", `invalid or duplicated index in ${declaration.name}`);
+      indexNames.add(name);
       this.validateField(index, declaration.name, new Set([...knownNames, ...parameterNames, ...indexNames]), recursiveNames);
     }
     const familyMembers = new Set([...knownNames, ...parameterNames, ...indexNames]);
@@ -192,9 +196,11 @@ export class InductiveKernel {
         if (field.name) constructorMembers.add(field.name);
       }
       if ((declaration.indices?.length ?? 0) > 0) {
-        if (!item.result) error("MRL-IND-RESULT", `indexed constructor ${item.name} must declare a family result`);
-        this.validateFieldShape(item.result, new Set(), declaration.name, new Set([...constructorMembers, declaration.name, ...constructorNames]));
-        const parts = applicationParts(item.result!);
+        const result = item.result;
+        if (!result) error("MRL-IND-RESULT", `indexed constructor ${item.name} must declare a family result`);
+        const checkedResult = result!;
+        this.validateFieldShape(checkedResult, new Set(), declaration.name, new Set([...constructorMembers, declaration.name, ...constructorNames]));
+        const parts = applicationParts(checkedResult);
         if (parts[0]?.kind !== "var" || parts[0].name !== declaration.name
           || parts.length !== (declaration.parameters?.length ?? 0) + (declaration.indices?.length ?? 0) + 1) {
           error("MRL-IND-RESULT", `constructor ${item.name} result must apply ${declaration.name} to all parameters and indices`);
@@ -361,10 +367,11 @@ export class InductiveKernel {
       return new Map();
     }
     if (!typeArgs || typeArgs.length !== binders.length) error("MRL-IND-TYPEARGS", `constructor ${constructor.name} expects ${binders.length} type argument(s)`);
+    const args = typeArgs!;
     const bindings = new Map<string, DTerm>();
     for (let index = 0; index < binders.length; index += 1) {
       const expected = substituteDTerm(binders[index].type, bindings);
-      const actual = termToDependent(typeArgs[index]);
+      const actual = termToDependent(args[index]);
       const globals = this.inductiveGlobals();
       const actualType = inferDependentType(actual, context, globals);
       if (!dependentEqual(actualType, expected)) error("MRL-IND-TYPEARGS", `constructor ${constructor.name} type argument ${index + 1} has the wrong type`);
@@ -377,13 +384,15 @@ export class InductiveKernel {
     const parameters = declaration.parameters ?? [];
     const indices = declaration.indices ?? [];
     if (!indices.length) return parameters.length ? familyApplication(declaration.name, parameters.map(item => bindings.get(item.name!) ?? variable(item.name!))) : variable(declaration.name);
-    if (!constructor.result) error("MRL-IND-RESULT", `indexed constructor ${constructor.name} has no result`);
+    const result = constructor.result;
+    if (!result) error("MRL-IND-RESULT", `indexed constructor ${constructor.name} has no result`);
+    const checkedResult = result!;
     const fieldBindings = new Map(bindings);
     fields.forEach((field, index) => {
       const name = constructor.fields[index]?.name;
       if (name) fieldBindings.set(name, termToDependent(field));
     });
-    return substituteDTerm(constructor.result, fieldBindings);
+    return substituteDTerm(checkedResult, fieldBindings);
   }
 
   infer(term: InductiveTerm, context: InductiveContext = new Map()): DTerm {

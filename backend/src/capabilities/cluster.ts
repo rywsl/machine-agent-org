@@ -47,7 +47,7 @@ export type ClusterCapabilityRelayClient = {
   renewLease?: (lease: ClusterCapabilityRelayLease, ttlMs?: number) => Promise<ClusterCapabilityRelayLease>;
   releaseLease?: (lease: ClusterCapabilityRelayLease) => Promise<void>;
 };
-export type ClusterCapabilityRegistrationInput = Omit<ClusterCapabilityProjection, "status" | "lastSeen" | "updatedAt" | "leaseExpiresAt" | "connectionEpoch" | "projectionId"> & {
+export type ClusterCapabilityRegistrationInput = Omit<ClusterCapabilityProjection, "status" | "lastSeen" | "updatedAt" | "leaseExpiresAt" | "connectionEpoch" | "projectionId" | "surfaces"> & {
   projectionId: string; endpoint: string; surfaces?: Partial<ClusterCapabilitySurfaces>; lastSeen?: string; leaseTtlMs?: number;
   /** Internal token reuse for an authenticated heartbeat. Public callers must
    * omit this field so a fresh registration receives a new relay credential. */

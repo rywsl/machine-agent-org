@@ -210,8 +210,8 @@ test("indexed Vec constructors check parameter and index arguments and return fa
     ["n", { kind: "var", name: "Nat" }],
     ["tail", family("Vec", { kind: "var", name: "Nat" }, n)],
   ]))).toEqual(family("Vec", { kind: "var", name: "Nat" }, app({ kind: "var", name: "succ" }, n)));
-  expect(() => kernel.infer({ ...nil, typeArgs: [{ kind: "ctor", name: "zero", args: [] }, { kind: "ctor", name: "zero", args: [] }] })).toThrow(/type argument/);
-  expect(() => kernel.infer({ ...nil, typeArgs: [{ kind: "var", name: "Nat" }, { kind: "ctor", name: "true", args: [] }] })).toThrow(/type argument/);
+  expect(() => kernel.infer({ ...nil, typeArgs: [{ kind: "ctor", name: "zero", args: [] }, { kind: "ctor", name: "zero", args: [] }] } as InductiveTerm)).toThrow(/type argument/);
+  expect(() => kernel.infer({ ...nil, typeArgs: [{ kind: "var", name: "Nat" }, { kind: "ctor", name: "true", args: [] }] } as InductiveTerm)).toThrow(/type argument/);
 });
 
 test("indexed match instantiates branch field types from the scrutinee family", () => {
@@ -258,8 +258,8 @@ test("indexed dependent induction checks the motive at constructor results", () 
 });
 
 test("indexed inductives check family arguments and constructor result indices", () => {
-  const app = (fn: any, arg: any) => ({ kind: "app", fn, arg });
-  const variable = (name: string) => ({ kind: "var", name } as const);
+  const app = (fn: DTerm, arg: DTerm): DTerm => ({ kind: "app", fn, arg });
+  const variable = (name: string): DTerm => ({ kind: "var", name });
   const vector: InductiveDeclaration = {
     name: "Vec",
     parameters: [{ name: "A", type: { kind: "sort", level: 0 } }],
@@ -279,17 +279,18 @@ test("indexed inductives check family arguments and constructor result indices",
   const kernel = new InductiveKernel();
   kernel.add(vector);
   const boolType = variable("Bool");
+  const boolTypeTerm: InductiveTerm = { kind: "var", name: "Bool" };
   const zeroValue: InductiveTerm = { kind: "ctor", name: "zero", args: [] };
-  const nil: InductiveTerm = { kind: "ctor", name: "vnil", args: [], typeArgs: [boolType, zeroValue] };
+  const nil: InductiveTerm = { kind: "ctor", name: "vnil", args: [], typeArgs: [boolTypeTerm, zeroValue] };
   expect(kernel.infer(nil)).toEqual(app(app(variable("Vec"), boolType), variable("zero")));
   expect(kernel.infer({
     kind: "ctor",
     name: "vcons",
-    typeArgs: [boolType, zeroValue],
+    typeArgs: [boolTypeTerm, zeroValue],
     args: [{ kind: "ctor", name: "true", args: [] }, nil],
   })).toEqual(app(app(variable("Vec"), boolType), app(variable("succ"), variable("zero"))));
-  expect(() => kernel.infer({ kind: "ctor", name: "vnil", args: [], typeArgs: [boolType] })).toThrow(/expects 2/);
-  expect(() => kernel.infer({ kind: "ctor", name: "vnil", args: [], typeArgs: [boolType, { kind: "ctor", name: "true", args: [] }] })).toThrow(/wrong type/);
+  expect(() => kernel.infer({ kind: "ctor", name: "vnil", args: [], typeArgs: [boolTypeTerm] })).toThrow(/expects 2/);
+  expect(() => kernel.infer({ kind: "ctor", name: "vnil", args: [], typeArgs: [boolTypeTerm, { kind: "ctor", name: "true", args: [] }] })).toThrow(/wrong type/);
 });
 
 test("indexed constructor result scope does not leak fields across constructors", () => {

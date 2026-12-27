@@ -1,0 +1,93 @@
+{
+  "run": "https://github.com/rywsl/machine-agent-org/actions/runs/52175857498",
+  "scope": "Local runtime",
+  "jobs": [
+    {
+      "job": "local (macos-latest)",
+      "url": "https://github.com/rywsl/machine-agent-org/actions/runs/52175857498/job/161341590178",
+      "commit": "648cefca09b63e76edb22f250c153ba6c1715852",
+      "status": "completed",
+      "result": "success",
+      "smoke": "success",
+      "notice": "Git smoke on darwin/arm64 passed 145 of 145, missing files 0, blocked launches 0",
+      "startedAt": "2026-12-27T21:53:05.0000000Z",
+      "completedAt": "2026-12-27T21:53:54.0000000Z",
+      "steps": [
+        {
+          "name": "Verify TypeScript Git with an empty PATH",
+          "result": "success"
+        },
+        {
+          "name": "Verify native macOS memory measurements separately",
+          "result": "success"
+        },
+        {
+          "name": "Boot a clean factory and exercise local workflows",
+          "result": "success"
+        },
+        {
+          "name": "Rehearse cutover using isolated factory copies",
+          "result": "success"
+        }
+      ]
+    },
+    {
+      "job": "local (windows-latest)",
+      "url": "https://github.com/rywsl/machine-agent-org/actions/runs/52175857498/job/161341590391",
+      "commit": "648cefca09b63e76edb22f250c153ba6c1715852",
+      "status": "completed",
+      "result": "success",
+      "smoke": "success",
+      "notice": "Git smoke on win32/x64 passed 145 of 145, missing files 0, blocked launches 0",
+      "startedAt": "2026-12-27T21:43:08.0000000Z",
+      "completedAt": "2026-12-27T21:44:12.0000000Z",
+      "steps": [
+        {
+          "name": "Verify TypeScript Git with an empty PATH",
+          "result": "success"
+        },
+        {
+          "name": "Verify native macOS memory measurements separately",
+          "result": "skipped"
+        },
+        {
+          "name": "Boot a clean factory and exercise local workflows",
+          "result": "success"
+        },
+        {
+          "name": "Rehearse cutover using isolated factory copies",
+          "result": "success"
+        }
+      ]
+    },
+    {
+      "job": "local (ubuntu-latest)",
+      "url": "https://github.com/rywsl/machine-agent-org/actions/runs/52175857498/job/161341590423",
+      "commit": "648cefca09b63e76edb22f250c153ba6c1715852",
+      "status": "completed",
+      "result": "success",
+      "smoke": "success",
+      "notice": "Git smoke on linux/x64 passed 145 of 145, missing files 0, blocked launches 0",
+      "startedAt": "2026-12-27T21:43:08.0000000Z",
+      "completedAt": "2026-12-27T21:43:51.0000000Z",
+      "steps": [
+        {
+          "name": "Verify TypeScript Git with an empty PATH",
+          "result": "success"
+        },
+        {
+          "name": "Verify native macOS memory measurements separately",
+          "result": "skipped"
+        },
+        {
+          "name": "Boot a clean factory and exercise local workflows",
+          "result": "success"
+        },
+        {
+          "name": "Rehearse cutover using isolated factory copies",
+          "result": "success"
+        }
+      ]
+    }
+  ]
+}

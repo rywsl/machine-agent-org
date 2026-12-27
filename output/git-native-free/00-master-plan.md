@@ -17,16 +17,22 @@
 - 现有 CAS、Ledger、权限、并发和敏感内容检查
 - 现有 SSH agent、deploy key 和主机凭据合同
 
-本方案已进入分阶段实现。生产代码已经完成 TypeScript Git 核心、Smart HTTP、HTTPS PAT、来源获取、Machine/backup、Registry/candidate/release、静态门禁和容器清理。剩余未闭环项仍按本文风险章节单独跟踪，不能把 SSH 基础契约、SHA-256 loose object 或签名格式识别误称为完整协议支持。
-
 ## 实现状态记录
 
-- 已完成并推送 Phase 0 的接口、错误边界、native-free policy 和空 PATH harness。
-- 已完成并推送 Phase 1 的 SHA-1 repository core、refs CAS、bundle、pack 导入、archive、Machine Git 和 linked archive 迁移。
-- 已完成并推送 Phase 2 的 Smart HTTP v0/v1 基础、HTTPS PAT、GitHub/GitLab 来源获取、内部 Git gateway clone/fetch/push 互操作和身份缓存。
-- 已完成并推送 Phase 3 的 Registry snapshot、backup/restore、candidate workspace、release archive、SHA-256 loose object 和 SSHSIG 基础验证。
-- Phase 4 已提供 deploy-key signer、host-key policy、SSH agent framing、TCP SSH KEX/加密 session、Unix socket fixture 和稳定错误码。直接 SSH Git 的 duplex upload-pack/receive-pack 适配、GitConnections 接线以及 Windows named-pipe 实机证据仍需独立关闭后才能宣布完成。
-- Phase 5 的生产源码静态门禁、Containerfile 清理、内置 Git capability 和空 PATH smoke 已接入。测试 fixture 可以显式使用系统 Git，生产运行时禁止探测或启动它。
+已完成主计划规定的生产运行时替代和跨平台验收。提交 `648cefca` 的 [Local runtime 工作流](https://github.com/rywsl/machine-agent-org/actions/runs/52175857498) 在 Windows x64、Linux x64、macOS arm64 全部成功。三个系统各通过 145 项空 PATH 检查，未缺少测试文件，未拦截到任何启动请求。另在 rootless Podman 中关闭外网、以 UID 1000 运行同一组 145 项检查，全部通过。见[平台记录](receipts/platform-ci.json)和[容器记录](receipts/rootless-smoke.json)。
+
+当前生产引擎为 TypeScript。开发与外部参考验收可以调用独立的 Git 或 OpenSSH，对端服务可以运行自己的 Git。默认服务、配对节点及安装后的业务操作均使用进程内实现。证据索引见[闭环矩阵](08-implementation-closure-matrix.md)，环境和支持范围见第 16 节。
+
+| 阶段 | 已交付行为 | 核对入口 |
+| --- | --- | --- |
+| 0 门禁 | 静态分析直接、间接进程启动与生产导入。运行时清空环境，记录探测与子进程 | `tools/native-git-policy.ts`、`tools/verify-native-git-free.ts` |
+| 1 核心 | 双对象格式、索引、增量 bundle、受控归档、符号引用与批量 CAS。Machine 保持窄引用和受控工作区 | `backend/src/git-core/`、`machine-git-pack.ts`、`machine-git-local.ts` |
+| 2 HTTP | v0/v1 与 v2 上传服务、标准接收服务、PAT、OAuth、GitHub App、引用保护、推送效果核对 | `git-http-transport.ts`、`git-smart-server.ts`、`git-connections.ts` |
+| 3 业务 | Registry 可信验签、并发冻结、双格式备份恢复、候选编辑、封存和回滚 | `legacy/registry-epochs.ts`、`backup.ts`、`factory-source-candidates.ts`、`factory-release-builder.ts` |
+| 4 SSH | 主机公钥固定、签名前确认、加密双向通道、部署密钥、Unix socket 和 Windows 命名管道、撤销轮换、配对主机 Vault、旧 manager 迁移 | `git-core/ssh/`、`git-ssh-policy.ts`、`host-git-network.ts` |
+| 5 分发 | 发行工具白名单、镜像暂存、doctor、执行节点能力、空 PATH 业务验收和跨平台 CI | `release-runtime.ts`、`tools/stage-control-plane.ts`、`git-runtime.ts`、`.github/workflows/local-runtime.yml` |
+
+下文第 1 节是迁移前的历史清单。第 2 至 15 节保留设计与验收要求，接口示例用于说明职责，实际导出声明和可执行测试以仓库源码及组件规格为准。
 
 ## 1. 实施前基线
 
@@ -284,7 +290,7 @@ gitlink 只保存 commit OID，不递归进入子仓库。symlink 和特殊文�
 
 ### 4.4 Pack、bundle 和 archive
 
-Pack parser 采用流式设计并统一预算
+HTTP fetch 通过 `uploadPackChunks` 与 `importPackStream` 逐帧读取并增量校验 pack。SSH 与已有 bundle 使用有界缓冲入口，和 HTTP 复用对象头、delta 及展开预算校验。协议输入损坏或取消时不得发布引用。
 
 - 单 pack 上限 128 MiB
 - 总展开上限 512 MiB
@@ -333,16 +339,9 @@ Archive writer 直接从 tree 生成 ustar 或 pax tar
 
 ### 5.3 v2
 
-第二阶段支持
+Smart HTTP 的读取首先请求协议 v2，支持直接的版本行，以及 GitHub、GitLab 返回的服务头与 flush 前缀。实现 `ls-refs`、`fetch`、delimiter、response-end、shallow、filter 和 side-band。原生 Git 客户端已覆盖普通、浅克隆、反浅与延迟下载 blob。服务端拒绝协议版本或不提供所需命令时只对当前发现请求降级。认证、网络、解析和对象校验失败不能触发协议重发。
 
-- version 2 discovery
-- ls-refs
-- fetch
-- receive-pack
-- delimiter 和 response-end
-- shallow、filter、side-band
-
-客户端优先请求 v2，服务端不支持时只针对当前请求降级到 v0/v1，并记录实际协商版本。
+推送沿用标准 `git-receive-pack` 广告与命令流，按对端能力协商 `report-status-v2`、`atomic` 和对象格式。`report-status-v2` 是接收结果能力，不能把它当作读取协议 v2 的子命令。外部验收以两种对象格式的真实客户端和服务互通为准。
 
 ### 5.4 Fetch
 
@@ -660,27 +659,22 @@ HTTP 响应不确定时保留 uncertain effect，等待重试或人工处理。
 
 ## 10. 测试和验证矩阵
 
-### 10.1 新增核心测试
+### 10.1 核心验收
 
-- `backend/tests/git-core.test.ts`
-- `backend/tests/git-pack-roundtrip.test.ts`
-- `backend/tests/git-ref-transaction.test.ts`
-- `backend/tests/git-archive.test.ts`
-- `backend/tests/git-signature.test.ts`
-- `backend/tests/git-sha256.test.ts`
+- `backend/tests/git-core.test.ts` 覆盖对象、引用事务、HEAD、多父提交、merge-base、归档、符号链接与 Machine CAS。
+- `backend/tests/git-sha256-pack.test.ts` 覆盖两种格式、索引、delta、增量 bundle、跨块读取、资源预算和损坏输入。
+- `backend/tests/git-sha256-signature.test.ts` 覆盖原始提交字节、签名格式、信任和拒绝语义。
+- `backend/tests/git-sha256-external.test.ts` 与 `backend/tests/git-signature-external.test.ts` 供独立互操作验收。
 
-覆盖 loose object、commit、多 parent、tree mode、symlink、gitlink、refs CAS、HEAD、merge-base、diff、archive、bundle、pack、delta、损坏输入和资源预算。
+### 10.2 协议验收
 
-### 10.2 新增协议测试
+测试文件相对 `backend/tests/`。默认测试使用离线服务和隔离的签名身份。
 
-- `backend/tests/git-pkt-line.test.ts`
-- `backend/tests/git-smart-http.test.ts`
-- `backend/tests/git-remote-auth.test.ts`
-- `backend/tests/git-push-status.test.ts`
-- `backend/tests/git-ssh-transport.test.ts`
-- `backend/tests/git-ssh-agent.test.ts`
-
-使用离线 TypeScript fixture server 和 fixture agent，不依赖线上 GitHub、GitLab 或系统 SSH。
+- `git-protocol.test.ts`、`git-protocol-v2.test.ts` 覆盖 pkt-line、side-band、服务头、命令、协商及状态帧。
+- `git-http-transport.test.ts`、`git-http-transport-v2.test.ts`、`git-sha256-http.test.ts` 覆盖拉取、推送、流式取消和认证边界。
+- `git-gateway-v2.test.ts`、`git-gateway-format.test.ts` 覆盖真实 HTTP 网关、引用保护、原子请求和对象格式。
+- `git-identities.test.ts`、`git-manager-migration.test.ts` 覆盖选择、匹配和凭据迁移。
+- `git-ssh.test.ts`、`git-ssh-tcp.test.ts`、`git-ssh-git-transport.test.ts`、`git-connections-ssh.test.ts`、`git-ssh-policy.test.ts`、`host-git-network.test.ts` 分别覆盖 agent、加密会话、Git 命令、应用接线、授权策略和配对主机。
 
 ### 10.3 业务定向测试
 
@@ -880,7 +874,7 @@ HTTP 响应不确定时保留 uncertain effect，等待重试或人工处理。
 
 HTTPS Git 和内部 Smart HTTP 可以复用现有 pack parser 快速落地。SSH 需要 KEX、host key、userauth、agent 和 channel 的完整实现。没有这个阶段，不能声称旧的 deploy-key 和 ssh-agent 合同已经被替代。
 
-当前 SSH 阶段已经提供纯 TypeScript 的 TCP session duplex、upload-pack/receive-pack advertisement、pack/status 解析，以及 GitConnections 的显式 signer、host-key policy 和 identity retry 接线。剩余工作是外部服务器互操作和平台实机验收，不能以离线 fixture 代替。
+默认应用按连接和目标 host、port 固定主机密钥，在签名前后复核身份有效期与撤销状态。配对节点只允许本机登记的资源和操作。独立 OpenSSH 服务已用真实 Git 对端验证两种对象格式。生产不会自动读取个人 SSH 配置、启动本机 SSH 或接受未知主机。
 
 ### SHA-256 不是把正则改成 64 位
 
@@ -903,40 +897,47 @@ Git Credential Manager 是外部 helper。核心包不能继续读取它。旧 m
 - `output/git-native-free/05-validation-packaging.md`
 - `output/git-native-free/06-ssh-credentials.md`
 
-## 16. 当前验收边界和下一步
+## 16. 现有实现与验收边界
 
-### 已闭环并有定向证据的能力
+### 16.1 生产与发布
 
-- `backend/src`、`backend/runtime` 和 `deploy` 已通过 `native-git-policy`。生产运行时不探测或启动本机 Git、SSH、Git Credential Manager，容器也不安装 Git、Git LFS 或 `openssh-client`。
-- 内部 `/git/*.git` Smart HTTP 已通过真实客户端回环测试，覆盖 clone、fetch、push、annotated tag、atomic、非 fast-forward、ref 删除和非 atomic partial acceptance。
-- `HttpGitTransport` 已支持标准 `/info/refs` discovery、PAT、SHA-1/SHA-256 OID、receive-pack push、report-status capability 交集、远端二次 observe 和 `deliverGitPush` reconcile。确定性拒绝进入 failed，未知网络效果保留 uncertain。
-- GitHub、GitLab 和 GitLab 自托管 PAT 来源获取、身份成功缓存、Machine Git、linked archive、Registry、changesets、candidate、release 和 structured host ref/pack transfer 已切到 TypeScript repository/transport API。
-- Git repository 已支持 SHA-1/SHA-256 loose object、packed refs、CAS ref transaction rollback、pack v2/v3、OFS_DELTA、REF_DELTA、32 字节 checksum、bundle v3 `@object-format=sha256` 和内部 GitProjection SHA-256 advertisement/service fixture。
-- SSH TCP fixture 已验证版本交换、KEX、host-key pin、NEWKEYS 后 AES-CTR/HMAC、publickey userauth、非零 server channel id、exec、stderr、exit-status、EOF/CLOSE。duplex session 已把 stdin/stdout/stderr、窗口和退出状态接入 SSH Git upload-pack/receive-pack。`SshGitTransport` 已提供 discover、fetch、observe 和 push，`GitConnections` 已通过显式 resolver 接入 deploy-key/ssh-agent signer。Unix `SSH_AUTH_SOCK` 和 Windows named-pipe 共享 length-prefixed agent channel 已提供，fixture 已覆盖两种通道。
-- OpenPGP v4 RSA 和 SSHSIG Ed25519 commit signature verifier、Registry backup SHA-256、packed/loose object restore、symlink materialization 和跨平台 symlink traversal rejection 已实现并通过定向测试。
+- `gitEngine` 为 `typescript`。本机能力由内置组件决定，远端节点只使用其自身报告。doctor 的 `remoteChecked=false` 表明尚未访问任何远端。发行包检查拒绝原生 Git、SSH、签名辅助程序和测试夹具。
+- Git 身份登记只需要服务商、账号和 PAT。GitLab 允许账号留空，支持自托管域名和端口。仅对明确的目标 URL 发起访问，先用仓库成功匹配，其次使用同一 HTTPS 主机和端口的成功匹配，再尝试其他同源身份。指定身份时禁止切换。普通 Git 获取失败不会自动转到 ZIP。
+- 直连 SSH 使用已登记的主机指纹和签名身份。节点本地授权保持原来的资源、分支、读写权限、有效期和代次限制。旧 `manager` 记录可查看、迁移或断开，不能继续轮询或隐式读取外部凭据。操作说明见[Git 历史与身份](../../docs/zh-CN/git-history.md)。
+- Registry 通过宿主 `factory.json` 的 `governance.git_signature_public_keys` 指定可信公钥。支持 Git SSHSIG、OpenPGP v4 二进制文档签名，拒绝缺少信任、未签名、篡改内容及不支持的算法。成功时记录公钥指纹。详见[治理规格](../../spec/system/governance.md)。
+- 新建默认仓库仍为 SHA-1。SHA-256 由显式格式或首次导入确定。原有数据无需转换对象。网关初始化会补齐数据库格式字段并调整旧的限宽列。来源检出将安全相对符号链接物化为文本，Registry 恢复保留安全链接，发布源码拒绝链接和 gitlink。
 
-### 仍需保留的边界和证据缺口
+### 16.2 可重放证据
 
-- `SshGitTransport` 和 direct `GitConnections` SSH 路径已有离线 duplex fixture。尚缺真实外部 GitHub/GitLab SSH 服务器互操作、真实 Windows named-pipe agent 环境以及 protocol v2 的独立验收。服务端返回不支持的算法或认证失败时保持稳定拒绝，不回退到本机 ssh。
-- SHA-256 repository/core、Smart HTTP 和 GitProjection 已有离线 fixture。显式外部验收 `backend/tests/git-sha256-external.test.ts` 进一步证明原生 Git 生成的 SHA-256 仓库可由 TypeScript repository 读取，TypeScript pack 可由原生 Git 建立索引并读取。该 fixture 仍不是 GitHub/GitLab 或自托管服务的远端互操作证据。部分历史业务表和 `gitOid` 兼容入口仍按 SHA-1 约束，不能把所有业务 SQL 记录宣称为 64 位 OID 已迁移。
-- OpenPGP 非 RSA、非 v4 signature type 和 Windows named-pipe 实机环境仍返回稳定 unsupported 或缺少实机证据。SSH TCP fixture 是离线协议证据，不替代外部服务器兼容性验收。
-- SourceFetcher checkout 使用明确的 `materialize-file` 策略。只接受相对、且解析后仍位于 checkout 内的 symlink target，然后把链接替换为包含 target 文本的普通文件。Registry backup restore 继续按独立策略保留经过验证的符号链接。
-- 未重复执行此前已失败的全量 `bun run verify:bun`。本轮采用受影响定向测试、`bun run tools/native-git-policy.ts`、`bun run tools/harness.ts docs` 和 backend build 作为当前证据，符合 `AGENTS.md` 的失败后定向复验规则。历史 `output/` 副本中的独立失败不计入生产主目录结论。
+CI 在安装额外依赖之前运行 Git 检查。配对传输用例给执行节点提供受控内存样本，每次仍复核任务申请的 256 MiB 预算。生产执行节点保留实际系统采样。macOS 上会调用 `vm_stat` 的内存测试在单独步骤执行并通过。空 PATH 内仍拒绝启动该系统程序。
 
-### 当前建议的后续顺序
+[验收矩阵](08-implementation-closure-matrix.md)逐项说明本机、托管平台、独立服务及模拟接口的证据，[回执目录](receipts/)保存逐项结果与提取自 JUnit 和 CI 的摘要。独立验收未使用用户私人凭据，未向公网仓库推送。真实 GitHub 与 GitLab 验证范围是公开 HTTPS 拉取。私有 PAT、OAuth 刷新、撤销和过期使用受控接口。双格式读写通过隔离的 Git HTTP 服务和 OpenSSH 服务验证。Windows 命名管道连接隔离的 WSL OpenSSH agent，未启用 Windows 系统服务。数据库升级已实测 SQLite，MySQL 和 PostgreSQL 的覆盖为 SQL 语句校验。
 
-1. 在 Linux、macOS、Windows named pipe 和 rootless container 运行空 PATH smoke，补真实 GitHub/GitLab 或自托管 Git SHA-256/SSH 互操作。
-2. 为 OpenPGP 非 RSA 和 protocol v2 ls-refs/fetch 增加独立合同测试。SourceFetcher checkout symlink 策略已有定向合同测试，仍可补平台差异验证。
-3. 对真实外部互操作和发布 smoke 留存可重放 receipt。只有这些证据齐全后，才把本方案标题和发布说明改成“完全替代”。
+### 16.3 复现
 
-### 当前复现命令
+从仓库根目录执行，测试路径保留 `./`，避免选中历史副本。
 
 ```powershell
-bun test backend/tests/git-core.test.ts backend/tests/git-protocol.test.ts backend/tests/git-http-transport.test.ts backend/tests/git-sha256-http.test.ts backend/tests/git-sha256-pack.test.ts backend/tests/git-sha256-signature.test.ts backend/tests/git-ssh.test.ts backend/tests/git-ssh-tcp.test.ts backend/tests/git-ssh-git-transport.test.ts backend/tests/git-connections-ssh.test.ts
-bun test backend/tests/host-git.test.ts backend/tests/git-gateway.test.ts backend/tests/source-fetcher.test.ts
-bun test backend/tests/backup.test.ts -t "SHA-256 Registry|Registry symlinks"
-bun test backend/tests/git-sha256-external.test.ts
 bun run tools/native-git-policy.ts
+bun --no-install --no-env-file run tools/verify-native-git-free.ts --receipt smoke.json
 bun run tools/harness.ts docs
-bun build backend/src/index.ts --target bun --outfile output/backend-check.js
+bun run --cwd frontend tsc --noEmit -p ../backend/tsconfig.json --pretty false
+bun test ./backend/tests/git-gateway.test.ts ./backend/tests/git-sha256-external.test.ts ./backend/tests/git-gateway-v2-external.test.ts ./backend/tests/git-http-backend-external.test.ts ./backend/tests/git-signature-external.test.ts
 ```
+
+公网只读及 Windows 管道互操作需要显式启用。后者要求 Windows 与 Ubuntu-22.04 WSL 的普通用户账号。
+
+```powershell
+$env:MAO_TEST_GIT_HOSTED = "1"
+bun --no-env-file test ./backend/tests/git-hosted-external.test.ts
+$env:MAO_TEST_SSH_PIPE_AGENT = "1"
+bun --no-env-file test ./backend/tests/git-ssh-pipe-external.test.ts
+```
+
+在有 Git 和 OpenSSH 的 Unix 测试环境下，普通用户可用下列命令启动临时回环服务。服务使用一次性密钥并严格限定仓库与命令。设置为该环境中实际的 sshd 绝对路径。
+
+```sh
+MAO_TEST_SSHD=/usr/sbin/sshd bun --no-env-file test ./backend/tests/git-openssh-external.test.ts
+```
+
+按仓库的失败后定向复验规则，本轮未重复已失败的全量 `verify:bun`。这些回执只证明列出的用例和平台。

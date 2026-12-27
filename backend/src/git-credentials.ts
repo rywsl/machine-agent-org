@@ -56,8 +56,9 @@ export function parseGitRemote(value: unknown): GitRemote | undefined {
   const raw = value.trim();
   let parsed: URL;
   try {
-    parsed = raw.startsWith("git@") && raw.includes(":")
-      ? new URL("ssh://git@" + raw.slice(4).replace(":", "/"))
+    const scp = /^(?<user>[A-Za-z0-9._-]+)@(?<host>[A-Za-z0-9.-]+):(?:(?<port>[0-9]{1,5})\/)?(?<path>.+)$/.exec(raw);
+    parsed = scp?.groups
+      ? new URL(`ssh://${scp.groups.user}@${scp.groups.host}${scp.groups.port ? `:${scp.groups.port}` : ""}/${scp.groups.path}`)
       : new URL(raw);
   } catch {
     return undefined;

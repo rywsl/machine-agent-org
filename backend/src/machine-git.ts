@@ -1,9 +1,8 @@
 import { createHash } from "node:crypto";
 import { chmodSync, mkdtempSync } from "node:fs";
-import { mkdir, readFile, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { resolveGitExecutable } from "../runtime/git";
 import {
   extractAuthoredProjectSource, readAuthoredProjectSourceArchive, readWorkspaceFiles, validateFileNames,
 } from "./authored-project-source";
@@ -12,46 +11,11 @@ import { machineFailure, type MachineWorkspace, type MachineDevelopmentState } f
 import type { BlobProvider } from "./providers";
 import { createZip } from "./zip";
 import { LocalMachineGit } from "./machine-git-local";
-import { publishedPrefix,validRef } from "./machine-git-pack";
 import { MachineRevisionStore } from "./machine-git-store";
 import { patchResourceTree, readResourceTree, resourceTreeIndex, writeResourceTree,StoredTreeFile,type TreeContent } from "./resource-tree";
 
-const text = new TextDecoder();
 const oid = /^[0-9a-f]{40}$/;
-const empty = "0".repeat(40);
 const refName = /^[A-Za-z0-9][A-Za-z0-9_-]{0,62}(?:\/[A-Za-z0-9][A-Za-z0-9_-]{0,62})*$/;
-
-async function git(args: string[], options: { cwd?: string; input?: string; env?: Record<string, string>; max?: number; allow?: boolean } = {}) {
-  const env = Object.fromEntries(["PATH", "Path", "SystemRoot", "WINDIR", "TEMP", "TMP", "TMPDIR"].flatMap(key =>
-    process.env[key] ? [[key, process.env[key]!]] : []));
-  const processGit = Bun.spawn([resolveGitExecutable(), "-c", "core.hooksPath=/dev/null", "-c", "core.autocrlf=false", ...args], {windowsHide: true, 
-    env: { ...env, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null", GIT_TERMINAL_PROMPT: "0", ...options.env },
-    cwd: options.cwd, stdin: options.input === undefined ? "ignore" : Buffer.from(options.input), stdout: "pipe", stderr: "ignore",
-  });
-  const timer = setTimeout(() => processGit.kill(), 25_000);
-  const reader = processGit.stdout.getReader();
-  const chunks: Uint8Array[] = [];
-  let length = 0;
-  try {
-    for (;;) {
-      const result = await reader.read();
-      if (result.done) break;
-      length += result.value.byteLength;
-      if (options.max !== undefined && length > options.max) machineFailure("MACHINE_GIT_LIMIT", "Git 操作超出输出大小限制");
-      chunks.push(result.value);
-    }
-    if (await processGit.exited !== 0) {
-      if (options.allow) return undefined;
-      machineFailure("MACHINE_GIT_FAILED", "Machine Git 操作失败");
-    }
-    return Buffer.concat(chunks);
-  } finally {
-    clearTimeout(timer);
-    reader.releaseLock();
-    if (processGit.exitCode === null) processGit.kill();
-    await processGit.exited;
-  }
-}
 
 const branchRef = (value: unknown) => {
   if (typeof value !== "string" || value.length > 140 || !refName.test(value)) machineFailure("MACHINE_GIT_REF", "Git 分支名称无效");
@@ -66,16 +30,14 @@ async function temp<T>(work: (directory: string) => Promise<T>): Promise<T> {
 
 export class MachineGit {
   readonly path: string;
-  private local?: LocalMachineGit;
+  private local: LocalMachineGit;
   private versions?: MachineRevisionStore;
 
   constructor(root: string, machineId: string, private readonly blob: Pick<BlobProvider, "put" | "get" | "head"> & Partial<Pick<BlobProvider, "putFile" | "getFile">>,
-    hasGit = Boolean(Bun.which("git"))) {
+    _legacyNativeGit?: boolean) {
     this.path = resolve(root, "machine-git", createHash("sha256").update(machineId).digest("hex"));
-    if (!hasGit) this.local = new LocalMachineGit(this.path);
+    this.local = new LocalMachineGit(this.path);
   }
-
-  private call(args: string[], options?: Parameters<typeof git>[1]) { return git([`--git-dir=${this.path}`, ...args], options); }
 
   async openVersions(state: MachineDevelopmentState, initializing=false) {
     if (!initializing && !state.versions && !state.gitBundleRef && !await stat(join(this.path, "HEAD")).catch(()=>undefined)) {
@@ -122,15 +84,10 @@ export class MachineGit {
     await mkdir(parent, { recursive: true });
     const repo = mkdtempSync(join(parent, "init-"));
     try {
-      if (this.local) {
-        if (bundle && !/^cas:\/\/sha256:[a-f0-9]{64}$/.test(bundle)) machineFailure("MACHINE_GIT_TREE", "Git 归档引用不可用");
-        const bytes = bundle ? await this.blob.get(bundle.slice(6)) : undefined;
-        if (bytes && "cas://" + digestBytes(bytes) !== bundle) machineFailure("MACHINE_GIT_TREE", "Git 归档引用不可用");
-        await new LocalMachineGit(repo).init(bytes);
-      } else {
-        await git(["init", "--bare", "--initial-branch=main", "--object-format=sha1", repo]);
-        if (bundle) await this.restoreBundle(repo, bundle);
-      }
+      if (bundle && !/^cas:\/\/sha256:[a-f0-9]{64}$/.test(bundle)) machineFailure("MACHINE_GIT_TREE", "Git 归档引用不可用");
+      const bytes = bundle ? await this.blob.get(bundle.slice(6)) : undefined;
+      if (bytes && "cas://" + digestBytes(bytes) !== bundle) machineFailure("MACHINE_GIT_TREE", "Git 归档引用不可用");
+      await new LocalMachineGit(repo).init(bytes);
       await rename(repo, this.path).catch(async error => {
         if (!(await stat(join(this.path, "HEAD")).catch(() => undefined))) throw error;
       });
@@ -138,30 +95,19 @@ export class MachineGit {
   }
 
   async head(branch: unknown = "main") {
-    if (this.local) return (await this.local.refs()).get(branchRef(branch)) ?? null;
-    const output = await this.call(["rev-parse", "--verify", branchRef(branch)], { allow: true });
-    return output?.toString().trim() ?? null;
+    return (await this.local.refs()).get(branchRef(branch)) ?? null;
   }
 
   async listBranches() {
-    if (this.local) return [...await this.local.refs()].sort().flatMap(([ref,commit]) =>
+    return [...await this.local.refs()].sort().flatMap(([ref,commit]) =>
       ref.startsWith("refs/heads/") ? [{ branch: ref.slice("refs/heads/".length), commit }] : []);
-    const output = await this.call(["for-each-ref", "--format=%(refname:short) %(objectname)", "refs/heads"]);
-    return text.decode(output).trim().split("\n").filter(Boolean).map(line => {
-      const [branch, commit] = line.split(" ");
-      return { branch, commit };
-    });
   }
 
   async resolve(value: unknown = "main") {
     const full = typeof value === "string" && oid.test(value) ? value : branchRef(value);
-    if (this.local) {
-      const id = oid.test(full) ? full : (await this.local.refs()).get(full);
-      if (!id || !await this.local.object(id, "commit").catch(() => undefined)) machineFailure("MACHINE_GIT_REF", "找不到 Machine 的 Git 提交");
-      return id;
-    }
-    const output = await this.call(["rev-parse", "--verify", `${full}^{commit}`], { allow: true });
-    const commit = output?.toString().trim();
+    const id = oid.test(full) ? full : (await this.local.refs()).get(full);
+    if (!id || !await this.local.object(id, "commit").catch(() => undefined)) machineFailure("MACHINE_GIT_REF", "找不到 Machine 的 Git 提交");
+    const commit = id;
     if (!commit || !oid.test(commit)) machineFailure("MACHINE_GIT_REF", "找不到 Machine 的 Git 提交");
     return commit;
   }
@@ -169,7 +115,7 @@ export class MachineGit {
   async branch(name: unknown, from: unknown) {
     const ref = branchRef(name);
     const commit = await this.resolve(from);
-    if (!(this.local ? await this.local.update(ref,commit,null) : await this.call(["update-ref", ref, commit, empty], { allow: true }))) {
+    if (!await this.local.update(ref,commit,null)) {
       machineFailure("MACHINE_GIT_CONFLICT", "Git 分支已存在");
     }
     return { branch: name, commit };
@@ -180,7 +126,7 @@ export class MachineGit {
     const target = await this.resolve(commit);
     const current = expected === null ? null : await this.resolve(expected);
     if(current && !await this.hasAncestor(current,target))machineFailure("MACHINE_GIT_CONFLICT","目标提交未包含当前共享版本");
-    if (!(this.local ? await this.local.update(ref,target,current) : await this.call(["update-ref", ref, target, current ?? empty], { allow: true }))) {
+    if (!await this.local.update(ref,target,current)) {
       machineFailure("MACHINE_GIT_CONFLICT", "Machine 共享分支已发生变化");
     }
     return { branch, commit: target, previous: current };
@@ -188,35 +134,11 @@ export class MachineGit {
 
   async hasAncestor(ancestor:string,commit:string) {
     if(!oid.test(ancestor) || !oid.test(commit))machineFailure("MACHINE_GIT_REF","提交编号无效");
-    if(this.local)return this.local.hasAncestor(ancestor,commit);
-    return Boolean(await this.call(["merge-base","--is-ancestor",ancestor,commit],{allow:true}));
+    return this.local.hasAncestor(ancestor,commit);
   }
 
   private async files(commit: string,modes?:Map<string,boolean>) {
-    if (this.local) return this.local.files(commit,undefined,modes);
-    const listing = await this.call(["ls-tree", "-rlz", commit]);
-    const entries = text.decode(listing).split("\0").filter(Boolean).map(entry => {
-      const separator = entry.indexOf("\t");
-      const [mode, type, id, size] = entry.slice(0, separator).trim().split(/ +/);
-      if (separator < 0 || type !== "blob" || !["100644", "100755"].includes(mode) || !oid.test(id) || !/^\d+$/.test(size)) {
-        machineFailure("MACHINE_GIT_TREE", "Git 提交仅支持普通文件");
-      }
-      const name=entry.slice(separator+1);
-      modes?.set(name,mode==="100755");
-      return { id, name, size: Number(size) };
-    });
-    const data = await this.call(["cat-file", "--batch"], { input: entries.map(entry => entry.id + "\n").join("") });
-    const files = new Map<string, Uint8Array>();
-    let at = 0;
-    for (const { id, name, size } of entries) {
-      const end = data!.indexOf(10, at);
-      if (end < 0 || data!.toString("ascii", at, end) !== `${id} blob ${size}` || data![end + 1 + size] !== 10) {
-        machineFailure("MACHINE_GIT_TREE", "Git 文件内容校验失败");
-      }
-      files.set(name, data!.subarray(end + 1, end + 1 + size));
-      at = end + size + 2;
-    }
-    return files;
+    return this.local.files(commit,undefined,modes);
   }
 
   async checkout(ref: unknown, workspace: MachineWorkspace, folder: unknown, paths?: readonly string[]) {
@@ -348,7 +270,7 @@ export class MachineGit {
       changes.set(path,null);
     }
     const rootTreeDigest = base ? await patchResourceTree(this.blob, base, changes,modes) : await writeResourceTree(this.blob, files,modes);
-    const repository = this.local ?? new LocalMachineGit(this.path);
+    const repository = this.local;
     const commit = await repository.commit(changes, parent, message, actor,modes);
     this.versions?.remember(commit, rootTreeDigest);
     const result = { commit, branch, rootTreeDigest, changedPaths: [...changes.keys()].sort() };
@@ -362,30 +284,18 @@ export class MachineGit {
 
   async history(ref: unknown, limit: number) {
     const commit = await this.resolve(ref);
-    if (this.local) return this.local.history(commit,limit);
-    const output = await this.call(["log", `--max-count=${limit}`, "--format=%H%x00%P%x00%aI%x00%an%x00%s", "-z", commit, "--"]);
-    const fields = output!.toString().split("\0");
-    return Array.from({ length: Math.floor(fields.length / 5) }, (_, index) => {
-      const [commit, parents, date, author, message] = fields.slice(index * 5, index * 5 + 5);
-      return { commit, parents: parents ? parents.split(" ") : [], date, author, message };
-    });
+    return this.local.history(commit,limit);
   }
 
   async diff(from: unknown, to: unknown) {
     const [before, after] = await Promise.all([this.resolve(from), this.resolve(to)]);
-    if (this.local) return { from: before, to: after, diff: await (await this.local.changes(before,after)).diff() };
-    const output = await this.call(["diff", "--no-ext-diff", "--no-textconv", before, after, "--"]);
-    return { from: before, to: after, diff: output!.toString() };
+    return { from: before, to: after, diff: await (await this.local.changes(before,after)).diff() };
   }
 
   async changedPaths(from: unknown, to: unknown) {
     const before = from === null || from === undefined ? undefined : await this.resolve(from);
     const after = await this.resolve(to);
-    if (this.local) return (await this.local.changes(before,after)).paths;
-    const output = before
-      ? await this.call(["diff", "--name-only", "--no-renames", before, after])
-      : await this.call(["ls-tree", "-r", "--name-only", after]);
-    return [...new Set(output!.toString().split(/\r?\n/u).map((value: string) => value.trim()).filter(Boolean))].sort();
+    return (await this.local.changes(before,after)).paths;
   }
 
   async readFiles(commit:string) {
@@ -402,57 +312,11 @@ export class MachineGit {
   }
 
   async bundle(knownSecrets: readonly string[] = [],published?:readonly string[]): Promise<string | undefined> {
-    if (this.local||published) {
-      const bytes = await (this.local??new LocalMachineGit(this.path)).bundle(knownSecrets,published);
-      if (!bytes) return;
-      const digest = digestBytes(bytes);
-      if (await this.blob.put(bytes,digest) !== digest) machineFailure("MACHINE_GIT_TREE","Git 归档存储校验失败");
-      return "cas://" + digest;
-    }
-    const refs = await this.call(["for-each-ref", "--format=%(refname)"]);
-    if (!refs!.byteLength) return;
-    if (knownSecrets.some(Boolean)) {
-      for (const ref of text.decode(refs).split("\n")) {
-        if (ref.startsWith("refs/heads/") && knownSecrets.some(value=>value && ref.slice("refs/heads/".length).includes(value))) {
-          machineFailure("MACHINE_GIT_SECRET","Machine Git 分支名称包含已登记的密钥，无法导出");
-        }
-      }
-      const input = await this.call(["rev-list", "--objects", "--all", "--no-object-names"]);
-      const objects = await this.call(["cat-file", "--batch"], { input: input!.toString() });
-      if (knownSecrets.some(value => value && objects!.includes(value))) {
-        machineFailure("MACHINE_GIT_SECRET", "Machine Git 历史包含已登记的密钥，无法导出");
-      }
-    }
-    return temp(async dir => {
-      const file = join(dir, "machine.bundle");
-      await this.call(["bundle", "create", file, "--branches", "--glob=refs/mao/drafts/*","--glob="+publishedPrefix+"*"]);
-      const digest = this.blob.putFile
-        ? await this.blob.putFile(file)
-        : await this.blob.put(await readFile(file));
-      if (!(await this.blob.head(digest))) machineFailure("MACHINE_GIT_TREE", "Git 归档存储校验失败");
-      return `cas://${digest}`;
-    });
+    const bytes = await this.local.bundle(knownSecrets,published);
+    if (!bytes) return;
+    const digest = digestBytes(bytes);
+    if (await this.blob.put(bytes,digest) !== digest) machineFailure("MACHINE_GIT_TREE","Git 归档存储校验失败");
+    return "cas://" + digest;
   }
 
-  private async restoreBundle(repo: string, ref: string) {
-    const digest = /^cas:\/\/(sha256:[0-9a-f]{64})$/.exec(ref)?.[1];
-    if (!digest || !(await this.blob.head(digest))) machineFailure("MACHINE_GIT_TREE", "Git 归档引用不可用");
-    const file = join(repo, "restore.bundle");
-    if (this.blob.getFile) await this.blob.getFile(digest, file);
-    else await writeFile(file, await this.blob.get(digest));
-    // BlobProvider.getFile is the verified CAS download path; it rejects a digest mismatch before returning.
-    try {
-      const command = (args: string[]) => git([`--git-dir=${repo}`, ...args]);
-      await command(["bundle", "verify", file]);
-      const listed = await command(["bundle", "list-heads", file]);
-      const refs = text.decode(listed).trim().split("\n").map(line => {
-        const [id, ref, ...extra] = line.split(" ");
-        if (extra.length || !oid.test(id) || !validRef(ref) || ref.startsWith(publishedPrefix)&&ref!==publishedPrefix+id)
-          machineFailure("MACHINE_GIT_TREE", "Git 归档包含未识别引用");
-        return ref;
-      });
-      await command(["fetch", "--no-tags", file, ...refs.map(ref => `${ref}:${ref}`)]);
-      await command(["fsck", "--no-reflogs", "--strict"]);
-    } finally { await rm(file, { force: true }); }
-  }
 }

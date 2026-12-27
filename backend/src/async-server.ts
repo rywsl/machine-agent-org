@@ -63,6 +63,7 @@ import { architectureGraphConflict, staleGraphConflict } from "./business-graph-
 import { executeOfflineGraphPlan, readGraphShadowCases, readGraphShadowProviderApproval } from "./business-graph-harness-shadow";
 import { createAsyncStorageProviders, closeAsyncStorage, type AsyncStorageFactoryOptions } from "./storage-factory";
 import type { AsyncStorageProviders } from "./storage-factory";
+import { interactiveInterfaceOperationResult, interactiveInterfaceSnapshot, type InteractiveInterfaceHttpBinding } from "./interactive-interface-http";
 import { businessSystemDisabled, businessSystemHidden, type Artifact, type BusinessConversion, type Event, type ForemanEnvelope, type HarnessProfile, type TalkMessage } from "./models";
 import { isMachineProducerProof } from "./machine-provenance";
 import { configurationTaskRef } from "./machine-lifecycle-contract";
@@ -1073,7 +1074,38 @@ export function createAsyncApp(options: AsyncBusinessAppOptions = {}): AsyncBusi
           return handleMachineWebApi(request,await machineWeb,{role:principal.role,subject:managementActor(request,principal.role),
             system:id => explicitSystemScope(principal,id)});
         }
-        if (crossDeskDeviceApiPath.test(url.pathname)) {
+        const interactiveInterfacePath = url.pathname.match(/^\/api\/async\/interactive-interfaces\/([^/]+)\/(snapshot|operations)$/);
+        if (interactiveInterfacePath && principal) {
+          const interfaceId = decodeURIComponent(interactiveInterfacePath[1]!);
+          const projection = await business.getInteractiveInterface(interfaceId);
+          if (!projection) return response({ code: "INTERACTIVE_INTERFACE_NOT_FOUND" }, 404);
+          const systems = new Set(projection.bindings.map(binding => binding.businessSystemId));
+          if ([...systems].some(systemId => !explicitSystemScope(principal, systemId) && principal.role !== "admin")) return response({ code: "FORBIDDEN_SCOPE", message: "当前凭据没有交互界面关联生产单元权限" }, 403);
+          const bindings: InteractiveInterfaceHttpBinding[] = await Promise.all(projection.bindings.map(async binding => {
+            const unit = await business.getBusinessUnit(binding.productionUnitId);
+            const system = await business.getBusinessSystem(binding.businessSystemId);
+            const architecture = system ? readBusinessArchitecture(system) : undefined;
+            const contract = architecture?.units.find(item => item.unitId === binding.productionUnitId);
+            const machineId = contract?.primaryMachineId ?? (unit?.machineRef?.startsWith("machine:") ? unit.machineRef.slice("machine:".length) : unit?.id ?? binding.productionUnitId);
+            const machine = await business.getBusinessUnit(machineId);
+            const health = machine?.status === "ready" ? (projection.runtime?.observedStatus === "blocked" ? "blocked" : projection.runtime?.observedStatus === "degraded" ? "degraded" : "ready") : "blocked";
+            return { bindingId: binding.id, productionUnitId: binding.productionUnitId, productionUnitName: contract?.name ?? unit?.name ?? binding.productionUnitId,
+              businessSystemId: binding.businessSystemId, machineId, machineName: machine?.name ?? machineId, required: binding.role === "required", health,
+              ...(projection.runtime?.instanceRef && { instanceRef: projection.runtime.instanceRef }), apiRevision: machine?.machineRef ?? "current", lastUpdatedAt: projection.runtime?.updatedAt ?? projection.updatedAt };
+          }));
+          const snapshot = interactiveInterfaceSnapshot(projection, bindings);
+          if (interactiveInterfacePath[2] === "snapshot" && method === "POST") return response(snapshot);
+          if (interactiveInterfacePath[2] === "operations" && method === "POST") {
+            const input = await body();
+            if (typeof input.requestId !== "string" || !input.requestId || typeof input.operation !== "string" || !input.operation) return response({ code: "INTERACTIVE_INTERFACE_OPERATION_INVALID" }, 400);
+            const result = interactiveInterfaceOperationResult(input.requestId, input.operation, snapshot);
+            if (result.kind === "unwired_write" && principal.role === "viewer") return response({ code: "FORBIDDEN_ROLE", message: "查看者不能执行交互界面控制操作" }, 403);
+            if (result.errorCode === "INTERACTIVE_INTERFACE_CONTROL_UNWIRED") return response(result, 501);
+            if (result.kind === "unknown") return response(result, 400);
+            return response(result);
+          }
+          return response({ code: "METHOD_NOT_ALLOWED" }, 405);
+        }        if (crossDeskDeviceApiPath.test(url.pathname)) {
           return handleCrossDeskDeviceApi(request,crossdeskDevices,principal?.role === "admin");
         }
         if (/^\/api\/async\/factory\/resources(?:\/(?:resolve|bind|revoke))?$/.test(url.pathname)) {

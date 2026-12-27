@@ -89,6 +89,7 @@ import { cancelForemanPatrolPath, experienceReviewNotSkippable, invalidExperienc
 import { businessResourceRoutes, recoverBusinessResourceWaits } from "./business-resource-grants";
 import { continuationChanged, continuationSource, factoryAdmissionFailure, factoryJoin, invalidContinuation, invalidFactoryJoin, isFactoryJoin } from "./factory-run";
 import type { InteractiveInterfaceProjection } from "./interactive-interface";
+import { interactiveInterfaceOperationResult, interactiveInterfaceSnapshot, type InteractiveInterfaceHttpBinding } from "./interactive-interface-http";
 import { factoryTargetUnavailable, type FactoryRunContinuation } from "./factory-run";
 import { prepareProjectSources, type PrepareProjectSources } from "./project-source-mounts";
 import { repositoryReference } from "./project-sources";
@@ -1464,7 +1465,38 @@ export function createApp(options: BackendAppOptions = {}): BackendApp {
       return handleMachineWebApi(request,machineWeb,{role:principal.role,subject:managementActor(request,principal.role),
         system:id => canAccessSystem(principal,id)});
     }
-    if (crossDeskDeviceApiPath.test(url.pathname)) {
+    const interactiveInterfacePath = url.pathname.match(/^\/api\/v1\/interactive-interfaces\/([^/]+)\/(snapshot|operations)$/);
+    if (interactiveInterfacePath && principal) {
+      const interfaceId = decodeURIComponent(interactiveInterfacePath[1]!);
+      const projection = store.getInteractiveInterface(interfaceId);
+      if (!projection) return response({ code: "INTERACTIVE_INTERFACE_NOT_FOUND" }, 404);
+      const systems = new Set(projection.bindings.map(binding => binding.businessSystemId));
+      if ([...systems].some(systemId => !canAccessSystem(principal, systemId))) return response({ code: "FORBIDDEN_SCOPE", message: "当前凭据没有交互界面关联生产单元权限" }, 403);
+      const bindings: InteractiveInterfaceHttpBinding[] = projection.bindings.map(binding => {
+        const unit = store.getBusinessUnit(binding.productionUnitId);
+        const system = store.getBusinessSystem(binding.businessSystemId);
+        const architecture = system ? readBusinessArchitecture(system) : undefined;
+        const contract = architecture?.units.find(item => item.unitId === binding.productionUnitId);
+        const machineId = contract?.primaryMachineId ?? (unit?.machineRef?.startsWith("machine:") ? unit.machineRef.slice("machine:".length) : unit?.id ?? binding.productionUnitId);
+        const machine = store.getBusinessUnit(machineId);
+        const health = machine?.status === "ready" ? (projection.runtime?.observedStatus === "blocked" ? "blocked" : projection.runtime?.observedStatus === "degraded" ? "degraded" : "ready") : "blocked";
+        return { bindingId: binding.id, productionUnitId: binding.productionUnitId, productionUnitName: contract?.name ?? unit?.name ?? binding.productionUnitId,
+          businessSystemId: binding.businessSystemId, machineId, machineName: machine?.name ?? machineId, required: binding.role === "required", health,
+          ...(projection.runtime?.instanceRef && { instanceRef: projection.runtime.instanceRef }), apiRevision: machine?.machineRef ?? "current", lastUpdatedAt: projection.runtime?.updatedAt ?? projection.updatedAt };
+      });
+      const snapshot = interactiveInterfaceSnapshot(projection, bindings);
+      if (interactiveInterfacePath[2] === "snapshot" && request.method === "POST") return response(snapshot);
+      if (interactiveInterfacePath[2] === "operations" && request.method === "POST") {
+        const body = await readJson(request);
+        if (typeof body.requestId !== "string" || !body.requestId || typeof body.operation !== "string" || !body.operation) return response({ code: "INTERACTIVE_INTERFACE_OPERATION_INVALID" }, 400);
+        const result = interactiveInterfaceOperationResult(body.requestId, body.operation, snapshot);
+        if (result.kind === "unwired_write" && principal.role === "viewer") return response({ code: "FORBIDDEN_ROLE", message: "查看者不能执行交互界面控制操作" }, 403);
+        if (result.errorCode === "INTERACTIVE_INTERFACE_CONTROL_UNWIRED") return response(result, 501);
+        if (result.kind === "unknown") return response(result, 400);
+        return response(result);
+      }
+      return response({ code: "METHOD_NOT_ALLOWED" }, 405);
+    }    if (crossDeskDeviceApiPath.test(url.pathname)) {
       return handleCrossDeskDeviceApi(request,crossdeskDevices,principal?.role === "admin");
     }
     if (/^\/api\/v1\/factory\/resources(?:\/(?:resolve|bind|revoke))?$/.test(url.pathname)) {

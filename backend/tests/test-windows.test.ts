@@ -36,6 +36,12 @@ test("nested Bun test helpers inherit the hidden-console guard", () => {
   expect(typeof command[2]).toBe("string");
   expect(command.at(-1)).toBe("https://manager.invalid");
   expect(testProcessWindowPolicy.withChildWindowGuard(command)).toEqual(command);
+  const smoke = [process.execPath, "test", "--no-env-file", "./backend/tests/managed-browser.test.ts"];
+  const guarded = [process.execPath, "test", "--preload", command[2], ...smoke.slice(2)];
+  expect(testProcessWindowPolicy.withChildWindowGuard(smoke)).toEqual(guarded);
+  expect(testProcessWindowPolicy.withChildWindowGuard(guarded)).toEqual(guarded);
+  expect(testProcessWindowPolicy.withChildWindowGuard({ cmd: [process.execPath, "--no-install", ...smoke.slice(1)] }))
+    .toEqual({ cmd: [process.execPath, "--no-install", ...guarded.slice(1)] });
   expect(testProcessWindowPolicy.withChildWindowGuard(["git", "status"])).toEqual(["git", "status"]);
   expect(testProcessWindowPolicy.withChildWindowGuard([process.execPath, "install", "--frozen-lockfile"])).toEqual([
     process.execPath,

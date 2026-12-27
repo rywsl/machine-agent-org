@@ -39,7 +39,10 @@ function withChildWindowGuard(command: TestCommand): TestCommand {
   if (!isBunExecutable(argv[0])) return command;
   if (!shouldPreloadChildGuard(argv)) return command;
   if (argv.some((value) => value === testWindowGuardPath)) return command;
-  const guarded = [argv[0]!, "--preload", testWindowGuardPath, ...argv.slice(1)];
+  // A preload before Bun's test subcommand makes Bun resolve "test" as a script.
+  const subcommand = argv.findIndex((value, index) => index > 0 && !value.startsWith("-"));
+  const insert = argv[subcommand] === "test" ? subcommand + 1 : 1;
+  const guarded = [...argv.slice(0, insert), "--preload", testWindowGuardPath, ...argv.slice(insert)];
   return Array.isArray(command) ? guarded : { ...command, cmd: guarded };
 }
 

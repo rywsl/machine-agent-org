@@ -2,7 +2,6 @@ import { lstatSync,readFileSync,realpathSync } from "node:fs";
 import { join } from "node:path";
 import { digestBytes } from "./legacy/foundation";
 import { requireExecution } from "./execution-model";
-import type { GitEnv } from "./git-projection";
 
 /** Only the owner can install a repository-specific key. No path or key bytes
  * are accepted over the control protocol, or copied into the Git workspace. */
@@ -27,9 +26,9 @@ export function deployIdentity(root:string,repoId:string) {
   } finally {bytes.fill(0);}
 }
 
-/** Restrict SSH to the registered key. A fixed command reads the path as one
- * argument from the environment, independent of spaces in the owner's directory. */
-export function deployGitEnv(path:string):GitEnv {
-  return {GIT_SSH_VARIANT:"ssh",MAO_GIT_DEPLOY_PATH:process.platform==="win32"?path.replaceAll("\\","/"):path,
-    GIT_SSH_COMMAND:'ssh -F none -o BatchMode=yes -o StrictHostKeyChecking=yes -o ForwardAgent=no -o IdentityAgent=none -o IdentitiesOnly=yes -o AddKeysToAgent=no -o PreferredAuthentications=publickey -i "$MAO_GIT_DEPLOY_PATH"'};
+/** Compatibility shape for callers that have not yet adopted structured SSH
+ * credentials. It intentionally contains no process environment settings. */
+export function deployGitEnv(_path:string):Record<string,string> {
+  return {};
 }
+

@@ -11,8 +11,8 @@ function checked(value:unknown,limit:number) {
   return value.trim();
 }
 
-// A human receipt attests to the observed delivery. A Git push has a machine-verifiable
-// remote ref and may only be settled by its own repository adapter.
+// A human receipt attests to the observed delivery. A repository write has a
+// machine-verifiable remote ref and may only be settled by its own adapter.
 export async function reviewEffect(ledger:CommandLedger,blob:BlobProvider,id:string,data:Record<string,unknown>) {
   const {state,target,specHash,fence}=data;
   if(state!=="confirmed"&&state!=="failed")rejectManagement("MANAGEMENT_DECISION_INVALID");

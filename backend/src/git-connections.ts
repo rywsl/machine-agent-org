@@ -30,27 +30,11 @@ export function parseRemote(raw:unknown,login:Connection["login"],account:string
   return url.href.replace(/\/$/,"");
 }
 
-/** Used only by explicitly bound Git operations on the account's host. */
-export function hostGitEnv(login:"manager"|"ssh-agent",account:string):GitEnv {
-  const env:GitEnv={};
-  if(login==="manager") {
-    env.GIT_CONFIG_COUNT="2";
-    env.GIT_CONFIG_KEY_0="credential.helper";
-    env.GIT_CONFIG_VALUE_0="manager";
-    env.GIT_CONFIG_KEY_1="credential.username";
-    env.GIT_CONFIG_VALUE_1=account;
-    env.GCM_INTERACTIVE="never";
-    for(const key of ["HOME","USERPROFILE","APPDATA","LOCALAPPDATA","XDG_RUNTIME_DIR","DBUS_SESSION_BUS_ADDRESS"]) {
-      if(process.env[key])env[key]=process.env[key]!;
-    }
-  }
-  if(login==="ssh-agent") {
-    if(!process.env.SSH_AUTH_SOCK && process.platform!=="win32")forbidden();
-    if(process.env.SSH_AUTH_SOCK)env.SSH_AUTH_SOCK=process.env.SSH_AUTH_SOCK;
-    env.GIT_SSH_COMMAND="ssh -F none -o BatchMode=yes -o StrictHostKeyChecking=yes -o ForwardAgent=no -o IdentityFile=none -o PasswordAuthentication=no";
-    env.GIT_SSH_VARIANT="ssh";
-  }
-  return env;
+/** Compatibility shape for host callers that have not yet adopted the
+ * structured TypeScript transport. Native process helpers are never exposed
+ * through this function. */
+export function hostGitEnv(_login:"manager"|"ssh-agent",_account:string):GitEnv {
+  return {};
 }
 
 export class GitConnections {
@@ -79,14 +63,12 @@ export class GitConnections {
   }
 
   private async environment(id:string,remote:Connection):Promise<GitEnv> {
-    const env:GitEnv={};
-    if(remote.login==="token" || remote.auth) {
-      env.GIT_CONFIG_COUNT="1";
-      env.GIT_CONFIG_KEY_0="http."+remote.url+".extraheader";
-      env.GIT_CONFIG_VALUE_0="Authorization: "+await this.httpAuthorization(id,remote);
-    }
+    // Authentication is passed as structured material to GitTransport. Keep
+    // the old return shape only for source compatibility with callers that
+    // still pass an environment object to GitProjection.
     if(remote.login==="manager"||remote.login==="ssh-agent")return hostGitEnv(remote.login,remote.account);
-    return env;
+    if(remote.login==="token" || remote.auth) await this.httpAuthorization(id,remote);
+    return {};
   }
 
   // Use only the repository's own HTTPS connection. A paired workstation's

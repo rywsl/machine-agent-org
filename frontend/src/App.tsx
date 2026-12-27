@@ -27,6 +27,7 @@ import {
 } from "@xyflow/react";
 import {
   ApiError,
+  api,
   LOG_PAGE_SIZE,
   cancelBusinessRun,
   cancelBusinessRunFaultRecheck,
@@ -38,6 +39,7 @@ import {
   downloadAssetFile,
   executeForemanPlan,
   fetchAssetFile,
+  getActiveOperators,
   getAssetsPage,
   getBootstrap,
   getBusinessRun,
@@ -85,6 +87,7 @@ import { ActionCardModal } from "./components/ActionCardModal";
 import { PassiveActionCard, PassiveSecretRequestCard } from "./components/PassiveActionCard";
 import { AskForemanButton } from "./components/ReferenceChipBar";
 import { BrowserNavigation, BrowserPreferences, ChromeWorkbench, MonitorIcon, useBrowserPreferences } from "./components/BrowserWorkbench";
+import { OperatorWorkbench } from "./components/OperatorWorkbench";
 import { SettingsPage } from "./components/SettingsPage";
 import { A2AProvider } from "./components/A2AConnections";
 import { RecoveryInbox } from "./components/RecoveryInbox";
@@ -101,6 +104,7 @@ import { FactoryJoinSettings, FactoryRunRecords } from "./components/FactoryJoin
 import type {
   AssetPageData,
   AssetRecord,
+  ActiveOperatorPage,
   Bootstrap,
   BusinessRun,
   BusinessRunDiagnosis,
@@ -151,9 +155,11 @@ const FACTORY_RUN_FILTERS = [
 type FactoryRunFilter = typeof FACTORY_RUN_FILTERS[number]["value"];
 
 const LAYOUT_KEY = "mao-m18-web-layout";
-const NAV: Array<{ id: Page; key: "navDashboard" | "navCompose" | "navAssets" | "navLogs" | "navSettings"; hint: "dashboardHint" | "composeHint" | "assetsHint" | "logsHint" | "settingsHint"; glyph: string }> = [
+type NavItem = { id: Page; key?: "navDashboard" | "navCompose" | "navAssets" | "navLogs" | "navSettings"; hint?: "dashboardHint" | "composeHint" | "assetsHint" | "logsHint" | "settingsHint"; label?: string; hintText?: string; glyph: string };
+const NAV: NavItem[] = [
   { id: "dashboard", key: "navDashboard", hint: "dashboardHint", glyph: "◉" },
   { id: "compose", key: "navCompose", hint: "composeHint", glyph: "⌘" },
+  { id: "operator", label: "Operator", glyph: ">_" },
   { id: "assets", key: "navAssets", hint: "assetsHint", glyph: "◇" },
   { id: "logs", key: "navLogs", hint: "logsHint", glyph: "≡" },
   { id: "settings", key: "navSettings", hint: "settingsHint", glyph: "⚙" },
@@ -370,13 +376,16 @@ function ConnectionState({ state, message, locale }: { state: string; message?: 
 
 function Sidebar({
   open,
+  fixed,
   docking,
   dock,
   page,
   connection,
   theme,
   pendingCount,
+  activeOperatorCount,
   onClose,
+  onPin,
   onNavigate,
   onToggleTheme,
   onToggleForeman,
@@ -385,13 +394,16 @@ function Sidebar({
   onHoverLeave,
 }: {
   open: boolean;
+  fixed: boolean;
   docking?: boolean;
   dock: "left" | "right";
   page: Page;
   connection: string;
   theme: ThemeMode;
   pendingCount: number;
+  activeOperatorCount: number;
   onClose: () => void;
+  onPin: () => void;
   onNavigate: (page: Page) => void;
   onToggleTheme: () => void;
   onToggleForeman: () => void;
@@ -416,12 +428,24 @@ function Sidebar({
           <strong>MAO</strong>
           <small>machine agent org</small>
         </div>
-        <button className="icon-button" onClick={onClose} aria-label={tr(locale, "关闭侧边栏")}>
-          ×
+        <button
+          className="icon-button"
+          data-sidebar-action={fixed ? "close" : "pin"}
+          onClick={fixed ? onClose : onPin}
+          aria-label={tr(locale, fixed ? "关闭侧边栏" : "固定侧边栏")}
+          title={tr(locale, fixed ? "关闭侧边栏" : "固定侧边栏")}
+        >
+          {fixed ? "×" : (
+            <svg className="sidebar-action-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+              strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="m14 3 7 7-2.5 2.5-2.25-.25-4.2 4.2 1.5 1.5-1.6 1.6-7-7 1.6-1.6 1.5 1.5 4.2-4.2-.25-2.25L14 3Z" />
+              <path d="m5 19 4-4" />
+            </svg>
+          )}
         </button>
       </div>
       <nav className="nav-list">
-        {NAV.map((item) => (
+        {NAV.filter((item) => item.id !== "operator" || activeOperatorCount > 0).map((item) => (
           <button
             className={`nav-item ${page === item.id ? "active" : ""}`}
             aria-current={page === item.id ? "page" : undefined}
@@ -430,8 +454,8 @@ function Sidebar({
           >
             <span className="nav-glyph">{item.glyph}</span>
             <span>
-              <strong>{t(locale, item.key)}</strong>
-              <small>{t(locale, item.hint)}</small>
+              <strong>{item.key ? t(locale, item.key) : item.label}</strong>
+              <small>{item.hint ? t(locale, item.hint) : item.id === "operator" ? statusLabel("running", locale) : item.hintText}</small>
             </span>
             {item.id === "dashboard" && pendingCount > 0 && <span className="nav-badge warn">{pendingCount}</span>}
           </button>
@@ -483,6 +507,8 @@ function TopActions({ theme, openBrowser, browserActive, pendingCount, foremanOp
 }
 
 const compactNavigation = () => window.matchMedia("(max-width: 720px)").matches;
+const MAO_HOVER_OPEN_DELAY_MS = 320;
+const MAO_HOVER_OPENING_MS = 300;
 function visibleMaoTop(top?: number) {
   const height = window.innerHeight;
   const inset = Math.min(44, height / 2);
@@ -497,6 +523,7 @@ function MaoButton({
   onToggle,
   onDock,
   onHoverOpen,
+  onHoverCancel,
   hoverOpen = false,
 }: {
   dock: "left" | "right";
@@ -505,6 +532,7 @@ function MaoButton({
   onToggle: () => void;
   onDock: (dock: "left" | "right", top: number) => void;
   onHoverOpen?: () => void;
+  onHoverCancel?: () => void;
   hoverOpen?: boolean;
 }): ReactElement {
   const locale = useLocale();
@@ -514,7 +542,48 @@ function MaoButton({
   const [dragPoint, setDragPoint] = useState<{ x: number; y: number } | null>(null);
   const [previewDock, setPreviewDock] = useState(dock);
   const previewDockRef = useRef(dock);
+  const hoverOpenTimer = useRef<number | undefined>(undefined);
+  const hoverOpenPending = useRef(false);
+  const [hoverOpening, setHoverOpening] = useState(false);
+  const cancelHoverOpen = () => {
+    if (hoverOpenTimer.current !== undefined) {
+      window.clearTimeout(hoverOpenTimer.current);
+      hoverOpenTimer.current = undefined;
+    }
+    hoverOpenPending.current = false;
+  };
+  useEffect(() => () => cancelHoverOpen(), []);
+  useEffect(() => {
+    if (!hoverOpen) {
+      setHoverOpening(false);
+      return;
+    }
+    setHoverOpening(true);
+    const timer = window.setTimeout(() => setHoverOpening(false), MAO_HOVER_OPENING_MS);
+    return () => window.clearTimeout(timer);
+  }, [hoverOpen]);
+  const scheduleHoverOpen = () => {
+    if (compactNavigation() || hoverOpen || !onHoverOpen || hoverOpenTimer.current !== undefined || hoverOpenPending.current) return;
+    hoverOpenTimer.current = window.setTimeout(() => {
+      hoverOpenTimer.current = undefined;
+      if (pointer.current) return;
+      hoverOpenPending.current = true;
+      window.requestAnimationFrame(() => {
+        if (!hoverOpenPending.current) return;
+        hoverOpenPending.current = false;
+        if (pointer.current) return;
+        setHoverOpening(true);
+        onHoverOpen();
+      });
+    }, MAO_HOVER_OPEN_DELAY_MS);
+  };
   const handlePointerDown = (event: React.PointerEvent<HTMLButtonElement>) => {
+    cancelHoverOpen();
+    if (hoverOpen && hoverOpening) {
+      suppressClick.current = true;
+      onHoverCancel?.();
+      return;
+    }
     suppressClick.current = false;
     if (compactNavigation()) return;
     pointer.current = { startX: event.clientX, startY: event.clientY, top, moved: false };
@@ -551,7 +620,7 @@ function MaoButton({
   };
   return (
     <button
-      className={`mao-float mao-${dragging ? previewDock : dock} ${dragging ? "is-dragging" : ""}${hoverOpen ? " is-hover-open" : ""}`}
+      className={`mao-float mao-${dragging ? previewDock : dock} ${dragging ? "is-dragging" : ""}${hoverOpen ? " is-hover-open" : ""}${hoverOpening ? " is-hover-opening" : ""}`}
       style={dragging && dragPoint
         ? { left: dragPoint.x, right: "auto", top: dragPoint.y, transform: "translate(-50%, -50%)" }
         : { top: `var(--mao-compact-top, ${top}px)` }}
@@ -560,7 +629,8 @@ function MaoButton({
       tabIndex={hoverOpen ? -1 : undefined}
       data-dock-preview={dragging ? previewDock : undefined}
       onContextMenu={(event) => event.preventDefault()}
-      onPointerEnter={event => { if (!hoverOpen && event.pointerType === "mouse") onHoverOpen?.(); }}
+      onPointerEnter={event => { if (!hoverOpen && event.pointerType === "mouse") scheduleHoverOpen(); }}
+      onPointerLeave={cancelHoverOpen}
       aria-label={tr(locale, "打开 MAO 侧边栏")}
       aria-controls="main-navigation"
       aria-expanded={false}
@@ -578,6 +648,7 @@ function MaoButton({
         suppressClick.current = false;
       }}
       onPointerCancel={() => {
+        cancelHoverOpen();
         if (pointer.current?.moved) suppressClick.current = true;
         pointer.current = null;
         setDragging(false);
@@ -4250,6 +4321,7 @@ function ProjectSourceEditor({ details, onSaved }: { details: ProjectSourceDetai
   const [sources, setSources] = useState(details.sources);
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState("");
+  const [gitIdentities, setGitIdentities] = useState<Array<{ id: string; provider: "github" | "gitlab"; account: string; label: string; host: string }>>([]);
 
   useEffect(() => {
     setProjectName(details.project_name);
@@ -4257,6 +4329,14 @@ function ProjectSourceEditor({ details, onSaved }: { details: ProjectSourceDetai
     setSources(details.sources);
     setMessage("");
   }, [details]);
+
+  useEffect(() => {
+    let active = true;
+    void api<{ identities: Array<{ id: string; provider: "github" | "gitlab"; account: string; label: string; host: string }> }>("/api/v1/git/identities")
+      .then(result => { if (active) setGitIdentities(result.identities); })
+      .catch(() => { if (active) setGitIdentities([]); });
+    return () => { active = false; };
+  }, [details.project_id]);
 
   const updateSource = (id: string, patch: Partial<ProjectSourceDetails["sources"][number]>) => {
     setSources((current) => current.map((source) => source.id === id ? { ...source, ...patch } : source));
@@ -4274,7 +4354,7 @@ function ProjectSourceEditor({ details, onSaved }: { details: ProjectSourceDetai
         requirements: requirements.trim() || null,
         sources: sources.map((source) => ({
           id: source.id,
-          metadata: source.metadata,
+          metadata: Object.fromEntries(Object.entries(source.metadata).filter(([key, value]) => key !== "git_identity_id" || typeof value === "string" && value.trim())),
           ...(source.kind === "repo_url" ? { repo_url: source.repoUrl?.trim() || null } : {}),
           ...(source.kind === "uploaded_file" ? { file_ref: source.fileRef?.trim() || null } : {}),
         })),
@@ -4316,10 +4396,22 @@ function ProjectSourceEditor({ details, onSaved }: { details: ProjectSourceDetai
               <small className="mono breakable">{source.id}</small>
             </div>
             {source.kind === "repo_url" && (
-              <label className="config-field">
-                <span>{tr(locale, "仓库引用")}</span>
-                <input value={source.repoUrl ?? ""} onChange={(event) => updateSource(source.id, { repoUrl: event.target.value })} placeholder="https://…" />
-              </label>
+              <>
+                <label className="config-field">
+                  <span>{tr(locale, "仓库引用")}</span>
+                  <input value={source.repoUrl ?? ""} onChange={(event) => updateSource(source.id, { repoUrl: event.target.value })} placeholder="https://…" />
+                </label>
+                <label className="config-field">
+                  <span>{tr(locale, "Git 身份")}</span>
+                  <select value={typeof source.metadata.git_identity_id === "string" ? source.metadata.git_identity_id : ""}
+                    onChange={(event) => updateMetadata(source.id, "git_identity_id", event.target.value)}>
+                    <option value="">{tr(locale, "自动匹配")}</option>
+                    {gitIdentities.map(identity => <option key={identity.id} value={identity.id}>
+                      {identity.label || `${identity.provider} · ${identity.account}`} · {identity.host}
+                    </option>)}
+                  </select>
+                </label>
+              </>
             )}
             {source.kind === "uploaded_file" && (
               <label className="config-field">
@@ -4330,7 +4422,7 @@ function ProjectSourceEditor({ details, onSaved }: { details: ProjectSourceDetai
             {source.kind === "local_folder" && <div className="project-source-readonly">{tr(locale, "本地文件夹由执行环境管理，宿主路径不会在审计界面公开。")}</div>}
             <div className="project-source-metadata">
               <span className="project-source-metadata-title">{tr(locale, "来源字段")}</span>
-              {Object.entries(source.metadata).length ? Object.entries(source.metadata).map(([key, value]) => (
+              {Object.entries(source.metadata).filter(([key]) => key !== "git_identity_id").length ? Object.entries(source.metadata).filter(([key]) => key !== "git_identity_id").map(([key, value]) => (
                 <label className="project-source-metadata-row" key={key}>
                   <span>{key.replaceAll("_", " ")}</span>
                   <input value={projectSourceMetadataValue(value)} onChange={(event) => updateMetadata(source.id, key, event.target.value)} />
@@ -4560,12 +4652,17 @@ export function App(): ReactElement {
   const [foremanOpen, setForemanOpen] = useState(false);
   const [browserAuthorization,setBrowserAuthorization] = useState<string>();
   const priorPage = useRef<Page>("dashboard");
+  const operatorReturnPage = useRef<Page>("dashboard");
+  const [activeOperators, setActiveOperators] = useState<ActiveOperatorPage[]>([]);
   const browserPreferences = useBrowserPreferences();
   const showBrowserWorkbench = !!(browserPreferences.status?.enabled && browserPreferences.status.showWorkbench)
     || browserPreferences.status?.desktop === "watch" || browserPreferences.status?.desktop === "paused";
   useEffect(() => {
     if (page === "browser" && browserPreferences.status && !(browserAuthorization ? browserPreferences.status.enabled : showBrowserWorkbench)) setPage(priorPage.current);
   }, [page, browserPreferences.status, showBrowserWorkbench, browserAuthorization]);
+  useEffect(() => {
+    if (page === "operator" && activeOperators.length === 0) setPage(operatorReturnPage.current);
+  }, [activeOperators.length, page]);
   const [talk, setTalk] = useState<TalkMessage[]>([]);
   const [recoveryRevision, setRecoveryRevision] = useState(0);
   const talkRef = useRef(talk);
@@ -4751,6 +4848,9 @@ export function App(): ReactElement {
     try {
       const next = await getBootstrap(activeWebScope(), request.signal);
       if (request.signal.aborted) return;
+      const operators = await getActiveOperators(activeWebScope(), request.signal).catch(() => [] as ActiveOperatorPage[]);
+      if (request.signal.aborted) return;
+      setActiveOperators(operators);
       const seq = Number(next.eventCursor ?? 0);
       const live = liveEventCursor.current;
       const newScope = live?.scopeKey !== scopeKey;
@@ -4804,10 +4904,24 @@ export function App(): ReactElement {
     );
   }, []);
 
+  const refreshActiveOperators = useCallback(async (signal: AbortSignal) => {
+    try {
+      const operators = await getActiveOperators(activeWebScope(), signal);
+      if (!signal.aborted) setActiveOperators(operators);
+    } catch {
+      // Keep the last visible set until the next event or reconnect succeeds.
+    }
+  }, [activeWebScope]);
+
   const refreshLive = useCallback(
     async (signal: AbortSignal, eventType: string, eventData?: Record<string, unknown>) => {
       if (signal.aborted) return;
       const type = typeof eventData?.type === "string" ? eventData.type : eventType;
+      if (type === "business-unit.activity.changed" || type === "operator.run.started" || type === "operator.run.completed" || type === "run.unit.started"
+        || type === "run.unit.completed" || type === "run.completed"
+        || /^business[.-]run\.(cancelled|retried)$/.test(type)) {
+        void refreshActiveOperators(signal);
+      }
       if (type === "business-system.deleted" || type === "business-system.restored") {
         setRecycleRevision((revision) => revision + 1);
         if (type === "business-system.deleted" && typeof eventData?.id === "string") {
@@ -5073,7 +5187,7 @@ export function App(): ReactElement {
         // SSE is an enhancement. The initial page remains usable while a later event is retried.
       }
     },
-    [activeWebScope, applySnapshot, rememberPlan, rememberPlanMode, rememberTurn, updateOperatorNode],
+    [activeWebScope, applySnapshot, refreshActiveOperators, rememberPlan, rememberPlanMode, rememberTurn, updateOperatorNode],
   );
 
   useEffect(() => {
@@ -5275,6 +5389,10 @@ export function App(): ReactElement {
   };
 
   const navigate = (next: Page) => {
+    if (next === "operator" && page !== "operator") {
+      operatorReturnPage.current = page;
+      returnFactory();
+    }
     setPage(next);
     setHarnessConfigRole(null);
     if (next === "dashboard") {
@@ -5548,6 +5666,7 @@ export function App(): ReactElement {
       {stopPending && <ErrorBanner message={t(locale, "recycleStopPending")} onDismiss={() => setStopPending(false)} />}
       <Sidebar
         open={sidebarVisible}
+        fixed={sidebarOpen}
         docking={sidebarDocking}
         dock={sidebarDock}
         page={page}
@@ -5555,7 +5674,9 @@ export function App(): ReactElement {
         theme={theme}
         locale={locale}
         pendingCount={pendingActionCount}
+        activeOperatorCount={activeOperators.length}
         onClose={() => { setSidebarHoverOpen(false); setSidebarOpen(false); }}
+        onPin={() => { setSidebarHoverOpen(false); setSidebarOpen(true); }}
         onHoverEnter={sidebarHoverOpen ? () => setSidebarHoverOpen(true) : undefined}
         onHoverLeave={sidebarHoverOpen ? () => setSidebarHoverOpen(false) : undefined}
         onNavigate={next => {
@@ -5572,6 +5693,7 @@ export function App(): ReactElement {
           badgeCount={pendingActionCount}
           onToggle={() => { setSidebarHoverOpen(false); setSidebarOpen((value) => !value); }}
           onHoverOpen={() => { if (!sidebarOpen) setSidebarHoverOpen(true); }}
+          onHoverCancel={() => setSidebarHoverOpen(false)}
           hoverOpen={sidebarHoverOpen}
           onDock={(dock, top) => {
             setSidebarDocking(true);
@@ -5591,6 +5713,7 @@ export function App(): ReactElement {
       />
       <main className={`app-main ${page === "compose" ? "app-main-compose" : ""}`}>
         {page === "browser" && (showBrowserWorkbench || browserAuthorization) && <ChromeWorkbench key={browserAuthorization} authorizationId={browserAuthorization} onClose={()=>navigate(priorPage.current)} onAskForeman={handleAskForeman} />}
+        {page === "operator" && scopeReady && activeOperators.length > 0 && <OperatorWorkbench operators={activeOperators} onClose={() => navigate(operatorReturnPage.current)} onAskForeman={handleAskForeman} />}
         {page === "compose" && scope === "workarea" && activeGraph && workareaLoadError && (
           <ErrorBanner message={workareaLoadError} onDismiss={() => setWorkareaLoadError("")} />
         )}

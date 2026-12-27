@@ -34,7 +34,7 @@
 | 协议测试 | `bun test backend/tests/git-protocol.test.ts backend/tests/git-http-transport.test.ts` | 已验证 | pkt-line、advertisement、receive-pack、report-status、HTTP push fixture 全部通过 |
 | 空 PATH smoke | native-free launcher 和对应 backend tests | 部分实现 | startup、source fetch、gateway、Registry、backup、candidate、release 均在无 Git/SSH 环境通过 |
 | HTTPS push | `HttpGitTransport.push` + reconcile fixture | 已验证 | receive-pack、report-status-v2、expected ref、二次 observe 和 uncertain effect 全部通过 |
-| SSH production transport | `SshGitTransport` + TCP fixture | 已验证底层 session，Git duplex 待完成 | KEX、NEWKEYS 后加密/MAC、host key pin、publickey auth、session exec、关闭和超时全链路通过；upload-pack/receive-pack duplex 与 GitConnections 直连接线仍未闭环 |
+| SSH production transport | `SshGitTransport` + TCP/duplex fixture + `GitConnections` resolver | 已验证定向能力 | KEX、NEWKEYS 后加密/MAC、host key pin、publickey auth、stdin/stdout/stderr 流控、upload-pack/receive-pack、report-status、direct signer/host-key 接线通过；真实外部 SSH 服务器和平台 agent 实机仍需补证据 |
 | SHA-256 pack/bundle | core format tests | 已验证 | 32 字节 OID、pack trailer、REF_DELTA、bundle v3、跨格式拒绝和 Smart HTTP 协商通过 |
 | Registry 签名 | `GitSignatureVerifier` | 已验证定向格式 | OpenPGP RSA、SSHSIG、unsigned/invalid/unsupported policy 和 Registry adopt 语义通过 |
 | backup SHA-256/symlink | `backup.ts` + backup tests | 已验证定向能力 | SHA-256 Registry backup/restore 和安全 symlink materialization 通过 |
@@ -70,7 +70,7 @@
 | SSH signer | `backend/src/git-credentials.ts`, `git-core/ssh/*` | Ed25519、RSA SHA-2、ECDSA P-256，私钥不落盘 | 已验证基础能力 | `bun test backend/tests/git-ssh.test.ts backend/tests/git-sha256-signature.test.ts` | 加密私钥 passphrase、算法拒绝和 fingerprint policy 需补齐 |
 | SSH agent framing | `backend/src/git-core/ssh/agent.ts` | identities、sign request、Unix socket/Windows named pipe seam | Unix socket 已验证，Windows pipe 待实机 | `bun test backend/tests/git-ssh.test.ts` | Windows named-pipe 连接、断开和超时仍需实机 fixture |
 | SSH packet/wire | `backend/src/git-core/ssh/packet.ts`, `wire.ts` | binary packet、padding、MAC、cipher、序列号 | 已验证 | `bun test backend/tests/git-ssh-tcp.test.ts` | 明文 encode/decode 不能在 NEWKEYS 后继续使用 |
-| SSH KEX/session | `backend/src/git-core/ssh/client.ts`, `transport.ts` | 版本交换、KEXINIT、curve25519/group14、NEWKEYS、userauth、channel exec | 已验证底层 session | `bun test backend/tests/git-ssh-tcp.test.ts` | duplex stdin/stdout 生命周期和 Git upload-pack/receive-pack 协议适配仍需补齐 |
+| SSH KEX/session | `backend/src/git-core/ssh/client.ts`, `transport.ts` | 版本交换、KEXINIT、curve25519/group14、NEWKEYS、userauth、channel exec/duplex | 已验证定向能力 | `bun test backend/tests/git-ssh-tcp.test.ts backend/tests/git-ssh-git-transport.test.ts` | 外部服务器兼容性、protocol v2 和平台实机 agent 仍需补证据 |
 | Host key policy | `backend/src/git-core/ssh/host-key.ts` | pin、rotation、changed-host error | 已验证 | `bun test backend/tests/git-ssh-tcp.test.ts` | host key changed 必须阻止认证且不缓存成功身份 |
 
 ### 4.4 Registry、changesets、backup、candidate、release
@@ -88,7 +88,7 @@
 
 | 模块 | 生产入口 | 必须实现 | 当前状态 | 证据/命令 | 剩余风险 |
 |---|---|---|---|---|---|
-| Host transfer | `backend/src/host-git.ts`, `host-git-pack.ts`, `git-connections.ts` | HTTPS TypeScript transport、paired-host structured ref/pack、lease/effect/receipt | 已验证 paired-host 路径 | `bun test backend/tests/host-git.test.ts backend/tests/git-gateway.test.ts` | 不能把 `GIT_TRANSPORT_UNSUPPORTED` 误报为成功，配对主机路径需验证 |
+| Host transfer | `backend/src/host-git.ts`, `host-git-pack.ts`, `git-connections.ts` | HTTPS TypeScript transport、direct SSH signer/agent、paired-host structured ref/pack、lease/effect/receipt | 已验证定向路径 | `bun test backend/tests/host-git.test.ts backend/tests/git-gateway.test.ts backend/tests/git-connections-ssh.test.ts` | 不能把 `GIT_TRANSPORT_UNSUPPORTED` 误报为成功，外部 SSH 互操作需验证 |
 | Capacity | `backend/src/execution-model.ts` | `capability.git-core/http/ssh`，不暴露 executable.git | 已验证 | `bun test backend/tests/execution-plane.test.ts backend/tests/remote-harness.test.ts` | transport capability 要反映实际可用状态 |
 | Runtime startup | `backend/src/async-server.ts`, `backend/src/index.ts` | health/ready 不探测 Git，Registry HEAD 使用 repository API | 已验证 | native-free launcher | 需在 Windows/Linux 空 PATH 运行一次 |
 | Container | `deploy/mao-foreman.Containerfile`, `deploy/README.md` | 无 Git/LFS/openssh-client 安装和检查 | 已验证 | `bun test tools/native-git-policy.test.ts` 或对应镜像 test | 发行版阶段脚本和 release image 仍需扫描 |
@@ -192,9 +192,9 @@ bun run --cwd frontend tsc --noEmit -p ../backend/tsconfig.json --pretty false
 
 当前已完成 TypeScript Git、HTTPS、SSH TCP 底层、SHA-256、签名、backup 和 host-transfer 的定向验证。仍需保留以下边界。
 
-1. SSH session 尚未提供 stdin/stdout duplex adapter，因此 `SshGitTransport` 还没有直接实现完整 upload-pack/receive-pack `discover/fetch/push`。未绑定 paired host 的 SSH 直连继续返回稳定 unsupported。底层 TCP session、KEX 和加密 fixture 已验证，不能将其视为 Git 协议闭环。
-2. Windows named-pipe agent 共享实现已存在，但当前仓库只有 Unix socket fixture，需要在 Windows 实机补充连接和超时证据。
+1. `SshGitTransport` 已提供 SSH upload-pack/receive-pack `discover/fetch/observe/push`，`GitConnections` 已接入显式 signer、agent identity 和 host-key policy。当前证据是离线 duplex fixture，真实外部服务器兼容性仍需补充。
+2. Windows named-pipe agent 共享实现和离线 framing fixture 已存在，仍需在 Windows 实机补充连接、断开和超时证据。
 3. 本轮没有重复此前已失败的全量 `bun run verify:bun`。按 `AGENTS.md` 只执行受影响定向测试、native policy、docs check 和 backend build。
-4. 真实外部 GitHub/GitLab SHA-256 与 SSH 互操作、source checkout symlink 策略仍需平台验收，不能由离线 fixture 代替。
+4. 真实外部 GitHub/GitLab SHA-256 与 SSH 互操作、protocol v2、source checkout symlink 策略仍需平台验收，不能由离线 fixture 代替。
 
-在第 1、2、4 项关闭前，发布说明只能称为“原生 Git 依赖已移除，SSH duplex 和平台互操作仍有边界”，不能称为所有 Git transport 形态均已完成。
+在第 2、4 项关闭前，发布说明只能称为“原生 Git 依赖已移除，外部 SSH/SHA-256 和平台互操作仍有边界”，不能称为所有 Git transport 形态均已完成。

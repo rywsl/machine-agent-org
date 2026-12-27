@@ -880,6 +880,8 @@ HTTP 响应不确定时保留 uncertain effect，等待重试或人工处理。
 
 HTTPS Git 和内部 Smart HTTP 可以复用现有 pack parser 快速落地。SSH 需要 KEX、host key、userauth、agent 和 channel 的完整实现。没有这个阶段，不能声称旧的 deploy-key 和 ssh-agent 合同已经被替代。
 
+当前 SSH 阶段已经提供纯 TypeScript 的 TCP session duplex、upload-pack/receive-pack advertisement、pack/status 解析，以及 GitConnections 的显式 signer、host-key policy 和 identity retry 接线。剩余工作是外部服务器互操作和平台实机验收，不能以离线 fixture 代替。
+
 ### SHA-256 不是把正则改成 64 位
 
 SHA-256 仓库涉及 object header、OID 字节宽度、tree entry、pack checksum、bundle 和 refs。必须独立实现并测试。
@@ -910,12 +912,12 @@ Git Credential Manager 是外部 helper。核心包不能继续读取它。旧 m
 - `HttpGitTransport` 已支持标准 `/info/refs` discovery、PAT、SHA-1/SHA-256 OID、receive-pack push、report-status capability 交集、远端二次 observe 和 `deliverGitPush` reconcile。确定性拒绝进入 failed，未知网络效果保留 uncertain。
 - GitHub、GitLab 和 GitLab 自托管 PAT 来源获取、身份成功缓存、Machine Git、linked archive、Registry、changesets、candidate、release 和 structured host ref/pack transfer 已切到 TypeScript repository/transport API。
 - Git repository 已支持 SHA-1/SHA-256 loose object、packed refs、CAS ref transaction rollback、pack v2/v3、OFS_DELTA、REF_DELTA、32 字节 checksum、bundle v3 `@object-format=sha256` 和内部 GitProjection SHA-256 advertisement/service fixture。
-- SSH TCP fixture 已验证版本交换、KEX、host-key pin、NEWKEYS 后 AES-CTR/HMAC、publickey userauth、非零 server channel id、exec、stderr、exit-status、EOF/CLOSE。Unix `SSH_AUTH_SOCK` 和 Windows named-pipe 共享 length-prefixed agent channel 已提供，Unix socket fixture 已通过。
+- SSH TCP fixture 已验证版本交换、KEX、host-key pin、NEWKEYS 后 AES-CTR/HMAC、publickey userauth、非零 server channel id、exec、stderr、exit-status、EOF/CLOSE。duplex session 已把 stdin/stdout/stderr、窗口和退出状态接入 SSH Git upload-pack/receive-pack。`SshGitTransport` 已提供 discover、fetch、observe 和 push，`GitConnections` 已通过显式 resolver 接入 deploy-key/ssh-agent signer。Unix `SSH_AUTH_SOCK` 和 Windows named-pipe 共享 length-prefixed agent channel 已提供，fixture 已覆盖两种通道。
 - OpenPGP v4 RSA 和 SSHSIG Ed25519 commit signature verifier、Registry backup SHA-256、packed/loose object restore、symlink materialization 和跨平台 symlink traversal rejection 已实现并通过定向测试。
 
 ### 仍需保留的边界和证据缺口
 
-- `SshGitTransport` 当前已闭环底层 TCP `exec` 和 agent channel。它还没有把 SSH session 的 stdin/stdout 直接适配为完整的 `GitTransport.discover/fetch/push`，`GitConnections` 对未绑定主机的 SSH 直连仍返回稳定 unsupported。paired-host structured transport 已有独立 ref/pack 路径。
+- `SshGitTransport` 和 direct `GitConnections` SSH 路径已有离线 duplex fixture。尚缺真实外部 GitHub/GitLab SSH 服务器互操作、真实 Windows named-pipe agent 环境以及 protocol v2 的独立验收。服务端返回不支持的算法或认证失败时保持稳定拒绝，不回退到本机 ssh。
 - SHA-256 repository/core、Smart HTTP 和 GitProjection 已有离线 fixture，但没有真实外部 GitHub/GitLab SHA-256 远端互操作证据。部分历史业务表和 `gitOid` 兼容入口仍按 SHA-1 约束，不能把所有业务 SQL 记录宣称为 64 位 OID 已迁移。
 - OpenPGP 非 RSA、非 v4 signature type 和 Windows named-pipe 实机环境仍返回稳定 unsupported 或缺少实机证据。SSH TCP fixture 是离线协议证据，不替代外部服务器兼容性验收。
 - SourceFetcher checkout 对 symlink 采用受控 materialization 策略，Registry backup restore 保留符号链接。若产品要求源码 checkout 也保持原生 symlink，需要增加独立 materializer 合同和平台测试。
@@ -923,15 +925,14 @@ Git Credential Manager 是外部 helper。核心包不能继续读取它。旧 m
 
 ### 当前建议的后续顺序
 
-1. 为 `SshGitTransport` 增加 duplex session adapter，把 SSH exec 接入 upload-pack/receive-pack 和 GitConnections 的显式 SSH identity resolver。
-2. 在 Linux、macOS、Windows named pipe 和 rootless container 运行空 PATH smoke，补真实外部 Git SHA-256/SSH 互操作。
-3. 为 source checkout symlink 策略、OpenPGP 非 RSA 和 protocol v2 ls-refs/fetch 增加独立合同测试。
-4. 只有上述边界关闭且发布 smoke 全部通过后，才把本方案标题和发布说明改成“完全替代”。
+1. 在 Linux、macOS、Windows named pipe 和 rootless container 运行空 PATH smoke，补真实外部 Git SHA-256/SSH 互操作。
+2. 为 source checkout symlink 策略、OpenPGP 非 RSA 和 protocol v2 ls-refs/fetch 增加独立合同测试。
+3. 对真实外部互操作和发布 smoke 留存可重放 receipt。只有这些证据齐全后，才把本方案标题和发布说明改成“完全替代”。
 
 ### 当前复现命令
 
 ```powershell
-bun test backend/tests/git-core.test.ts backend/tests/git-protocol.test.ts backend/tests/git-http-transport.test.ts backend/tests/git-sha256-http.test.ts backend/tests/git-sha256-pack.test.ts backend/tests/git-sha256-signature.test.ts backend/tests/git-ssh.test.ts backend/tests/git-ssh-tcp.test.ts
+bun test backend/tests/git-core.test.ts backend/tests/git-protocol.test.ts backend/tests/git-http-transport.test.ts backend/tests/git-sha256-http.test.ts backend/tests/git-sha256-pack.test.ts backend/tests/git-sha256-signature.test.ts backend/tests/git-ssh.test.ts backend/tests/git-ssh-tcp.test.ts backend/tests/git-ssh-git-transport.test.ts backend/tests/git-connections-ssh.test.ts
 bun test backend/tests/host-git.test.ts backend/tests/git-gateway.test.ts backend/tests/source-fetcher.test.ts
 bun test backend/tests/backup.test.ts -t "SHA-256 Registry|Registry symlinks"
 bun run tools/native-git-policy.ts

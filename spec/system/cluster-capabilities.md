@@ -10,6 +10,9 @@
 - 实现：`backend/src/capabilities/cluster.ts#handleClusterCapabilityApi`
 - 实现：`backend/src/capabilities/cluster.ts#clusterCapabilityProvider`
 - 实现：`backend/src/capabilities/cluster.ts#httpClusterCapabilityRelayClient`
+- 实现：`backend/src/capabilities/cluster-resolver.ts#registryBackedClusterCapabilityResolver`
+- 实现：`backend/src/capabilities/cluster-resolver.ts#guardedClusterCapabilityTargetResolver`
+- 实现：`backend/src/capabilities/cluster-resolver.ts#inProcessClusterCapabilityRelayClient`
 - 接线类型：`backend/src/capabilities/common.ts#ClusterCapabilityProjectionRef`
 
 ## 3. 接口
@@ -44,6 +47,8 @@
 - 验收：`backend/tests/cluster-capability-relay.test.ts#cluster projection relays openapi through the unified Catalog`
 - 验收：`backend/tests/cluster-capability-relay.test.ts#cluster projection relays graphql through the unified Catalog`
 - 验收：`backend/tests/cluster-capability-relay.test.ts#cluster relay fences catalog digest, connection epoch and write lease`
+- 验收：`backend/tests/cluster-capability-resolver.test.ts#registry-backed resolver traverses a local two-node relay for tools, resources and prompts`
+- 验收：`backend/tests/cluster-capability-resolver.test.ts#registry-backed resolver fails closed on stale and revoked projections`
 
 ## 8. 错误示范与正确示范
 
@@ -51,4 +56,4 @@
 
 ## 9. 风险与注意事项
 
-目标 resolver 仍必须把 Machine runtime `ready`、应用生命周期和协议 Provider 的实际可用性映射到 `ClusterCapabilityTargetResolver`。registry 会在 relay 调用前复核 lifecycleRef、runtime 身份、sourceRevision、sourceGeneration、catalogDigest 和 connectionEpoch，但不会替目标 resolver 猜测 Machine 状态。
+目标 resolver 由宿主通过 `guardedClusterCapabilityTargetResolver` 绑定 Machine runtime `ready`、应用生命周期和协议 Provider 的实际可用性。`registryBackedClusterCapabilityResolver` 每次打开 Catalog 都重新读取本机受保护 registry，撤销、过期、代次变化或元数据冲突都会失败关闭。registry 会在 relay 调用前复核 lifecycleRef、runtime 身份、sourceRevision、sourceGeneration、catalogDigest 和 connectionEpoch，不会替目标 resolver 猜测 Machine 状态。

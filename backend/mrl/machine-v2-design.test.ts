@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
-import { buildRuleProgram, proveClosedLoop } from "./index";
+import { buildRuleProgram, proveClosedLoop, proveResponsibilityClosure } from "./index";
 
 const designRoot = "output/design/mao-machine-v2";
 
@@ -80,4 +80,53 @@ test("mao-machine-v2 unknown context states cannot lose ownership", () => {
     assessed: [["repair"]],
   });
   expect(result.rows.responsibility).toEqual([["foreman", "foreman-1", "context-3", "escalate"]]);
+});
+
+test("mao-machine-v2 responsibility proof closes handoff, recovery and fencing", () => {
+  const result = prove({
+    binding: [["custom", "operator"]],
+    step: [["checking_tools", "schema_changed"]],
+    owner: [["supervisor"]],
+    effect: [["none"]],
+    frame: [["release-4", "export.ts", "origin-4"]],
+    authored: [["origin-4", "release-4", "export.ts", "operator", "operator-4", "context-4"]],
+    phase: [["initial"]],
+    context_state: [["resume"]],
+    proposed: [["custom", "export", "orders.export", "bound_order", 60]],
+    assessed: [["repair"]],
+  });
+  expect(result.ok).toBe(true);
+  const closure = proveResponsibilityClosure({
+    states: [
+      { name: "created", owner: { role: "supervisor", actor: "foreman-1" }, backup: { role: "foreman", actor: "foreman-1" } },
+      { name: "checking_tools", owner: { role: "operator", actor: "operator-4" }, backup: { role: "foreman", actor: "foreman-1" } },
+      { name: "waiting_agent", owner: { role: "operator", actor: "operator-4" }, backup: { role: "foreman", actor: "foreman-1" } },
+      { name: "ready", terminal: true },
+      { name: "failed", terminal: true },
+    ],
+    transitions: [
+      { from: "created", to: "checking_tools", event: "start", handoffTo: { role: "operator", actor: "operator-4" }, deadlineSeconds: 60 },
+      { from: "created", to: "failed", event: "failure", handoffTo: { role: "foreman", actor: "foreman-1" }, deadlineSeconds: 0 },
+      { from: "created", to: "failed", event: "timeout", handoffTo: { role: "foreman", actor: "foreman-1" }, deadlineSeconds: 0 },
+      { from: "created", to: "failed", event: "unknown_effect", handoffTo: { role: "foreman", actor: "foreman-1" }, deadlineSeconds: 0 },
+      { from: "checking_tools", to: "ready", event: "passed", deadlineSeconds: 0 },
+      { from: "checking_tools", to: "waiting_agent", event: "failure", handoffTo: { role: "operator", actor: "operator-4" }, deadlineSeconds: 60 },
+      { from: "checking_tools", to: "waiting_agent", event: "timeout", handoffTo: { role: "operator", actor: "operator-4" }, deadlineSeconds: 60 },
+      { from: "checking_tools", to: "waiting_agent", event: "unknown_effect", handoffTo: { role: "operator", actor: "operator-4" }, deadlineSeconds: 60 },
+      { from: "waiting_agent", to: "ready", event: "repair_complete", deadlineSeconds: 0 },
+      { from: "waiting_agent", to: "failed", event: "repair_failed", deadlineSeconds: 0 },
+      { from: "waiting_agent", to: "failed", event: "failure", deadlineSeconds: 0 },
+      { from: "waiting_agent", to: "failed", event: "timeout", deadlineSeconds: 0 },
+      { from: "waiting_agent", to: "failed", event: "unknown_effect", deadlineSeconds: 0 },
+    ],
+    requiredRecoveryEvents: ["failure", "timeout", "unknown_effect"],
+    invalidations: [
+      { kind: "lease", value: "lease-old", forbiddenOperations: ["write"] },
+      { kind: "generation", value: "generation-old", forbiddenOperations: ["dispatch"] },
+      { kind: "token", value: "token-old", forbiddenOperations: ["input"] },
+    ],
+  });
+  expect(closure.ok).toBe(true);
+  expect(closure.obligations.map(item => item.code)).toContain("MRL-PROOF-RESPONSIBILITY-CLOSED");
+  expect(closure.obligations.map(item => item.code)).toContain("MRL-PROOF-RESPONSIBILITY-FENCING");
 });

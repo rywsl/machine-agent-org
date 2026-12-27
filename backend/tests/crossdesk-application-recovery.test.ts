@@ -63,3 +63,59 @@ test("CrossDesk application MCP failure returns through reviewed configuration a
   await expect(result.actions[0]!.invoke({ id: "current" })).resolves.toMatchObject({ structuredContent: { document: "doc-A" } });
   expect(inputs).toBe(2);
 });
+
+test("applicationProvider forwards CrossDesk generation context and fences stale calls", async () => {
+  const input = { type: "object", properties: { id: { type: "string" } }, required: ["id"], additionalProperties: false };
+  const generation = "desktop-v1";
+  const contexts: Array<string | undefined> = [];
+  const provider: Provider = {
+    actions: [{
+      name: "identity", description: "identity", input, binding: { readOnly: true },
+      invoke: async (_input, _requestId, context) => {
+        contexts.push(context?.sourceGeneration);
+        if (context?.sourceGeneration !== undefined && context.sourceGeneration !== generation)
+          throw new FactoryError("CROSSDESK_APPLICATION_GENERATION_CHANGED", "CrossDesk 应用已重启");
+        return { structuredContent: { document: "doc-A" } };
+      },
+    }],
+  };
+  const recipe: ApplicationRecipe = {
+    revision: "sha256:" + "b".repeat(64),
+    contract: applicationContract(provider.actions),
+    identity: { name: "identity", input: { id: "current" }, expected: { document: "doc-A" } },
+    authorize: async () => "approved",
+    inspect: async () => "enabled",
+    enable: { type: "enable_checkbox", box: [0, 0, 10, 10] },
+    crossdeskApplicationId: "editor",
+  };
+  const target = () => ({ surfaceId: "desktop.local", sourceGeneration: generation, controlDomain: "desktop.local", authorityEpoch: 1 });
+  const observation = () => ({ input: { width: 1, height: 1, rgb: new Uint8Array([0, 0, 0]) }, sourceSequence: 1,
+    sourceGeneration: generation, independent: true, elements: [{ role: "checkbox", box: [0, 0, 10, 10] as [number, number, number, number], enabled: true, checked: true }] });
+  const desktop = {
+    source: target,
+    observe: async () => observation(),
+    open: async () => ({
+      read: async () => observation(),
+      dispatch: async () => {},
+      close: async () => {},
+    }),
+    operate: async <T>(_generation: string, _authority: number, work: () => Promise<T>) => work(),
+    applicationCatalog: { provider: async () => provider },
+    registerApplicationProvider: () => {},
+    clearApplicationProvider: () => {},
+  } as any;
+  const source: Source = {
+    id: "editor", machine: "machine-1", protocol: "mcp",
+    allow: { identity: { effect: "read", surface: "cli" } },
+    application: { mode: "custom", template: "crossdesk_app_mcp", recipeRef: "editor-recipe", revision: recipe.revision },
+  };
+  const result = await applicationProvider(source, {
+    host: { desktop, resolve: () => recipe },
+    scope: { businessSystemId: "business", operatorId: "operator", machineId: "machine-1", unitRunId: "run-1", attempt: 1 },
+    remaining: 1, pendingChanges: [], confirmPending: async () => 0, reserve: async () => async () => {}, active: async () => {}, record: async () => {},
+  });
+  const before = contexts.length;
+  await expect(result.actions[0]!.invoke({ id: "current" }, undefined, { sourceGeneration: "desktop-v2" }))
+    .rejects.toMatchObject({ code: "CROSSDESK_APPLICATION_GENERATION_CHANGED" });
+  expect(contexts.slice(before)).toContain("desktop-v2");
+});

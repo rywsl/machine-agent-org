@@ -50,7 +50,7 @@ function assertRegistration(input: ClusterCapabilityTargetDirectoryRegistration)
 /** In-memory Machine/provider directory used by the target MAO node. It is
  * deliberately independent from the persistence registry so hosts can bind
  * actual runtime providers without putting process objects in AsyncStateDatabase. */
-export class ClusterCapabilityTargetDirectory implements ClusterCapabilityTargetResolver {
+export class ClusterCapabilityTargetDirectory {
   private readonly entries = new Map<string, Entry>();
 
   async register(input: ClusterCapabilityTargetDirectoryRegistration): Promise<void> {

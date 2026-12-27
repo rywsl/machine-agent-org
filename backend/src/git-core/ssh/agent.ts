@@ -1,10 +1,92 @@
 import { sshErrorCodes, SshTransportError } from "./errors";
+import { connect, type Socket } from "node:net";
 
 export type SshAgentIdentity = { blob: Uint8Array; comment: string; fingerprint: string };
 
 export interface SshAgentChannel {
   request(payload: Uint8Array, signal?: AbortSignal): Promise<Uint8Array>;
   close?(): Promise<void>;
+}
+
+export type SocketSshAgentChannelOptions = {
+  /** Unix SSH_AUTH_SOCK path or a Windows named-pipe path. */
+  path: string;
+  timeoutMs?: number;
+  maxResponseBytes?: number;
+};
+
+/** Length-prefixed SSH agent channel backed by a Unix socket or Windows named pipe. */
+export class SocketSshAgentChannel implements SshAgentChannel {
+  private closed = false;
+  constructor(private readonly options: SocketSshAgentChannelOptions) {
+    if (!options.path || options.path.length > 4096) throw new SshTransportError(sshErrorCodes.agentUnavailable, "SSH agent endpoint is invalid");
+    if (options.timeoutMs !== undefined && (!Number.isFinite(options.timeoutMs) || options.timeoutMs <= 0)) {
+      throw new SshTransportError(sshErrorCodes.agentUnavailable, "SSH agent timeout is invalid");
+    }
+  }
+
+  async request(payload: Uint8Array, signal?: AbortSignal): Promise<Uint8Array> {
+    if (this.closed) throw new SshTransportError(sshErrorCodes.agentUnavailable, "SSH agent channel is closed");
+    if (payload.byteLength > 16 * 1024 * 1024) throw new SshTransportError(sshErrorCodes.agentFailure, "SSH agent request is too large");
+    signal?.throwIfAborted();
+    const frame = Buffer.alloc(4 + payload.byteLength);
+    frame.writeUInt32BE(payload.byteLength, 0);
+    Buffer.from(payload).copy(frame, 4);
+    const maxResponse = this.options.maxResponseBytes ?? 16 * 1024 * 1024;
+    return new Promise<Uint8Array>((resolve, reject) => {
+      let socket: Socket | undefined;
+      let settled = false;
+      let response = Buffer.alloc(0);
+      let expected: number | undefined;
+      let abort: (() => void) | undefined;
+      const finish = (error?: unknown, value?: Uint8Array) => {
+        if (settled) return;
+        settled = true;
+        if (abort) signal?.removeEventListener("abort", abort);
+        socket?.removeAllListeners();
+        socket?.destroy();
+        if (error) reject(error);
+        else resolve(value ?? new Uint8Array());
+      };
+      const fail = (message: string, code = sshErrorCodes.agentFailure) => finish(new SshTransportError(code, message));
+      const consume = (chunk: Buffer) => {
+        response = Buffer.concat([response, chunk]);
+        if (response.length > maxResponse + 4) return fail("SSH agent response is too large");
+        if (expected === undefined && response.length >= 4) {
+          expected = response.readUInt32BE(0);
+          if (expected > maxResponse) return fail("SSH agent response is too large");
+        }
+        if (expected !== undefined && response.length >= expected + 4) {
+          if (response.length !== expected + 4) return fail("SSH agent response has trailing data");
+          finish(undefined, response.subarray(4));
+        }
+      };
+      abort = () => {
+        socket?.destroy();
+        finish(new DOMException("The operation was aborted", "AbortError"));
+      };
+      if (signal) signal.addEventListener("abort", abort, { once: true });
+      socket = connect({ path: this.options.path });
+      const timeoutMs = this.options.timeoutMs ?? 10_000;
+      socket.setTimeout(timeoutMs, () => fail("SSH agent request timed out", sshErrorCodes.agentUnavailable));
+      socket.once("error", () => fail("SSH agent is unavailable", sshErrorCodes.agentUnavailable));
+      socket.once("close", () => {
+        if (!settled) fail("SSH agent closed before replying", sshErrorCodes.agentFailure);
+      });
+      socket.on("data", consume);
+      socket.once("connect", () => {
+        if (!settled && !socket!.write(frame)) socket!.once("drain", () => undefined);
+      });
+    });
+  }
+
+  async close(): Promise<void> { this.closed = true; }
+}
+
+export function createSshAgentChannelFromEnvironment(options: Omit<SocketSshAgentChannelOptions, "path"> & { path?: string } = {}): SocketSshAgentChannel {
+  const path = options.path ?? process.env.SSH_AUTH_SOCK;
+  if (!path) throw new SshTransportError(sshErrorCodes.agentUnavailable, "SSH agent endpoint is unavailable");
+  return new SocketSshAgentChannel({ path, timeoutMs: options.timeoutMs, maxResponseBytes: options.maxResponseBytes });
 }
 
 function wire(value: Uint8Array | string) {

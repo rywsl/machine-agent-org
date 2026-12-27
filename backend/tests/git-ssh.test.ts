@@ -1,7 +1,11 @@
 import { expect, test } from "bun:test";
 import { generateKeyPairSync } from "node:crypto";
+import { createServer } from "node:net";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { GitRemote, GitSshSigner } from "../src/git-credentials";
-import { SshAgentClient } from "../src/git-core/ssh/agent";
+import { SshAgentClient, SocketSshAgentChannel } from "../src/git-core/ssh/agent";
 import { SshTransportError } from "../src/git-core/ssh/errors";
 import { PinnedSshHostKeyPolicy } from "../src/git-core/ssh/host-key";
 import { SshPacketDecoder, decodeSshPacket, encodeSshPacket } from "../src/git-core/ssh/packet";
@@ -33,6 +37,42 @@ test("SSH agent client parses identities and signs through an injected channel",
   expect(identities[0]?.comment).toBe("comment");
   expect(await client.sign(identities[0]!, Buffer.from("data"))).toEqual(new Uint8Array(Buffer.from("sig")));
   expect(requests.map(item => item[0])).toEqual([11, 13]);
+});
+
+test("SSH agent client uses a native-free Unix socket channel", async () => {
+  const root = await mkdtemp(join(tmpdir(), "mao-ssh-agent-"));
+  const socketPath = join(root, "agent.sock");
+  const identityBlob = Buffer.from("socket-identity");
+  const server = createServer(socket => {
+    let buffer = Buffer.alloc(0);
+    socket.on("data", chunk => {
+      buffer = Buffer.concat([buffer, Buffer.from(chunk)]);
+      while (buffer.length >= 4) {
+        const length = buffer.readUInt32BE(0);
+        if (buffer.length < length + 4) break;
+        const request = buffer.subarray(4, length + 4);
+        buffer = buffer.subarray(length + 4);
+        const response = request[0] === 11
+          ? Buffer.concat([Buffer.from([12, 0, 0, 0, 1]), Buffer.from([0, 0, 0, identityBlob.length]), identityBlob, Buffer.from([0, 0, 0, 6]), Buffer.from("socket")])
+          : Buffer.concat([Buffer.from([14, 0, 0, 0, 4]), Buffer.from("sign")]);
+        const frame = Buffer.alloc(4 + response.length);
+        frame.writeUInt32BE(response.length, 0);
+        response.copy(frame, 4);
+        socket.write(frame);
+      }
+    });
+  });
+  try {
+    await new Promise<void>((resolve, reject) => { server.once("error", reject); server.listen(socketPath, () => resolve()); });
+    const client = new SshAgentClient(new SocketSshAgentChannel({ path: socketPath, timeoutMs: 2_000 }));
+    const identities = await client.identities();
+    expect(identities[0]?.comment).toBe("socket");
+    expect(await client.sign(identities[0]!, Buffer.from("data"))).toEqual(new Uint8Array(Buffer.from("sign")));
+    await client.close();
+  } finally {
+    await new Promise<void>(resolve => server.close(() => resolve()));
+    await rm(root, { recursive: true, force: true });
+  }
 });
 
 test("SSH Git command and unsupported transport have stable errors", async () => {

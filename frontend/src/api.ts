@@ -847,7 +847,7 @@ const conversationEvents = new Set([
 export function subscribeToWorkspaceEvents(
   scope: WebScope | undefined, cursor: number, foremanCursor: { current: number | null },
   onEvent: (event: StreamEvent) => void, onActivity: (event: StreamEvent) => void,
-  onError: (detail?: { fatal?: boolean; status?: number }) => void, onOpen: () => void,
+  onError: (detail?: { fatal?: boolean; offline?: boolean; status?: number }) => void, onOpen: () => void,
 ): () => void {
   const resume = foremanCursor.current ?? cursor;
   // When returning from a busy unit, an older conversation cursor must

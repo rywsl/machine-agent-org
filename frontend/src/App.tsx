@@ -171,7 +171,7 @@ function statusTone(status: unknown): "good" | "warn" | "bad" | "quiet" {
   const value = String(status ?? "").toLowerCase();
   if (["connected", "running", "ready", "done", "sealed"].includes(value)) return "good";
   if (["repairing", "validating", "degraded", "waiting", "pending"].includes(value)) return "warn";
-  if (["exception", "failed", "blocked", "missing", "crashed", "disabled", "archived"].includes(value)) return "bad";
+  if (["exception", "offline", "unavailable", "failed", "blocked", "missing", "crashed", "disabled", "archived"].includes(value)) return "bad";
   return "quiet";
 }
 function display(value: unknown, fallback = "—"): string {
@@ -705,6 +705,7 @@ function HumanActionCardsPanel({
 
 function Dashboard({
   bootstrap,
+  connection,
   locale,
   onCompose,
   onImportPackage,
@@ -722,6 +723,7 @@ function Dashboard({
   onOpenCard,
 }: {
   bootstrap: Bootstrap;
+  connection: string;
   locale: Locale;
   onCompose: () => void;
   onImportPackage: () => void;
@@ -761,7 +763,11 @@ function Dashboard({
               {tr(locale, "导入业务包")}
             </button>
           )}
-          <ConnectionState state={bootstrap.connection.state} message={bootstrap.connection.message} locale={locale} />
+          <ConnectionState
+            state={connection}
+            message={connection === "offline" ? tr(locale, "无法连接本地服务") : bootstrap.connection.message}
+            locale={locale}
+          />
         </div>
       </div>
 
@@ -4780,7 +4786,7 @@ export function App(): ReactElement {
       }
     } catch (cause) {
       if (request.signal.aborted) return;
-      setConnection("exception");
+      setConnection(cause instanceof ApiError && cause.status === 0 ? "offline" : "exception");
       const message = cause instanceof Error ? cause.message : tr(locale, "无法连接本地服务");
       if (liveEventCursor.current?.scopeKey !== scopeKey) setBootstrapFailure({ scopeKey, message });
       else setError(message);
@@ -5125,7 +5131,9 @@ export function App(): ReactElement {
         scheduleLogs();
       },
       (detail) => {
-        setConnection((current) => (detail?.fatal ? "exception" : current === "exception" ? current : "degraded"));
+        setConnection((current) => detail?.fatal ? "exception"
+          : detail?.offline ? "offline"
+          : current === "exception" ? current : "degraded");
       },
       () => {
         setConnection("connected");
@@ -5611,6 +5619,7 @@ export function App(): ReactElement {
           <Dashboard
             locale={locale}
             bootstrap={bootstrap}
+            connection={connection}
             onCompose={() => navigate("compose")}
             onImportPackage={() => setPackagePanel({ action: "import" })}
             onSecrets={() => setActiveSecret(bootstrap.secrets.find((item) => !item.configured) ?? bootstrap.secrets[0] ?? null)}

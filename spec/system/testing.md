@@ -410,6 +410,8 @@
 
 `frontend/tests/browser-workbench.test.tsx` 检查桌面启用错误码映射为可执行的 Machine 生命周期、发行配置或设备登记处理说明，并保留安全服务端错误提示。
 
+`frontend/tests/api-network.test.ts` 检查 API 和事件流的网络异常本地化为本地服务提示、取消请求保持原语义，并报告离线状态。`frontend/tests/connection-status.test.ts` 检查看板使用实时连接状态，以及首屏和事件流失败时的离线映射。
+
 该测试还检查 Machine浏览页面的页面级 `@` 位于页面图标左侧、CrossDesk 页面引用类型、Operator 终端页面结构和 Agent 创建页面的用户关闭按钮禁用语义。`backend/tests/async-server.test.ts#async web active Operator pages expose only running Operators` 检查只投影当前运行中的 Operator。
 
 `backend/tests/foreman-plan-turn.test.ts` 检查网页日志投影会移除 Operator 原始 metadata、凭据和思考内容。Operator 页面读取 `/api/v1/.../work-log` 的安全投影，不在 Machine浏览页下方附加全局轨迹面板。

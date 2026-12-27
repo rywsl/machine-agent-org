@@ -71,6 +71,9 @@ Web App 让用户在一个工厂中接入项目、与厂长协作、编辑与运
 - 实现：`frontend/src/foreman-draft.ts#createForemanDraft`
 - 实现：`frontend/src/foreman-talk-history.ts#foremanAppendScope`
 - 实现：`frontend/src/api.ts#subscribeToWorkspaceEvents`
+- 实现：`frontend/src/api.ts#api`
+- 实现：`frontend/src/api.ts#subscribeToEvents`
+- 实现：`frontend/src/App.tsx#ConnectionState`
 - 实现：`frontend/src/foreman-talk-history.ts#foremanConversation`
 - 实现：`frontend/src/foreman-talk-history.ts#newForemanBoundary`
 - 实现：`frontend/src/components/ForemanCopilotDock.tsx#timelinesForReplies`
@@ -313,6 +316,7 @@ Bun 服务提供编译后的 Web 页面和 HTTP API。`factory web` 固定绑定
 
 - 无效图范围、缺少生产单元标识、目标不存在、越权或过期版本应返回对应错误。保留可修正的输入，重新读取相关事实。禁止用示例数据覆盖加载失败的真实页面。
 - 首次读取或切换范围失败时保留独立错误状态和「重新加载」入口，发起新请求后才再次显示读取中。后台刷新失败保留已加载内容。事件流遇到 408、429 或临时网络中断可退避重试。其他 4xx 导致当前订阅停止，需处理身份、范围或请求错误。
+- 首屏后的连接标识以实时事件流和最近一次请求为准。后台停止或请求无法建立时显示「离线」，恢复事件流后再显示「在线」。网络异常使用本地服务提示，取消的请求仍保留取消语义。
 - Harness 未配置、运行时未就绪、绑定不匹配、工位等待和业务失败分别显示。取消只停止仍可控的工作。外部副作用要另行核实，迟到结果不能覆盖取消状态。
 
 ## 7. 验收测试

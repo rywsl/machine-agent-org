@@ -8,6 +8,7 @@ Build and start the service at the repository root using [the first-run guide](g
 
 - `GET /healthz` checks process and release health.
 - `GET /readyz` checks the database and the selected runtime. Look for `ok` in default mode or `ready` in asynchronous mode. Use HTTP 200 as the readiness signal. On 503, keep the service up for diagnosis. Both modes check the database on each request and cache runtime health for five seconds using a monotonic clock. Verify models, blob storage, credentials and a real workflow separately.
+- After the Web page loads, its connection indicator follows the event stream and request results. It shows `Offline` when the backend stops or a request cannot be established, and returns to `Online` only after the stream reconnects. Network failures use the local-service message instead of exposing the browser's raw `Failed to fetch` text.
 
 ## Window sharing on Windows
 

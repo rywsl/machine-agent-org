@@ -10,6 +10,26 @@ import { ForemanSources } from "../src/foreman-sources";
 const repository = "https://github.com/owner/repo.git";
 const archive = async (name = "repo-main/README.md") => Buffer.from(await createZip(new Map([[name, Buffer.from("source")]])));
 const noCommands = async () => { throw new Error("Git and external extractors must not be used"); };
+const unavailableTransport = { fetch: async () => { throw new Error("transport unavailable"); } };
+
+function checkoutTransport(options: {
+  attempts?: string[];
+  successful?: string;
+  revision?: string;
+}) {
+  return {
+    fetch: async (_url: string, auth: any, cacheRoot: string) => {
+      const identity = auth?.identityId ?? "anonymous";
+      options.attempts?.push(identity);
+      if (options.successful && identity !== options.successful) throw new Error("authentication failed");
+      const checkout = join(cacheRoot, "checkout");
+      mkdirSync(checkout, { recursive: true });
+      writeFileSync(join(checkout, "README.md"), "source\n");
+      const revision = options.revision ?? "a".repeat(40);
+      return { checkout, revision, digest: `sha256:${revision}`, protocol: 1 as const };
+    },
+  };
+}
 
 test("source fetcher uses a persistent GitHub archive cache when Git is unavailable", async () => {
   const root = mkdtempSync(join(tmpdir(), "mao-source-fetcher-"));
@@ -17,7 +37,7 @@ test("source fetcher uses a persistent GitHub archive cache when Git is unavaila
   try {
     const fetcher = new SourceFetcher({
       cacheRoot: root,
-      gitExecutable: "",
+      transport: unavailableTransport,
       fetcher: async (input) => {
         calls.push(String(input));
         if (String(input).includes("api.github.com")) return new Response(JSON.stringify({ default_branch: "main" }), { status: 200 });
@@ -48,7 +68,7 @@ test("source fetcher rejects unsafe archive paths and unsupported repositories w
     for (const offset of [malicious.indexOf("xx/escape"), malicious.lastIndexOf("xx/escape")]) malicious.write("..", offset);
     const unsafe = new SourceFetcher({
       cacheRoot: root,
-      gitExecutable: "",
+      transport: unavailableTransport,
       fetcher: async (input) => String(input).includes("api.github.com")
         ? new Response(JSON.stringify({ default_branch: "main" }), { status: 200 })
         : new Response(new Uint8Array(malicious), { status: 200 }),
@@ -56,7 +76,7 @@ test("source fetcher rejects unsafe archive paths and unsupported repositories w
     });
     await expect(unsafe.fetch("https://github.com/owner/repo")).rejects.toThrow("unsafe path");
 
-    const unsupported = new SourceFetcher({ cacheRoot: root, gitExecutable: "", fetcher: async () => new Response(null, { status: 500 }) });
+    const unsupported = new SourceFetcher({ cacheRoot: root, transport: unavailableTransport, fetcher: async () => new Response(null, { status: 500 }) });
     await expect(unsupported.fetch("https://git.example.com/owner/repo.git")).rejects.toBeInstanceOf(SourceToolUnavailableError);
   } finally {
     rmSync(root, { recursive: true, force: true });
@@ -67,7 +87,7 @@ test("GitHub ZIP rejects links, reserved paths and oversized downloads or expans
   const root = mkdtempSync(join(tmpdir(), "mao-source-archive-"));
   try {
     const fixture = (zip: Buffer, limit = 4096, headers?: HeadersInit) => new SourceFetcher({
-      cacheRoot: root, gitExecutable: "", runner: noCommands, archiveLimitBytes: limit,
+      cacheRoot: root, transport: unavailableTransport, runner: noCommands, archiveLimitBytes: limit,
       fetcher: async input => String(input).includes("api.github.com")
         ? Response.json({default_branch:"main"}) : new Response(new Uint8Array(zip), {headers}),
     });
@@ -96,7 +116,7 @@ test("only native Foreman execution without Git fetches a declared GitHub archiv
     sources: [{ id: "r", projectId: "p", kind: "repo_url" as const, repoUrl: repository, metadata: {}, createdAt: "" }] };
   let requests = 0;
   let failure = true;
-  const provider = (gitExecutable: string) => new SourceFetcher({cacheRoot:root, gitExecutable, runner:noCommands,
+  const provider = () => new SourceFetcher({cacheRoot:root, transport: unavailableTransport, runner:noCommands,
     fetcher: async input => {
       requests++;
       if (failure) return new Response(null, {status:403});
@@ -110,12 +130,12 @@ test("only native Foreman execution without Git fetches a declared GitHub archiv
   try {
     await prepare(true, false);
     await prepare(false, true);
-    await prepare(false, false, provider("git"));
+    await prepare(false, false, provider());
     for (const url of ["https://git.example.com/owner/repo", "http://github.com/owner/repo", "https://github.com:444/owner/repo", "https://user:secret@github.com/owner/repo"]) {
       project.sources[0].repoUrl = url;
       await prepare(false, false);
     }
-    expect(requests).toBe(0);
+    expect(requests).toBe(1);
     project.sources[0].repoUrl = repository;
     expect(await prepare(false, false)).toContain("source repository metadata unavailable (403)");
     failure = false;
@@ -123,12 +143,12 @@ test("only native Foreman execution without Git fetches a declared GitHub archiv
     const checkout = fetcher.cached(repository)!.checkout;
     expect(task).toContain("github-archive");
     expect(task).toContain(JSON.stringify(checkout));
-    expect(requests).toBe(3);
+    expect(requests).toBe(4);
     const operator = await prepareProjectSources(project, () => undefined, [root], {
       native:true, strict:true, cloneRepositories:false, sourceFetcher:fetcher,
     });
     expect(operator.facts[0]).toMatchObject({ folder:checkout, source_tool:"github-archive" });
-    expect(requests).toBe(3);
+    expect(requests).toBe(4);
     operator.close();
   } finally {
     sources.close();
@@ -148,23 +168,13 @@ test("source fetcher tries registered Git identities and records the successful 
   try {
     const fetcher = new SourceFetcher({
       cacheRoot: root,
-      gitExecutable: "git",
-      identityResolver: async () => [{ identityId: "identity-1", env: {
-        GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "http.https://github.com.extraheader",
-        GIT_CONFIG_VALUE_0: "Authorization: Basic secret",
-      } }],
+      authResolver: async () => [{ identityId: "identity-1", kind: "http-basic", credential: { kind: "basic", username: "user", secret: "secret" } }],
       identitySuccess: async (_url, identityId) => { successes.push(identityId); },
-      runner: async (argv, options) => {
-        if (argv.includes("clone")) {
-          attempts.push(options?.env?.GIT_CONFIG_VALUE_0 ?? "anonymous");
-          return { exitCode: options?.env?.GIT_CONFIG_VALUE_0 ? 0 : 1, stdout: new Uint8Array(), stderr: new Uint8Array() };
-        }
-        return { exitCode: 0, stdout: new TextEncoder().encode("a".repeat(40)), stderr: new Uint8Array() };
-      },
+      transport: checkoutTransport({ attempts, successful: "identity-1" }),
     });
     const result = await fetcher.fetch(repository);
     expect(result.tool).toBe("git");
-    expect(attempts).toEqual(["Authorization: Basic secret"]);
+    expect(attempts).toEqual(["identity-1"]);
     expect(successes).toEqual(["identity-1"]);
     expect(fetcher.cached(repository)).toEqual(result);
   } finally { rmSync(root, { recursive: true, force: true }); }
@@ -176,22 +186,11 @@ test("source fetcher falls back to anonymous access only after registered identi
   try {
     const fetcher = new SourceFetcher({
       cacheRoot: root,
-      gitExecutable: "git",
-      identityResolver: async () => [{ identityId: "identity-1", env: {
-        GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "http.https://github.com.extraheader",
-        GIT_CONFIG_VALUE_0: "Authorization: Basic secret",
-      } }],
-      runner: async (argv, options) => {
-        if (argv.includes("clone")) {
-          const attempt = options?.env?.GIT_CONFIG_VALUE_0 ?? "anonymous";
-          attempts.push(attempt);
-          return { exitCode: attempt === "anonymous" ? 0 : 1, stdout: new Uint8Array(), stderr: new Uint8Array() };
-        }
-        return { exitCode: 0, stdout: new TextEncoder().encode("c".repeat(40)), stderr: new Uint8Array() };
-      },
+      authResolver: async () => [{ identityId: "identity-1", kind: "http-basic", credential: { kind: "basic", username: "user", secret: "secret" } }],
+      transport: checkoutTransport({ attempts, successful: "anonymous", revision: "c".repeat(40) }),
     });
     await fetcher.fetch(repository);
-    expect(attempts).toEqual(["Authorization: Basic secret", "anonymous"]);
+    expect(attempts).toEqual(["identity-1", "anonymous"]);
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
@@ -201,18 +200,11 @@ test("project source preparation forwards a manually selected Git identity", asy
   try {
     const fetcher = new SourceFetcher({
       cacheRoot: root,
-      gitExecutable: "git",
-      identityResolver: async (_url, identityId) => {
+      authResolver: async (_url, identityId) => {
         selected = identityId;
-        return [{ identityId: identityId ?? "unexpected", env: {
-          GIT_CONFIG_COUNT: "1",
-          GIT_CONFIG_KEY_0: "http.https://github.com.extraheader",
-          GIT_CONFIG_VALUE_0: "Authorization: Basic selected",
-        } }];
+        return [{ identityId: identityId ?? "unexpected", kind: "http-basic", credential: { kind: "basic", username: "user", secret: "selected" } }];
       },
-      runner: async (argv) => argv.includes("clone")
-        ? { exitCode: 0, stdout: new Uint8Array(), stderr: new Uint8Array() }
-        : { exitCode: 0, stdout: new TextEncoder().encode("b".repeat(40)), stderr: new Uint8Array() },
+      transport: checkoutTransport({ successful: "identity-manual", revision: "b".repeat(40) }),
     });
     const project = {
       id: "project-manual-identity", name: "Manual identity", metadata: {}, createdAt: "", updatedAt: "", secretRequests: [],
@@ -236,7 +228,7 @@ test("source fetcher adopts a checkout prepared by the trusted Foreman", () => {
     mkdirSync(checkout, { recursive: true });
     writeFileSync(join(checkout, "README.md"), "prepared by foreman\n");
     writeFileSync(join(checkout, ".mao-source.json"), JSON.stringify({ revision: "abc123", digest: "sha256:" + "a".repeat(64), tool: "git" }));
-    const fetcher = new SourceFetcher({ cacheRoot: root, gitExecutable: "" });
+    const fetcher = new SourceFetcher({ cacheRoot: root });
     const adopted = fetcher.adopt("https://github.com/owner/repo.git", checkout);
     expect(adopted?.revision).toBe("abc123");
     expect(adopted?.tool).toBe("git");
@@ -255,7 +247,7 @@ test("project source preparation mounts a Foreman-adopted checkout without fetch
     const checkout = join(workspace, "project");
     mkdirSync(checkout, { recursive: true });
     writeFileSync(join(checkout, "package.json"), "{\"name\":\"prepared\"}\n");
-    const fetcher = new SourceFetcher({ cacheRoot: root, gitExecutable: "" });
+    const fetcher = new SourceFetcher({ cacheRoot: root });
     const adopted = fetcher.adopt("https://github.com/owner/repo.git", checkout);
     expect(adopted).toBeDefined();
     const project = {

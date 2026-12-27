@@ -6,9 +6,8 @@ import { authoredProjectSourceFormat, extractAuthoredProjectSource, readAuthored
 import { digestBytes } from "./legacy/foundation";
 import type { Project } from "./models";
 import { projectSourceFacts, repositoryReference, requirementsOnlySourceReady } from "./project-sources";
-import { runCommand } from "../runtime/podman";
-import { resolveGitExecutable } from "../runtime/git";
 import { SourceFetcher, type GitCredentialAttempt } from "./source-fetcher";
+import type { GitAuthMaterial } from "./git-credentials";
 
 export type ProjectSourceMount = { source: string; index: number };
 export const projectSourceRoot = "/mao/sources";
@@ -59,6 +58,8 @@ export interface PrepareProjectSourcesOptions {
   sourceCacheRoot?: string;
   /** Injected source provider for tests or a deployment-specific fetcher. */
   sourceFetcher?: SourceFetcher;
+  /** Resolve structured Git credentials for the TypeScript transport. */
+  authResolver?: (url: string, identityId?: string) => Promise<GitAuthMaterial[]>;
   /** Permission scoped to a native Foreman execution. Never passed by planning or verification. */
   githubArchiveSignal?: AbortSignal;
   /** Resolve an optional persisted Git identity for source cloning. */
@@ -76,13 +77,12 @@ export async function prepareProjectSources(
   const cloneRepositories = options.cloneRepositories ?? true;
   const strict = options.strict ?? false;
   const sourceFetcher = options.sourceFetcher ?? (options.sourceCacheRoot ? new SourceFetcher({
-    cacheRoot: options.sourceCacheRoot, identityResolver: options.identityResolver, identitySuccess: options.identitySuccess,
+    cacheRoot: options.sourceCacheRoot, authResolver: options.authResolver, identitySuccess: options.identitySuccess,
   }) : undefined);
   const protectedRoots = [...protectedPaths.filter((path) => path !== ":memory:").map((path) => {
     try { return realpathSync(path); } catch { return resolve(path); }
   }), ...(process.platform === "linux" ? ["/dev", "/proc", "/sys"] : [])];
   const facts = projectSourceFacts(project, options.native ?? false);
-  const git = resolveGitExecutable();
   const mounts: ProjectSourceMount[] = [];
   let staging: string | undefined;
   const close = () => {
@@ -137,22 +137,7 @@ export async function prepareProjectSources(
           };
           hostPath = fetched.checkout;
         } else {
-          staging ??= mkdtempSync(join(tmpdir(), "mao-source-"));
-          const checkout = join(staging, String(index));
-          const cloned = await runCommand([git, "clone", "--depth", "1", "--no-tags", "--", source.repoUrl, checkout], {
-            timeoutMs: 180_000,
-            env: { GIT_TERMINAL_PROMPT: "0", GIT_CONFIG_NOSYSTEM: "1" },
-          });
-          if (cloned.exitCode !== 0) throw new Error("project repository clone failed");
-          const revision = await runCommand([git, "-C", checkout, "rev-parse", "HEAD"], {
-            timeoutMs: 30_000,
-            env: { GIT_TERMINAL_PROMPT: "0", GIT_CONFIG_NOSYSTEM: "1" },
-          });
-          if (revision.exitCode !== 0) throw new Error("project repository revision lookup failed");
-          const commit = new TextDecoder().decode(revision.stdout).trim();
-          if (!/^[0-9a-f]{40}$/i.test(commit)) throw new Error("project repository revision is invalid");
-          facts[offset] = { ...facts[offset], commit, checkout: `intake://${project.id}/${source.id}` };
-          hostPath = checkout;
+          throw new Error("source fetcher is required for repository sources");
         }
       } else if (source.kind === "repo_url" && source.repoUrl && !cloneRepositories) {
         if (!repositoryReference(source.repoUrl, "intake") && strict) throw new Error("project-repository-invalid");

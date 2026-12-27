@@ -3,9 +3,9 @@ import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, re
 import { chmod, mkdir, unlink } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { visitZipFiles, writeArchiveStream } from "./business-archive-files";
-import { runCommand, type CommandRunner } from "../runtime/podman";
-import { resolveGitExecutable } from "../runtime/git";
 import { repositoryReference } from "./project-sources";
+import { HttpGitTransport, type GitRemoteTransport } from "./git-http-transport";
+import type { GitAuthMaterial } from "./git-credentials";
 
 export type SourceFetchResult = {
   checkout: string;
@@ -16,9 +16,11 @@ export type SourceFetchResult = {
 
 export type SourceFetcherOptions = {
   cacheRoot: string;
-  runner?: CommandRunner;
   fetcher?: typeof fetch;
-  gitExecutable?: string;
+  transport?: GitRemoteTransport;
+  authResolver?: (url: string, identityId?: string) => Promise<GitAuthMaterial[]>;
+  /** @deprecated retained for fixture compatibility. Native Git is never used. */
+  runner?: unknown;
   archiveLimitBytes?: number;
   identityResolver?: (url: string, identityId?: string) => Promise<GitCredentialAttempt[]>;
   identitySuccess?: (url: string, identityId: string) => Promise<void>;
@@ -35,8 +37,9 @@ export class SourceToolUnavailableError extends Error {
   readonly tool: string;
   readonly source: string;
 
-  constructor(tool: string, source: string) {
+  constructor(tool: string, source: string, options?: ErrorOptions) {
     super(`source tool ${tool} is unavailable for ${source}`);
+    if (options?.cause) this.cause = options.cause;
     this.name = "SourceToolUnavailableError";
     this.tool = tool;
     this.source = source;
@@ -121,14 +124,14 @@ async function extractRepository(archive: string, checkout: string, limit: numbe
 }
 
 export class SourceFetcher {
-  private readonly runner: CommandRunner;
   private readonly fetcher: typeof fetch;
+  private readonly transport: GitRemoteTransport;
   private readonly archiveLimitBytes: number;
   private readonly inFlight = new Map<string, Promise<SourceFetchResult>>();
 
   constructor(private readonly options: SourceFetcherOptions) {
-    this.runner = options.runner ?? runCommand;
     this.fetcher = options.fetcher ?? fetch;
+    this.transport = options.transport ?? new HttpGitTransport(this.fetcher);
     this.archiveLimitBytes = options.archiveLimitBytes ?? DEFAULT_ARCHIVE_LIMIT;
     if (!Number.isSafeInteger(this.archiveLimitBytes) || this.archiveLimitBytes < 1) throw new Error("invalid source archive size limit");
     mkdirSync(resolve(options.cacheRoot), { recursive: true });
@@ -151,7 +154,7 @@ export class SourceFetcher {
   async fetchMissingGithubArchive(url: string, signal: AbortSignal): Promise<SourceFetchResult | undefined> {
     const reference = repositoryReference(url, "intake");
     const github = reference && githubRepository(reference);
-    if (!reference || !github || this.git()) return;
+    if (!reference || !github) return;
     const root = join(resolve(this.options.cacheRoot), cacheKey(reference));
     return this.cached(reference) ?? this.githubArchive(reference, github.owner, github.repository, root, join(root, "checkout"), signal);
   }
@@ -203,61 +206,33 @@ export class SourceFetcher {
     }
   }
 
-  private git() {
-    return this.options.gitExecutable !== undefined
-      ? this.options.gitExecutable || undefined
-      : Bun.which("git") ? resolveGitExecutable() : undefined;
-  }
-
   private async fetchInternal(url: string, identityId?: string): Promise<SourceFetchResult> {
     const root = join(resolve(this.options.cacheRoot), cacheKey(url));
     const checkout = join(root, "checkout");
     const cached = readCache(checkout, url);
     if (cached) return cached;
-    const git = this.git();
-    if (git) return this.clone(url, root, checkout, git, identityId);
-    const github = githubRepository(url);
-    if (!github) throw new SourceToolUnavailableError("git", url);
-    return this.githubArchive(url, github.owner, github.repository, root, checkout);
-  }
-
-  private async clone(url: string, root: string, checkout: string, git: string, identityId?: string): Promise<SourceFetchResult> {
-    const temporary = mkdtempSync(join(resolve(this.options.cacheRoot), ".source-fetch-"));
-    const temporaryCheckout = join(temporary, "checkout");
+    const attempts = this.options.authResolver ? await this.options.authResolver(url, identityId) : [];
+    const candidates = [...attempts, undefined];
     try {
-      const attempts = this.options.identityResolver ? await this.options.identityResolver(url, identityId) : [];
-      // Prefer a registered identity, especially the cached remote match. Anonymous
-      // access remains the final fallback for public repositories.
-      const candidates = [...attempts, { identityId: undefined, env: {} }];
       let lastError: unknown;
       for (const candidate of candidates) {
-        rmSync(temporaryCheckout, { recursive: true, force: true, maxRetries: 3 });
-        mkdirSync(temporaryCheckout, { recursive: true });
-        const env = { GIT_TERMINAL_PROMPT: "0", GIT_CONFIG_NOSYSTEM: "1", ...candidate.env };
-        const cloned = await this.runner([git, "clone", "--depth", "1", "--no-tags", "--", url, temporaryCheckout], {
-          timeoutMs: 180_000, env,
-        });
-        if (cloned.exitCode !== 0) {
-          lastError = new Error("project repository clone failed");
-          continue;
+        const temporary = mkdtempSync(join(resolve(this.options.cacheRoot), ".source-fetch-"));
+        try {
+          const fetched = await this.transport.fetch(url, candidate, temporary);
+          const result: SourceFetchResult = { checkout, revision: fetched.revision, digest: fetched.digest, tool: "git" };
+          this.commitCache(temporary, root, fetched.checkout, result, url);
+          if (candidate && "identityId" in candidate && this.options.identitySuccess) await this.options.identitySuccess(url, candidate.identityId);
+          return result;
+        } catch (error) {
+          lastError = error;
+        } finally {
+          if (existsSync(temporary)) rmSync(temporary, { recursive: true, force: true, maxRetries: 3 });
         }
-        const revision = await this.runner([git, "-C", temporaryCheckout, "rev-parse", "HEAD"], {
-          timeoutMs: 30_000, env,
-        });
-        const commit = new TextDecoder().decode(revision.stdout).trim();
-        if (revision.exitCode !== 0 || !/^[0-9a-f]{40}$/i.test(commit)) {
-          lastError = new Error("project repository revision is invalid");
-          continue;
-        }
-        const result: SourceFetchResult = { checkout, revision: commit, digest: `sha256:${commit}`, tool: "git" };
-        this.commitCache(temporary, root, temporaryCheckout, result, url);
-        if (candidate.identityId && this.options.identitySuccess) await this.options.identitySuccess(url, candidate.identityId);
-        return result;
       }
-      throw lastError ?? new Error("project repository clone failed");
-    } finally {
-      if (existsSync(temporary)) rmSync(temporary, { recursive: true, force: true, maxRetries: 3 });
-    }
+      const github = githubRepository(url);
+      if (github) return this.githubArchive(url, github.owner, github.repository, root, checkout);
+      throw new SourceToolUnavailableError("git-http", url, lastError instanceof Error ? { cause: lastError } : undefined);
+    } finally { /* each transport attempt owns and cleans its temporary root */ }
   }
 
   private async githubArchive(url: string, owner: string, repository: string, root: string, checkout: string, cancellation?: AbortSignal): Promise<SourceFetchResult> {

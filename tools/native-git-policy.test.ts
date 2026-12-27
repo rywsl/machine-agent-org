@@ -49,6 +49,7 @@ test("reports deployment package dependencies and ignores tests or output copies
     "backend/tests/fixture.test.ts": 'Bun.spawn(["git", "init"]);',
     "output/backend/src/copied.ts": 'Bun.which("git");',
     "backend/src/git-lfs.ts": 'const origin = "https://git-lfs.github.com/spec/v1";',
+    "backend/src/git-metadata.ts": 'const status = { credentialProvider: "git-credential-manager" };',
   }, (root) => {
     expect(nativeGitPolicyProblems(root)).toEqual([
       "deploy/mao-foreman.Containerfile:1 git-package 生产镜像禁止把 Git、Git LFS 或 openssh-client 作为运行时依赖",

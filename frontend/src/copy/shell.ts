@@ -23,6 +23,7 @@ export const shell = {
   "项目来源待识别": ["Project source not yet identified", "プロジェクトの取得元は未特定です", "프로젝트 출처 미확인", "Source du projet à identifier", "Projektquelle noch unbekannt", "Origen del proyecto sin identificar", "Origem do projeto não identificada", "Источник проекта ещё не определён"],
   "主导航": ["Main navigation", "メインナビゲーション", "기본 탐색", "Navigation principale", "Hauptnavigation", "Navegación principal", "Navegação principal", "Основная навигация"],
   "关闭侧边栏": ["Close sidebar", "サイドバーを閉じる", "사이드바 닫기", "Fermer la barre latérale", "Seitenleiste schließen", "Cerrar barra lateral", "Fechar barra lateral", "Закрыть боковую панель"],
+  "固定侧边栏": ["Pin sidebar", "サイドバーを固定", "사이드바 고정", "Épingler la barre latérale", "Seitenleiste anheften", "Fijar barra lateral", "Fixar barra lateral", "Закрепить боковую панель"],
   "全局操作": ["Global actions", "共通操作", "전체 작업", "Actions globales", "Globale Aktionen", "Acciones globales", "Ações globais", "Общие действия"],
   "打开 Machine浏览": ["Open Machine browse", "Machine ブラウズを開く", "Machine 브라우징 열기", "Ouvrir Machine browse", "Machine-Browsing öffnen", "Abrir navegación de Machine", "Abrir navegação da Machine", "Открыть просмотр Machine"],
   "Machine浏览": ["Machine browse", "Machine ブラウズ", "Machine 브라우징", "Machine browse", "Machine-Browsing", "Navegación de Machine", "Navegação da Machine", "Просмотр Machine"],

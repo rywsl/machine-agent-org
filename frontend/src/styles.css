@@ -948,6 +948,11 @@ body:has(.app-shell.sidebar-open.dock-right)::before {
   color: var(--ink);
   border-color: var(--border-strong);
 }
+.sidebar-action-icon {
+  width: 15px;
+  height: 15px;
+  display: block;
+}
 .nav-list {
   display: grid;
   gap: 6px;
@@ -1128,6 +1133,11 @@ body:has(.app-shell.sidebar-open.dock-right)::before {
 .mao-float.is-hover-open {
   visibility: hidden;
   pointer-events: none;
+}
+.mao-float.is-hover-open.is-hover-opening {
+  visibility: visible;
+  pointer-events: auto;
+  opacity: 0;
 }
 .mao-left {
   left: 14px;

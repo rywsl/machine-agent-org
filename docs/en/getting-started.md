@@ -25,7 +25,7 @@ bun run factory runtime status
 - Check [service health](http://127.0.0.1:3000/healthz). If [readiness](http://127.0.0.1:3000/readyz) returns 503, use the [runtime guide](runtime.md) to check local state storage and the selected runtime.
 - If you have a trusted package, [import the archive](business-archives.md), complete acceptance and proceed to step 4.
 
-Select **MAO** to open the sidebar. On desktop, drag the button to either edge. It stays in view when you resize the window. At widths of 720 pixels or less, the button stays in the upper left and choosing a page closes the sidebar. Press `Esc` within the sidebar to close it and return focus to **MAO**.
+Select **MAO** to open the sidebar. On desktop, drag the button to either edge. It stays in view when you resize the window. Hovering briefly opens the sidebar, while a quick press or drag keeps the button available for interaction. A hover-open sidebar shows a pin action in its title bar. Click it to keep the sidebar open. The title-bar action becomes the close control after the sidebar is fixed. At widths of 720 pixels or less, the button stays in the upper left and choosing a page closes the sidebar. Press `Esc` within the sidebar to close it and return focus to **MAO**.
 
 If MAO opens in Simplified Chinese, select **MAO → 设置 → 界面语言 → English**. To use English for future Foreman and Operator turns, also select **Prompt language → English**.
 

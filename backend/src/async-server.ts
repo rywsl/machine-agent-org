@@ -3,6 +3,7 @@ import { DesktopSharingHub, type RemoteDesktopRegistration } from "./desktop-sha
 import { CrossDeskDeviceRegistry } from "./crossdesk-device-registry";
 import { crossDeskDeviceApiPath, handleCrossDeskDeviceApi } from "./crossdesk-device-http";
 import { hostRelease } from "./crossdesk-release";
+import type { CrossDeskReleaseConfigSource } from "./crossdesk-release";
 import { CrossDeskDeviceBootstrapLease, CrossDeskDeviceLease, crossDeskDeviceHeartbeat, type CrossDeskDeviceBootstrap, type CrossDeskDeviceRegistration } from "./crossdesk-device-lease";
 import { crossDeskProjectionSources, type CrossDeskProjectionPeer } from "./crossdesk-device-source";
 import type { ClusterCapabilityProjectionResolver, ClusterCapabilityTargetResolver } from "./capabilities/cluster";
@@ -154,6 +155,7 @@ import { ClusterNodeIdentity, publicClusterNodeRecord, readClusterNodeConfig, wi
 import { ensureDesktopMachineLifecycle, resolveDesktopMachineId } from "./desktop-machine";
 import { clusterNodeApiPath, handleClusterNodeApi } from "./cluster-node-http";
 import { ClusterNodeRegistry } from "./cluster-node-registry";
+import { GitRepository } from "./git-core";
 
 const headers = { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" };
 const response = (value: unknown, status = 200): Response => {
@@ -174,12 +176,12 @@ const publicUnit = <T extends { sessionId?: string }>(unit: T) => {
 };
 const platformBackupName = (value: unknown): string | undefined => typeof value === "string" && /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(value) ? value : undefined;
 
-function asyncConstitutionProjection(root: string, projection: ReturnType<typeof webConstitution>) {
+async function asyncConstitutionProjection(root: string, projection: ReturnType<typeof webConstitution>) {
   const registry = readGovernedRegistry(root)?.registry;
   if (!registry || process.env.MAO_CONSTITUTION_AUTHORITY_DIR?.trim()) return projection;
-  if (!existsSync(registry) || !Bun.which("git")) return { ...projection, available: false, status: "unavailable", version: null };
-  const git = Bun.spawnSync(["git", "-C", registry, "rev-parse", "HEAD"], { stdout: "pipe", stderr: "pipe" });
-  const version = git.exitCode === 0 ? new TextDecoder().decode(git.stdout).trim() : null;
+  if (!existsSync(registry)) return { ...projection, available: false, status: "unavailable", version: null };
+  let version: string | null = null;
+  try { version = await new GitRepository(join(registry, ".git")).resolve("HEAD", "commit"); } catch { version = null; }
   return version
     ? { ...projection, epoch: version, version }
     : { ...projection, available: false, status: "uninitialized", version: null };
@@ -365,7 +367,7 @@ export type AsyncBusinessAppOptions = AsyncStorageFactoryOptions & Pick<ArchiveR
   /** Host-side registration receipt returned by CrossDesk device bootstrap. */
   crossdeskDeviceRegistration?: CrossDeskDeviceRegistration;
   crossdeskDeviceBootstrap?: CrossDeskDeviceBootstrap;
-  crossdeskRelease?: { publicKey: string; manifest: string; requireChannel?: boolean };
+  crossdeskRelease?: CrossDeskReleaseConfigSource;
   browserOwner?: { managedBrowser: ManagedBrowser; workbench: BrowserWorkbench; researchBrowser?: ResearchBrowserRuntime };
   stopArchiveRun?: (runId: string) => Promise<void>;
   dispatchers?: AsyncDispatchers;
@@ -1908,7 +1910,7 @@ export function createAsyncApp(options: AsyncBusinessAppOptions = {}): AsyncBusi
         ]);
         const storedConstitution = await business.getPlatformRecord(constitutionActiveKey);
         const activeConstitution = await describedConstitution(business.db, constitutionView(asyncRoot, storedConstitution));
-        const constitution = asyncConstitutionProjection(asyncRoot, webConstitution(activeConstitution));
+        const constitution = await asyncConstitutionProjection(asyncRoot, webConstitution(activeConstitution));
         const storedPlatform = await business.getPlatformRecord("platform_settings");
         const platformSettings = mergePlatformSettings(defaultPlatformSettings(env), stripRemovedPlatformSettings(storedPlatform?.value), storedPlatform?.updatedAt);
         const webSecrets = secrets.map(secret => ({
@@ -4550,11 +4552,9 @@ export function createAsyncApp(options: AsyncBusinessAppOptions = {}): AsyncBusi
 /** Starts the Promise-only control plane without constructing the sync server. */
 export async function startAsyncServer(options: AsyncBusinessAppOptions & { port?: number; hostname?: string } = {}): Promise<AsyncServer> {
   const runtimeEnv = options.env ?? process.env;
-  const releaseConfigured = Boolean(options.crossdeskRelease?.manifest || runtimeEnv.MAO_CROSSDESK_MANIFEST);
   const configured = withClusterNodeDefaults({
     ...options,
-    desktopAutoStart: options.desktopAutoStart ?? (runtimeEnv.MAO_DESKTOP_AUTOSTART === "1"
-      || releaseConfigured && runtimeEnv.MAO_DESKTOP_AUTOSTART !== "0"),
+    desktopAutoStart: options.desktopAutoStart ?? runtimeEnv.MAO_DESKTOP_AUTOSTART === "1",
   });
   const nodeIdentity = new ClusterNodeIdentity(readClusterNodeConfig(configured.env ?? process.env));
   const clusterNodeRegistry = new ClusterNodeRegistry(join(nodeIdentity.config.stateRoot, "cluster", "nodes.sqlite"));

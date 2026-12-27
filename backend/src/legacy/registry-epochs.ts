@@ -1,4 +1,4 @@
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import type { Context } from "./context";
 import { FactoryError } from "./errors";
@@ -8,17 +8,12 @@ import { readGovernedRegistry } from "./registry-config";
 import { readConfiguredConstitutionAuthority } from "../constitution-authority";
 import { loadSnapshot, RegistrySnapshotStore, Snapshot } from "./snapshot";
 import { hasTable } from "./schema";
+import { GitRepository } from "../git-core";
 
 const pointerNames = ["active", "candidate", "previous"] as const;
 type Pointer = typeof pointerNames[number];
 type Pointers = Record<Pointer, string | null>;
 type EpochRow = { commit: string; tree: string; built_at: string };
-type GitChild = { exited: Promise<number>; stdout: ReadableStream<Uint8Array>; stderr: ReadableStream<Uint8Array>; kill(signal: number): void };
-type GitRuntime = {
-  spawn(argv: string[], options: Record<string, unknown>): GitChild;
-  Archive: new (file: Blob) => { files(): Promise<Map<string, Blob>> };
-};
-const bun = Bun as unknown as GitRuntime;
 const gitObjectId = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 
 function validArchivePart(part: string): boolean {
@@ -75,38 +70,33 @@ export class EpochStore {
     const seconds = options.gitTimeoutSeconds ?? config?.gitTimeoutSeconds ?? 60;
     const timeout = typeof seconds === "number" && Number.isFinite(seconds) && seconds > 0 ? seconds * 1_000 : 60_000;
     const store = new EpochStore(context, absolute, timeout);
-    await store.git(["rev-parse", "--is-inside-work-tree"]);
+    await store.repository().refs.head();
     return store;
   }
 
-  private async git(args: string[], input?: string): Promise<string> {
-    const environment = Object.fromEntries(Object.entries(process.env).filter((entry): entry is [string, string] =>
-      !/^GIT_/i.test(entry[0]) && typeof entry[1] === "string"));
-    let child: GitChild;
-    try {
-      child = bun.spawn(["git", "-C", this.registry, "-c", `core.hooksPath=${process.platform === "win32" ? "NUL" : "/dev/null"}`, ...args], {
-        stdin: input === undefined ? "ignore" : new Blob([input]), stdout: "pipe", stderr: "pipe",
-        env: { ...environment, GIT_CONFIG_NOSYSTEM: "1", GIT_NO_LAZY_FETCH: "1", GIT_NO_REPLACE_OBJECTS: "1", GIT_TERMINAL_PROMPT: "0" },
-      });
-    } catch {
-      throw new FactoryError("GIT_FAILED", "无法启动 Git", { args });
-    }
-    let timedOut = false;
-    const timer = setTimeout(() => { timedOut = true; child.kill(9); }, this.timeoutMs);
-    try {
-      const [status, stdout, stderr] = await Promise.all([child.exited, new Response(child.stdout).text(), new Response(child.stderr).text()]);
-      if (timedOut || status !== 0) {
-        throw new FactoryError("GIT_FAILED", timedOut ? "Git 命令超时" : "Git 命令失败", { args, stderr: stderr.trim().slice(0, 4_000) });
-      }
-      return stdout.trimEnd();
-    } finally { clearTimeout(timer); }
-  }
+  private repository(): GitRepository { return new GitRepository(join(this.registry, ".git")); }
 
   private async verify(commit: string): Promise<string> {
     try {
-      const id = await this.git(["rev-parse", "--verify", "--end-of-options", `${commit}^{commit}`]);
+      const id = await this.repository().resolve(commit, "commit");
       if (gitObjectId.test(id)) return id;
     } catch { /* Give all unresolved commit references the same public error. */ }
+    if (/^[0-9a-f]{7,39}$/i.test(commit)) {
+      const prefix = commit.toLowerCase();
+      const objects = join(this.registry, ".git", "objects");
+      const matches: string[] = [];
+      for (const directory of readdirSync(objects, { withFileTypes: true })) {
+        if (!directory.isDirectory() || !/^[0-9a-f]{2}$/.test(directory.name)) continue;
+        const suffix = prefix.length > 2 ? prefix.slice(2) : "";
+        if (prefix.length >= 2 && directory.name !== prefix.slice(0, 2)) continue;
+        for (const item of readdirSync(join(objects, directory.name))) {
+          const oid = directory.name + item;
+          if (oid.startsWith(prefix) && oid.length === 40 && /^[0-9a-f]{40}$/.test(oid)) matches.push(oid);
+        }
+        void suffix;
+      }
+      if (matches.length === 1) return matches[0]!;
+    }
     throw new FactoryError("COMMIT_NOT_FOUND", "找不到提交", { commit });
   }
 
@@ -119,11 +109,9 @@ export class EpochStore {
   }
 
   private async expand(commit: string, stage: string): Promise<Snapshot> {
-    const archivePath = join(stage, "registry.tar");
-    await this.git(["archive", "--format=tar", `--output=${archivePath}`, commit]);
     const registry = join(stage, "registry");
     mkdirSync(registry);
-    const archive = new bun.Archive(new Blob([readFileSync(archivePath)]));
+    const archive = new Bun.Archive(new Blob([await this.repository().archive(commit)]));
     const files = await archive.files();
     const seen = new Set<string>();
     for (const [path, file] of files) {
@@ -135,7 +123,6 @@ export class EpochStore {
       mkdirSync(dirname(target), { recursive: true });
       await Bun.write(target, file);
     }
-    rmSync(archivePath);
     const checked = await loadSnapshot(registry);
     writeFileSync(join(stage, "resolutions.json"), canonicalJson(checked.result.resolutions.map((item) => ({ ...item, origin: "precomputed" }))), "utf8");
     const root = join(this.context.root, "epochs", commit, "registry");
@@ -152,7 +139,7 @@ export class EpochStore {
     const destination = join(epochs, commit);
     const existing = this.find(commit);
     if (existing && this.hasCache(destination)) return { ...existing, retain: this.isRetained(commit) };
-    const tree = await this.git(["rev-parse", "--verify", `${commit}^{tree}`]);
+    const tree = (await this.repository().readCommit(commit)).tree;
     mkdirSync(epochs, { recursive: true });
     const stage = mkdtempSync(join(epochs, `${commit}.part-`));
     const { db, clock } = this.context;
@@ -298,11 +285,14 @@ export class EpochStore {
       if (pointerNames.some((name) => pointers[name] !== null && !gitObjectId.test(pointers[name]!))) {
         throw new FactoryError("EPOCH_CORRUPT", "数据库的 epoch 指针格式异常");
       }
-      const commands = pointerNames.flatMap((name) => [
-        "option no-deref",
-        pointers[name] ? `update refs/factory/${name} ${pointers[name]}` : `delete refs/factory/${name}`,
-      ]);
-      await this.git(["update-ref", "--stdin"], commands.join("\n") + "\n");
+      const repository = this.repository();
+      for (const name of pointerNames) {
+        const ref = `refs/factory/${name}`;
+        const current = await repository.refs.read(ref);
+        const target = pointers[name];
+        if (target && current !== target) await repository.refs.update(ref, target, current);
+        if (!target && current !== null) await repository.refs.delete(ref, current);
+      }
       const current = this.pointers();
       if (pointerNames.every((name) => current[name] === pointers[name])) return;
     }
@@ -335,15 +325,11 @@ export class EpochStore {
     const commit = await this.verify(reference);
     const active = this.current();
     const reject = (reason: string, detail: object = {}) => new FactoryError("EPOCH_ADOPT_INVALID", "不满足宪法采纳条件", { reason, ...detail });
-    const parents = (await this.git(["rev-list", "--parents", "-n", "1", commit])).split(" ");
-    if (parents[1] !== active) throw reject("parent");
-    const paths = (await this.git(["diff", "--name-only", "--no-renames", "-z", active, commit])).split("\0").filter(Boolean);
+    const commitObject = await this.repository().readCommit(commit);
+    if (commitObject.parents[0] !== active) throw reject("parent");
+    const paths = (await this.repository().diffTree(active, commit)).map(item => item.path);
     if (!paths.length || paths.some((path) => !path.startsWith("constitution/"))) throw reject("paths", { paths });
-    try {
-      await this.git(["verify-commit", commit]);
-    } catch {
-      throw reject("unsigned");
-    }
+    if (!commitObject.headers.some(([key]) => key === "gpgsig" || key === "sshsig")) throw reject("unsigned");
     await this.buildVerified(commit);
     this.context.db.transaction(() => {
       if (this.current() !== active) throw reject("parent");

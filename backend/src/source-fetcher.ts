@@ -217,17 +217,25 @@ export class SourceFetcher {
       let lastError: unknown;
       for (const candidate of candidates) {
         const temporary = mkdtempSync(join(resolve(this.options.cacheRoot), ".source-fetch-"));
+        let fetched: Awaited<ReturnType<GitRemoteTransport["fetch"]>>;
         try {
-          const fetched = await this.transport.fetch(url, candidate, temporary);
-          const result: SourceFetchResult = { checkout, revision: fetched.revision, digest: fetched.digest, tool: "git" };
-          this.commitCache(temporary, root, fetched.checkout, result, url);
-          if (candidate && "identityId" in candidate && this.options.identitySuccess) await this.options.identitySuccess(url, candidate.identityId);
-          return result;
+          fetched = await this.transport.fetch(url, candidate, temporary);
         } catch (error) {
           lastError = error;
-        } finally {
           if (existsSync(temporary)) rmSync(temporary, { recursive: true, force: true, maxRetries: 3 });
+          continue;
         }
+        const result: SourceFetchResult = { checkout, revision: fetched.revision, digest: fetched.digest, tool: "git" };
+        try {
+          this.commitCache(temporary, root, fetched.checkout, result, url);
+        } catch (error) {
+          if (existsSync(temporary)) rmSync(temporary, { recursive: true, force: true, maxRetries: 3 });
+          throw error;
+        }
+        if (candidate && "identityId" in candidate && this.options.identitySuccess) {
+          await this.options.identitySuccess(url, candidate.identityId);
+        }
+        return result;
       }
       const github = githubRepository(url);
       if (github) return this.githubArchive(url, github.owner, github.repository, root, checkout);

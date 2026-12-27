@@ -5,5 +5,5 @@ export function gitHttpResponse(url: string, body: Uint8Array): Response {
   const service = discovery ?? parsed.pathname.split("/").at(-1);
   if (service !== "git-upload-pack" && service !== "git-receive-pack") throw new Error("unexpected Git exchange");
   const contentType = "application/x-" + service + (discovery ? "-advertisement" : "-result");
-  return new Response(body, { headers: { "content-type": contentType } });
+  return new Response(Buffer.from(body), { headers: { "content-type": contentType } });
 }

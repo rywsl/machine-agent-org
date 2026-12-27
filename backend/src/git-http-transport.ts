@@ -188,13 +188,14 @@ export class HttpGitTransport implements GitRemoteTransport {
     await repository.importPack(pack);
     for (const id of wants) await repository.objects.read(id, "commit");
     await repository.objects.reachable(wants);
+    const files = await repository.checkoutFiles(selected.oid);
     const checkout = join(cacheRoot, "checkout");
-    await mkdir(checkout, { recursive: true });
-    for (const [path, entry] of await repository.files(selected.oid)) {
+    await mkdir(checkout);
+    for (const [path, entry] of files) {
       if (entry.kind === "gitlink") continue;
       const target = join(checkout, path);
       await mkdir(join(target, ".."), { recursive: true });
-      await writeFile(target, entry.data ?? Buffer.alloc(0), { mode: entry.mode === "100755" ? 0o755 : 0o644 });
+      await writeFile(target, entry.data ?? Buffer.alloc(0), { mode: entry.mode === "100755" ? 0o755 : 0o644, flag: "wx" });
       if (entry.mode === "120000") await chmod(target, 0o644);
     }
     const sourceDigest = digestBytes(await repository.archive(selected.oid));

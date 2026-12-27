@@ -36,7 +36,11 @@ generations, approvals, idempotency, receipts and production facts.
 - Next.js App Router
 - React and TypeScript
 - Bun for development, tests, builds and production startup
-- PostgreSQL for durable interface-owned state
+- PostgreSQL for durable interface-owned state when the interface introduces
+  app-owned drafts, preferences or other application-specific records. The
+  current baseline keeps production/interface facts, runtime generations and
+  action ledgers in the MAO Bun control-plane store, so a second database is
+  not required for those records.
 - SSE for live status updates unless a WebSocket requirement is explicitly
   approved and tested
 - React Flow or the repository's graph primitives for topology views
@@ -74,8 +78,11 @@ rollback path. Do not replace Next.js with another application framework.
   not a Machine effect.
 - Do not replay an operation with an unknown effect. Reconcile it through the
   original request and evidence contract.
-- Store interface-owned state separately from production facts. Production
-  facts remain owned by MAO and the Machine contract.
+- Keep any interface-owned drafts, preferences or application-specific
+  records in a separate PostgreSQL schema when that state is introduced.
+  Production/interface facts, runtime generations and action ledgers remain
+  owned by the MAO Bun control-plane store and the Machine contract. Never
+  create a second source of truth for those records.
 
 ## API and caching rules
 

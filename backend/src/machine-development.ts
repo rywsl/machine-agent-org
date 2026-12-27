@@ -494,7 +494,11 @@ export class MachineDevelopment {
       this.requireForeman(actor);
       if (state.localLifecycle && state.localLifecycle.status !== "removed") machineFailure("MACHINE_CONFIGURATION_CONFLICT", "当前 Machine 已有未移除的本机生命周期");
       if (state.localLifecycle) state.localLifecycleHistory = [...(state.localLifecycleHistory ?? []), state.localLifecycle].slice(-64);
-      const script = args.script && typeof args.script === "object" && !Array.isArray(args.script) ? args.script as Record<string, unknown> : undefined;
+      const script = args.script && typeof args.script === "object" && !Array.isArray(args.script)
+        ? args.script as Record<string, unknown>
+        : args.scriptId !== undefined || args.scriptAuthorActor !== undefined || args.commandDigest !== undefined
+          ? { id: args.scriptId, author: args.scriptAuthorActor, authorRole: args.scriptAuthorRole, context: args.scriptContext, commandDigest: args.commandDigest }
+          : undefined;
       const local = createLocalMachineLifecycle({ id: detail(args.lifecycleId ?? args.id, 192, "需要本机生命周期编号"), machineId,
         owner: lifecycleContext(actor, args.context, machineId), now: this.store.timestamp(), totalDeadline: detail(args.totalDeadline, 64, "需要本机生命周期截止时间"),
         ...(args.desired !== undefined && { desired: args.desired as "running" | "stopped" }),

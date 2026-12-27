@@ -12,6 +12,8 @@ function blocked(reason: string): never {
   failed = true;
   process.exitCode = 1;
   record(reason);
+  // GitHub check annotations should name the rule, never untrusted process arguments.
+  if (process.env.GITHUB_ACTIONS === "true") console.error("::error::native-git-free: " + reason);
   throw new Error("native-git-free: " + reason);
 }
 
@@ -38,6 +40,7 @@ for (const name of ["spawn", "spawnSync"] as const) {
     const settings = Array.isArray(command) ? options : command;
     try { assertNativeFreeExecutable(argv); }
     catch { blocked("native executable launch"); }
+    if (argv[0] === "/usr/bin/vm_stat") blocked("unexpected macOS memory probe");
     if (argv[0] !== process.execPath) blocked("unrecorded process launch");
     const env = nativeFreeEnvironment(settings?.env);
     if (trace) env.MAO_NATIVE_FREE_TRACE = trace;

@@ -16,7 +16,11 @@ import { readSeal, sealStream, uploadSnapshot, type SnapshotFiles } from "./exec
 import { ExecutionWorker, resultLimit } from "./execution-worker";
 
 type Identity={hostId:string;address:string;publicKey:string;privateKey:string};
-type NodeOptions={services?:HostHandlers;root:string;address:string;name?:string;capability?:Capacity;cacheBytes?:number;files?:SnapshotFiles};
+type NodeOptions={
+  services?:HostHandlers;root:string;address:string;name?:string;capability?:Capacity;cacheBytes?:number;files?:SnapshotFiles;
+  /** Local measurement only. Never sourced from the paired control plane or a task payload. */
+  availableMiB?: (required: number) => Promise<number>;
+};
 type Auth={owner:Owner;access:string;state:string};
 type Pending={resolve:(value:Allocation)=>void;reject:(reason:Error)=>void;timer:ReturnType<typeof setTimeout>};
 const closed=()=>new FactoryError("NODE_DISCONNECTED","执行节点连接已断开");
@@ -268,7 +272,7 @@ export class ExecutionNode {
         const response=await this.put("result",bytes,hostHeaders(auth,authority),signal);
         requireExecution(response.ok,"EXECUTION_RESULT_REJECTED","未确认执行回执");
       },
-    },()=>this.cap);
+    },()=>this.cap,this.options.availableMiB);
     this.worker=worker;
     let disconnected!:()=>void;
     this.done=new Promise<void>(resolve=>{disconnected=resolve;});

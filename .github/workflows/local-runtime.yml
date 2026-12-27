@@ -25,6 +25,9 @@ jobs:
           bun-version: 1.5.0
       - name: Verify TypeScript Git with an empty PATH
         run: bun --no-install --no-env-file run tools/verify-native-git-free.ts
+      - name: Verify native macOS memory measurements separately
+        if: runner.os == 'macOS'
+        run: bun --no-install --no-env-file test ./backend/tests/execution-plane.test.ts -t "node memory checks"
       - name: Boot a clean factory and exercise local workflows
         run: bun run verify:local --install --chrome
       - name: Rehearse cutover using isolated factory copies

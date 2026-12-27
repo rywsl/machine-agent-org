@@ -142,7 +142,12 @@ async function pairedTransfer(login:"ssh-agent"|"deploy-key"|"token"){
     },
   };
   const production=login==="token",pat="fixture-"+randomUuid(),originalFetch=globalThis.fetch;
-  const makeNode=()=>new ExecutionNode({root:folder,name:"logged-in",address:server.url.origin,services:production?undefined:{
+  // Reserve a deterministic memory budget for this transport fixture. The
+  // worker still checks each allocation against it. Real macOS memory probing
+  // is covered separately in execution-plane.test.ts and requires vm_stat.
+  const requestsMiB:number[]=[];
+  const makeNode=()=>new ExecutionNode({root:folder,name:"logged-in",address:server.url.origin,
+    availableMiB:async required=>{ requestsMiB.push(required);return 256; },services:production?undefined:{
     git:async(input,signal,ctx)=>{
       steps.push(ctx.gitStep!);
       return executeHostGit(input,signal,ctx,undefined,network);
@@ -309,6 +314,8 @@ async function pairedTransfer(login:"ssh-agent"|"deploy-key"|"token"){
     await plane.ledger.revoke("writer");
     expect((await send("push",last)).code).toBe("GIT_HOST_GRANT_INVALID");
     expect(calls.filter(c=>c==="push")).toHaveLength(2);
+    expect(requestsMiB.length).toBeGreaterThanOrEqual(calls.length);
+    expect([...new Set(requestsMiB)]).toEqual([256]);
     expect(JSON.stringify(await db.query("SELECT body FROM execution_tasks").all())).not.toContain(account);
     if(production) {
       const persisted=JSON.stringify([await list(),await db.query("SELECT * FROM management_git_repositories").all(),

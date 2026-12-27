@@ -69,6 +69,7 @@ import { spawnSync as spawnNode } from "node:child_process";
       'Bun.spawn({ cmd: ["C:/git/bin/SSH.EXE", "private-argument"] })',
       'Bun.spawnSync(["/usr/bin/git-credential-manager", "private-argument"])',
       'Bun.spawn(["/bin/sh", "-c", "git private-argument"])',
+      'Bun.spawn(["/usr/bin/vm_stat"])',
       'spawnNode("git", ["private-argument"], { windowsHide: true })',
       'Bun.$`git private-argument`',
     ].map(code => "try { " + code + " } catch {}").join("\n") + "\nprocess.exitCode = 0;"],
@@ -76,7 +77,7 @@ import { spawnSync as spawnNode } from "node:child_process";
     expect(await child.exited).toBe(1);
     expect(readFileSync(trace, "utf8").trim().split("\n")).toEqual([
       "guard-ready", "native executable probe", "native executable launch", "native executable launch",
-      "unrecorded process launch", "child_process launch", "shell launch",
+      "unrecorded process launch", "unexpected macOS memory probe", "child_process launch", "shell launch",
     ]);
   } finally {
     rmSync(directory, { recursive: true, force: true });

@@ -7,6 +7,8 @@
 
 运行 `bun --no-install --no-env-file run tools/verify-native-git-free.ts` 可单独验证内置 Git。追加 `--receipt <file>` 保存平台、用例和拦截记录。启动器清空 PATH、Path、Git 和 SSH 相关配置，禁止子进程调用原生 Git、SSH 或凭据工具。CI 在 Windows、macOS 和 Linux 上先执行此检查。独立原生互操作测试只把外部工具用作参考实现。
 
+配对传输验收向真实执行节点提供固定 256 MiB 内存样本，逐任务核对申请量和调度检查。生产节点继续使用实际可用内存。macOS 的真实内存采样可能调用 `/usr/bin/vm_stat`，因此 CI 单独执行 `execution-plane.test.ts` 的内存用例。空 PATH 验收内对这个命令仍严格拦截。
+
 ## 2. 依赖
 
 - 实现：`tools/harness.ts#acceptance`

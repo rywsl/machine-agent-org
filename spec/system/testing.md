@@ -134,6 +134,7 @@
 | `backend/tests/cluster-capability.test.ts` | 集群能力投影的本地 AsyncStateDatabase 注册、心跳、租约 fencing、撤销事件与受保护目录 API |
 | `backend/tests/cluster-capability-resolver.test.ts` | registry-backed resolver 的本地双节点 relay、工具/资源/提示词目录、写租约、Machine metadata mismatch、撤销和生命周期 guard |
 | `backend/tests/cluster-capability-relay.test.ts` | 不依赖外部软件的双节点进程内和 Bun 本地 HTTP relay，覆盖 MCP/OpenAPI/GraphQL 统一 Catalog、资源、提示词、写租约、requestId 幂等和 catalog/connection epoch fencing |
+| `backend/tests/cluster-capability-relay-race.test.ts` | 对账期间旧的 in-flight relay 调用完成时，CAS 防止迟到结果覆盖已持久化的对账回执 |
 | `backend/tests/cluster-cli.test.ts` | cluster reconcile CLI 的 URL、JSON 载荷、Bearer 凭据转发和非成功 HTTP 状态退出码 |
 | `backend/tests/management-plane-capability-path.test.ts` | 管理平面允许带投影凭据的 capability relay 与 reconcile 请求通过路由门禁 |
 | `backend/tests/cluster-capability-target-directory.test.ts` | 本地 active Machine/runtime/source provider 目录注册、撤销/过期投影拒绝、完整投影身份围栏、ready fail-closed、代际替换、撤销、shutdown 和 provider 清理 |

@@ -197,7 +197,7 @@ test("GitConnections direct deploy-key push uses remote URL destination and reco
     let commit = "";
     await GitProjection.with(blob, repo, async git => {
       commit = await git.exportRevision(new Map([["README", Buffer.from("fixture")]]), "fixture", [], new Map());
-      await git.run(["update-ref", "refs/heads/main", commit]);
+      await git.repository.refs.update("refs/heads/main", commit, null);
       await gateway.publish(repo, await git.snapshot("push"), "git.receive", randomUuid(), "administrator", async () => undefined);
     });
     const result = await send("push", { branch: "main", oid: commit, expectedRemoteOid: null });

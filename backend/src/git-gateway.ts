@@ -13,6 +13,7 @@ import { cookieHeader,type GitHttp } from "./git-authorization";
 import { promoteGitCandidate } from "./git-promotion";
 import { gitReference, referenceSchema } from "./git-references";
 import { GitIdentities, gitIdentitySchema } from "./git-identities";
+import { sshErrorCodes, SshTransportError } from "./git-core/ssh/errors";
 
 const schema=[
   historySchema,
@@ -41,6 +42,8 @@ const asPublic=(repo:Repository,hostBindings:unknown[])=>({
   tokens:repo.grants.map(({id,write,expiresAt})=>({id,write,expiresAt})),
   remote:repo.remote && {id:repo.remote.id,url:repo.remote.url,account:repo.remote.account,login:repo.remote.login,
     ...(repo.remote.identityId ? {identityId:repo.remote.identityId} : {}),
+    ...(repo.remote.sshPolicy && {sshPolicy:repo.remote.sshPolicy}),
+    ...(repo.remote.sshRevoked && {sshRevoked:true}),
     ...(repo.remote.login === "manager" ? {migrationRequired:true,credentialProvider:"git-credential-manager"} : {}),
     hostBinding:repo.remote.hostBinding&&publicBinding(repo.remote.hostBinding),
     write:repo.remote.write,autoFetchMinutes:repo.remote.autoFetchMinutes,expiresAt:repo.remote.expiresAt,
@@ -125,7 +128,8 @@ export class GitGateway {
       }
       return json(result);
     } catch(error) {
-      const code=error instanceof FactoryError?error.code:"GIT_OPERATION_FAILED";
+      const code=error instanceof FactoryError || error instanceof SshTransportError
+        && Object.values<string>(sshErrorCodes).includes(error.code) ? error.code : "GIT_OPERATION_FAILED";
       if(url.pathname.startsWith("/git/oauth/"))return json({code:"GIT_LOGIN_REQUIRED"},401);
       if(url.pathname.startsWith("/git/") && ["GIT_FORBIDDEN","GIT_REPOSITORY_UNKNOWN"].includes(code))
         return new Response(null,{status:401,headers:{...headers,"WWW-Authenticate":'Basic realm="MAO Git"'}});
@@ -169,7 +173,7 @@ export class GitGateway {
       } else await grant(this.db,await loadRepository(this.db,repo.id),token,write);
       return data;
     });
-    return new Response(output,{headers:{...headers,"Content-Type":"application/x-"+service+(advertise?"-advertisement":"-result")}});
+    return new Response(new Uint8Array(output),{headers:{...headers,"Content-Type":"application/x-"+service+(advertise?"-advertisement":"-result")}});
   }
 
   async publish(repo:Repository,candidate:Projection,op:string,requestId:string,actor:string,

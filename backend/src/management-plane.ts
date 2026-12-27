@@ -155,7 +155,10 @@ export class ManagementPlane {
       await ledger.recoverEffects();
       let gateway:Promise<import("./git-gateway").GitGateway>|undefined;
       const git=()=>gateway??=import("./git-gateway").then(module=>module.createGitGateway(
-        db,blob,secret,root,ledger,resources,undefined,plane,this.options.gitConnectionsOptions,
+        db,blob,secret,root,ledger,resources,undefined,plane,{
+          sshAgentPath:env.MAO_GIT_SSH_AGENT_PATH ?? (process.platform==="win32" ? undefined : env.SSH_AUTH_SOCK),
+          ...this.options.gitConnectionsOptions,
+        },
       ))
         .catch(error=>{gateway=undefined;throw error;});
       const syncGit=async()=>{

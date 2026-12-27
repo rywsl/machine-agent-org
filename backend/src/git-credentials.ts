@@ -1,5 +1,5 @@
 import { createPrivateKey, createPublicKey, sign, type KeyObject } from "node:crypto";
-import { lstatSync, readFileSync, realpathSync } from "node:fs";
+import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import type { SshAgentClient, SshAgentIdentity } from "./git-core/ssh/agent";
 
@@ -58,6 +58,13 @@ export function parseGitRemote(value: unknown): GitRemote | undefined {
   let parsed: URL;
   try {
     const scp = /^(?<user>[A-Za-z0-9._-]+)@(?<host>[A-Za-z0-9.-]+):(?:(?<port>[0-9]{1,5})\/)?(?<path>.+)$/.exec(raw);
+    // URL normalizes dot segments, including percent-encoded ones. Validate
+    // the original path before that can change the authorized repository.
+    if (scp?.groups || /^ssh:/i.test(raw)) {
+      const path = scp?.groups?.path ?? /^ssh:\/\/(?:[A-Za-z0-9._+-]+@)?[A-Za-z0-9.-]+(?::[0-9]{1,5})?\/(.+)$/i.exec(raw)?.[1];
+      if (!path || raw !== value || path.includes("..") || path.split("/").some(part =>
+        !/^[A-Za-z0-9._-]+$/.test(part) || part === "." || part.startsWith("-"))) return undefined;
+    }
     parsed = scp?.groups
       ? new URL(`ssh://${scp.groups.user}@${scp.groups.host}${scp.groups.port ? `:${scp.groups.port}` : ""}/${scp.groups.path}`)
       : new URL(raw);
@@ -138,7 +145,7 @@ function mpint(value: Uint8Array): Buffer {
 function base64url(value: string): Buffer { return Buffer.from(value, "base64url"); }
 
 function publicBlob(key: KeyObject): { algorithm: string; blob: Buffer } {
-  const jwk = (createPublicKey(key).export as unknown as (options: { format: "jwk" }) => unknown)({ format: "jwk" }) as JsonWebKey & { n?: string; e?: string; crv?: string; x?: string; y?: string };
+  const jwk = createPublicKey(key).export({ format: "jwk" });
   if (jwk.kty === "OKP" && jwk.crv === "Ed25519" && jwk.x) {
     return { algorithm: "ssh-ed25519", blob: Buffer.concat([wireString("ssh-ed25519"), wireString(base64url(jwk.x))]) };
   }
@@ -184,15 +191,15 @@ function signerForKey(key: KeyObject, keyId: string): GitSshSigner {
       let signature: Buffer;
       if (algorithm === "ssh-ed25519") signature = sign(null, Buffer.from(data), key);
       else if (algorithm === "rsa-sha2-256") signature = sign("RSA-SHA256", Buffer.from(data), key);
-      else if (algorithm === "rsa-sha2-512") signature = (sign as unknown as (algorithm: string, data: Uint8Array, key: KeyObject) => Buffer)("RSA-SHA512", Buffer.from(data), key);
-      else signature = ecdsaSshSignature((sign as unknown as (algorithm: string, data: Uint8Array, key: KeyObject) => Buffer)("SHA256", Buffer.from(data), key));
+      else if (algorithm === "rsa-sha2-512") signature = sign("RSA-SHA512", Buffer.from(data), key);
+      else signature = ecdsaSshSignature(sign("SHA256", Buffer.from(data), key));
       return new Uint8Array(signature);
     },
     async close() { /* KeyObject owns no external resource. */ },
   };
 }
 
-export function loadDeployKeySigner(root: string, repoId: string, keyId = repoId): GitSshSigner {
+export function loadDeployKeySigner(root: string, repoId: string, keyId = repoId, passphrase?: string): GitSshSigner {
   if (!/^[a-z0-9][a-z0-9_-]{0,95}$/.test(repoId)) throw new Error(gitCredentialErrorCodes.deployKeyInvalid);
   const directory = join(realpathSync(root), "git-keys");
   const path = join(directory, repoId + ".key");
@@ -205,13 +212,23 @@ export function loadDeployKeySigner(root: string, repoId: string, keyId = repoId
       throw new Error(gitCredentialErrorCodes.deployKeyInvalid);
     }
   }
-  const bytes = readFileSync(path);
+  const fd = openSync(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
+  let bytes: Buffer | undefined;
+  const password = passphrase === undefined ? undefined : Buffer.from(passphrase);
   try {
-    const key = createPrivateKey(bytes);
+    const actual = fstatSync(fd);
+    if (!actual.isFile() || actual.dev !== info.dev || actual.ino !== info.ino || actual.uid !== info.uid
+      || actual.mode !== info.mode || actual.nlink !== 1 || actual.size !== info.size) throw new Error();
+    bytes = readFileSync(fd);
+    if (!bytes || bytes.length !== info.size) throw new Error();
+    const key = createPrivateKey({ key: bytes, format: "pem", ...(password && { passphrase: password }) });
     return signerForKey(key, keyId);
   } catch {
+    if (bytes?.includes("ENCRYPTED")) throw new Error(gitCredentialErrorCodes.deployKeyLocked);
     throw new Error(gitCredentialErrorCodes.deployKeyInvalid);
   } finally {
-    bytes.fill(0);
+    password?.fill(0);
+    bytes?.fill(0);
+    closeSync(fd);
   }
 }

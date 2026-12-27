@@ -243,7 +243,7 @@ type BrowserAccount = { id: string; name: string; status?: string; provider?: st
 type BusinessResourceRoutesOptions = {
   grantsChanged?:()=>void;
   store: Store;
-  browserAccounts?: () => BrowserAccount[] | Promise<BrowserAccount[]>;
+  browserAccounts?: (projectId?: string) => BrowserAccount[] | Promise<BrowserAccount[]>;
   readSecret: (ref: string) => Promise<string | undefined>;
   secretProvider?: "local" | "openbao";
   inboxId?: string;
@@ -269,10 +269,12 @@ export async function businessResourceRoutes(request: Request, options: Business
     const activeSystems = new Set(systems.map(({ id }) => id));
     const projects = (await Promise.all(systems.map(({ id }) => store.listProjects(id)))).flat();
     const projectNames = new Map(projects.map(({ id, name }) => [id, name]));
-    const secrets = (await store.listSecretRequests()).filter((secret) => secret.status === "available" && projectBusinessSecret(secret, secretProvider) && projectNames.has(secret.projectId));
+    const secrets = (await store.listSecretRequests()).filter((secret) => secret.status === "available" && projectBusinessSecret(secret, secretProvider) && projectNames.has(secret.projectId)
+      && (!projectScope || secret.projectId === projectScope));
     const machines = (await Promise.all(systems.map(({ id }) => store.listBusinessUnits(id)))).flat()
-      .filter((unit) => activeSystems.has(unit.businessSystemId) && unit.kind === "machine" && unit.status === "ready" && (unit.metadata.authoredMachine || unit.metadata.browserMachine));
-    const accounts = (await options.browserAccounts?.() ?? []).filter((account) => account.status === undefined || account.status === "ready");
+      .filter((unit) => activeSystems.has(unit.businessSystemId) && unit.kind === "machine" && unit.status === "ready" && (unit.metadata.authoredMachine || unit.metadata.browserMachine)
+        && (!projectScope || unit.projectId === projectScope));
+    const accounts = (await options.browserAccounts?.(projectScope) ?? []).filter((account) => account.status === undefined || account.status === "ready");
     const cursor = (item: { id: string; kind: string }) => `${item.kind}:${item.id}`;
     const after = url.searchParams.get("after") ?? "";
     const query = url.searchParams.get("q")?.trim().toLowerCase();
@@ -340,7 +342,7 @@ export async function businessResourceRoutes(request: Request, options: Business
       || (!machine.metadata.authoredMachine && !machine.metadata.browserMachine)) return reject("RESOURCE_MACHINE_UNAVAILABLE", 409);
     binding = { name: key(name) ? name : `machine:${handle}`, kind, resourceId: handle };
   } else if (kind === "browser_account" && key(handle)) {
-    const account = (await options.browserAccounts?.())?.find(({ id }) => id === handle);
+    const account = (await options.browserAccounts?.(projectScope))?.find(({ id }) => id === handle);
     if (!account || (account.status && account.status !== "ready")) return reject("RESOURCE_ACCOUNT_UNAVAILABLE", 409);
     binding = { name: key(name) ? name : `browser:${handle}`, kind, resourceId: handle };
   } else {

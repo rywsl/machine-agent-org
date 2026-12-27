@@ -1242,7 +1242,7 @@ export function createAsyncApp(options: AsyncBusinessAppOptions = {}): AsyncBusi
           if (!mailboxRequest && principal?.role !== "admin") return response({ code: "FORBIDDEN_ROLE" }, 403);
           return businessResourceRoutes(request, {
             grantsChanged:()=>{ if (mailboxTransaction) mailboxTransaction.afterCommit.push(()=>managedBrowser.grantsChanged()); else managedBrowser.grantsChanged(); },
-            browserAccounts: () => signedInBrowserAccounts(business,managedBrowser),
+            browserAccounts: (projectId) => signedInBrowserAccounts(business,managedBrowser,projectId),
             store: business, secretProvider: storage.secret.kind, readSecret: (ref) => storage.secret.get(ref), ...foremanMailboxResourceScope(request),
             dispatch: (runId) => {
               const onDispatch = () => dispatch("operator", runId, baseStore, dispatchers);

@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { captureArchiveCredentialBindings, restoreArchiveCredentialBindings } from "../src/archive-credential-bindings";
 import { openAsyncBusinessStore } from "../src/async-db";
-import { describeBusinessResource, listBusinessResourceGrants } from "../src/business-resource-grants";
+import { businessResourceRoutes, describeBusinessResource, listBusinessResourceGrants } from "../src/business-resource-grants";
 import { closeAsyncStorage, createAsyncStorageProviders } from "../src/storage-factory";
 
 test("normalizes external resource metadata without exposing secret values", () => {
@@ -35,6 +35,41 @@ test("uses generic defaults for browser accounts and machines", () => {
   expect(describeBusinessResource({ id: "machine-1", kind: "machine" })).toMatchObject({
     provider: "machine", authKind: "machine", capabilities: [],
   });
+});
+
+test("project-scoped resource catalogs exclude resources from other projects", async () => {
+  const project = { id: "project-a", name: "Project A" };
+  const otherProject = { id: "project-b", name: "Project B" };
+  const system = { id: "system-a", status: "active" };
+  const accountScopes: Array<string | undefined> = [];
+  const store = {
+    listBusinessSystems: async () => [system],
+    listProjects: async () => [project, otherProject],
+    listSecretRequests: async () => [
+      { id: "secret-a", name: "A_TOKEN", projectId: project.id, status: "available", vaultRef: "vault://secret/a", metadata: {} },
+      { id: "secret-b", name: "B_TOKEN", projectId: otherProject.id, status: "available", vaultRef: "vault://secret/b", metadata: {} },
+    ],
+    listBusinessUnits: async () => [
+      { id: "machine-a", name: "Machine A", businessSystemId: system.id, projectId: project.id, kind: "machine", status: "ready", metadata: { authoredMachine: { usage: "a" } } },
+      { id: "machine-b", name: "Machine B", businessSystemId: system.id, projectId: otherProject.id, kind: "machine", status: "ready", metadata: { authoredMachine: { usage: "b" } } },
+    ],
+  } as any;
+  const response = await businessResourceRoutes(new Request("https://example.invalid/api/v1/factory/resources"), {
+    store,
+    projectScope: project.id,
+    browserAccounts: (scope) => {
+      accountScopes.push(scope);
+      return [{ id: "account-a", name: "Account A" }];
+    },
+    readSecret: async () => "present",
+    dispatch: () => undefined,
+  });
+  expect(response.status).toBe(200);
+  const body = await response.json() as { items: Array<{ id: string; kind: string }> };
+  expect(body.items.map(({ id, kind }) => `${kind}:${id}`).sort()).toEqual([
+    "browser_account:account-a", "machine:machine-a", "secret:secret-a",
+  ]);
+  expect(accountScopes).toEqual([project.id]);
 });
 
 test("archive credential bindings remap owned requests and ask for new credentials at ownership boundaries", async () => {

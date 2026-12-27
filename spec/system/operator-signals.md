@@ -34,7 +34,7 @@ Operator 将权限、资源、故障和执行结果报告给厂长。信号进�
 
 ## 3. 接口
 
-官方 Harness 可发送 `mao.operator_signal`，脚本与 Harness 共用 `operator.signal` 邮箱。厂长用 `factory.resources` 查询资源，通过 `business.resource.resolve`、`business.resource.bind` 和 `business.resource.revoke` 处理绑定。权限处置使用 `business.permission.grant` 或 `business.permission.respond`。
+官方 Harness 可发送 `mao.operator_signal`，脚本与 Harness 共用 `operator.signal` 邮箱。厂长用 `factory.resources` 查询资源，通过 `business.resource.resolve`、`business.resource.bind` 和 `business.resource.revoke` 处理绑定。权限处置使用 `business.permission.grant` 或 `business.permission.respond`。项目范围的资源目录和绑定只允许该项目的密钥、Machine 及已授权浏览器账号。
 
 ## 4. 数据格式
 
@@ -95,6 +95,8 @@ Operator 将权限、资源、故障和执行结果报告给厂长。信号进�
 - 验收：`backend/tests/operator-handoff.test.ts#question cards separate identical text across rounds and replay the same named request`
 
 - 验收：`backend/tests/operator-handoff.test.ts#signal normalization separates attempts, notifications, resources and question rounds`
+
+- 验收：`backend/tests/business-resource-descriptors.test.ts#project-scoped resource catalogs exclude resources from other projects`
 
 - 验收：`backend/tests/operator-signals.test.ts#persists a Foreman message once and deduplicates retries`
 - 验收：`backend/tests/operator-signals.test.ts#supports an optional free-form answer for structured Foreman questions`

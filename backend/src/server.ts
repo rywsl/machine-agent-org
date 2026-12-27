@@ -1637,7 +1637,7 @@ export function createApp(options: BackendAppOptions = {}): BackendApp {
     }
     if (/^\/api\/v1\/factory\/resources(?:\/(?:resolve|bind|revoke))?$/.test(url.pathname)) {
       if (!trustedMailbox && principal?.role !== "admin") return response({ code: "FORBIDDEN_ROLE" }, 403);
-      return businessResourceRoutes(request, { store, grantsChanged:()=>managedBrowser.grantsChanged(), browserAccounts: () => signedInBrowserAccounts(store,managedBrowser), secretProvider: storage.secret.kind, readSecret: (ref) => storage.secret.get(ref), dispatch: dispatchOperatorRun, ...foremanMailboxResourceScope(request) });
+      return businessResourceRoutes(request, { store, grantsChanged:()=>managedBrowser.grantsChanged(), browserAccounts: (projectId) => signedInBrowserAccounts(store,managedBrowser,projectId), secretProvider: storage.secret.kind, readSecret: (ref) => storage.secret.get(ref), dispatch: dispatchOperatorRun, ...foremanMailboxResourceScope(request) });
     }
     const deploymentSecretDenied = (ref: string) => (foremanMailboxRequests.has(request) || (principal?.scoped && principal.role !== "admin"))
       && isDeploymentVaultReference(ref, storage.secret.kind)

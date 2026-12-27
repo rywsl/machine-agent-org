@@ -19,11 +19,11 @@ const denied = () => json({error:"没有此浏览器资源的操作权限"},403)
 const workbenchHidden = () => json({code:"BROWSER_WORKBENCH_HIDDEN",error:"浏览器工作台已关闭"},403);
 export const browserCallbackPath = "/api/v1/browser/oauth/callback";
 export const browserStreamPath = /^\/api\/(?:v1|async)\/browser\/accounts\/[^/]+\/tabs\/[^/]+\/stream$/;
-export async function signedInBrowserAccounts(store: Store, chrome: ManagedBrowser) {
+export async function signedInBrowserAccounts(store: Store, chrome: ManagedBrowser, projectId?: string) {
   const rows = await store.db.query<{config: string}>("SELECT config FROM browser_authorizations WHERE status='applied'").all();
   const verified = new Set(rows.flatMap(({config}) => {
-    const authorization = JSON.parse(config) as {mode: string; accountId: string};
-    return authorization.mode === "web" ? [authorization.accountId] : [];
+    const authorization = JSON.parse(config) as {mode: string; accountId: string; projectId?: string};
+    return authorization.mode === "web" && (!projectId || authorization.projectId === projectId) ? [authorization.accountId] : [];
   }));
   return chrome.accounts().filter(account => verified.has(account.id));
 }

@@ -185,9 +185,7 @@
 | `backend/tests/git-core.test.ts` | 纯 TypeScript Git 仓库对象、提交、HEAD、refs CAS、祖先判断、树差异、归档和 fsck。 |
 | `backend/tests/git-protocol.test.ts` | Git pkt-line、side-band、advertisement、upload-pack、receive-pack 和 report-status 协议编码、解码及错误边界。 |
 | `backend/tests/git-ssh.test.ts` | SSH Agent 签名、主机密钥固定、SSH 包编码和 Git SSH transport 的安全边界与错误处理。 |
-| `tools/native-git-policy.test.ts` | 生产目录原生 Git/SSH 探测、进程启动、凭据环境、Credential Manager、可执行路径和容器包依赖的静态门禁。 |
-| `tools/verify-native-git-free.test.ts` | 空 PATH、Git/SSH 环境清理、禁止可执行文件拦截和无原生依赖子进程 smoke。 |
-| `backend/tests/git-ssh.test.ts` | SSH 数据包往返、主机密钥固定、注入式 SSH agent 身份签名，以及 Git SSH 命令和不支持传输的稳定错误。 |
+| `backend/tests/git-sha256-signature.test.ts` | SHA-256 Git 对象签名、规范化内容和 native-free 签名验证边界。 |
 | `backend/tests/capability-resolution.test.ts` | 同步和异步 SANDBOX_GRANT_UNSUPPORTED capability resolution 的结构化动作、运行恢复和无镜像权限边界 |
 | `backend/tests/constitution-action.test.ts` | 同步和异步 Constitution 修改申请卡片、结构化选项和治理边界，不直接写入 Registry |
 | `backend/tests/constitution-governance.test.ts` | 核对默认正文、修改方案与完整草案的厂长对话、发起人、原子签批、生效基线及历史记录迁移 |

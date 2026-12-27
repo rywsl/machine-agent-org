@@ -1,5 +1,5 @@
 import { cliLocale, cliText, unknownCommand } from "./cli-messages";
-import { readFileSync, statSync } from "node:fs";
+import { readFileSync, statSync, writeFileSync } from "node:fs";
 import { enrollRegisteredRelease, launchRegisteredRelease, runMaintenance } from "./factory-maintenance";
 import { request as maintenanceRequest } from "./legacy/factoryctl";
 import { basename, dirname, join, resolve } from "node:path";
@@ -36,6 +36,7 @@ import { archiveCommands, parseArchiveCliFlags, runArchiveCli, withArchiveStore 
 import { prepareArchiveDocument, installWithArchiveResources, withArchiveCuts } from "./archive-workflow";
 import { scopeArchiveLinks } from "./archive-continuity";
 import { managementCapabilities, managementCapabilityDocument } from "./management-capabilities";
+import { generateReleaseSigningKeyPair, signReleaseManifest, verifyReleaseManifest } from "./release-signing";
 export { CliUsageError } from "./station-cli";
 
 const redactText = (text: string) => text.replace(/(api[_-]?key|secret|token|password|authorization|cookie)\s*[:=]\s*\S+/gi, (match) => `${match.split(/[:=]/, 1)[0]}=[REDACTED]`);
@@ -59,6 +60,8 @@ function parseProjectSecretRequest(args: string[]): { projectId: string; name: s
   }
   return { projectId, name, purpose };
 }
+
+function valueOf(args: string[], name: string): string | undefined { const index = args.indexOf(name); return index >= 0 ? args[index + 1] : undefined; }
 
 function value(args: string[], name: string): string | undefined {
   const index = args.indexOf(name);
@@ -131,6 +134,7 @@ export const factoryCommands = {
   registry: ["check PATH [--json] [--strict]"],
   talk: ["send TEXT", "reply TEXT --turn-id ID"],
   management: ["discover [--prefix PREFIX]", "help OP"],
+  release: ["keygen --private PATH --public PATH", "sign MANIFEST --private PATH --output ENVELOPE", "verify ENVELOPE --public PATH"],
   maintenance: [
     "enroll",
     "serve",
@@ -336,6 +340,27 @@ async function runCommand(argv: string[]): Promise<number> {
   if (args.length === 1 && (args[0] === "--help" || args[0] === "help") && Object.hasOwn(factoryCommands, command)) {
     console.log(usage(command));
     return 0;
+  }
+  if (command === "release") {
+    const action = args[0];
+    const pathFlag = (name: string) => { const value = valueOf(args, name); if (!value || !resolve(value)) throw new CliUsageError(usage("release")); return resolve(value); };
+    if (action === "keygen" && args.length === 5 && args[1] === "--private" && args[3] === "--public") {
+      const keys = generateReleaseSigningKeyPair({ privatePath: pathFlag("--private"), publicPath: pathFlag("--public") });
+      console.log(JSON.stringify({ keyId: keys.keyId, private: pathFlag("--private"), public: pathFlag("--public") })); return 0;
+    }
+    if ((action === "sign" && args.length === 6 && args[2] === "--private" && args[4] === "--output") || (action === "verify" && args.length === 4 && args[2] === "--public")) {
+      const inputPath = resolve(args[1]!);
+      if (action === "sign") {
+        const manifest = JSON.parse(readFileSync(inputPath, "utf8"));
+        const signed = signReleaseManifest(manifest, readFileSync(pathFlag("--private"), "utf8"));
+        writeFileSync(pathFlag("--output"), JSON.stringify(signed, null, 2) + "\n", { flag: "wx", mode: 0o600 });
+        console.log(JSON.stringify({ manifestDigest: signed.manifestDigest, keyId: signed.keyId, output: pathFlag("--output") })); return 0;
+      }
+      const envelope = JSON.parse(readFileSync(inputPath, "utf8"));
+      const manifest = verifyReleaseManifest(envelope, readFileSync(pathFlag("--public"), "utf8"));
+      console.log(JSON.stringify({ verified: true, manifestDigest: envelope.manifestDigest, releaseId: manifest.releaseId, version: manifest.version })); return 0;
+    }
+    throw new CliUsageError(usage("release"));
   }
   if (command === "management") {
     const [action, value, prefix] = args;

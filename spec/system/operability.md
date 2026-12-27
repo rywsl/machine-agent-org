@@ -74,3 +74,13 @@
 ## 9. 风险与注意事项
 
 生产维护需要独立授权与目标配置。真实 Harness 见证可能消耗外部额度，缺少依赖时应记录未验证。超时后先查询回执，再决定是否重试。
+
+## Release manifest signing
+
+`backend/src/release-signing.ts` defines the `mao.release-signing/1` release envelope. It canonicalizes a file manifest, computes a `sha256:` manifest digest, signs it with Ed25519, and verifies the key identifier, digest, algorithm, file paths, sizes and signature before acceptance. `factory release keygen`, `factory release sign` and `factory release verify` provide the offline operator boundary. CI and internal tests may generate an ephemeral self-signed key pair. A self-signed key is an internal trust anchor and does not represent a public release certificate, S3/COS receipt, or macOS notarization.
+
+- 验收：`backend/tests/release-signing.test.ts#release signing generates an Ed25519 self-signed envelope and verifies its canonical digest`
+- 验收：`backend/tests/release-signing.test.ts#release signing is invariant to file input order and rejects tampering or a wrong key`
+- 验收：`backend/tests/release-signing.test.ts#release signing persists a self-signed CI fixture without external tools`
+- 验收：`backend/tests/release-signing.test.ts#release signing rejects traversal, duplicate files and unsupported key types`
+- 验收：`backend/tests/release-signing-cli.test.ts#factory release CLI keygen sign and verify use a temporary self-signed CI key`

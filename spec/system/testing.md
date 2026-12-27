@@ -178,6 +178,8 @@
 | `backend/tests/desktop-experience.test.ts` | 同步和异步 SQLite 关闭重开后的桌面经验、图标与上下文证据校验、误检记录的三项证据和审批要求、网页拒绝误检写入、宿主授权和复核、网页及应用分区隔离、并发修订、撤销和永久清理，以及 MCU 纠正候选、审批竞争和失效 |
 | `backend/tests/ui-experience.test.ts` | 外部验收文件。覆盖 UI 经验的宿主审核、权限隔离、并发改标、撤销与同步及异步业务清理。默认仅使用本地模拟页面，不进入默认单元或 Bun 验收。设置 `MAO_TEST_UI_CHROME` 后使用隔离 Chrome 实测同页截图、控件框与重开后的读取。再将 `MAO_TEST_UI_NATIVE_HOST` 设为独立仓库 `integration/mao-experience-native.ts` 的绝对路径，并将 `MAO_TEST_UI_LIBRARY` 指向受信任的 MCU 库，在独立测试进程用临时副本验证 Rust 图标移位匹配、上下文隔离、空白拒绝与冲突处理 |
 | `backend/tests/machine-proof.test.ts` | 对照默认脚本边界的生产求值、调度表和 Lean 证明。设置 `LEAN_EXE` 后另验内核证明及未知效果重试反例 |
+| `backend/tests/release-signing-cli.test.ts` | factory release keygen、sign、verify 命令使用临时自签名密钥的 CI 级离线验收和错误密钥拒绝 |
+| `backend/tests/release-signing.test.ts` | 离线 Ed25519 release manifest canonical digest、签名验证、自签名 CI fixture、篡改/路径/重复文件/错误密钥拒绝 |
 | `backend/tests/lean-runtime.test.ts` | Lean/Elan 工具链默认不下载，显式启用时使用固定版本、平台资产和 SHA-256 清单，未验证的本地副本保持 blocked |
 | `backend/tests/operator-program.test.ts` | 托管脚本接管、自动化声明、断点、限流、失联恢复、连续故障升级与领取权 |
 | `backend/tests/inside-capabilities.test.ts` | Inside 三协议发现、原生 MCP 单次调用、MCP/OpenAPI/GraphQL revision 与 source generation 传递、分配、动态撤权、审批和未决效果 |
@@ -376,4 +378,3 @@
 ## 9. 风险与注意事项
 
 旧的阶段表和测试数量仅用于历史追踪。真实数据库、容器、浏览器与官方 Harness 的验证需要对应环境、镜像或凭据，按[开发指南](../../docs/zh-CN/development.md)单独执行。
-

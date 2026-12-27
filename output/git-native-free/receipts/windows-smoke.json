@@ -1,6 +1,6 @@
 {
-  "startedAt": "2026-12-27T21:24:51.700Z",
-  "completedAt": "2026-12-27T21:25:51.619Z",
+  "startedAt": "2026-12-27T21:37:15.239Z",
+  "completedAt": "2026-12-27T21:38:11.580Z",
   "platform": "win32",
   "arch": "x64",
   "bun": "1.5.0",
@@ -134,6 +134,16 @@
     {
       "file": "backend/tests/git-sha256-pack.test.ts",
       "name": "packed storage publishes verified SHA-1 and SHA-256 indexes and rejects tampered entries",
+      "passed": true
+    },
+    {
+      "file": "backend/tests/git-sha256-pack.test.ts",
+      "name": "streamed pack shares delta accounting and accepts split SHA-1 and SHA-256 entries and trailers",
+      "passed": true
+    },
+    {
+      "file": "backend/tests/git-sha256-pack.test.ts",
+      "name": "streamed pack rejects corrupt input, split overflows, trailing data and aborts before publishing objects",
       "passed": true
     },
     {
@@ -394,6 +404,16 @@
     {
       "file": "backend/tests/git-http-transport-v2.test.ts",
       "name": "HttpGitTransport uses protocol v2 discovery, ls-refs and fetch",
+      "passed": true
+    },
+    {
+      "file": "backend/tests/git-http-transport-v2.test.ts",
+      "name": "HTTP streams a split raw PACK and framed v1/v2 data across object and control boundaries",
+      "passed": true
+    },
+    {
+      "file": "backend/tests/git-http-transport-v2.test.ts",
+      "name": "HTTP streams cancel early, release the reader and discard corrupt, oversized or interrupted fetches",
       "passed": true
     },
     {

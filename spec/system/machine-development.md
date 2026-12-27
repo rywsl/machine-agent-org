@@ -48,6 +48,8 @@
 - 实现：`backend/src/management-resources.ts#openWorkspace`
 - 实现：`backend/src/git-projection.ts#GitProjection`
 - 实现：`backend/src/git-smart-server.ts#GitSmartServer`
+- 实现：`backend/src/machine-git-pack.ts#unpackGitStream`
+- 实现：`backend/src/git-core/protocol/smart-http.ts#uploadPackChunks`
 - 实现：`backend/src/git-identities.ts#GitIdentities`
 - 实现：`backend/src/source-fetcher.ts#SourceFetcher`
 - 实现：`backend/src/project-source-mounts.ts#prepareProjectSources`
@@ -173,6 +175,8 @@ Git 网关导入普通文件时保留 `100644` 和 `100755`，导出修订及生
 
 ## 5. 行为
 
+Git 的 Smart HTTP 拉取按帧读取响应，将 pack 增量解码到隔离对象集合。响应和 pack 分别限制为 128 MiB，展开总计上限 512 MiB，delta 链最多 50 层。取消、截断、越界、对象校验或检出失败时释放读取器，清理本次创建的临时目录，不发布跟踪引用。SSH 与 bundle 使用同一套对象校验和有界缓冲。SSH 在固定主机公钥后先确认服务端接受的公钥与获准签名的公钥一致，再请求签名。
+
 1. 先提交实例期望状态再调整网关。停止时保留已审批的入口并撤下上游，清理未确认时报告 `reconciling`。人工停止跨管理进程重启保持，普通发布、路由调整及恢复轮询不能解除停用。明确启动或重启才会恢复。
 2. 每次控制变更换代。最后一次请求的相同重放返回现状，过期代次不能操作替代实例。重启先关闭原实例，确认回收后才允许新实例启动。撤销发布审批时移除控制意图，业务导出不携带运行中的实例和控制权。
 
@@ -215,6 +219,12 @@ Git 网关按 SQL 引用快照和已核验的 CAS bundle 重建请求专用的�
 每个有生命周期的 Machine 都必须保存由 Foreman 指定的备用责任人。缺少备用责任人时生命周期启动、升级和恢复均保持阻断，并向 Foreman 写入补齐任务。旧的 `localLifecycle` 会在受版本号保护的迁移中合并到唯一的 `runtimeLifecycle(kind=local)`，不再由两个状态记录分别监督。监管器对普通 `failure` 和 `timeout` 自动执行带 epoch/generation 条件的安全兜底迁移，迁移证据写入生命周期回执。无法判断外部实际效果时只派发 Agent 处理任务，同时保留 Foreman 的审批和接管责任。
 
 ## 7. 验收测试
+
+- 验收：`backend/tests/git-http-transport.test.ts#HTTP credentials are bound to the exact HTTPS origin before any request`
+- 验收：`backend/tests/git-protocol-v2.test.ts#v2 permits a single matching HTTP service preamble before the version packet`
+- 验收：`backend/tests/git-ssh-tcp.test.ts#SSH refuses to sign after a denied or mismatched public key probe`
+- 验收：`backend/tests/git-http-transport-v2.test.ts#HTTP streams cancel early, release the reader and discard corrupt, oversized or interrupted fetches`
+- 验收：`backend/tests/git-sha256-pack.test.ts#streamed pack shares delta accounting and accepts split SHA-1 and SHA-256 entries and trailers`
 
 - 验收：`backend/tests/machine-lifecycle-contract.test.ts#configuration tasks keep a bounded lifecycle and only publish approved revisions`
 - 验收：`backend/tests/machine-lifecycle-contract.test.ts#operator configuration failures hand off to the business Foreman with a new epoch`

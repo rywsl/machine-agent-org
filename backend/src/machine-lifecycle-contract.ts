@@ -298,6 +298,7 @@ export function createMachineRuntimeLifecycle(input: {
     || input.fencing !== undefined && !normalizeMachineRuntimeFencing(input.fencing)
     || input.releaseId !== undefined && !identifier(input.releaseId)) invalid("runtime_lifecycle_fields");
   const fencing = input.fencing === undefined ? undefined : normalizeMachineRuntimeFencing(input.fencing);
+  if (fencing?.generation !== undefined && fencing.generation !== 0) invalid("runtime_fencing_generation");
   return {
     id: input.id, machineId: input.machineId, kind: input.kind, status: "declared", accountableOwner: { ...input.owner },
     generation: 0, nextWakeAt: input.now, totalDeadline: input.totalDeadline,

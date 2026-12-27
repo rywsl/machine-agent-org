@@ -1,7 +1,8 @@
 import { canonicalJson, canonicalBytes, digestBytes } from "./legacy/foundation";
 import type { AsyncStateDatabase, StateDatabase } from "./state-database";
 import type { OperatorSkillScope, ScriptOrigin } from "./operator-skills";
-import type { decideScriptExit } from "./script-boundary";
+import { scriptBoundary, decideScriptExit } from "./script-boundary";
+import { scriptResponsibility } from "./script-responsibility";
 
 export const supervisionSchema = `
   CREATE TABLE IF NOT EXISTS supervised_work (
@@ -27,27 +28,64 @@ export const supervisionSchema = `
 export type SupervisedWrite = { sql: string; params: unknown[] };
 type Write = SupervisedWrite;
 type Boundary = ReturnType<typeof decideScriptExit>;
+type ScriptBoundaryTrigger = "transient" | "fault" | "unknown";
 type Exit = {
   scope: OperatorSkillScope; origin?: ScriptOrigin; decision: Boundary; snapshot: string;
   versionId: string; entry: string; scriptId: string; revision: number; reason: string; at: string;
+  boundary: { trigger: ScriptBoundaryTrigger; waits: number; interventions: number };
 };
 
 export const idOf = (v: unknown) => digestBytes(canonicalBytes(v));
 const after = (at: string, seconds: number) => new Date(Date.parse(at) + seconds * 1000).toISOString();
 const lost = () => new Error("SUPERVISION_REVISION_CONFLICT");
 
+const scriptExitDecisionKeys = new Set(
+  (["current", "other", "foreman", "missing"] as const).flatMap(origin =>
+    (["transient", "fault", "unknown"] as const).flatMap(trigger =>
+      (["open", "spent"] as const).flatMap(retries =>
+        (["open", "spent"] as const).map(repairs => {
+          const decision = scriptBoundary.decide([origin, trigger, retries, repairs]);
+          return `${decision.action}|${decision.responsible}|${decision.claimSeconds}|${decision.revision}`;
+        })))),
+);
+
+function responsibilityForExit(x: Exit) {
+  const role = x.origin?.authorRole === "foreman" ? "foreman" : x.origin ? "operator" : "foreman";
+  const actor = x.origin?.context.unitId ?? x.scope.businessSystemId;
+  const context = x.origin?.contextRef ?? x.scope.businessSystemId;
+  const business = x.scope.businessSystemId;
+  const decision = scriptResponsibility.decide({
+    release: x.versionId, entry: x.entry, origin: x.origin?.originId ?? x.versionId,
+    authored: { role, actor, context }, contextState: x.decision.responsible === "author" ? "rebuild" : "unavailable",
+    businessForeman: { actor: business, context: business }, phase: "initial", assessed: "unknown",
+  });
+  if (decision.boundary !== "exit") throw new Error("SCRIPT_RESPONSIBILITY_DENIED");
+  return decision;
+}
+
 export function scriptExitWrites(x: Exit): Write[] {
   const { scope, decision, origin, at } = x;
   if (decision.action === "retry" || !decision.claimSeconds || (decision.responsible === "author" && !origin)) {
     throw new Error("SCRIPT_EXIT_OWNER_REQUIRED");
   }
+  if (!Number.isSafeInteger(decision.claimSeconds) || decision.claimSeconds < 1 || decision.claimSeconds > 900
+    || decision.revision !== scriptBoundary.revision
+    || !scriptExitDecisionKeys.has(`${decision.action}|${decision.responsible}|${decision.claimSeconds}|${decision.revision}`)) {
+    throw new Error("SCRIPT_EXIT_DECISION_INVALID");
+  }
+  const expected = decideScriptExit(scope, origin, x.boundary.trigger, x.boundary.waits, x.boundary.interventions);
+  if (decision.action !== expected.action || decision.responsible !== expected.responsible
+    || decision.claimSeconds !== expected.claimSeconds || decision.revision !== expected.revision) {
+    throw new Error("SCRIPT_EXIT_DECISION_INVALID");
+  }
+  const responsibility = responsibilityForExit(x);
   const id = idOf(["script-exit", scope, x.scriptId, x.revision]);
   const incident = idOf(["script-repair", scope.businessSystemId, origin?.originId ?? x.versionId, x.entry, decision.revision, x.reason]);
   const authorRole = origin?.authorRole === "foreman" ? "foreman" : "operator";
   const owner = decision.responsible === "author" && authorRole === "operator" && origin?.context.businessSystemId === scope.businessSystemId
     ? origin.context : undefined;
   const evidence = canonicalJson({
-    policy: decision.revision, scriptId: x.scriptId, versionId: x.versionId, entry: x.entry,
+    policy: decision.revision, responsibility, scriptId: x.scriptId, versionId: x.versionId, entry: x.entry,
     origin: origin ?? null, authorRole, execution: scope, programRevision: x.revision, snapshot: x.snapshot, reason: x.reason,
   });
   return [

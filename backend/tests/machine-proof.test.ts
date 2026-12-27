@@ -95,13 +95,32 @@ test("Foreman-authored script responsibility stays with the Foreman and never cr
       context: { runId: "run-1", unitRunId: "unit-run-1", attempt: 1, unitId: "operator-1", businessSystemId: "business-1" },
       contextRef: "ctx-foreman", codeDigest: `sha256:${"b".repeat(64)}`, authorRole: "foreman",
     },
-    decision: { action: "repair", responsible: "author", claimSeconds: 30, revision: "sha256:" + "c".repeat(64) },
+    decision: scriptBoundary.decide(["current", "fault", "open", "open"]),
     snapshot: `sha256:${"d".repeat(64)}`, versionId: "version-1", scriptId: "script-1", entry: "hook.ts", revision: 1,
     reason: "missing_output", at: "2026-12-27T00:00:00.000Z",
+    boundary: { trigger: "fault", waits: 0, interventions: 0 },
   });
   const insert = writes[0]!.params;
   expect(insert).toContain("foreman");
   expect(insert).toContain("business-1");
+});
+
+test("script exit writes reject a forged decision tuple even when the tuple is otherwise valid", () => {
+  const origin = {
+    originId: "origin-1", sourceVersion: "release-1", entry: "hook.ts", entryDigest: `sha256:${"a".repeat(64)}`,
+    context: { runId: "run-1", unitRunId: "unit-run-1", attempt: 1, unitId: "operator-1", businessSystemId: "business-1" },
+    contextRef: "ctx-1", codeDigest: `sha256:${"b".repeat(64)}`, authorRole: "operator" as const,
+  };
+  const base = {
+    scope: { runId: "run-1", unitRunId: "unit-run-1", attempt: 1, unitId: "operator-1", businessSystemId: "business-1" },
+    origin, snapshot: `sha256:${"d".repeat(64)}`, versionId: "version-1", scriptId: "script-1", entry: "hook.ts", revision: 1,
+    reason: "script_failed", at: "2026-12-27T00:00:00.000Z", boundary: { trigger: "fault" as const, waits: 0, interventions: 0 },
+  };
+  const valid = scriptBoundary.decide(["current", "fault", "open", "open"]);
+  expect(() => scriptExitWrites({ ...base, decision: { ...valid, action: "dispatch" } })).toThrow("SCRIPT_EXIT_DECISION_INVALID");
+  expect(() => scriptExitWrites({ ...base, decision: { ...valid, responsible: "foreman" } })).toThrow("SCRIPT_EXIT_DECISION_INVALID");
+  expect(() => scriptExitWrites({ ...base, decision: { ...valid, claimSeconds: 60 } })).toThrow("SCRIPT_EXIT_DECISION_INVALID");
+  expect(() => scriptExitWrites({ ...base, decision: { ...valid, revision: "sha256:" + "f".repeat(64) } })).toThrow("SCRIPT_EXIT_DECISION_INVALID");
 });
 
 import { compileResidentPolicy } from "../src/machine-lifecycle";

@@ -163,7 +163,10 @@ export class OperatorProgram {
       execution: operatorExecution(this.contract, this.state ?? this.previous, this.delivered(task)) };
   }
 
-  private async persist(next: State, event: string, exit?: { decision: ReturnType<typeof decideScriptExit>; origin?: ScriptOrigin }, returning?: {owner:string;versionId:string}) {
+  private async persist(next: State, event: string, exit?: {
+    decision: ReturnType<typeof decideScriptExit>; origin?: ScriptOrigin;
+    boundary: { trigger: "transient" | "fault" | "unknown"; waits: number; interventions: number };
+  }, returning?: {owner:string;versionId:string}) {
     const { scope, db, skills, now, verify } = this.opts;
     const at = now().toISOString();
     const prior = this.state;
@@ -369,7 +372,8 @@ export class OperatorProgram {
         const decision = decideScriptExit(scope, trusted, "unknown", saved.waitCount, saved.interventions);
         await this.persist({ ...saved, status: "needs_agent", disposition: decision.action,
           reason: changed ? "policy_changed" : unavailable ? "origin_missing" : "effect_unknown",
-          interventions: saved.interventions + 1 }, "needs_agent", { decision, origin: trusted });
+          interventions: saved.interventions + 1 }, "needs_agent", { decision, origin: trusted,
+          boundary: { trigger: "unknown", waits: saved.waitCount, interventions: saved.interventions } });
         return "needs_agent";
       }
       await this.persist({ ...saved, status: "running", resumeAt: undefined, reason: undefined,
@@ -440,7 +444,8 @@ export class OperatorProgram {
       const fault = unknown ? "effect_unknown" : reason;
       const lastFault = { reason: fault, count: state.lastFault?.reason === fault ? state.lastFault.count + 1 : 1 };
       await this.persist({ ...next, status: "needs_agent", reason: fault, lastFault, disposition: decision.action,
-        interventions: state.interventions + 1 }, "needs_agent", { decision, origin });
+        interventions: state.interventions + 1 }, "needs_agent", { decision, origin,
+        boundary: { trigger: unknown ? "unknown" : boundedWait ? "transient" : "fault", waits: state.waitCount, interventions: state.interventions } });
       return "needs_agent";
     }
     return this.state?.status;

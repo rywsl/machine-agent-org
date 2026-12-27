@@ -1,10 +1,11 @@
-import { chmod, mkdir, writeFile } from "node:fs/promises";
+import { chmod, mkdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { GitRepository } from "./git-core/repository";
-import { isValidRefName, SHA1_FORMAT, SHA256_FORMAT, type GitObjectFormatName } from "./git-core/types";
+import { GitCoreError, isValidRefName, SHA1_FORMAT, SHA256_FORMAT, type GitObjectFormatName } from "./git-core/types";
+import { maxGitPackBytes } from "./machine-git-pack";
 import { parseAdvertisement, type GitAdvertisement } from "./git-core/protocol/advertisement";
-import { buildReceivePackRequest, buildUploadPackRequest, buildV2FetchRequest, buildV2LsRefsRequest, infoRefsUrl, parseReportStatus, parseV2FetchResponse, parseV2LsRefsResponse } from "./git-core/protocol/smart-http";
-import { decodePktLine, decodePktLines } from "./git-core/protocol/pkt-line";
+import { buildReceivePackRequest, buildUploadPackRequest, buildV2FetchRequest, buildV2LsRefsRequest, infoRefsUrl, parseReportStatus, parseV2LsRefsResponse, uploadPackChunks } from "./git-core/protocol/smart-http";
+import { decodePktLines } from "./git-core/protocol/pkt-line";
 import { decodeSideBandPackets } from "./git-core/protocol/side-band";
 import type { GitAuthMaterial } from "./git-credentials";
 import type { GitHttp } from "./git-authorization";
@@ -82,55 +83,48 @@ function defaultRef(advertisement: GitAdvertisement): GitAdvertisement["refs"][n
   return fallback;
 }
 
-async function responseBytes(response: Response, type: string, limit: number, signal?: AbortSignal): Promise<Buffer> {
+async function* responseChunks(response: Response, type: string, limit: number, signal?: AbortSignal) {
   if (!response.ok || !response.body) {
     await response.body?.cancel();
-    throw new Error(`GIT_REMOTE_HTTP_${response.status}`);
+    const code = "GIT_REMOTE_HTTP_" + response.status;
+    throw new GitCoreError(code, code);
   }
   if (response.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase() !== "application/x-git-" + type) {
     await response.body.cancel();
-    throw new Error("GIT_PROTOCOL_CONTENT_TYPE");
+    throw new GitCoreError("GIT_PROTOCOL_CONTENT_TYPE", "GIT_PROTOCOL_CONTENT_TYPE");
   }
   const reader = response.body.getReader();
-  const chunks: Buffer[] = [];
-  let total = 0;
+  let total = 0, done = false;
+  const cancel = () => { void reader.cancel().catch(() => undefined); };
+  signal?.addEventListener("abort", cancel, { once: true });
   try {
     for (;;) {
       signal?.throwIfAborted();
       const next = await reader.read();
-      if (next.done) break;
+      signal?.throwIfAborted();
+      if (next.done) { done = true; break; }
       total += next.value.byteLength;
-      if (total > limit) {
-        await reader.cancel();
-        throw new Error("GIT_PACK_INVALID");
-      }
-      chunks.push(Buffer.from(next.value));
+      if (total > limit) throw new GitCoreError("GIT_PACK_INVALID", "GIT_PACK_INVALID");
+      yield next.value;
     }
-  } finally { reader.releaseLock(); }
+  } finally {
+    signal?.removeEventListener("abort", cancel);
+    if (!done) cancel();
+    reader.releaseLock();
+  }
+}
+
+async function responseBytes(response: Response, type: string, limit: number, signal?: AbortSignal): Promise<Buffer> {
+  const chunks: Uint8Array[] = [];
+  for await (const chunk of responseChunks(response, type, limit, signal)) chunks.push(chunk);
   return Buffer.concat(chunks);
 }
 
-function fetchPack(bytes: Buffer, protocol: 0 | 1 | 2): Buffer {
-  if (protocol === 2) {
-    const result = parseV2FetchResponse(bytes);
-    if (result.fatal) throw new Error("GIT_REMOTE_FETCH_REJECTED");
-    return result.pack;
-  }
-  // Legacy upload-pack may prefix raw PACK or multiplexed data with ACK/NAK.
-  let offset = 0;
-  while (offset < bytes.length) {
-    if (bytes.toString("latin1", offset, offset + 4) === "PACK") return bytes.subarray(offset);
-    const { packet, next } = decodePktLine(bytes, offset);
-    if (!/^(?:NAK|ACK [0-9a-f]+(?: (?:continue|common|ready))?)\n?$/.test(packet.payload.toString("latin1"))) break;
-    offset = next;
-  }
-  const result = decodeSideBandPackets(decodePktLines(bytes.subarray(offset)));
-  if (result.fatal) throw new Error("GIT_REMOTE_FETCH_REJECTED");
-  return result.pack;
-}
+/** Upload responses stream directly into the repository. Discovery and
+ * receive-pack status use the smaller bounded metadata reader. */
 
 export class HttpGitTransport implements GitRemoteTransport {
-  constructor(private readonly request: GitHttp = fetch, private readonly maxPackBytes = 128 * 1024 * 1024) {}
+  constructor(private readonly request: GitHttp = fetch, private readonly maxPackBytes = maxGitPackBytes) {}
 
   private async discover(remote: HttpRemote, auth: GitAuthMaterial | undefined, signal?: AbortSignal): Promise<GitAdvertisement> {
     const url = infoRefsUrl(remote.canonical, "git-upload-pack");
@@ -157,20 +151,17 @@ export class HttpGitTransport implements GitRemoteTransport {
     if (requestedRef !== undefined && (!isValidRefName(requestedRef) || !requestedRef.startsWith("refs/heads/"))) throw new Error("GIT_REF_INVALID");
     const advertisement = await this.discover(remote, auth, signal);
     const v2 = advertisement.protocol === 2;
-    const upload = async (body: Buffer, limit: number) => {
-      const response = await this.request(remote.canonical + "/git-upload-pack", {
+    const upload = (body: Buffer) => this.request(remote.canonical + "/git-upload-pack", {
         method: "POST", body: new Uint8Array(body), redirect: "error", signal,
         headers: { "content-type": "application/x-git-upload-pack-request", accept: "application/x-git-upload-pack-result",
           ...authHeaders(remote, auth), ...(v2 ? { "git-protocol": "version=2" } : {}) },
-      });
-      return responseBytes(response, "upload-pack-result", limit, signal);
-    };
+    });
     if (v2) {
       const request = buildV2LsRefsRequest({
         symrefs: true, unborn: capabilityFeatures(advertisement.capabilities, "ls-refs").has("unborn"),
         refPrefixes: requestedRef ? [requestedRef] : ["HEAD", "refs/heads/"], objectFormat: advertisement.objectFormat,
       });
-      const refs = parseV2LsRefsResponse(await upload(request, 8 * 1024 * 1024), advertisement.objectFormat ?? "sha1");
+      const refs = parseV2LsRefsResponse(await responseBytes(await upload(request), "upload-pack-result", 8 * 1024 * 1024, signal), advertisement.objectFormat ?? "sha1");
       for (const ref of refs) {
         if (ref.symrefTarget) advertisement.symrefs.set(ref.name, ref.symrefTarget);
         if (!ref.unborn) advertisement.refs.push({ name: ref.name, oid: ref.oid });
@@ -186,28 +177,49 @@ export class HttpGitTransport implements GitRemoteTransport {
     const request = v2
       ? buildV2FetchRequest({ wants, capabilities: ["ofs-delta"], objectFormat: advertisement.objectFormat })
       : buildUploadPackRequest({ wants, capabilities, objectFormat: format });
-    const pack = fetchPack(await upload(request, this.maxPackBytes), advertisement.protocol);
-    if (pack.toString("latin1", 0, 4) !== "PACK") throw new Error("GIT_PACK_INVALID");
-    const repository = await GitRepository.init(join(cacheRoot, "repo"), format === "sha256" ? SHA256_FORMAT : SHA1_FORMAT);
-    await repository.importPack(pack);
-    for (const id of wants) await repository.objects.read(id, "commit");
-    await repository.objects.reachable(wants);
-    const files = await repository.checkoutFiles(selected.oid);
-    const checkout = join(cacheRoot, "checkout");
-    await mkdir(checkout);
-    for (const [path, entry] of files) {
-      if (entry.kind === "gitlink") continue;
-      const target = join(checkout, path);
-      await mkdir(join(target, ".."), { recursive: true });
-      await writeFile(target, entry.data ?? Buffer.alloc(0), { mode: entry.mode === "100755" ? 0o755 : 0o644, flag: "wx" });
-      if (entry.mode === "120000") await chmod(target, 0o644);
+    const repoRoot = join(cacheRoot, "repo"), checkout = join(cacheRoot, "checkout");
+    await mkdir(cacheRoot, { recursive: true });
+    // Own only the directories created by this attempt. A caller may already
+    // have its own cache or checkout, which must never be removed on failure.
+    await mkdir(repoRoot, { mode: 0o700 });
+    let ownedCheckout = false;
+    try {
+      const repository = await GitRepository.init(repoRoot, format === "sha256" ? SHA256_FORMAT : SHA1_FORMAT);
+      signal?.throwIfAborted();
+      const response = await upload(request);
+      try {
+        const limit = Math.min(maxGitPackBytes, this.maxPackBytes);
+        const chunks = responseChunks(response, "upload-pack-result", limit, signal);
+        await repository.importPackStream(uploadPackChunks(chunks, advertisement.protocol), { maxBytes: limit }, signal);
+      } finally {
+        if (response.body && !response.bodyUsed) await response.body.cancel().catch(() => undefined);
+      }
+      for (const id of wants) await repository.objects.read(id, "commit");
+      await repository.objects.reachable(wants);
+      const files = await repository.checkoutFiles(selected.oid);
+      signal?.throwIfAborted();
+      await mkdir(checkout);
+      ownedCheckout = true;
+      for (const [path, entry] of files) {
+        signal?.throwIfAborted();
+        if (entry.kind === "gitlink") continue;
+        const target = join(checkout, path);
+        await mkdir(join(target, ".."), { recursive: true });
+        await writeFile(target, entry.data ?? Buffer.alloc(0), { mode: entry.mode === "100755" ? 0o755 : 0o644, flag: "wx" });
+        if (entry.mode === "120000") await chmod(target, 0o644);
+      }
+      const sourceDigest = digestBytes(await repository.archive(selected.oid));
+      signal?.throwIfAborted();
+      await repository.refs.transact(wanted.map(ref => ({ ref: ref.name, next: ref.oid, expected: null })));
+      await repository.refs.setHead({ kind: "symbolic", ref: selected.name });
+      signal?.throwIfAborted();
+      return { revision: selected.oid, digest: sourceDigest, checkout, protocol: advertisement.protocol,
+        repository, refs: new Map(wanted.map(ref => [ref.name, ref.oid])) };
+    } catch (error) {
+      if (ownedCheckout) await rm(checkout, { recursive: true, force: true, maxRetries: 3 });
+      await rm(repoRoot, { recursive: true, force: true, maxRetries: 3 });
+      throw error;
     }
-    const sourceDigest = digestBytes(await repository.archive(selected.oid));
-    signal?.throwIfAborted();
-    await repository.refs.transact(wanted.map(ref => ({ ref: ref.name, next: ref.oid, expected: null })));
-    await repository.refs.setHead({ kind: "symbolic", ref: selected.name });
-    return { revision: selected.oid, digest: sourceDigest, checkout, protocol: advertisement.protocol,
-      repository, refs: new Map(wanted.map(ref => [ref.name, ref.oid])) };
   }
 
   async observe(url: string, auth: GitAuthMaterial | undefined, ref: string, signal?: AbortSignal,

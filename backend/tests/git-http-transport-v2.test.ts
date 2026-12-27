@@ -1,10 +1,11 @@
 import { expect, test } from "bun:test";
 import { gitHttpResponse } from "./git-http-response";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readFile, readdir, rm } from "node:fs/promises";
+import { randomBytes } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { GitRepository } from "../src/git-core/repository";
-import { buildV2FetchRequest, decodePktLines, encodeAdvertisement, encodePktLine, encodeSideBand, parseUploadPackRequest, pktFlush } from "../src/git-core/protocol";
+import { buildV2FetchRequest, decodePktLines, encodeAdvertisement, encodePktLine, encodeSideBand, parseUploadPackRequest, pktDelimiter, pktFlush, pktResponseEnd } from "../src/git-core/protocol";
 import { HttpGitTransport } from "../src/git-http-transport";
 import type { GitAdvertisement } from "../src/git-core/protocol/advertisement";
 
@@ -68,6 +69,114 @@ test("HttpGitTransport uses protocol v2 discovery, ls-refs and fetch", async () 
   } finally {
     await rm(root, { recursive: true, force: true });
   }
+});
+
+function streamingClient(protocol: 0 | 1 | 2, oid: string, response: () => ReadableStream<Uint8Array>, maxBytes?: number) {
+  return new HttpGitTransport(async (url, init) => {
+    if (init.method === "GET") return gitHttpResponse(url, encodeAdvertisement({
+      protocol, refs: [{ name: "refs/heads/main", oid }], objectFormat: "sha1",
+      capabilities: new Set(protocol === 2 ? ["ls-refs", "fetch"] : ["side-band-64k"]),
+      symrefs: new Map(), shallow: new Set(),
+    }));
+    if (protocol === 2 && Buffer.from(init.body as Uint8Array).includes("command=ls-refs")) {
+      return gitHttpResponse(url, Buffer.concat([encodePktLine(Buffer.from(oid + " refs/heads/main\n")), pktFlush()]));
+    }
+    return new Response(response(), { headers: { "content-type": "application/x-git-upload-pack-result" } });
+  }, maxBytes);
+}
+
+function splitHttp(bytes: Buffer, width: number) {
+  let offset = 0;
+  return new ReadableStream<Uint8Array>({
+    pull(controller) {
+      if (offset === bytes.length) return controller.close();
+      const end = Math.min(bytes.length, offset + width);
+      controller.enqueue(bytes.subarray(offset, end));
+      offset = end;
+    },
+  });
+}
+
+test("HTTP streams a split raw PACK and framed v1/v2 data across object and control boundaries", async () => {
+  const root = await mkdtemp(join(tmpdir(), "mao-http-stream-"));
+  try {
+    const remote = await repository(join(root, "source"));
+    const small = await remote.repo.exportPack([remote.commit]);
+    const nak = encodePktLine(Buffer.from("NAK\n"));
+    const url = "https://fixture.invalid/stream.git";
+    const legacy = streamingClient(0, remote.commit, () => splitHttp(Buffer.concat([nak, small]), 1));
+    expect((await legacy.fetch(url, undefined, join(root, "legacy"))).revision).toBe(remote.commit);
+
+    const data = randomBytes(180_000);
+    const blob = await remote.repo.objects.write({ kind: "blob", body: data });
+    const tree = await remote.repo.objects.write({ kind: "tree", body: Buffer.concat([Buffer.from("100644 file\0"), Buffer.from(blob, "hex")]) });
+    const tip = await remote.repo.commit({ tree, parents: [remote.commit], author: "Fixture <fixture@example.invalid> 123 +0000", message: "stream" });
+    const pack = await remote.repo.exportPack([tip]);
+    for (const protocol of [1, 2] as const) {
+      const frames = protocol === 1 ? [nak] : [encodePktLine(Buffer.from("acknowledgments\n")), nak,
+        pktDelimiter(), encodePktLine(Buffer.from("packfile\n"))];
+      for (let offset = 0; offset < pack.length; offset += 65_515) {
+        frames.push(encodeSideBand(2, Buffer.from("progress\n")), encodeSideBand(1, pack.subarray(offset, offset + 65_515)));
+      }
+      frames.push(pktFlush());
+      if (protocol === 2) frames.push(pktResponseEnd());
+      const client = streamingClient(protocol, tip, () => splitHttp(Buffer.concat(frames), 997));
+      const result = await client.fetch(url, undefined, join(root, "v" + protocol));
+      expect(result.protocol).toBe(protocol);
+      expect(await result.repository?.resolve("HEAD")).toBe(tip);
+      expect(await readFile(join(result.checkout, "file"))).toEqual(data);
+    }
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test("HTTP streams cancel early, release the reader and discard corrupt, oversized or interrupted fetches", async () => {
+  const root = await mkdtemp(join(tmpdir(), "mao-http-bad-stream-"));
+  const url = "https://fixture.invalid/stream.git";
+  try {
+    const remote = await repository(join(root, "source"));
+    const pack = await remote.repo.exportPack([remote.commit]);
+    const header = encodePktLine(Buffer.from("packfile\n"));
+    const valid = Buffer.concat([header, encodeSideBand(1, pack), pktFlush()]);
+    const corrupt = Buffer.from(valid);
+    corrupt[corrupt.length - 5] ^= 1;
+    for (const [name, wire, max] of [
+      ["truncated", valid.subarray(0, -1), undefined],
+      ["corrupt", corrupt, undefined],
+      ["budget", valid, valid.length - 1],
+      ["trailing", Buffer.concat([valid, pktFlush()]), undefined],
+      ["fatal", Buffer.concat([header, encodeSideBand(3, Buffer.from("remote secret")), pktFlush()]), undefined],
+    ] as const) {
+      const cache = join(root, name);
+      const client = streamingClient(2, remote.commit, () => splitHttp(wire, 7), max);
+      await expect(client.fetch(url, undefined, cache)).rejects.toMatchObject({
+        code: name === "fatal" ? "GIT_REMOTE_FETCH_REJECTED" : "GIT_PACK_INVALID",
+      });
+      expect(await readdir(cache)).toEqual([]);
+    }
+
+    for (const cancel of [false, true]) {
+      const cache = join(root, cancel ? "abort" : "early");
+      const controller = new AbortController();
+      let cancelled = false;
+      // Never send EOF. Invalid magic must reject immediately, and cancellation
+      // must interrupt a reader waiting for the next zlib fragment.
+      const body = new ReadableStream<Uint8Array>({
+        start(stream) {
+          const fragment = cancel ? pack.subarray(0, 20) : Buffer.alloc(12);
+          stream.enqueue(Buffer.concat([header, encodeSideBand(1, fragment)]));
+        },
+        pull() { if (cancel) setTimeout(() => controller.abort(new Error("aborted fetch")), 10); },
+        cancel() { cancelled = true; },
+      });
+      const client = streamingClient(2, remote.commit, () => body);
+      const request = client.fetch(url, undefined, cache, controller.signal);
+      if (cancel) await expect(request).rejects.toThrow("aborted fetch");
+      else await expect(request).rejects.toMatchObject({ code: "GIT_PACK_INVALID" });
+      expect(cancelled).toBe(true);
+      expect(body.locked).toBe(false);
+      expect(await readdir(cache)).toEqual([]);
+    }
+  } finally { await rm(root, { recursive: true, force: true }); }
 });
 
 test("protocol v2 fetch request still validates its object format", () => {

@@ -67,29 +67,65 @@ export function encodePktLines(packets: readonly (Uint8Array | PktLineKind)[]): 
 }
 
 export class PktLineDecoder {
-  private pending = Buffer.alloc(0);
+  private pending: Buffer = Buffer.alloc(4);
+  private used = 0;
   private packetsSeen = 0;
+  private raw = false;
   constructor(private readonly maxPackets = 100_000) {}
 
   push(chunk: Uint8Array): PktLine[] {
-    if (!chunk.byteLength) return [];
-    this.pending = Buffer.concat([this.pending, Buffer.from(chunk)]);
-    const output: PktLine[] = [];
-    while (this.pending.byteLength >= 4) {
-      const length = Number.parseInt(this.pending.toString("ascii", 0, 4), 16);
-      if (!Number.isFinite(length)) packetError("length");
-      const total = length <= 4 ? 4 : length;
-      if (length > MAX_PACKET_LENGTH || length < 0) packetError("length");
-      if (this.pending.byteLength < total) break;
-      const decoded = decodePktLine(this.pending, 0);
-      output.push(decoded.packet);
-      this.pending = this.pending.subarray(decoded.next);
-      if (++this.packetsSeen > this.maxPackets) packetError("too-many-packets");
+    const packets: PktLine[] = [];
+    for (const packet of this.frames(chunk)) {
+      if (packet.kind === "raw-pack") return packetError("length");
+      packets.push(packet);
     }
-    return output;
+    return packets;
+  }
+
+  /** Keep at most one partial frame. Legacy upload-pack may switch from
+   * pkt-line ACKs to raw PACK bytes at an exact packet boundary. */
+  *frames(chunk: Uint8Array, allowRawPack = false): Generator<PktLine | { kind: "raw-pack"; payload: Buffer }> {
+    const bytes = Buffer.from(chunk.buffer, chunk.byteOffset, chunk.byteLength);
+    let offset = 0;
+    while (offset < bytes.length) {
+      if (this.raw) {
+        const end = Math.min(bytes.length, offset + MAX_PACKET_LENGTH);
+        yield { kind: "raw-pack", payload: bytes.subarray(offset, end) };
+        offset = end;
+        continue;
+      }
+      const take = Math.min(bytes.length - offset, this.pending.length - this.used);
+      bytes.copy(this.pending, this.used, offset, offset + take);
+      this.used += take;
+      offset += take;
+      if (this.used < this.pending.length) continue;
+      if (this.used === 4) {
+        const header = this.pending.toString("latin1");
+        if (allowRawPack && header === "PACK") {
+          this.raw = true;
+          this.used = 0;
+          yield { kind: "raw-pack", payload: this.pending };
+          continue;
+        }
+        if (!/^[0-9a-f]{4}$/i.test(header)) packetError("length");
+        const length = Number.parseInt(header, 16);
+        if (length > MAX_PACKET_LENGTH || length === 3) packetError("length");
+        if (length > 4) {
+          const frame = Buffer.allocUnsafe(length);
+          this.pending.copy(frame);
+          this.pending = frame;
+          continue;
+        }
+      }
+      if (++this.packetsSeen > this.maxPackets) packetError("too-many-packets");
+      const { packet } = decodePktLine(this.pending);
+      this.pending = Buffer.alloc(4);
+      this.used = 0;
+      yield packet;
+    }
   }
 
   finish(): void {
-    if (this.pending.byteLength) packetError("truncated");
+    if (this.used) packetError("truncated");
   }
 }

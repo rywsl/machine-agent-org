@@ -1,7 +1,7 @@
-import { decodePktLine, decodePktLines, encodePktLine, pktDelimiter, pktFlush, type PktLine } from "./pkt-line";
+import { decodePktLine, decodePktLines, encodePktLine, pktDelimiter, pktFlush, PktLineDecoder, type PktLine } from "./pkt-line";
 import { decodeSideBand, decodeSideBandPackets } from "./side-band";
 import type { GitObjectFormatName } from "./advertisement";
-import { isValidRefName } from "../types";
+import { GitCoreError, isValidRefName } from "../types";
 
 export type FetchRequest = {
   wants: readonly string[];
@@ -150,15 +150,16 @@ export function parseV2LsRefsResponse(input: Uint8Array, requestedFormat?: GitOb
   return result;
 }
 
+const fetchSections = ["acknowledgments", "shallow-info", "wanted-refs", "packfile-uris", "packfile"];
+
 export function parseV2FetchResponse(input: Uint8Array): V2FetchResponse {
   const packets = v2Response(input);
-  const order = ["acknowledgments", "shallow-info", "wanted-refs", "packfile-uris", "packfile"];
   const sections = new Map<string, Buffer[]>();
   let previous = -1;
   for (let i = 0; i < packets.length;) {
     const header = packets[i++]!;
     const section = header.payload.toString("utf8").replace(/\n$/, "");
-    const rank = order.indexOf(section);
+    const rank = fetchSections.indexOf(section);
     if (header.kind !== "data" || rank <= previous) protocolError("v2-section");
     previous = rank;
     if (section === "packfile") {
@@ -175,6 +176,54 @@ export function parseV2FetchResponse(input: Uint8Array): V2FetchResponse {
     if (packets[i++]?.kind !== "delimiter") protocolError("v2-section");
   }
   return protocolError("v2-packfile");
+}
+
+/** A final fetch (done) must deliver exactly one pack. Progress and fatal
+ * packets never enter the object stream or get retained for logging. */
+export async function* uploadPackChunks(chunks: AsyncIterable<Uint8Array>, protocol: 0 | 1 | 2) {
+  const decoder = new PktLineDecoder();
+  let section = -1, expectSection = true;
+  let raw = false, banded = false, flushed = false, ended = false;
+  for await (const chunk of chunks) {
+    for (const packet of decoder.frames(chunk, protocol !== 2)) {
+      if (flushed) {
+        if (protocol !== 2 || ended || packet.kind !== "response-end") protocolError("fetch-trailing");
+        ended = true;
+        continue;
+      }
+      if (packet.kind === "raw-pack") {
+        if (banded) protocolError("fetch-mixed");
+        raw = true;
+        yield packet.payload;
+        continue;
+      }
+      if (protocol === 2 && fetchSections[section] !== "packfile") {
+        if (expectSection && packet.kind === "data") {
+          const next = fetchSections.indexOf(packet.payload.toString("utf8").replace(/\n$/, ""));
+          if (next <= section) protocolError("v2-section");
+          section = next;
+          expectSection = false;
+        } else if (!expectSection && packet.kind === "delimiter") expectSection = true;
+        else if (packet.kind !== "data") protocolError("v2-section");
+        continue;
+      }
+      if (packet.kind === "flush") {
+        flushed = true;
+        continue;
+      }
+      if (packet.kind !== "data") protocolError("fetch-framing");
+      if (protocol !== 2 && !banded && /^(?:NAK|ACK [0-9a-f]+(?: (?:continue|common|ready))?)\n?$/.test(packet.payload.toString("latin1"))) continue;
+      banded = true;
+      switch (packet.payload[0]) {
+        case 1: yield packet.payload.subarray(1); break;
+        case 2: break;
+        case 3: throw new GitCoreError("GIT_REMOTE_FETCH_REJECTED", "GIT_REMOTE_FETCH_REJECTED");
+        default: protocolError("fetch-band");
+      }
+    }
+  }
+  decoder.finish();
+  if (!raw && (!banded || !flushed)) protocolError("fetch-truncated");
 }
 
 export function buildUploadPackRequest(request: FetchRequest): Buffer {

@@ -167,7 +167,7 @@ async function checkPolicies(docsOnly: boolean) {
     ...spec.problems,
     ...misplacedExternalAcceptanceMarkers(root).map(file => `外部验收标记位于非验收目录 ${file}`),
     ...unmarkedExternalCommandTests(root).map(file => `默认验收包含未标记的外部命令 ${file}`),
-    ...nativeGitPolicyProblems(root),
+    ...await nativeGitPolicyProblems(root, api),
     ...(docsOnly ? [] : await activePolicyProblems(api, root)),
   ]);
   return spec;

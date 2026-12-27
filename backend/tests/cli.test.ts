@@ -78,6 +78,17 @@ test("factory web keeps serving the Web App and its JavaScript after launch", { 
   }
 });
 
+test("cluster node config validates and normalizes production node startup settings", async () => {
+  const result = await capture(() => main([
+    "cluster", "node", "config", "--node-id", "node-a", "--cluster-id", "cluster-a",
+    "--state-root", ".factory/node-a", "--listen", "127.0.0.1:8787",
+    "--peer", "node-b=http://127.0.0.1:8788",
+  ]));
+  expect(result.code).toBe(0);
+  expect(JSON.parse(result.output[0]!)).toMatchObject({ nodeId: "node-a", clusterId: "cluster-a", listen: { hostname: "127.0.0.1", port: 8787 }, peers: [{ nodeId: "node-b", endpoint: "http://127.0.0.1:8788" }] });
+  await expect(capture(() => main(["cluster", "node", "config", "--node-id", "node-a", "--cluster-id", "cluster-a", "--state-root", ".", "--listen", "0.0.0.0:8787", "--peer", "node-b=http://example.test:8788"]))).resolves.toMatchObject({ code: 2 });
+});
+
 test("tails read-only factory events in sequence with inclusive time, literal prefix, limit and redaction", async () => {
   const root = resolve("tmp", "event-evidence-" + randomUUID());
   try {

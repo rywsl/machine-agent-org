@@ -20,6 +20,8 @@
 
 ## 3. 接口
 
+生产节点可以通过 `factory cluster node config` 生成并校验启动配置。命令接受 `--node-id`、`--cluster-id`、`--state-root`、`--listen HOST:PORT` 和重复的 `--peer NODE_ID=URL`，输出规范化 JSON。节点运行入口从 `MAO_NODE_ID`、`MAO_CLUSTER_ID`、`MAO_NODE_STATE_ROOT`、`MAO_NODE_HOST`、`MAO_NODE_PORT` 与 `MAO_NODE_PEERS` 读取同一配置。`GET /api/v1/cluster/node` 返回脱敏的节点身份和监听信息，供成员管理和健康检查使用。
+
 `register` 建立或更新投影并返回一次性认证凭据，`heartbeat` 校验凭据并推进来源代次，`revoke` 撤销投影。`list` 返回脱敏目录，`listRelayRegistrations` 仅供受保护的 MAO 节点中继读取。租约接口提供单一 holder、epoch、期限和 token fencing。事件接口支持集群或投影筛选及游标读取。`clusterCapabilityProvider` 将 MCP、OpenAPI 和 GraphQL 投影接入统一 `Catalog`，使用受保护 resolver 获取完整投影元数据，不把 relay 凭据写入 `Source`。
 
 同步和异步 `createApp` / `createAsyncApp` 都接受 `clusterCapabilityTargetDirectory`。目录中的注册绑定 active Machine、runtime、source、修订、代次、生命周期和目录摘要，撤销或过期投影不得注册。`ready` 回调在每次 relay 操作前执行。显式 `clusterCapabilityTargetResolver` 优先级更高，便于已有宿主逐步迁移。替换和撤销会先切断旧绑定，再关闭旧 Provider。
@@ -45,6 +47,8 @@
 常见错误包括 `CLUSTER_CAPABILITY_INVALID`、`CLUSTER_CAPABILITY_FORBIDDEN`、`CLUSTER_CAPABILITY_NOT_FOUND`、`CLUSTER_CAPABILITY_LEASE_HELD`、`CLUSTER_CAPABILITY_LEASE_INVALID`、`CLUSTER_CAPABILITY_LEASE_STALE`、`CLUSTER_CAPABILITY_EVENT_INVALID`、`CLUSTER_CAPABILITY_TARGET_UNAVAILABLE`、`CLUSTER_CAPABILITY_TARGET_STALE`、`CLUSTER_CAPABILITY_TARGET_ALREADY_REGISTERED`、`CLUSTER_CAPABILITY_TARGET_INVALID`、`CLUSTER_CAPABILITY_LIFECYCLE_UNAVAILABLE`、`CLUSTER_CAPABILITY_TARGET_CLOSE_FAILED` 和 `CLUSTER_CAPABILITY_TARGET_DIRECTORY_CLOSED`。`CLUSTER_CAPABILITY_TARGET_INVALID` 也用于拒绝 revoked 或 expired 投影注册。
 
 ## 7. 验收测试
+
+- 验收：`backend/tests/cli.test.ts#cluster node config validates and normalizes production node startup settings`
 
 - 验收：`backend/tests/capability-registry.test.ts#capability registry accepts a reviewed cluster projection without relay credentials`
 - 验收：`backend/tests/capability-registry.test.ts#cluster capability registry persists redacted projections, heartbeats and revocation`

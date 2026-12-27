@@ -135,6 +135,7 @@ export const factoryCommands = {
   talk: ["send TEXT", "reply TEXT --turn-id ID"],
   management: ["discover [--prefix PREFIX]", "help OP"],
   release: ["keygen --private PATH --public PATH", "sign MANIFEST --private PATH --output ENVELOPE", "verify ENVELOPE --public PATH"],
+  cluster: ["node config --node-id ID --cluster-id ID --state-root PATH --listen HOST:PORT [--peer NODE_ID=URL]..."],
   maintenance: [
     "enroll",
     "serve",
@@ -168,6 +169,47 @@ function requireValue(args: string[], name: string): string {
   const result = value(args, name);
   if (!result) throw new CliUsageError(cliText("value", name));
   return result;
+}
+
+function runClusterCommand(args: string[]): number {
+  if (args[0] !== "node" || args[1] !== "config") throw new CliUsageError(usage("cluster"));
+  const flags = args.slice(2);
+  const read = (name: string) => {
+    const index = flags.indexOf(name);
+    if (index < 0 || !flags[index + 1] || flags[index + 1]!.startsWith("--") || flags.filter(item => item === name).length !== 1) {
+      throw new CliUsageError(usage("cluster"));
+    }
+    return flags[index + 1]!;
+  };
+  const nodeId = read("--node-id");
+  const clusterId = read("--cluster-id");
+  const stateRoot = read("--state-root");
+  const listen = read("--listen");
+  const separator = listen.lastIndexOf(":");
+  if (separator <= 0 || separator === listen.length - 1) throw new CliUsageError(usage("cluster"));
+  const hostname = listen.slice(0, separator) || "127.0.0.1";
+  const port = Number(listen.slice(separator + 1));
+  const peers = flags.flatMap((item, index) => {
+    if (item !== "--peer" || !flags[index + 1]) return [];
+    const value = flags[index + 1]!;
+    const separator = value.indexOf("=");
+    if (separator <= 0) throw new CliUsageError(usage("cluster"));
+    const nodeId = value.slice(0, separator), endpoint = value.slice(separator + 1);
+    let url: URL;
+    try { url = new URL(endpoint); } catch { throw new CliUsageError(usage("cluster")); }
+    const loopback = ["localhost", "127.0.0.1", "::1"].includes(url.hostname);
+    if ((url.protocol !== "https:" && !(loopback && url.protocol === "http:")) || url.username || url.password || url.search || url.hash) throw new CliUsageError(usage("cluster"));
+    return [{ nodeId, endpoint: url.href.replace(/\/$/, "") }];
+  });
+  if (flags.some((item, index) => item === "--peer" && (!flags[index + 1] || flags[index + 1]!.startsWith("--")))) throw new CliUsageError(usage("cluster"));
+  if (flags.some((item, index) => !["--node-id", nodeId, "--cluster-id", clusterId, "--state-root", stateRoot, "--listen", listen, "--peer", ...peers.map(peer => `${peer.nodeId}=${peer.endpoint}`), "--json"].includes(item)
+    && !(item === "--peer" || index > 0 && flags[index - 1] === "--peer"))) throw new CliUsageError(usage("cluster"));
+  if (!/^[A-Za-z0-9][A-Za-z0-9_.:@/-]{0,191}$/.test(nodeId) || !/^[A-Za-z0-9][A-Za-z0-9_.:@/-]{0,191}$/.test(clusterId)
+    || !Number.isInteger(port) || port < 1 || port > 65535 || peers.some((peer, index) => !/^[A-Za-z0-9][A-Za-z0-9_.:@/-]{0,191}$/.test(peer.nodeId)
+      || peers.findIndex(item => item.nodeId === peer.nodeId) !== index)) throw new CliUsageError(usage("cluster"));
+  const config = { nodeId, clusterId, stateRoot: resolve(stateRoot), listen: { hostname, port }, peers };
+  console.log(JSON.stringify(config, null, 2));
+  return 0;
 }
 
 async function requestJson(app: ReturnType<typeof createApp>, path: string, init?: RequestInit): Promise<any> {
@@ -362,6 +404,7 @@ async function runCommand(argv: string[]): Promise<number> {
     }
     throw new CliUsageError(usage("release"));
   }
+  if (command === "cluster") return runClusterCommand(args);
   if (command === "management") {
     const [action, value, prefix] = args;
     const locale = process.env.MAO_LOCALE?.trim() ? cliLocale() : undefined;

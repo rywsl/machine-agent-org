@@ -93,6 +93,7 @@ export const nativeFreeSmokeFiles = [
   "registry-native-free",
   "backup-native-free",
   "factory-release-native-free",
+  "git-runtime-native-free",
 ].map(name => "backend/tests/" + name + ".test.ts");
 
 /** Exit status alone cannot prove that the preload ran or that every selected file was exercised. */

@@ -26,6 +26,7 @@ import {
   type LifecycleOwner,
 } from "./machine-lifecycle-contract";
 import { createLocalMachineLifecycle, localMachineLifecycleRef, transitionLocalMachineLifecycle, type LocalMachineLifecycleEvent } from "./machine-local-lifecycle";
+import { assertMachineResponsibilityClosure, type MachineResponsibilityLifecycle } from "./mrl-responsibility-runtime";
 import type { CommandLedger } from "./management-command";
 import type { AsyncStateDatabase } from "./state-database";
 import { readResourceTree, resourceTreeIndex, writeResourceTree } from "./resource-tree";
@@ -69,6 +70,32 @@ export class MachineDevelopment {
 
   private get store() { return this.options.store; }
 
+  /**
+   * Check every active lifecycle before it is persisted.  The proof is kept at
+   * this boundary so capability adapters cannot create a record that has no
+   * accountable recovery owner.  Legacy Machines without lifecycle records
+   * remain valid and continue through the existing approval path.
+   */
+  private assertResponsibilityClosure(state: MachineDevelopmentState): void {
+    const lifecycles: MachineResponsibilityLifecycle[] = [];
+    if (state.configurationTask) lifecycles.push({
+      status: state.configurationTask.status,
+      accountableOwner: state.configurationTask.accountableOwner,
+      generation: state.configurationTask.epoch,
+    });
+    if (state.runtimeLifecycle) lifecycles.push({
+      status: state.runtimeLifecycle.status,
+      accountableOwner: state.runtimeLifecycle.accountableOwner,
+      generation: state.runtimeLifecycle.generation,
+    });
+    if (state.localLifecycle) lifecycles.push({
+      status: state.localLifecycle.status,
+      owner: state.localLifecycle.owner,
+      generation: state.localLifecycle.generation,
+    });
+    for (const lifecycle of lifecycles) assertMachineResponsibilityClosure({ lifecycle });
+  }
+
   private row(id: string) { return this.store.db.query<Row>("SELECT * FROM machine_development WHERE machine_id=?").get(id); }
 
   private decode(row: Row, unit: BusinessUnit): MachineDevelopmentRecord {
@@ -105,6 +132,7 @@ export class MachineDevelopment {
     } as MachineRuntimeLifecycleEvent;
     const next = transitionMachineRuntimeLifecycle(runtime, event);
     state.runtimeLifecycle = next;
+    this.assertResponsibilityClosure(state);
     const ledgerActor: MachineActor = { role: "foreman", id: "machine-supervisor", businessSystemId: unit.businessSystemId, projectId: unit.projectId };
     const changes = await this.commitState(machineId, row.revision, state, ledgerActor, async db => {
       const result = await db.query(`UPDATE machine_development SET state=?,revision=revision+1 WHERE machine_id=? AND revision=?
@@ -365,6 +393,7 @@ export class MachineDevelopment {
 
   private async update(machineId: string, row: Row, state: MachineDevelopmentState, actor: MachineActor, projectId?: string) {
     await this.checkActor(actor, row.business_system_id, projectId);
+    this.assertResponsibilityClosure(state);
     const changes = await this.commitState(machineId,row.revision,state,actor,async db=>{
       const statement = db.query(`UPDATE machine_development SET state=?,revision=revision+1 WHERE machine_id=? AND revision=?
         AND EXISTS (SELECT 1 FROM business_units u JOIN business_systems s ON s.id=u.business_system_id

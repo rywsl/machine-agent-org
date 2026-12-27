@@ -14,6 +14,8 @@ test("interactive interface surface exposes receipt and uncertainty feedback", (
   expect(operationStateText("cancelled")).toBe("已取消");
   expect(operationFeedback({ state: "unknown", receiptId: "request-1", errorCode: "MACHINE_OPERATION_UNKNOWN" }))
     .toBe("结果未知，需要对账 · 回执 request-1 · 错误 MACHINE_OPERATION_UNKNOWN");
+  expect(operationFeedback({ state: "failed", code: "INTERACTIVE_INTERFACE_BLOCKED", message: "绑定不可用" }))
+    .toBe("失败 · 错误 INTERACTIVE_INTERFACE_BLOCKED · 绑定不可用");
 });
 
 test("generic surface renders only published manifest slots by default", () => {

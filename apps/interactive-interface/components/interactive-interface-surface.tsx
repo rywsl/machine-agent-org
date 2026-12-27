@@ -33,9 +33,17 @@ export function operationFeedback(response: { state?: string; receiptId?: string
   const parts = [operationStateText(response.state)];
   if (response.receiptId) parts.push(`回执 ${response.receiptId}`);
   if (response.errorCode || response.code) parts.push(`错误 ${response.errorCode ?? response.code}`);
-  if (response.message && !response.state) parts.push(response.message);
+  if (response.message) parts.push(response.message);
   return parts.join(" · ");
 }
+
+type OperationFeedbackState = {
+  state?: string;
+  receiptId?: string;
+  errorCode?: string;
+  code?: string;
+  message?: string;
+};
 
 function parseSection(value: unknown, index: number): InterfaceUiSection | undefined {
   if (!object(value)) return undefined;
@@ -78,13 +86,14 @@ function PublishedContent({ manifest, onAction, busy, snapshot }: { manifest: In
   if (!sections.length && manifest.content !== undefined) sections.push({ id: "content", content: manifest.content });
   return <>
     {sections.length > 0 && <div className="published-sections" data-slot="sections">{sections.map(section => <article className="published-section" key={section.id} data-section-id={section.id}>{section.title && <h2>{section.title}</h2>}{section.text && <p>{section.text}</p>}{section.value !== undefined && <div>{renderValue(section.value, `${section.id}-value`)}</div>}{section.content !== undefined && <div>{renderValue(section.content, `${section.id}-content`)}</div>}{section.items && <div>{renderValue(section.items, `${section.id}-items`)}</div>}</article>)}</div>}
-    {manifest.actions.length > 0 && <div className="published-actions" data-slot="actions">{manifest.actions.map(action => { const binding = action.bindingId ? snapshot.bindings.find(item => item.bindingId === action.bindingId) : undefined; return <article className="published-action" key={action.id}><div><strong>{action.label}</strong>{action.description && <small>{action.description}</small>}</div><button type="button" aria-busy={busy} disabled={busy || Boolean(binding && binding.health !== "ready")} onClick={() => onAction(action)}>{action.label}</button></article>; })}</div>}
+    {manifest.actions.length > 0 && <div className="published-actions" data-slot="actions">{manifest.actions.map(action => { const binding = action.bindingId ? snapshot.bindings.find(item => item.bindingId === action.bindingId) : undefined; const scopeLabel = binding ? `${binding.productionUnitName} · ${binding.machineName} · 代次 ${snapshot.generation}` : undefined; return <article className="published-action" key={action.id}><div><strong>{action.label}</strong>{action.description && <small>{action.description}</small>}</div><button type="button" aria-busy={busy} aria-label={scopeLabel ? `${action.label} · ${scopeLabel}` : action.label} data-action-scope={binding?.productionUnitId} data-action-generation={snapshot.generation} disabled={busy || Boolean(binding && binding.health !== "ready")} onClick={() => onAction(action)}>{action.label}</button></article>; })}</div>}
   </>;
 }
 
 export function InteractiveInterfaceSurface({ initialSnapshot, loadError }: { initialSnapshot: InteractiveInterfaceSnapshot; loadError?: string }) {
   const [snapshot, setSnapshot] = useState(initialSnapshot);
   const [operationState, setOperationState] = useState<string>();
+  const [operationFeedbackState, setOperationFeedbackState] = useState<OperationFeedbackState>();
   const [liveState, setLiveState] = useState<string>();
   const [busy, setBusy] = useState(false);
   const interfaceId = initialSnapshot.interfaceId;
@@ -106,20 +115,28 @@ export function InteractiveInterfaceSurface({ initialSnapshot, loadError }: { in
     return () => { source.removeEventListener("mao.event", onEvent as EventListener); source.removeEventListener("error", onError); source.close(); };
   }, [interfaceId, loadError, refreshSnapshot]);
   const execute = async (operation: InteractiveInterfaceOperation) => {
-    setBusy(true); setOperationState("pending");
+    setBusy(true); setOperationState("pending"); setOperationFeedbackState({ state: "pending" });
     try {
       const response = await fetch(`/api/interactive-interfaces/${encodeURIComponent(snapshot.interfaceId)}/operations`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(operation) });
-      const body = await response.json();
-      setOperationState(body.state ?? body.errorCode ?? body.code ?? "returned");
+      const body = await response.json().catch(() => ({})) as Partial<OperationFeedbackState>;
+      const feedback: OperationFeedbackState = response.ok
+        ? { state: typeof body.state === "string" ? body.state : "returned", ...(typeof body.receiptId === "string" ? { receiptId: body.receiptId } : {}), ...(typeof body.message === "string" ? { message: body.message } : {}) }
+        : { state: "failed", ...(typeof body.errorCode === "string" ? { errorCode: body.errorCode } : {}), ...(typeof body.code === "string" ? { code: body.code } : {}), ...(typeof body.message === "string" ? { message: body.message } : {}) };
+      setOperationFeedbackState(feedback);
+      setOperationState(feedback.state ?? feedback.errorCode ?? feedback.code ?? "returned");
       try { await refreshSnapshot(); } catch { setLiveState("snapshot_refresh_failed"); }
-    } catch (error) { setOperationState(error instanceof Error ? error.message : "operation_failed"); }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "operation_failed";
+      setOperationFeedbackState({ state: "failed", message });
+      setOperationState("failed");
+    }
     finally { setBusy(false); }
   };
   const executeAction = (action: InterfaceUiAction) => { const binding = action.bindingId ? snapshot.bindings.find(item => item.bindingId === action.bindingId) : undefined; void execute({ operation: action.operation, requestId: crypto.randomUUID(), ...(action.args ? { args: action.args } : {}), ...(binding && { bindingId: binding.bindingId, productionUnitId: binding.productionUnitId, machineId: binding.machineId, ...(binding.instanceRef && { instanceRef: binding.instanceRef }), ...(binding.apiRevision && { apiRevision: binding.apiRevision }) }) }); };
   const showContext = manifest.context.status === true || manifest.context.live === true || manifest.context.dependencies === true || manifest.context.receipt === true;
   return <div className="interface-surface" data-interface-id={snapshot.interfaceId} {...(manifest.profile ? { "data-presentation-profile": manifest.profile } : {})} data-interface-observed={snapshot.observed}>
     <main className="interface-content"><PublishedContent manifest={manifest} onAction={executeAction} busy={busy} snapshot={snapshot} /></main>
-    {showContext && <aside className="interface-context" data-system-context="true">{manifest.context.live && liveState && <span role="status" data-context-live={liveState}>{liveState}</span>}{manifest.context.status && <span data-context-status={snapshot.observed}>{statusText(snapshot.observed)}</span>}{manifest.context.dependencies && <div data-context-dependency-count={snapshot.bindings.length}>{snapshot.bindings.map(binding => <div key={binding.bindingId}><strong>{binding.productionUnitName}</strong><small>{dependencyHealthText(binding.health)}</small></div>)}</div>}{manifest.context.receipt && operationState && <span role="status" data-context-receipt={operationState}>{operationStateText(operationState)}</span>}</aside>}
+    {showContext && <aside className="interface-context" data-system-context="true">{manifest.context.live && liveState && <span role="status" data-context-live={liveState}>{liveState}</span>}{manifest.context.status && <span data-context-status={snapshot.observed}>{statusText(snapshot.observed)}</span>}{manifest.context.dependencies && <div data-context-dependency-count={snapshot.bindings.length}>{snapshot.bindings.map(binding => <div key={binding.bindingId}><strong>{binding.productionUnitName}</strong><small>{dependencyHealthText(binding.health)}</small></div>)}</div>}{manifest.context.receipt && operationState && <span role="status" data-context-receipt={operationState}>{operationFeedback(operationFeedbackState ?? { state: operationState })}</span>}</aside>}
     {loadError && <p role="status" data-system-error="true" />}
   </div>;
 }

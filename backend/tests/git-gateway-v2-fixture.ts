@@ -31,7 +31,7 @@ export async function gitGatewayFixture(format: GitObjectFormat = SHA1_FORMAT) {
     if (!response?.ok) throw Error("Git management fixture failed for " + op);
     return await response.json() as { token: string; result: { tokenId: string } };
   };
-  await send("repositories");
+  await send("repositories", { objectFormat: format.name });
   const grant = await send("tokens", { write: true });
   const auth = { kind: "http-bearer", identityId: "fixture", credential: { kind: "bearer", secret: grant.token } } as const;
   const headers = { authorization: "Bearer " + grant.token, "git-protocol": "version=2" };

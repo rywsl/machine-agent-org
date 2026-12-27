@@ -53,7 +53,7 @@ async function listRefs(repository: GitRepository, refs: Map<string, string>, he
   if (matches("HEAD")) {
     const oid = head.kind === "detached" ? head.oid : refs.get(head.ref);
     if (oid || (head.kind === "unborn" && options.has("unborn"))) {
-      const symref = head.kind !== "detached" && options.has("symrefs") ? " symref-target:" + head.ref : "";
+      const symref = head.kind !== "detached" && (options.has("symrefs") || !oid) ? " symref-target:" + head.ref : "";
       frames.push(line((oid ?? "unborn") + " HEAD" + symref));
     }
   }
@@ -113,7 +113,9 @@ function selectObjects(objects: GitObjects, refs: Map<string, string>, request: 
     excluded.add(id);
     const object = objects.get(id);
     if (object?.kind === "tag") exclusions.push(parseTagBody(object.body, format).oid);
-    else if (object?.kind === "commit") exclusions.push(...parseCommitBody(object.body, format).parents);
+    else if (object?.kind === "commit") {
+      for (const parent of parseCommitBody(object.body, format).parents) exclusions.push(parent);
+    }
     else return invalid();
   }
   const queue = [...wants].map(id => ({ id, level: relative && shallow.size ? 0 : 1 }));
@@ -163,6 +165,16 @@ async function fetchObjects(repository: GitRepository, refs: Map<string, string>
     return Buffer.concat([...frames, pktFlush()]);
   }
   const { selected, boundary } = selectObjects(objects, refs, request, format);
+  // In a shallow/filtered clone a "have" need not imply the full graph. A
+  // complete client can reuse its known commit, tree and blob closure.
+  if (request.haves.size && !request.shallow.size && !request.depth && request.since === undefined
+    && !request.exclude.size && request.blobLimit === undefined) {
+    const common = [...request.haves].filter(id => objects.get(id)?.kind === "commit");
+    if (common.length) {
+      const known = await repository.objects.reachable(common);
+      for (const id of known.keys()) if (!request.wants.has(id)) selected.delete(id);
+    }
+  }
   if (request.depth || request.since !== undefined || request.exclude.size) {
     frames.push(line("shallow-info"));
     for (const id of boundary) if (!request.shallow.has(id)) frames.push(line("shallow " + id));

@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { join } from "node:path";
 import { readFile } from "node:fs/promises";
 import { HttpGitTransport } from "../src/git-http-transport";
+import { unpackGit } from "../src/machine-git-pack";
 import { SHA1_FORMAT, SHA256_FORMAT } from "../src/git-core/types";
 import {
   buildReceivePackRequest, buildV2FetchRequest, buildV2LsRefsRequest, encodePktLines, parseAdvertisement,
@@ -54,6 +55,11 @@ test("Git gateway serves v2 discovery, scoped fetch and revocation over real loo
       const parsed = parseV2FetchResponse(await body(await post(f, ack)));
       expect(parsed.sections.get("acknowledgments")?.[0]?.toString()).toBe("ACK " + first.id + "\n");
       expect(parsed.pack.byteLength).toBe(0);
+      const incremental = buildV2FetchRequest({ wants: [next.id], haves: [first.id], objectFormat: format.name });
+      const objects = unpackGit(parseV2FetchResponse(await body(await post(f, incremental))).pack, true, undefined, format);
+      expect(objects.has(next.id)).toBe(true);
+      expect(objects.has(first.id)).toBe(false);
+      expect(objects.has(first.data)).toBe(false);
       await f.revoke();
       expect((await post(f, request)).status).toBe(401);
       await expect(client.fetch(f.url, f.auth, join(f.root, "revoked"))).rejects.toThrow("GIT_REMOTE_HTTP_401");
@@ -119,5 +125,22 @@ test("Git gateway supports initial push, atomic failure, partial success and del
     expect((await f.state()).refs[parent]).toBe(first.id);
     expect((await send([parent], false, true)).refs.get(parent)).toBe("ok");
     expect((await f.state()).refs).toEqual(before.refs);
+  } finally { await f.close(); }
+});
+
+test("Deleting the final branch preserves the gateway object format for the next push", async () => {
+  const f = await gitGatewayFixture(SHA256_FORMAT);
+  try {
+    const ref = "refs/heads/topic";
+    const { id } = await f.append("only");
+    const client = new HttpGitTransport();
+    await client.push(f.url, f.auth, f.source, ref, id, null);
+    const deletion = buildReceivePackRequest([{ ref, oldOid: id, newOid: "0".repeat(64) }],
+      Buffer.alloc(0), ["report-status", "object-format=sha256"], "sha256");
+    const result = parseReportStatus(await body(await post(f, deletion, "git-receive-pack")));
+    expect(result.refs.get(ref)).toBe("ok");
+    expect(await f.state()).toMatchObject({ refs: {}, bundleRef: null, objectFormat: "sha256" });
+    await client.push(f.url, f.auth, f.source, ref, id, null);
+    expect(await client.observe(f.url, f.auth, ref)).toBe(id);
   } finally { await f.close(); }
 });

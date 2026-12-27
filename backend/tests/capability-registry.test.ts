@@ -105,3 +105,21 @@ test("cluster capability fixture API keeps relay credentials behind the protecte
     expect(denied.status).toBe(403);
   } finally { await db.close(); }
 });
+
+test("concurrent capability lease acquisition has one winner", async () => {
+  const db = AsyncProviderStateDatabase.from(new BunSqliteStateProvider({ dsn: "sqlite://:memory:" }));
+  const registry = await new ClusterCapabilityRegistry(db).open();
+  try {
+    const created = await registry.register(registrationInput());
+    const results = await Promise.allSettled([
+      registry.acquireLease(created.projection.projectionId, { holderId: "operator-a", kind: "agent" }),
+      registry.acquireLease(created.projection.projectionId, { holderId: "operator-b", kind: "agent" }),
+    ]);
+    expect(results.filter(item => item.status === "fulfilled")).toHaveLength(1);
+    expect(results.filter(item => item.status === "rejected")).toHaveLength(1);
+    expect(results.find(item => item.status === "rejected")).toMatchObject({
+      status: "rejected",
+      reason: { code: "CLUSTER_CAPABILITY_LEASE_HELD" },
+    });
+  } finally { await db.close(); }
+});

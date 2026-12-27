@@ -251,13 +251,25 @@ export class ClusterCapabilityRegistry {
   async acquireLease(projectionId: string, input: { holderId: string; kind?: ClusterCapabilityLease["kind"]; ttlMs?: number }): Promise<ClusterCapabilityLeaseGrant> {
     const row = await this.active(projectionId), holderId = id(input.holderId, "holderId"), kind = input.kind ?? "service", ttl = Math.trunc(input.ttlMs ?? 30_000);
     if (!["agent", "human", "service"].includes(kind) || !Number.isSafeInteger(ttl) || ttl < 1_000 || ttl > 120_000) fail("CLUSTER_CAPABILITY_LEASE_INVALID", "能力租约参数无效");
-    await this.sweep(); const existing = await this.db.query<LeaseRow>("SELECT * FROM cluster_capability_leases WHERE projection_id=?").get(projectionId);
-    if (existing && existing.holder_id !== holderId) fail("CLUSTER_CAPABILITY_LEASE_HELD", "能力投影已被其他控制者占用");
-    const now = this.clock.now(), at = now.toISOString(), expiresAt = new Date(now.getTime() + ttl).toISOString(), token = randomBearerToken(), epoch = Number(existing?.epoch ?? 0) + 1;
-    await this.db.transaction(async tx => { await tx.query(`INSERT INTO cluster_capability_leases(projection_id,cluster_id,machine_id,runtime_id,holder_id,kind,epoch,token_digest,expires_at,created_at,updated_at)
-      VALUES(?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(projection_id) DO UPDATE SET holder_id=excluded.holder_id,kind=excluded.kind,epoch=excluded.epoch,token_digest=excluded.token_digest,expires_at=excluded.expires_at,updated_at=excluded.updated_at`).run(
-        projectionId, row.cluster_id, row.machine_id, row.runtime_id, holderId, kind, epoch, digest(token), expiresAt, at, at);
-      await this.event({ kind: "lease_acquired", projectionId, clusterId: row.cluster_id, machineId: row.machine_id, runtimeId: row.runtime_id, epoch, at }, tx); });
+    const now = this.clock.now(), at = now.toISOString(), expiresAt = new Date(now.getTime() + ttl).toISOString(), token = randomBearerToken();
+    // Lease acquisition is one serialized transaction. A read followed by an
+    // upsert allowed two concurrent holders to both observe an empty slot and
+    // let the later write silently replace the first holder.
+    let epoch = 0;
+    await this.db.transaction(async tx => {
+      const existing = await tx.query<LeaseRow>("SELECT * FROM cluster_capability_leases WHERE projection_id=?").get(projectionId);
+      if (existing && Date.parse(existing.expires_at) <= now.getTime()) {
+        await tx.query("DELETE FROM cluster_capability_leases WHERE projection_id=?").run(projectionId);
+        await this.event({ kind: "lease_expired", projectionId, clusterId: row.cluster_id, machineId: row.machine_id, runtimeId: row.runtime_id, epoch: existing.epoch, at }, tx);
+      } else if (existing && existing.holder_id !== holderId) {
+        throw new FactoryError("CLUSTER_CAPABILITY_LEASE_HELD", "能力投影已被其他控制者占用");
+      }
+      epoch = Number(existing?.epoch ?? 0) + 1;
+      await tx.query(`INSERT INTO cluster_capability_leases(projection_id,cluster_id,machine_id,runtime_id,holder_id,kind,epoch,token_digest,expires_at,created_at,updated_at)
+        VALUES(?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(projection_id) DO UPDATE SET holder_id=excluded.holder_id,kind=excluded.kind,epoch=excluded.epoch,token_digest=excluded.token_digest,expires_at=excluded.expires_at,updated_at=excluded.updated_at`).run(
+          projectionId, row.cluster_id, row.machine_id, row.runtime_id, holderId, kind, epoch, digest(token), expiresAt, at, at);
+      await this.event({ kind: "lease_acquired", projectionId, clusterId: row.cluster_id, machineId: row.machine_id, runtimeId: row.runtime_id, epoch, at }, tx);
+    });
     return { lease: { projectionId, clusterId: row.cluster_id, machineId: row.machine_id, runtimeId: row.runtime_id, holderId, kind, epoch, expiresAt }, token };
   }
   async renewLease(projectionId: string, input: { holderId: string; epoch: number; token: string; ttlMs?: number }) {

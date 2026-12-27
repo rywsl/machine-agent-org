@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { crossDeskProjectionSource, crossDeskProjectionSources } from "../src/crossdesk-device-source";
 import { DesktopSharingHub } from "../src/desktop-sharing";
+import { httpClusterCapabilityRelayClient, type ClusterCapabilityRelayRegistration } from "../src/capabilities/cluster";
 
 type Child = { process: ReturnType<typeof Bun.spawn>; info: any };
 async function start(root: string, nodeId: string, prior?: any, mode = "sync"): Promise<Child> {
@@ -106,6 +107,49 @@ test("real server membership routes register heartbeat list and revoke a second 
     expect(revoked.status).toBe(200);
     const after = await fetch(`${first.info.endpoint}/api/v1/cluster/nodes?clusterId=server-cluster`, { headers: { authorization: "Bearer admin-token" } });
     expect((await after.json()).nodes.some((node: any) => node.nodeId === "node-b" && node.status === "revoked")).toBe(true);
+  } finally { if (first) await stop(first); if (second) await stop(second); await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 25 }); }
+});
+
+test("production MAO processes expose fenced capability relay over HTTP", { timeout: 60_000 }, async () => {
+  const root = await mkdtemp(join(tmpdir(), "mao-server-capability-network-")); let first: Child | undefined, second: Child | undefined;
+  try {
+    first = await start(join(root, "a"), "node-a");
+    second = await start(join(root, "b"), "node-b");
+    const registration = second.info.capability as ClusterCapabilityRelayRegistration;
+    const client = httpClusterCapabilityRelayClient(registration);
+    const catalog = await client.relay({
+      operation: "catalog", projectionId: registration.projectionId, clusterId: registration.clusterId, nodeId: registration.nodeId,
+      machineId: registration.machineId, runtimeId: registration.runtimeId, sourceId: registration.sourceId,
+      sourceRevision: registration.sourceRevision, sourceGeneration: registration.sourceGeneration, catalogDigest: registration.catalogDigest,
+      lifecycleRef: registration.lifecycleRef, connectionEpoch: registration.connectionEpoch,
+    }) as { actions: Array<{ name: string; revision?: string }> };
+    expect(catalog.actions.map(item => item.name)).toEqual(["inspect", "update"]);
+    const update = catalog.actions.find(item => item.name === "update")!;
+    const lease = await client.acquireLease!({ holderId: "network-agent", ttlMs: 5_000 });
+    const result = await client.relay({
+      operation: "call", projectionId: registration.projectionId, clusterId: registration.clusterId, nodeId: registration.nodeId,
+      machineId: registration.machineId, runtimeId: registration.runtimeId, sourceId: registration.sourceId,
+      sourceRevision: registration.sourceRevision, sourceGeneration: registration.sourceGeneration, catalogDigest: registration.catalogDigest,
+      lifecycleRef: registration.lifecycleRef, connectionEpoch: registration.connectionEpoch, actionId: "update", surface: "cli",
+      input: { value: "network" }, revision: update.revision, requestId: "network-server-request-1", lease,
+    });
+    expect(result).toEqual({ nodeId: "node-b", updated: "network" });
+    const stale = await fetch(`${registration.endpoint}`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${registration.token}` }, body: JSON.stringify({
+      operation: "catalog", projectionId: registration.projectionId, clusterId: registration.clusterId, nodeId: registration.nodeId,
+      machineId: registration.machineId, runtimeId: registration.runtimeId, sourceId: registration.sourceId,
+      sourceRevision: registration.sourceRevision, sourceGeneration: "stale-generation", catalogDigest: registration.catalogDigest,
+      lifecycleRef: registration.lifecycleRef, connectionEpoch: registration.connectionEpoch,
+    }) });
+    expect(stale.status).toBe(409);
+    expect(await stale.json()).toMatchObject({ code: "CLUSTER_CAPABILITY_PROJECTION_STALE" });
+    await client.releaseLease!(lease);
+    await stop(second); second = undefined;
+    await expect(client.relay({
+      operation: "catalog", projectionId: registration.projectionId, clusterId: registration.clusterId, nodeId: registration.nodeId,
+      machineId: registration.machineId, runtimeId: registration.runtimeId, sourceId: registration.sourceId,
+      sourceRevision: registration.sourceRevision, sourceGeneration: registration.sourceGeneration, catalogDigest: registration.catalogDigest,
+      lifecycleRef: registration.lifecycleRef, connectionEpoch: registration.connectionEpoch,
+    })).rejects.toThrow();
   } finally { if (first) await stop(first); if (second) await stop(second); await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 25 }); }
 });
 

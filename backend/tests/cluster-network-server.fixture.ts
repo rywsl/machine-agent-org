@@ -2,6 +2,8 @@ import { startServer } from "../src/server";
 import { startAsyncServer } from "../src/async-server";
 import type { DesktopControl } from "../src/crossdesk-local";
 import { join } from "node:path";
+import { createHash } from "node:crypto";
+import type { Provider } from "../src/capabilities/common";
 
 const root = process.env.MAO_CLUSTER_SERVER_ROOT;
 const nodeId = process.env.MAO_CLUSTER_SERVER_NODE ?? "server-node";
@@ -32,7 +34,16 @@ function desktopControl(id: string): DesktopControl {
   };
 }
 
-const common = { storageRoot: root, dbPath: join(root, "factory.db"), legacyPath: join(root, "factory.db"), dispatchWork: false, port: Number(process.env.MAO_CLUSTER_SERVER_PORT ?? 0), hostname: "127.0.0.1" } as const;
+const input = { type: "object", properties: { value: { type: "string" } }, required: ["value"], additionalProperties: false } as const;
+const provider: Provider = {
+  actions: [
+    { name: "inspect", description: `inspect ${nodeId}`, input, binding: { effect: "read" }, invoke: async (args: Record<string, unknown>) => ({ nodeId, value: args.value }) },
+    { name: "update", description: `update ${nodeId}`, input, binding: { effect: "write" }, invoke: async (args: Record<string, unknown>) => ({ nodeId, updated: args.value }) },
+  ],
+};
+const common = { storageRoot: root, dbPath: join(root, "factory.db"), legacyPath: join(root, "factory.db"), dispatchWork: false, port: Number(process.env.MAO_CLUSTER_SERVER_PORT ?? 0), hostname: "127.0.0.1",
+  clusterCapabilityTargetResolver: async () => provider,
+} as const;
 const app = mode === "async" ? await startAsyncServer({ ...common, env: { ...process.env, MAO_ASYNC_SQL: "1" } }) : startServer(common);
 const devices = "app" in app ? app.app.crossdeskDevices : app.crossdeskDevices;
 const desktopHub = "app" in app ? app.app.desktop : app.desktop;
@@ -49,7 +60,16 @@ if (existing?.status === "active" && deviceToken) {
 desktopHub.add({ id: deviceId, deviceId, nodeId, machineId: `machine.${nodeId}`, surfaceId: `desktop.${nodeId}`, title: nodeId, platform: "linux", desktop: desktopControl(nodeId) });
 const endpoint = `http://127.0.0.1:${app.server.port}`;
 devices.upsertDesktopProjectionSelf(deviceId, authToken, { nodeId, machineId: `machine.${nodeId}`, surfaceId: `desktop.${nodeId}`, title: nodeId, platform: "linux", endpoint: `${endpoint}/api/v1/browser/desktop/relay`, token: relayToken });
-console.log(JSON.stringify({ ready: true, nodeId, clusterId, endpoint, deviceId, authToken, relayToken, mode }));
+const capabilityResponse = await fetch(`${endpoint}/api/v1/capabilities/register`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({
+  projectionId: `capability:${nodeId}`, clusterId, nodeId, machineId: `machine.${nodeId}`, runtimeId: `runtime.${nodeId}`, sourceId: `source.${nodeId}`, protocol: "mcp",
+  sourceRevision: "sha256:" + createHash("sha256").update(nodeId).digest("hex"), sourceGeneration: "generation-1", catalogDigest: "sha256:" + "b".repeat(64), lifecycleRef: "sha256:" + "c".repeat(64),
+  endpoint: `${endpoint}/api/v1/capabilities/relay`, surfaces: { actions: ["native", "cli"], resources: false, prompts: false },
+}) });
+if (!capabilityResponse.ok) throw new Error(`capability registration failed: ${capabilityResponse.status} ${await capabilityResponse.text()}`);
+const capability = await capabilityResponse.json();
+console.log(JSON.stringify({ ready: true, nodeId, clusterId, endpoint, deviceId, authToken, relayToken, mode, capability: {
+  ...capability.projection, endpoint: `${endpoint}/api/v1/capabilities/relay`, token: capability.authToken,
+} }));
 const stop = async () => { await app.shutdown(); };
 const processEvents = process as unknown as { on(event: string, listener: () => void): void };
 processEvents.on("SIGTERM", () => { void stop().finally(() => process.exit(0)); });

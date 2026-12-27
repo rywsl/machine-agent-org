@@ -543,8 +543,8 @@ test("host checks use local approved targets and return only validated Git or br
     const oid="f".repeat(40);
     const seen:string[][]=[];
     const node=new ExecutionNode({root:folder,address:server.url.origin,services:{
-      git:(data,signal,context)=>executeHostGit(data,signal,context,async args=>{
-        seen.push(args);return oid+"\trefs/heads/main\n";
+      git:(data,signal,context)=>executeHostGit(data,signal,context,async request=>{
+        seen.push([request.url,request.ref]);return oid;
       }),
       browser:async data=>{
         expect(data).toEqual({operation:"browser.check"});
@@ -583,7 +583,7 @@ test("host checks use local approved targets and return only validated Git or br
       await admin("resource-bindings/"+resourceId+"/revoke",{expectedVersion:grant.version});
       await expect(call({})).rejects.toThrow();
     }
-    expect(seen).toEqual([["ls-remote","--refs",policy.url,"refs/heads/main"]]);
+    expect(seen).toEqual([[policy.url,"refs/heads/main"]]);
     await Bun.write(join(folder,"git.json"),JSON.stringify({repository:{...policy,enabled:false}}));
     await expect(inspect({operation:"git.read"})).rejects.toHaveProperty("code","GIT_LOGIN_REQUIRED");
   } finally {await close();}

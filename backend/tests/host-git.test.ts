@@ -11,6 +11,7 @@ import { GitProjection } from "../src/git-projection";
 import { executeHostGit } from "../src/host-git";
 import { gitTarget } from "../src/host-git-protocol";
 import type { GitNetwork } from "../src/host-git-pack";
+import { GitRepository } from "../src/git-core/repository";
 import { randomUuid } from "../src/legacy/foundation";
 import { CommandLedger } from "../src/management-command";
 import { ResourceManager } from "../src/management-resources";
@@ -93,17 +94,37 @@ async function pairedTransfer(login:"manager"|"deploy-key"){
   };
   const steps:string[]=[],calls:string[]=[];
   let drop=false;
-  const network:GitNetwork=async(git,args,env,signal)=>{
-    expect(args).toContain(url);
-    if(deploy) {
-      expect(env).toEqual(deployGitEnv(keyPath));
-      expect(JSON.stringify([args,env])).not.toContain(secret);
-    } else expect(env).toEqual({});
-    calls.push(args[0]);
-    // The test transport replaces just the approved origin. No credential helper or external service is invoked.
-    const output=await git.run(args.map(v=>v===url?bare:v),{signal,env:{GIT_ALLOW_PROTOCOL:"file"}});
-    if(drop&&args[0]==="push"){drop=false;throw Error("lost remote reply");}
-    return output;
+  const network:GitNetwork={
+    async observe(request,signal){
+      signal.throwIfAborted();
+      expect(request.url).toBe(url);
+      expect(request.auth.login).toBe(login);
+      calls.push("observe");
+      return await new GitRepository(bare).refs.read(request.ref);
+    },
+    async fetch(request,signal){
+      signal.throwIfAborted();
+      expect(request.url).toBe(url);
+      expect(request.auth.login).toBe(login);
+      calls.push("fetch");
+      const repository=new GitRepository(bare);
+      const oid=await repository.refs.read(request.ref);
+      if(!oid) throw Error("missing remote ref");
+      return {oid,pack:await repository.exportPack([oid])};
+    },
+    async push(request,signal){
+      signal.throwIfAborted();
+      expect(request.url).toBe(url);
+      expect(request.auth.login).toBe(login);
+      calls.push("push");
+      const repository=new GitRepository(bare);
+      const current=await repository.refs.read(request.ref);
+      if(current!==request.expected) throw Error("GIT_REF_MOVED");
+      await repository.importPack(request.pack);
+      await repository.refs.update(request.ref,request.oid,current);
+      if(drop){drop=false;throw Error("lost remote reply");}
+      return {oid:request.oid};
+    },
   };
   const makeNode=()=>new ExecutionNode({root:folder,name:"logged-in",address:server.url.origin,services:{
     git:async(input,signal,ctx)=>{

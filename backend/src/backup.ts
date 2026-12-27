@@ -577,7 +577,7 @@ function collectRegistryObjects(objects: GitObjects, refs: Map<string, string>, 
         if (space <= at || end <= space || end + 1 + oidBytes > object.body.length) registryError("BACKUP_SOURCE_CORRUPT", "Registry tree 格式不合法");
         const mode = object.body.toString("ascii", at, space);
         const name = object.body.subarray(space + 1, end).toString("utf8");
-        if (!name || name === "." || name === ".." || name.includes("/") || name.toLowerCase() === ".git") registryError("BACKUP_SOURCE_CORRUPT", "Registry tree 路径不合法");
+        if (!name || name === "." || name === ".." || name.includes("/") || name.includes("\\") || name.toLowerCase() === ".git") registryError("BACKUP_SOURCE_CORRUPT", "Registry tree 路径不合法");
         const child = object.body.toString("hex", end + 1, end + 1 + oidBytes);
         if (mode === "40000" || mode === "040000" || mode === "100644" || mode === "100755" || mode === "120000") pending.push(child);
         at = end + 1 + oidBytes;

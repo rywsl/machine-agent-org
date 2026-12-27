@@ -1,0 +1,72 @@
+import { expect, test } from "bun:test";
+import {
+  assertMachineResponsibilityClosure,
+  proveMachineResponsibilityClosure,
+} from "../src/mrl-responsibility-runtime";
+
+const owner = { role: "operator", actor: "operator-1" };
+const backup = { role: "foreman", actor: "foreman-1" };
+
+function codeOf(fn: () => unknown): string | undefined {
+  try { fn(); } catch (error) { return (error as { code?: string }).code; }
+  return undefined;
+}
+
+test("production responsibility adapter fails closed when lifecycle owner is missing", () => {
+  expect(codeOf(() => assertMachineResponsibilityClosure({
+    lifecycle: { status: "starting" },
+    backup,
+  }))).toBe("MACHINE_RESPONSIBILITY_CLOSURE_INVALID");
+});
+
+test("production responsibility adapter reports a stable proof failure for incomplete recovery", () => {
+  let error: unknown;
+  try {
+    assertMachineResponsibilityClosure({
+      lifecycle: { status: "starting", accountableOwner: owner },
+      backup,
+      transitions: [{ from: "starting", to: "ready", event: "complete", deadlineSeconds: 60 }],
+      requiredRecoveryEvents: ["failure", "timeout", "unknown_effect"],
+    });
+  } catch (caught) { error = caught; }
+  expect((error as { code?: string }).code).toBe("MACHINE_RESPONSIBILITY_CLOSURE_FAILED");
+  const details = (error as { detail?: { obligations?: Array<{ code?: string }> } }).detail;
+  expect(details?.obligations?.map(item => item.code)).toEqual(expect.arrayContaining([
+    "MRL-PROOF-RESPONSIBILITY-RECOVERY-MISSING",
+  ]));
+});
+
+test("stale lease and generation credentials remain fenced by the production proof", () => {
+  const result = proveMachineResponsibilityClosure({
+    lifecycle: { status: "ready", accountableOwner: owner, generation: 3 },
+    backup,
+    invalidations: [
+      { kind: "lease", value: "lease-old", forbiddenOperations: ["write"] },
+      { kind: "generation", value: "generation-old", forbiddenOperations: ["dispatch"] },
+      { kind: "token", value: "token-old", forbiddenOperations: ["input"] },
+    ],
+  });
+  expect(result.ok).toBe(true);
+  expect(result.obligations.map(item => item.code)).toContain("MRL-PROOF-RESPONSIBILITY-FENCING");
+});
+
+test("unknown script effects are assigned to the business Foreman", () => {
+  const result = assertMachineResponsibilityClosure({
+    lifecycle: { status: "starting", accountableOwner: owner },
+    backup,
+    script: {
+      release: "release-1",
+      entry: "main.ts",
+      origin: "origin-1",
+      authored: { role: "operator", actor: "operator-1", context: "context-1" },
+      contextState: "unavailable",
+      businessForeman: { actor: "foreman-1", context: "business-1" },
+      phase: "initial",
+      assessed: "unknown",
+    },
+  });
+  expect(result.scriptDecision).toMatchObject({
+    role: "foreman", actor: "foreman-1", context: "business-1", dispatch: "escalate",
+  });
+  expect(result.ok).toBe(true);
+});

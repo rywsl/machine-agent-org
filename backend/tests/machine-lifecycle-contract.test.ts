@@ -148,6 +148,21 @@ test("runtime ready keeps an existing configuration digest stable", () => {
   expect(record.configurationRef).toBe(firstRef);
 });
 
+test("runtime keeps capability binding digest separate from the published configuration reference", () => {
+  const owner = { role: "foreman" as const, actor: "foreman-a", context: "business-a" };
+  const configurationRef = "sha256:" + "a".repeat(64);
+  const bindingDigest = "sha256:" + "b".repeat(64);
+  let record = createMachineRuntimeLifecycle({ id: "runtime-binding", machineId: "machine-orders", kind: "inside", owner,
+    now: times.now, totalDeadline: times.totalDeadline, configurationRef, bindingDigest });
+  record = transitionMachineRuntimeLifecycle(record, { type: "start", actor: owner, expectedGeneration: 0, at: times.claimBy });
+  record = transitionMachineRuntimeLifecycle(record, { type: "ready", actor: owner, expectedGeneration: 0,
+    configurationRef, bindingDigest, at: times.progressBy });
+  expect(record.configurationRef).toBe(configurationRef);
+  expect(record.bindingDigest).toBe(bindingDigest);
+  expect(() => transitionMachineRuntimeLifecycle(record, { type: "ready", actor: owner, expectedGeneration: 0,
+    configurationRef, bindingDigest: configurationRef, at: times.progressBy })).toThrow();
+});
+
 test("lifecycle supervision is due only for non-terminal missed wakes or deadlines", () => {
   const now = "2026-12-26T02:00:00.000Z";
   expect(lifecycleNeedsSupervision({ status: "configuring", nextWakeAt: "2026-12-26T01:00:00.000Z", totalDeadline: "2026-12-26T03:00:00.000Z" }, now)).toBe(true);
@@ -155,5 +170,24 @@ test("lifecycle supervision is due only for non-terminal missed wakes or deadlin
   expect(lifecycleNeedsSupervision({ status: "published", nextWakeAt: "2026-12-26T00:00:00.000Z", totalDeadline: "2026-12-26T01:00:00.000Z" }, now)).toBe(false);
   expect(lifecycleNeedsSupervision({ status: "ready", nextWakeAt: "2026-12-26T03:00:00.000Z", totalDeadline: "2026-12-26T01:00:00.000Z" }, now)).toBe(true);
   expect(lifecycleNeedsSupervision({ status: "stopped", nextWakeAt: "2026-12-26T00:00:00.000Z", totalDeadline: "2026-12-26T01:00:00.000Z" }, now)).toBe(false);
+});
+
+test("MRL recovery events are executable and remain generation fenced", () => {
+  const owner = { role: "foreman" as const, actor: "foreman-a", context: "business-a" };
+  let runtime = createMachineRuntimeLifecycle({ id: "runtime-recovery", machineId: "machine-orders", kind: "desktop", owner,
+    now: times.now, totalDeadline: times.totalDeadline });
+  runtime = transitionMachineRuntimeLifecycle(runtime, { type: "start", actor: owner, expectedGeneration: 0, at: times.claimBy });
+  runtime = transitionMachineRuntimeLifecycle(runtime, { type: "timeout", actor: owner, expectedGeneration: 0, reason: "watchdog_deadline", at: times.progressBy });
+  expect(runtime.status).toBe("blocked");
+  expect(runtime.evidence.at(-1)).toMatchObject({ type: "timeout", reason: "watchdog_deadline" });
+  expect(() => transitionMachineRuntimeLifecycle(runtime, { type: "unknown_effect", actor: owner, expectedGeneration: 1, reason: "stale", at: times.progressBy })).toThrow();
+});
+
+test("configuration failure and timeout recovery events preserve epoch fencing", () => {
+  let task = createConfigurationTask({ id: "config-recovery", machineId: "machine-orders", owner: operator, ...times });
+  task = transitionConfigurationTask(task, { type: "start", actor: operator, expectedEpoch: 0, at: times.claimBy });
+  task = transitionConfigurationTask(task, { type: "failure", actor: operator, expectedEpoch: 0, reason: "watchdog_failure", at: times.progressBy });
+  expect(task.status).toBe("failed");
+  expect(() => transitionConfigurationTask(task, { type: "timeout", actor: operator, expectedEpoch: 1, reason: "stale", at: times.progressBy })).toThrow();
 });
 

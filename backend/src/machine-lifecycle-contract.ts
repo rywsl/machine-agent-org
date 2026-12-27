@@ -38,6 +38,7 @@ export type ConfigurationTaskEvent =
   | { type: "fail"; actor: LifecycleOwner; expectedEpoch: number; at?: string; reason: string }
   | { type: "reconfigure"; actor: LifecycleOwner; expectedEpoch: number; at?: string; reason: string }
   | { type: "retire"; actor: LifecycleOwner; expectedEpoch: number; at?: string; reason?: string }
+  | { type: "failure" | "timeout" | "unknown_effect"; actor: LifecycleOwner; expectedEpoch: number; at?: string; reason: string }
   | { type: "handoff"; actor: LifecycleOwner; expectedEpoch: number; target: LifecycleOwner; at?: string; reason: string };
 
 /** Common runtime lifecycle for every Machine-backed capability.  Web,
@@ -53,6 +54,9 @@ export type MachineRuntimeLifecycle = {
   accountableOwner: LifecycleOwner;
   generation: number;
   configurationRef?: string;
+  /** Independent capability binding revision.  This must never substitute for
+   * the published configuration task reference. */
+  bindingDigest?: string;
   releaseId?: string;
   incidentId?: string;
   nextWakeAt: string;
@@ -61,12 +65,13 @@ export type MachineRuntimeLifecycle = {
 };
 export type MachineRuntimeLifecycleEvent =
   | { type: "start"; actor: LifecycleOwner; expectedGeneration: number; at?: string }
-  | { type: "ready"; actor: LifecycleOwner; expectedGeneration: number; configurationRef: string; releaseId?: string; at?: string }
+  | { type: "ready"; actor: LifecycleOwner; expectedGeneration: number; configurationRef: string; bindingDigest?: string; releaseId?: string; at?: string }
   | { type: "degrade"; actor: LifecycleOwner; expectedGeneration: number; reason: string; at?: string }
   | { type: "block"; actor: LifecycleOwner; expectedGeneration: number; incidentId: string; reason: string; at?: string }
   | { type: "stop"; actor: LifecycleOwner; expectedGeneration: number; at?: string }
   | { type: "stopped"; actor: LifecycleOwner; expectedGeneration: number; at?: string }
   | { type: "retire"; actor: LifecycleOwner; expectedGeneration: number; reason?: string; at?: string }
+  | { type: "failure" | "timeout" | "unknown_effect"; actor: LifecycleOwner; expectedGeneration: number; at?: string; reason: string }
   | { type: "handoff"; actor: LifecycleOwner; expectedGeneration: number; target: LifecycleOwner; reason: string; at?: string };
 
 const statuses = new Set<ConfigurationStatus>([
@@ -74,24 +79,24 @@ const statuses = new Set<ConfigurationStatus>([
 ]);
 
 const transitions: Record<ConfigurationStatus, Partial<Record<ConfigurationTaskEvent["type"], ConfigurationStatus>>> = {
-  draft: { start: "configuring", retire: "retired" },
-  configuring: { begin_testing: "testing", fail: "failed", reconfigure: "reconfigure_required", retire: "retired" },
-  testing: { approve: "approved", fail: "failed", reconfigure: "reconfigure_required", retire: "retired" },
-  approved: { publish: "published", reconfigure: "reconfigure_required", retire: "retired" },
-  published: { reconfigure: "reconfigure_required", retire: "retired" },
-  failed: { start: "configuring", reconfigure: "reconfigure_required", retire: "retired" },
-  reconfigure_required: { start: "configuring", retire: "retired" },
+  draft: { start: "configuring", failure: "failed", timeout: "reconfigure_required", unknown_effect: "reconfigure_required", retire: "retired" },
+  configuring: { begin_testing: "testing", fail: "failed", failure: "failed", timeout: "reconfigure_required", unknown_effect: "reconfigure_required", reconfigure: "reconfigure_required", retire: "retired" },
+  testing: { approve: "approved", fail: "failed", failure: "failed", timeout: "reconfigure_required", unknown_effect: "reconfigure_required", reconfigure: "reconfigure_required", retire: "retired" },
+  approved: { publish: "published", timeout: "reconfigure_required", unknown_effect: "reconfigure_required", reconfigure: "reconfigure_required", retire: "retired" },
+  published: { reconfigure: "reconfigure_required", timeout: "reconfigure_required", unknown_effect: "reconfigure_required", retire: "retired" },
+  failed: { start: "configuring", failure: "failed", timeout: "reconfigure_required", unknown_effect: "reconfigure_required", reconfigure: "reconfigure_required", retire: "retired" },
+  reconfigure_required: { start: "configuring", timeout: "reconfigure_required", unknown_effect: "reconfigure_required", retire: "retired" },
   retired: {},
 };
 
 const runtimeTransitions: Record<MachineRuntimeStatus, Partial<Record<MachineRuntimeLifecycleEvent["type"], MachineRuntimeStatus>>> = {
-  declared: { start: "starting", retire: "retired" },
-  starting: { ready: "ready", degrade: "degraded", block: "blocked", stop: "stopping", handoff: "starting", retire: "retired" },
-  ready: { degrade: "degraded", block: "blocked", stop: "stopping", handoff: "ready", retire: "retired" },
-  degraded: { start: "starting", block: "blocked", stop: "stopping", handoff: "degraded", retire: "retired" },
-  blocked: { start: "starting", stop: "stopping", handoff: "blocked", retire: "retired" },
-  stopping: { stopped: "stopped", block: "blocked" },
-  stopped: { start: "starting", retire: "retired" },
+  declared: { start: "starting", failure: "blocked", timeout: "blocked", unknown_effect: "blocked", retire: "retired" },
+  starting: { ready: "ready", degrade: "degraded", block: "blocked", failure: "blocked", timeout: "blocked", unknown_effect: "blocked", stop: "stopping", handoff: "starting", retire: "retired" },
+  ready: { degrade: "degraded", block: "blocked", failure: "blocked", timeout: "blocked", unknown_effect: "blocked", stop: "stopping", handoff: "ready", retire: "retired" },
+  degraded: { start: "starting", block: "blocked", failure: "blocked", timeout: "blocked", unknown_effect: "blocked", stop: "stopping", handoff: "degraded", retire: "retired" },
+  blocked: { start: "starting", failure: "blocked", timeout: "blocked", unknown_effect: "blocked", stop: "stopping", handoff: "blocked", retire: "retired" },
+  stopping: { stopped: "stopped", block: "blocked", failure: "blocked", timeout: "blocked", unknown_effect: "blocked" },
+  stopped: { start: "starting", failure: "blocked", timeout: "blocked", unknown_effect: "blocked", retire: "retired" },
   retired: {},
 };
 
@@ -180,8 +185,7 @@ export function transitionConfigurationTask(task: ConfigurationTask, event: Conf
   const at = event.at ?? task.nextWakeAt;
   if (Date.parse(at) < Date.parse(task.nextWakeAt)) invalid("event_before_next_wake");
   if (Date.parse(at) > Date.parse(task.totalDeadline)) invalid("deadline_exceeded");
-  const evidence = [...task.evidence, { type: event.type, at, actor: { ...event.actor }, ...(event.type === "fail" && { reason: event.reason }),
-    ...(event.type === "reconfigure" && { reason: event.reason }), ...(event.type === "retire" && event.reason && { reason: event.reason }) }];
+  const evidence = [...task.evidence, { type: event.type, at, actor: { ...event.actor }, ...( "reason" in event && event.reason && { reason: event.reason }) }];
   if (event.type === "handoff") {
     // Published and retired tasks are terminal from the configuration
     // supervisor's perspective. Allowing a handoff here would mutate the
@@ -225,6 +229,7 @@ export function createMachineRuntimeLifecycle(input: {
   now: string;
   totalDeadline: string;
   configurationRef?: string;
+  bindingDigest?: string;
   releaseId?: string;
   evidence?: Record<string, unknown>[];
 }): MachineRuntimeLifecycle {
@@ -232,11 +237,14 @@ export function createMachineRuntimeLifecycle(input: {
     || !["web", "desktop", "inside", "application_mcp", "native_app", "local"].includes(input.kind)
     || !instant(input.now) || !instant(input.totalDeadline) || Date.parse(input.totalDeadline) < Date.parse(input.now)
     || input.configurationRef !== undefined && !/^sha256:[0-9a-f]{64}$/.test(input.configurationRef)
+    || input.bindingDigest !== undefined && !/^sha256:[0-9a-f]{64}$/.test(input.bindingDigest)
     || input.releaseId !== undefined && !identifier(input.releaseId)) invalid("runtime_lifecycle_fields");
   return {
     id: input.id, machineId: input.machineId, kind: input.kind, status: "declared", accountableOwner: { ...input.owner },
     generation: 0, nextWakeAt: input.now, totalDeadline: input.totalDeadline,
-    ...(input.configurationRef && { configurationRef: input.configurationRef }), ...(input.releaseId && { releaseId: input.releaseId }),
+    ...(input.configurationRef && { configurationRef: input.configurationRef }),
+    ...(input.bindingDigest && { bindingDigest: input.bindingDigest }),
+    ...(input.releaseId && { releaseId: input.releaseId }),
     evidence: input.evidence ? input.evidence.map(item => ({ ...item })) : [],
   };
 }
@@ -255,8 +263,11 @@ export function transitionMachineRuntimeLifecycle(record: MachineRuntimeLifecycl
   if (Date.parse(at) > Date.parse(record.totalDeadline)) invalid("runtime_deadline_exceeded");
   if (event.type === "ready" && !/^sha256:[0-9a-f]{64}$/.test(event.configurationRef)) invalid("runtime_configuration_ref");
   if (event.type === "ready" && record.configurationRef && event.configurationRef !== record.configurationRef) invalid("runtime_configuration_mismatch");
+  if (event.type === "ready" && event.bindingDigest !== undefined && !/^sha256:[0-9a-f]{64}$/.test(event.bindingDigest)) invalid("runtime_binding_digest");
+  if (event.type === "ready" && record.bindingDigest && event.bindingDigest !== record.bindingDigest) invalid("runtime_binding_mismatch");
   if (event.type === "block" && (!identifier(event.incidentId) || !event.reason)) invalid("runtime_block_evidence");
-  if ((event.type === "degrade" || event.type === "block" || event.type === "handoff") && !event.reason) invalid("runtime_reason");
+  if ((event.type === "degrade" || event.type === "block" || event.type === "handoff"
+    || event.type === "failure" || event.type === "timeout" || event.type === "unknown_effect") && !event.reason) invalid("runtime_reason");
   const evidence = [...record.evidence, { type: event.type, at, actor: { ...event.actor }, ...(event.type === "block" && { incidentId: event.incidentId }), ...("reason" in event && event.reason && { reason: event.reason }) }];
   if (event.type === "handoff") {
     if (!owner(event.target) || event.target.role !== "foreman") invalid("runtime_handoff_target");
@@ -269,7 +280,9 @@ export function transitionMachineRuntimeLifecycle(record: MachineRuntimeLifecycl
   if (event.type === "ready" && event.expectedGeneration !== generation) invalid("runtime_generation");
   return {
     ...record, status: next, generation, nextWakeAt: at, evidence,
-    ...(event.type === "ready" && { configurationRef: event.configurationRef, ...(event.releaseId && { releaseId: event.releaseId }) }),
+    ...(event.type === "ready" && { configurationRef: event.configurationRef,
+      ...(event.bindingDigest && { bindingDigest: event.bindingDigest }),
+      ...(event.releaseId && { releaseId: event.releaseId }) }),
     ...(event.type === "block" && { incidentId: event.incidentId }),
   };
 }
@@ -285,9 +298,9 @@ export function machineRuntimeReadyForUse(record: MachineRuntimeLifecycle): bool
  * Terminal configuration and runtime records are excluded.  A due wake or a
  * total deadline is enough to require a durable Foreman supervision task.
  */
-export function lifecycleNeedsSupervision(record: Pick<ConfigurationTask, "status" | "nextWakeAt" | "totalDeadline"> | Pick<MachineRuntimeLifecycle, "status" | "nextWakeAt" | "totalDeadline">, now: string): boolean {
+export function lifecycleNeedsSupervision(record: { status: string; nextWakeAt: string; totalDeadline: string }, now: string): boolean {
   if (!instant(now) || !instant(record.nextWakeAt) || !instant(record.totalDeadline)) return false;
-  if (record.status === "retired" || record.status === "published" || record.status === "stopped") return false;
+  if (record.status === "retired" || record.status === "published" || record.status === "stopped" || record.status === "removed") return false;
   const at = Date.parse(now);
   return Date.parse(record.nextWakeAt) <= at || Date.parse(record.totalDeadline) <= at;
 }

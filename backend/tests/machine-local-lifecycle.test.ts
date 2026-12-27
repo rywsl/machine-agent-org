@@ -72,3 +72,12 @@ test("failure requires incident evidence and removal is terminal", () => {
   expect(localMachineIsTerminal(record)).toBe(true);
   expect(() => transitionLocalMachineLifecycle(record, { type: "start", actor: foreman, expectedGeneration: 1, at: times.step })).toThrow();
 });
+
+test("local watchdog recovery events are executable and generation fenced", () => {
+  let record = createLocalMachineLifecycle({ id: "local-recovery", machineId: "machine-1", owner: foreman, now: times.now, totalDeadline: times.deadline });
+  record = transitionLocalMachineLifecycle(record, { type: "start", actor: foreman, expectedGeneration: 0, at: times.step });
+  record = transitionLocalMachineLifecycle(record, { type: "unknown_effect", actor: foreman, expectedGeneration: 1, reason: "watchdog_unknown", at: times.step });
+  expect(record.status).toBe("failed");
+  expect(record.evidence.at(-1)).toMatchObject({ type: "unknown_effect", reason: "watchdog_unknown" });
+  expect(() => transitionLocalMachineLifecycle(record, { type: "timeout", actor: foreman, expectedGeneration: 0, reason: "stale", at: times.step })).toThrow();
+});

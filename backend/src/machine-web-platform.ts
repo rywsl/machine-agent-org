@@ -6,6 +6,7 @@ import type { CommandLedger } from "./management-command";
 import { FactoryError } from "./legacy/errors";
 import { MachineDevelopment, machineBasePath, machinePort, type MachineDevelopmentRecord, type MachinePublishCandidate, type MachineScope } from "./machine-development";
 import { configurationTaskRef, lifecycleNeedsSupervision, machineRuntimeLifecycleRef } from "./machine-lifecycle-contract";
+import { localMachineLifecycleRef } from "./machine-local-lifecycle";
 import { machineInstanceRef } from "./machine-development-types";
 import { MachinePostgres } from "./machine-postgres";
 import { MachineWebGateway, type MachineGatewayRoute } from "./machine-web-gateway";
@@ -381,6 +382,8 @@ export class MachineWebPlatform {
   async superviseLifecycles(now = this.options.store.timestamp()): Promise<void> {
     if (this.closing) return;
     const tasks: { key: string; body: string; metadata: Record<string, unknown> }[] = [];
+    const recoveryEvent = (lifecycle: { status: string; totalDeadline: string }, at: string): "failure" | "timeout" | "unknown_effect" =>
+      lifecycle.status === "failed" ? "failure" : Date.parse(lifecycle.totalDeadline) <= Date.parse(at) ? "timeout" : "unknown_effect";
     for (const record of await this.development.list()) {
       const task = record.state.configurationTask;
       if (task && lifecycleNeedsSupervision(task, now)) {
@@ -391,7 +394,8 @@ export class MachineWebPlatform {
           metadata: { source: "machine-lifecycle", kind: "configuration", machineId: record.machineId,
             business_system_id: record.businessSystemId, ...(record.projectId && { project_id: record.projectId }),
             taskRef: ref, epoch: task.epoch, accountableOwner: task.accountableOwner,
-            nextWakeAt: task.nextWakeAt, totalDeadline: task.totalDeadline },
+            nextWakeAt: task.nextWakeAt, totalDeadline: task.totalDeadline,
+            recoveryEvent: recoveryEvent(task, now), expectedEpoch: task.epoch },
         });
       }
       const runtime = record.state.runtimeLifecycle;
@@ -403,7 +407,21 @@ export class MachineWebPlatform {
           metadata: { source: "machine-lifecycle", kind: "runtime", machineId: record.machineId,
             business_system_id: record.businessSystemId, ...(record.projectId && { project_id: record.projectId }),
             runtimeRef: ref, generation: runtime.generation, accountableOwner: runtime.accountableOwner,
-            nextWakeAt: runtime.nextWakeAt, totalDeadline: runtime.totalDeadline },
+            nextWakeAt: runtime.nextWakeAt, totalDeadline: runtime.totalDeadline,
+            recoveryEvent: recoveryEvent(runtime, now), expectedGeneration: runtime.generation },
+        });
+      }
+      const local = record.state.localLifecycle;
+      if (local && lifecycleNeedsSupervision(local, now)) {
+        const ref = localMachineLifecycleRef(local);
+        tasks.push({
+          key: `local:${record.machineId}:${ref}:${local.generation}`,
+          body: `Machine 本机生命周期已到期或错过检查点。请由负责的 ${local.owner.role} ${local.owner.actor} 处理，确认前不要继续执行或重启。`,
+          metadata: { source: "machine-lifecycle", kind: "local", machineId: record.machineId,
+            business_system_id: record.businessSystemId, ...(record.projectId && { project_id: record.projectId }),
+            localRef: ref, generation: local.generation, accountableOwner: local.owner,
+            nextWakeAt: local.nextWakeAt, totalDeadline: local.totalDeadline,
+            recoveryEvent: recoveryEvent(local, now), expectedGeneration: local.generation },
         });
       }
     }

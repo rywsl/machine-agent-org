@@ -39,17 +39,18 @@ export type LocalMachineLifecycleEvent =
   | { type: "stopped"; actor: LocalLifecycleOwner; expectedGeneration: number; at?: string }
   | { type: "restart"; actor: LocalLifecycleOwner; expectedGeneration: number; at?: string }
   | { type: "fail"; actor: LocalLifecycleOwner; expectedGeneration: number; incidentId: string; reason: string; at?: string }
+  | { type: "failure" | "timeout" | "unknown_effect"; actor: LocalLifecycleOwner; expectedGeneration: number; reason: string; at?: string }
   | { type: "remove"; actor: LocalLifecycleOwner; expectedGeneration: number; reason?: string; at?: string }
   | { type: "handoff"; actor: LocalLifecycleOwner; expectedGeneration: number; target: LocalLifecycleOwner; reason: string; at?: string };
 
 const statuses = new Set<LocalMachineStatus>(["created", "starting", "running", "stopping", "stopped", "failed", "removed"]);
 const transitions: Record<LocalMachineStatus, Partial<Record<LocalMachineLifecycleEvent["type"], LocalMachineStatus>>> = {
   created: { start: "starting", remove: "removed", handoff: "created" },
-  starting: { started: "running", fail: "failed", stop: "stopping", handoff: "starting", remove: "removed" },
-  running: { stop: "stopping", restart: "starting", fail: "failed", handoff: "running", remove: "removed" },
-  stopping: { stopped: "stopped", fail: "failed", handoff: "stopping" },
-  stopped: { start: "starting", restart: "starting", remove: "removed", handoff: "stopped" },
-  failed: { start: "starting", stop: "stopping", restart: "starting", remove: "removed", handoff: "failed" },
+  starting: { started: "running", fail: "failed", failure: "failed", timeout: "failed", unknown_effect: "failed", stop: "stopping", handoff: "starting", remove: "removed" },
+  running: { stop: "stopping", restart: "starting", fail: "failed", failure: "failed", timeout: "failed", unknown_effect: "failed", handoff: "running", remove: "removed" },
+  stopping: { stopped: "stopped", fail: "failed", failure: "failed", timeout: "failed", unknown_effect: "failed", handoff: "stopping" },
+  stopped: { start: "starting", restart: "starting", failure: "failed", timeout: "failed", unknown_effect: "failed", remove: "removed", handoff: "stopped" },
+  failed: { start: "starting", stop: "stopping", restart: "starting", failure: "failed", timeout: "failed", unknown_effect: "failed", remove: "removed", handoff: "failed" },
   removed: {},
 };
 
@@ -119,6 +120,7 @@ export function transitionLocalMachineLifecycle(record: LocalMachineLifecycle, e
       nextWakeAt: at, evidence: [...record.evidence, { type: event.type, at, from: { ...event.actor }, to: { ...event.target }, reason: event.reason }] };
   }
   if (event.type === "fail" && (!identifier(event.incidentId) || !event.reason)) invalid("failure_evidence");
+  if ((event.type === "failure" || event.type === "timeout" || event.type === "unknown_effect") && !event.reason) invalid("failure_evidence");
   const generation = event.type === "start" || event.type === "restart" ? record.generation + 1 : record.generation;
   const desired = event.type === "start" || event.type === "started" || event.type === "restart" ? "running"
     : event.type === "stop" || event.type === "stopped" ? "stopped" : record.desired;

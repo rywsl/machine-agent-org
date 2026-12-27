@@ -232,11 +232,11 @@ Operator 将 `browser.research.open` 返回的 `id` 作为后续操作的 `sessi
 
 控制面同时持久化 CrossDesk 桌面事件台账。设备注册、撤销、投影更新或删除、投影和租约过期、租约领取、续租和释放均写入事件，状态变更与事件在同一 SQLite 事务内提交。事件只含集群、设备、Machine、surface、holder、epoch 与时间等可审计元数据，不保存 relay token、设备令牌、输入内容或画面。通过 `CrossDeskDeviceRegistry.listDesktopEvents` 或管理员保护的 `GET /api/v1/crossdesk/devices/events`（异步控制面使用对应 `/api/async` 路径）可按集群、设备或 Machine 查询有界事件序列，并用 `after` 事件 ID 游标继续分页，重启后仍可回读。`sweepExpired()` 与 `tick()` 可由控制面定时调用，原子清理过期投影和租约并避免重复事件。事件台账用于故障复盘和责任核对，不替代当前投影与租约状态。
 
-Machine 监管器按固定周期巡检配置任务与运行生命周期的 `nextWakeAt` 和 `totalDeadline`。非终态记录错过检查点或超过期限时，控制面以稳定键写入一条 Foreman supervision 任务，包含 Machine、配置或运行生命周期引用、当前 epoch/generation、责任人和时间边界。重复巡检只复用原任务，不能重复派单。任务未被领取前不得恢复写入或重启，确保任何自定义生命周期都不会落入无人负责状态。
+Machine 监管器按固定周期巡检配置任务、运行生命周期和本机生命周期的 `nextWakeAt` 与 `totalDeadline`。非终态记录错过检查点或超过期限时，控制面以稳定键写入一条 Foreman supervision 任务，包含 Machine、生命周期引用、当前 epoch/generation、责任人、时间边界和可重放的 `recoveryEvent`（`failure`、`timeout` 或 `unknown_effect`）。重复巡检只复用原任务，不能重复派单。任务未被领取前不得自动恢复写入或重启，Foreman 确认后可使用回执中的 expected epoch/generation 重放对应恢复事件，确保任何自定义生命周期都不会落入无人负责状态。
 
 注册响应返回一次设备心跳令牌和可直接交给宿主租约的 `endpoint`，台账仅保存令牌摘要，后续设备查询和桌面投影读取均不返回明文令牌。可选的 `crossdeskDeviceBootstrap` 配置会在首次启用桌面时才提交一次性引导令牌、领取设备回执并启动心跳，未启用时不注册、不下载、不启动宿主。该配置可额外声明 `projection`，注册成功后立即通过同一设备令牌调用 `projection/self` 发布节点、Machine、surface 和中继信息。MAO 已知 `MAO_DESKTOP_MACHINE_ID` 时会把它注入为预期 Machine，投影标识不一致会在发布前失败关闭。未声明 `projection` 时不会产生额外投影请求，保持注册和心跳的兼容行为。设备通过该 `endpoint`（通常为 `/api/v1/crossdesk/devices/heartbeat` 或异步等价入口）使用令牌续租，活动桌面投影的默认租约为 30 秒，投影平台必须与设备登记平台一致。集群写租约只能绑定活动投影，投影撤销、冲突替换、设备撤销或投影删除会同步清理对应写租约，不能继续用旧令牌续租或接管。中继令牌轮换或撤销投影重新激活时递增 `connectionEpoch`，清理旧写租约并阻断旧连接代次，即使地址和其他绑定字段没有变化也不能复用旧连接。宿主收到设备撤销或不存在的心跳结果时必须停止设备租约并将本地 `LocalDesktop` 置为 failed，关闭 CrossDesk 管道并结束对应 Machine 生命周期，防止撤销设备继续保持 watch 或接收输入。租约到期的投影被标记为撤销并从下一次集群同步中移除，设备需要重新提交投影登记才能恢复。相同集群、Machine 和桌面表面的并发登记按 `deviceId` 的稳定字典序裁决，字典序较小者保留，较大者不能通过心跳复活冲突投影。该机制提供注册、续租、投影绑定、过期和冲突处理的最小闭环，节点间发现仍以受信投影源为边界。
 
-本机宿主接入注册回执时必须把 `deviceId`、`authToken` 和心跳 API 地址交给 `CrossDeskDeviceLease`。令牌只保存在宿主进程内存中。`LocalDesktop` 启动并完成首帧后先发送一次心跳，首个心跳失败会阻止桌面进入 `ready` 并进入 `degrade`。启用期间默认每 10 秒续租一次，临时传输失败仅在下一次脉冲重试，设备被撤销时停止续租。桌面停用、进程关闭或更换回执时清理计时器。未提供注册回执时不启动心跳客户端，保持本机兼容模式。
+本机宿主接入注册回执时必须把 `deviceId`、`authToken` 和心跳 API 地址交给 `CrossDeskDeviceLease`。令牌只保存在宿主进程内存中。`LocalDesktop` 启动并完成首帧后先发送一次心跳，首个心跳失败会阻止桌面进入 `ready` 并进入 `degrade`。启用期间默认每 10 秒续租一次，后续心跳失败会立即通知 Machine 监管器并把运行生命周期降为 `degraded`，同时保留租约客户端在下一次脉冲重试，避免在未知设备状态下继续把运行时报告为 `ready`。设备被撤销时停止续租并关闭本机桌面。桌面停用、进程关闭或更换回执时清理计时器。未提供注册回执时不启动心跳客户端，保持本机兼容模式。
 
 ### 5.3 本机浏览器
 

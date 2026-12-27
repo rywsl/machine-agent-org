@@ -140,7 +140,7 @@ export class MachineDevelopment {
    * The accountable owner remains the lifecycle owner, while the write is
    * fenced by the Machine revision and the management ledger. */
   async transitionRuntimeLifecycle(machineId: string, type: MachineRuntimeLifecycleEvent["type"], details: {
-    configurationRef?: string; releaseId?: string; incidentId?: string; reason?: string;
+    configurationRef?: string; bindingDigest?: string; releaseId?: string; incidentId?: string; reason?: string;
   } = {}): Promise<import("./machine-lifecycle-contract").MachineRuntimeLifecycle | undefined> {
     const row = await this.row(machineId);
     const unit = row && await this.store.getBusinessUnit(machineId);
@@ -153,6 +153,7 @@ export class MachineDevelopment {
       actor: { ...runtime.accountableOwner },
       expectedGeneration: runtime.generation,
       ...(details.configurationRef && { configurationRef: details.configurationRef }),
+      ...(details.bindingDigest && { bindingDigest: details.bindingDigest }),
       ...(details.releaseId && { releaseId: details.releaseId }),
       ...(details.incidentId && { incidentId: details.incidentId }),
       ...(details.reason && { reason: details.reason }),
@@ -291,9 +292,10 @@ export class MachineDevelopment {
   /** Acquire the durable lifecycle for a non-Web Machine capability.  Inside
    * and application adapters must not silently run when the Machine has no
    * lifecycle row or when another capability owns the active generation. */
-  async acquireCapabilityRuntime(machineId: string, kind: MachineCapabilityKind, releaseId?: string, configurationRefOverride?: string): Promise<{
+  async acquireCapabilityRuntime(machineId: string, kind: MachineCapabilityKind, releaseId?: string, configurationRefOverride?: string, bindingDigest?: string): Promise<{
     generation: number;
     configurationRef: string;
+    bindingDigest?: string;
     ready: () => Promise<void>;
     stop: () => Promise<void>;
   }> {
@@ -319,11 +321,15 @@ export class MachineDevelopment {
     const configurationRef = configurationRefOverride ?? (configurationTask?.status === "published"
       ? configurationTaskRef(configurationTask)
       : capabilityRuntimeConfigurationRef(machineId, kind));
+    if (configurationTask?.status === "published" && configurationRef !== configurationTaskRef(configurationTask)) {
+      machineFailure("MACHINE_CONFIGURATION_CONFLICT", "运行生命周期必须绑定当前配置任务");
+    }
     let current = (await this.get(machineId))?.state.runtimeLifecycle;
     if (current && current.kind !== kind && current.status !== "retired") {
       machineFailure("MACHINE_RUNTIME_LIFECYCLE_REQUIRED", `Machine 已绑定 ${current.kind} 运行能力生命周期`);
     }
-    if (current && current.status !== "retired" && (current.configurationRef !== configurationRef || current.releaseId !== releaseId)) {
+    if (current && current.status !== "retired" && (current.configurationRef !== configurationRef
+      || current.bindingDigest !== bindingDigest || current.releaseId !== releaseId)) {
       await this.transitionRuntimeLifecycle(machineId, "retire", { reason: `${kind}_source_changed` });
       current = (await this.get(machineId))?.state.runtimeLifecycle;
     }
@@ -333,6 +339,7 @@ export class MachineDevelopment {
         systemId: unit.businessSystemId, machineId, runtimeId, kind,
         context: `business:${unit.businessSystemId}`, totalDeadline: new Date(Date.parse(this.store.timestamp()) + 24 * 60 * 60 * 1000).toISOString(),
         configurationRef, ...(releaseId && { releaseId }),
+        ...(bindingDigest && { bindingDigest }),
       }, supervisor);
     }
     current = (await this.get(machineId))?.state.runtimeLifecycle;
@@ -355,14 +362,14 @@ export class MachineDevelopment {
     const generation = current.generation;
     let ready = false, released = false;
     return {
-      generation, configurationRef,
+      generation, configurationRef, ...(bindingDigest && { bindingDigest }),
       ready: async () => {
         if (released || ready) return;
         const latest = (await this.get(machineId))?.state.runtimeLifecycle;
         if (!latest || latest.kind !== kind || latest.generation !== generation || latest.status !== "starting") {
           machineFailure("MACHINE_DEVELOPMENT_CONFLICT", "Machine 能力启动代次已失效");
         }
-        await this.transitionRuntimeLifecycle(machineId, "ready", { configurationRef, releaseId });
+        await this.transitionRuntimeLifecycle(machineId, "ready", { configurationRef, bindingDigest, releaseId });
         ready = true;
       },
       stop: async () => {
@@ -573,8 +580,8 @@ export class MachineDevelopment {
     }
     if (op === "machine.local.transition") {
       const local = state.localLifecycle; if (!local) machineFailure("MACHINE_CONFIGURATION_UNAVAILABLE", "当前 Machine 没有本机生命周期");
-      const type = args.type; if (!["start", "started", "stop", "stopped", "restart", "fail", "remove", "handoff"].includes(type as string)) machineFailure("MACHINE_CONFIGURATION_INVALID", "本机生命周期事件无效");
-      const event = { type: type as LocalMachineLifecycleEvent["type"], actor: lifecycleContext(actor, local.owner.context, machineId), expectedGeneration: Number(args.expectedGeneration), ...(args.at !== undefined && { at: detail(args.at, 64, "事件时间无效") }), ...(type === "fail" && { incidentId: detail(args.incidentId, 192, "需要故障编号"), reason: detail(args.reason, 1500, "需要失败原因") }), ...(type === "remove" && args.reason !== undefined && { reason: detail(args.reason, 1500, "需要移除原因") }), ...(type === "handoff" && { target: lifecycleContext({ role: "foreman", id: detail(args.targetActor, 192, "需要接手 Foreman 编号") }, args.targetContext ?? `business:${systemId}`, machineId), reason: detail(args.reason, 1500, "需要交接原因") }) } as LocalMachineLifecycleEvent;
+      const type = args.type; if (!["start", "started", "stop", "stopped", "restart", "fail", "failure", "timeout", "unknown_effect", "remove", "handoff"].includes(type as string)) machineFailure("MACHINE_CONFIGURATION_INVALID", "本机生命周期事件无效");
+      const event = { type: type as LocalMachineLifecycleEvent["type"], actor: lifecycleContext(actor, local.owner.context, machineId), expectedGeneration: Number(args.expectedGeneration), ...(args.at !== undefined && { at: detail(args.at, 64, "事件时间无效") }), ...(type === "fail" && { incidentId: detail(args.incidentId, 192, "需要故障编号"), reason: detail(args.reason, 1500, "需要失败原因") }), ...(["failure", "timeout", "unknown_effect"].includes(type as string) && { reason: detail(args.reason, 1500, "需要恢复原因") }), ...(type === "remove" && args.reason !== undefined && { reason: detail(args.reason, 1500, "需要移除原因") }), ...(type === "handoff" && { target: lifecycleContext({ role: "foreman", id: detail(args.targetActor, 192, "需要接手 Foreman 编号") }, args.targetContext ?? `business:${systemId}`, machineId), reason: detail(args.reason, 1500, "需要交接原因") }) } as LocalMachineLifecycleEvent;
       const next = transitionLocalMachineLifecycle(local, event); state.localLifecycle = next; await this.update(machineId, row, state, actor, unit.projectId);
       return { machineId, local: { ...next, ref: localMachineLifecycleRef(next) } };
     }
@@ -603,6 +610,7 @@ export class MachineDevelopment {
         owner: lifecycleContext(actor, args.context, machineId), now: this.store.timestamp(),
         totalDeadline: detail(args.totalDeadline, 64, "需要运行生命周期截止时间"),
         configurationRef,
+        ...(args.bindingDigest !== undefined && { bindingDigest: detail(args.bindingDigest, 192, "绑定摘要无效") }),
         releaseId: args.releaseId === undefined ? undefined : detail(args.releaseId, 192, "发布编号无效"),
       });
       state.runtimeLifecycle = runtime;
@@ -613,15 +621,17 @@ export class MachineDevelopment {
       const runtime = state.runtimeLifecycle;
       if (!runtime) machineFailure("MACHINE_CONFIGURATION_UNAVAILABLE", "当前 Machine 没有运行生命周期");
       const type = args.type;
-      if (!["start", "ready", "degrade", "block", "stop", "stopped", "retire", "handoff"].includes(type as string)) {
+      if (!["start", "ready", "degrade", "block", "failure", "timeout", "unknown_effect", "stop", "stopped", "retire", "handoff"].includes(type as string)) {
         machineFailure("MACHINE_CONFIGURATION_INVALID", "运行生命周期事件无效");
       }
       const event: MachineRuntimeLifecycleEvent = {
         type: type as MachineRuntimeLifecycleEvent["type"], actor: lifecycleContext(actor, runtime.accountableOwner.context, machineId),
         expectedGeneration: Number(args.expectedGeneration), ...(args.at !== undefined && { at: detail(args.at, 64, "事件时间无效") }),
         ...(type === "ready" && { configurationRef: detail(args.configurationRef, 192, "配置引用无效") }),
+        ...(type === "ready" && args.bindingDigest !== undefined && { bindingDigest: detail(args.bindingDigest, 192, "绑定摘要无效") }),
         ...(type === "ready" && args.releaseId !== undefined && { releaseId: detail(args.releaseId, 192, "发布编号无效") }),
         ...(type === "degrade" && { reason: detail(args.reason, 1500, "需要降级原因") }),
+        ...(["failure", "timeout", "unknown_effect"].includes(type as string) && { reason: detail(args.reason, 1500, "需要恢复原因") }),
         ...(type === "block" && { incidentId: detail(args.incidentId, 192, "需要故障编号"), reason: detail(args.reason, 1500, "需要阻塞原因") }),
         ...(type === "handoff" && { target: lifecycleContext({ role: "foreman", id: detail(args.targetActor, 192, "需要接手 Foreman 编号") }, args.targetContext ?? `business:${systemId}`, machineId), reason: detail(args.reason, 1500, "需要交接原因") }),
       } as MachineRuntimeLifecycleEvent;
@@ -662,7 +672,7 @@ export class MachineDevelopment {
       const task = state.configurationTask;
       if (!task) machineFailure("MACHINE_CONFIGURATION_UNAVAILABLE", "当前 Machine 没有配置任务");
       const type = args.type;
-      if (!["start", "begin_testing", "approve", "publish", "fail", "reconfigure", "retire", "handoff"].includes(type as string)) {
+      if (!["start", "begin_testing", "approve", "publish", "fail", "failure", "timeout", "unknown_effect", "reconfigure", "retire", "handoff"].includes(type as string)) {
         machineFailure("MACHINE_CONFIGURATION_INVALID", "配置任务事件无效");
       }
       const event: ConfigurationTaskEvent = {
@@ -673,6 +683,7 @@ export class MachineDevelopment {
         ...(type === "approve" && { revision: detail(args.revision, 192, "需要配置修订编号") }),
         ...(type === "publish" && { releaseId: detail(args.releaseId, 192, "需要发布编号") }),
         ...(type === "fail" && { reason: detail(args.reason, 1500, "需要失败原因") }),
+        ...(["failure", "timeout", "unknown_effect"].includes(type as string) && { reason: detail(args.reason, 1500, "需要恢复原因") }),
         ...(type === "reconfigure" && { reason: detail(args.reason, 1500, "需要重新配置原因") }),
         ...(type === "retire" && args.reason !== undefined && { reason: detail(args.reason, 1500, "需要退役原因") }),
         ...(type === "handoff" && {

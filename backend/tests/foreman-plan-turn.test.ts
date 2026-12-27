@@ -35,6 +35,22 @@ test("projects research source and recovery fields into the public Foreman trace
   })).toMatchObject({ research: { source, status: 200, retryCount: 0, fallbackPath: ["direct-url"] } });
 });
 
+test("projects Operator terminal events without exposing raw ACP metadata", () => {
+  const projected = publicForemanEventData("operator.session.tool.finished", {
+    runId: "run-1", unitRunId: "unit-1", sessionId: "session-1", attempt: 2,
+    metadata: {
+      update: {
+        sessionUpdate: "tool_call_update", toolCallId: "call-1", title: "exec_command",
+        rawInput: { command: "cat ~/.config", authorization: "private-token" },
+        _meta: { terminal_output_delta: { data: "done" }, terminal_exit: { exit_code: 0 }, reasoning: "private" },
+      },
+    },
+  });
+  expect(projected).toMatchObject({ runId: "run-1", unitRunId: "unit-1", name: "exec_command", callId: "call-1", output: "done", exitCode: 0 });
+  expect(JSON.stringify(projected)).not.toContain("private-token");
+  expect(JSON.stringify(projected)).not.toContain("rawInput");
+});
+
 test("orders Foreman turns by when they began while their replies and status change", () => {
   const turns: Record<string, ForemanTurn> = {
     a: { id: "first", messageId: "a", status: "claimed", createdAt: "2026-01-01T09:00Z", cancellable: true },

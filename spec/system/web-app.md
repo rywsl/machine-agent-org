@@ -116,6 +116,8 @@ Web App 让用户在一个工厂中接入项目、与厂长协作、编辑与运
 - 实现：`frontend/src/components/BrowserAuthorizationCard.tsx#isAuthorizationStage`
 - 实现：`frontend/src/components/BrowserAuthorizationCard.tsx#BrowserAuthorizationCard`
 - 实现：`frontend/src/components/BrowserWorkbench.tsx#ChromeWorkbench`
+- 实现：`frontend/src/components/OperatorTerminalActivity.tsx#OperatorTerminalActivity`
+- 实现：`backend/src/foreman-tool-diagnostics.ts#publicForemanEventData`
 - 实现：`frontend/src/components/BrowserWorkbench.tsx#RemoteDialog`
 - 实现：`backend/src/browser-authorization.ts#BrowserAuthorizations`
 - 实现：`frontend/src/components/ProjectUploadPicker.tsx#ProjectUploadPicker`
@@ -280,6 +282,7 @@ Bun 服务提供编译后的 Web 页面和 HTTP API。`factory web` 固定绑定
 
 1. 「运行环境」在模式选择下连续显示说明、适用的引擎和出网字段、Harness、厂长和 Operator 参数与凭据、Machine 应用网关。浏览器保持独立，存储与密钥单独展示。默认本机，可选择 Podman 或 Kiri 并保存。选择时预览对应说明和字段，标明尚未保存，状态、检测和 Harness 仍对应生效环境。只提交可见的引擎与出网编辑。本机模式提示系统账号权限，隐藏容器专用字段。厂长会话维护中的「下次使用新会话」清理续接标识并保留聊天记录。计划任务默认显示接下来的三个巡检场次，巡检间隔默认 24 小时。取消仅作用于选定场次。关闭巡检后收起巡检项，保留故障复查和已存间隔。刷新与取消结果在原处显示，保留其他设置的编辑值。
 2. 启用内置浏览器后优先使用合规的已安装 Chrome，缺少时再安装。普通页面无头运行，命名账号各用独立档案。用户界面将此能力称为「Machine浏览」，设备控制按钮称为「接管设备」。用户从当前页面点击 `@` 可把页面、设备、账号和地址上下文附加到厂长对话。由用户创建的页面允许用户在取得控制权后关闭。由 Agent 创建的页面保留页面但关闭按钮禁用，只有 Agent 或受控生命周期可以关闭。授权卡默认继续原标签，桌面接管需用户明确请求并满足显示与档案条件。用户实际操作期间独占控制，空闲后释放。后台在关闭工作台后仍可核验授权。
+   工作台在页面下方展示只读的「当前可见 Operator 操作轨迹」，实时订阅当前用户可见的工具、脚本、Machine 终端、浏览器动作和失败事件。轨迹只使用服务端安全摘要，不呈现 ACP 原始 metadata、思考内容、凭据、环境变量、Cookie、二进制或截图。轨迹中的输入与输出可展开查看，不能从该面板发起执行。当前版本按用户可见事件展示，尚未把每条事件严格绑定到当前页面的 tabId。
    - 授权卡按当前语言的阶段表识别状态更新，忽略未知阶段。内置浏览器未启用时优先显示启用提示。「打开 Machine浏览设置」关闭事项弹窗并定位到内置浏览器开关。
    - 工作台在授权栏右侧按当前状态提供验证、取消和确认登录操作。窄屏时操作可换行，请求中禁用同组按钮。网站输入对话框支持回车提交，非提示框支持 Esc 取消。输入法组字时保留输入法的按键处理。
    - 浏览器工作台与授权页按收到的图像宽高比等比缩放，居中显示完整画面。调整窗口和切换不同尺寸的帧时只改变画布的显示尺寸。订阅沿用外层显示区的宽、高和设备像素比，画布像素与原始图像一致。

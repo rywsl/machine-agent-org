@@ -6,6 +6,7 @@ import { WorkbenchConnection, browserTabTitle, verificationLabel, type ControlOf
 import { api, ApiError } from "../api";
 import { chromeFramePoint, displayChromeFrame, fitChromeFrame } from "./chrome-projection";
 import { AskForemanButton } from "./ReferenceChipBar";
+import { OperatorTerminalActivity } from "./OperatorTerminalActivity";
 import type { ContextReference } from "../types";
 import "./browser-workbench.css";
 
@@ -477,5 +478,6 @@ export function ChromeWorkbench({authorizationId,onClose,onAskForeman}:{authoriz
         await act(activePath,"dialog",{dialogId:snapshot.dialog!.id,accept,promptText});
       }}/>}
     </section>}
+    {(status?.state === "ready" || desktopReady) && <OperatorTerminalActivity />}
   </section>;
 }

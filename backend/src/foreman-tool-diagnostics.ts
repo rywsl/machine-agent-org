@@ -27,6 +27,80 @@ const toolName = (value: unknown): string | undefined => {
   return safe && !protocolToolKinds.has(value as string) ? safe : undefined;
 };
 
+const operatorPublicEvents = new Set([
+  "operator.session.tool.started", "operator.session.tool.finished", "operator.session.tool.delta",
+  "operator.session.failed", "operator.message.delta", "operator.script.call.started", "operator.script.call.finished",
+  "operator.machine.call.started", "operator.machine.call.finished", "operator.machine.exec.started",
+  "operator.machine.exec.finished", "operator.machine.review.finished", "operator.browser.captcha",
+  "operator.browser.action.started", "operator.browser.action.finished", "operator.browser.observation.finished",
+  "operator.mcu.action.started", "operator.mcu.action.finished",
+]);
+const operatorSecretField = /secret|token|password|api[_-]?key|authorization|cookie|headers|^env(?:ironment)?$|credential|private[_-]?key|base64|binary|screenshot/i;
+const operatorPrivateField = /thinking|reasoning|thought|chain[_-]?of[_-]?thought|analysis/i;
+const publicRedacted = "[REDACTED]";
+
+function publicOperatorDetail(value: unknown, depth = 0): unknown {
+  if (typeof value === "string") {
+    return value.replace(/(?:cookie|authorization)\s*:\s*[^\r\n]+/gi, publicRedacted)
+      .replace(/<(think|thinking|reasoning)>[\s\S]*?(?:<\/\1>|$)/gi, publicRedacted).slice(0, 4000);
+  }
+  if (value === null || typeof value === "number" || typeof value === "boolean") return value;
+  if (depth >= 5) return "[…]";
+  if (Array.isArray(value)) return value.slice(0, 24).map((item) => publicOperatorDetail(item, depth + 1));
+  if (typeof value === "object") {
+    const record = value as Record<string, unknown>;
+    if (typeof record.type === "string" && operatorPrivateField.test(record.type)) return publicRedacted;
+    return Object.fromEntries(Object.entries(record).slice(0, 24).map(([key, item]) => [
+      key, operatorSecretField.test(key) || operatorPrivateField.test(key) ? publicRedacted : publicOperatorDetail(item, depth + 1),
+    ]));
+  }
+  return undefined;
+}
+
+const operatorText = (value: unknown) => typeof value === "string" && value.trim() ? publicOperatorDetail(value) : undefined;
+const operatorRecord = (value: unknown) => value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
+const operatorString = (...values: unknown[]) => values.find((value): value is string => typeof value === "string" && value.length > 0);
+
+function publicOperatorEventData(type: string, value: unknown) {
+  if (!operatorPublicEvents.has(type)) return value;
+  const data = operatorRecord(value);
+  const metadata = operatorRecord(data.metadata);
+  const update = operatorRecord(metadata.update ?? metadata.item ?? metadata);
+  const toolCall = operatorRecord(update.toolCall ?? update.tool_call ?? metadata.toolCall ?? metadata.tool_call);
+  const toolUpdate = operatorRecord(update.toolCallUpdate ?? update.tool_call_update ?? metadata.toolCallUpdate ?? metadata.tool_call_update);
+  const values = { ...toolCall, ...toolUpdate, ...update };
+  const extension = operatorRecord(values._meta ?? metadata._meta);
+  const terminalOutput = operatorRecord(extension.terminal_output_delta);
+  const terminalExit = operatorRecord(extension.terminal_exit);
+  const result: Record<string, unknown> = {};
+  for (const key of ["runId", "unitRunId", "unitId", "businessSystemId", "projectId", "sessionId", "machineId", "callId", "attempt"]) {
+    const item = data[key];
+    if ((typeof item === "string" && item.length <= 256) || (typeof item === "number" && Number.isSafeInteger(item))) result[key] = item;
+  }
+  if (type === "operator.message.delta" || type === "operator.session.failed") {
+    const text = operatorText(data.text ?? data.error ?? data.reason);
+    if (text !== undefined) result[type === "operator.session.failed" ? "error" : "text"] = text;
+    return result;
+  }
+  const name = operatorString(values.toolName, values.tool_name, values.title, values.name, values.kind, metadata.toolName, metadata.tool);
+  const callId = operatorString(values.toolCallId, values.tool_call_id, values.callId, values.call_id, values.id, data.callId);
+  const status = operatorString(data.status, values.status, metadata.status);
+  if (name) result.name = publicOperatorDetail(name);
+  if (callId) result.callId = publicOperatorDetail(callId);
+  if (status) result.status = publicOperatorDetail(status);
+  const input = data.input ?? values.rawInput ?? values.input ?? values.command ?? values.argv;
+  const output = data.output ?? data.error ?? data.reason ?? values.output ?? values.markdown ?? terminalOutput.data;
+  if (input !== undefined) result.input = publicOperatorDetail(input);
+  if (output !== undefined) result.output = publicOperatorDetail(output);
+  const exitCode = data.exitCode ?? values.exitCode ?? values.exit_code ?? terminalExit.exit_code;
+  if (typeof exitCode === "number" && Number.isSafeInteger(exitCode)) result.exitCode = exitCode;
+  for (const key of ["tool", "action", "kind", "found", "uncertainStep", "durationMs", "revisionId"]) {
+    const item = data[key];
+    if (typeof item === "string" || typeof item === "boolean" || (typeof item === "number" && Number.isSafeInteger(item))) result[key] = publicOperatorDetail(item);
+  }
+  return result;
+}
+
 export function foremanMailboxReceipt(data: Record<string, unknown>) {
   const op = token(data.op, /^[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*){1,6}$/);
   const code = token(data.code, /^[A-Z][A-Z0-9_]{0,70}$/);
@@ -108,6 +182,7 @@ const permissionModes = new Set(["read-only", "workspace-write", "agent", "agent
 export const foremanPermissionMode = (value: unknown) => typeof value === "string" && permissionModes.has(value) ? value : undefined;
 
 export function publicForemanEventData(type: string, value: unknown) {
+  if (operatorPublicEvents.has(type)) return publicOperatorEventData(type, value);
   const data = object(value);
   const inboxId = data.inboxId ?? data.inbox_id;
   if (type === "foreman.session.tool.started" || type === "foreman.session.tool.finished") {

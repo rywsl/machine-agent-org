@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { ApiError } from "../src/api";
 import { desktopFailure } from "../src/components/BrowserWorkbench";
+import { mergeOperatorTerminalActivity, operatorTerminalActivityItem } from "../src/components/OperatorTerminalActivity";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -30,6 +31,16 @@ test("Agent-created browser tabs keep the user close control disabled", () => {
   const source = readFileSync(join(import.meta.dir, "../src/components/BrowserWorkbench.tsx"), "utf8");
   expect(source).toContain('t.createdBy === "agent"');
   expect(source).toContain('disabled={!controlled || activePath!==path || t.createdBy === "agent"}');
+});
+
+test("Operator terminal activity keeps only projected tool and Machine events", () => {
+  const tool = operatorTerminalActivityItem({ id: "1", seq: 1, kind: "operator.machine.exec.finished", at: "2026-12-27T00:00:00Z", data: {
+    name: "build", status: "completed", output: "ok",
+  } });
+  const ignored = operatorTerminalActivityItem({ id: "2", seq: 2, kind: "operator.session.raw", at: "2026-12-27T00:00:01Z", data: { metadata: { private: true } } });
+  expect(tool?.kind).toBe("operator.machine.exec.finished");
+  expect(ignored).toBeUndefined();
+  expect(mergeOperatorTerminalActivity([], tool ? [tool] : [])).toEqual([tool]);
 });
 
 test("Machine browse exposes a page-level Foreman reference action", () => {

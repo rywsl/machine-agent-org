@@ -18,6 +18,7 @@ export type ClusterNodeEvent = { id: string; at: string; kind: ClusterNodeEventK
 const safeId = /^[A-Za-z0-9][A-Za-z0-9_.:@/-]{0,191}$/;
 const digest = (value: string) => createHash("sha256").update(value).digest("hex");
 const fail = (code: string, message: string): never => { throw new FactoryError(code, message); };
+const requiredRow = <T>(value: T | null, code: string, message: string): T => value === null ? fail(code, message) : value;
 const maxInviteMs = 7 * 24 * 60 * 60 * 1000;
 
 type InviteRow = { token_digest: string; cluster_id: string; expires_at: string; allowed_node_id: string | null; consumed_at: string | null };
@@ -72,8 +73,8 @@ export class ClusterNodeRegistry {
     if (typeof token !== "string" || !/^[0-9a-f]{64}$/.test(token) || !safeId.test(input.nodeId)) fail("CLUSTER_NODE_INVITE_INVALID", "节点引导凭据或标识无效");
     let result!: ClusterNodeRegistration;
     this.db.transaction(() => {
-      const invite = this.db.query<InviteRow>("SELECT * FROM cluster_node_invites WHERE token_digest=?").get(digest(token));
-      if (!invite || invite.consumed_at || Date.parse(invite.expires_at) <= this.clock.now().getTime()) fail("CLUSTER_NODE_INVITE_EXPIRED", "节点引导凭据已过期或已消费");
+      const invite = requiredRow(this.db.query<InviteRow>("SELECT * FROM cluster_node_invites WHERE token_digest=?").get(digest(token)), "CLUSTER_NODE_INVITE_EXPIRED", "节点引导凭据已过期或已消费");
+      if (invite.consumed_at || Date.parse(invite.expires_at) <= this.clock.now().getTime()) fail("CLUSTER_NODE_INVITE_EXPIRED", "节点引导凭据已过期或已消费");
       if (invite.allowed_node_id && invite.allowed_node_id !== input.nodeId) fail("CLUSTER_NODE_MISMATCH", "节点标识与引导范围不符");
       const existing = this.db.query<NodeRow>("SELECT * FROM cluster_nodes WHERE node_id=?").get(input.nodeId);
       if (existing && existing.status !== "revoked") fail("CLUSTER_NODE_CONFLICT", "节点已登记，必须通过重连或凭据轮换");
@@ -93,8 +94,8 @@ export class ClusterNodeRegistry {
     return result;
   }
   private verify(nodeId: string, authToken: string): NodeRow {
-    const row = this.db.query<NodeRow>("SELECT * FROM cluster_nodes WHERE node_id=?").get(nodeId);
-    if (!row || row.status === "revoked" || typeof authToken !== "string" || authToken.length < 16 || !timingSafeEqual(Buffer.from(row.auth_token_digest, "hex"), Buffer.from(digest(authToken), "hex"))) fail("CLUSTER_NODE_UNAUTHORIZED", "节点凭据无效");
+    const row = requiredRow(this.db.query<NodeRow>("SELECT * FROM cluster_nodes WHERE node_id=?").get(nodeId), "CLUSTER_NODE_UNAUTHORIZED", "节点凭据无效");
+    if (row.status === "revoked" || typeof authToken !== "string" || authToken.length < 16 || !timingSafeEqual(Buffer.from(row.auth_token_digest, "hex"), Buffer.from(digest(authToken), "hex"))) fail("CLUSTER_NODE_UNAUTHORIZED", "节点凭据无效");
     return row;
   }
   heartbeat(nodeId: string, authToken: string, input: { incarnation?: number; endpoint?: string; metadata?: Record<string, unknown> } = {}): ClusterNode {
@@ -108,8 +109,8 @@ export class ClusterNodeRegistry {
     return this.get(nodeId)!;
   }
   revoke(nodeId: string, reason = "revoked") {
-    const row = this.db.query<NodeRow>("SELECT * FROM cluster_nodes WHERE node_id=?").get(nodeId);
-    if (!row || row.status === "revoked") fail("CLUSTER_NODE_NOT_FOUND", "节点不存在或已撤销");
+    const row = requiredRow(this.db.query<NodeRow>("SELECT * FROM cluster_nodes WHERE node_id=?").get(nodeId), "CLUSTER_NODE_NOT_FOUND", "节点不存在或已撤销");
+    if (row.status === "revoked") fail("CLUSTER_NODE_NOT_FOUND", "节点不存在或已撤销");
     const at = this.clock.now().toISOString();
     this.db.transaction(() => {
       this.db.query("UPDATE cluster_nodes SET status='revoked',revoked_at=?,lease_expires_at=? WHERE node_id=?").run(at, at, nodeId);
@@ -134,7 +135,8 @@ export class ClusterNodeRegistry {
   }
   get(nodeId: string): ClusterNode | undefined {
     const row = this.db.query<NodeRow>("SELECT * FROM cluster_nodes WHERE node_id=?").get(nodeId);
-    return row && { nodeId: row.node_id, clusterId: row.cluster_id, endpoint: row.endpoint, status: row.status, incarnation: Number(row.incarnation), registeredAt: row.registered_at, lastSeen: row.last_seen, leaseExpiresAt: row.lease_expires_at, ...(row.revoked_at ? { revokedAt: row.revoked_at } : {}), ...(row.metadata_json ? { metadata: JSON.parse(row.metadata_json) } : {}) };
+    if (!row) return undefined;
+    return { nodeId: row.node_id, clusterId: row.cluster_id, endpoint: row.endpoint, status: row.status, incarnation: Number(row.incarnation), registeredAt: row.registered_at, lastSeen: row.last_seen, leaseExpiresAt: row.lease_expires_at, ...(row.revoked_at ? { revokedAt: row.revoked_at } : {}), ...(row.metadata_json ? { metadata: JSON.parse(row.metadata_json) } : {}) };
   }
   list(clusterId?: string) {
     const rows = clusterId === undefined ? this.db.query<NodeRow>("SELECT * FROM cluster_nodes ORDER BY registered_at,node_id").all() : this.db.query<NodeRow>("SELECT * FROM cluster_nodes WHERE cluster_id=? ORDER BY registered_at,node_id").all(clusterId);

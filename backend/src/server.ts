@@ -5330,7 +5330,7 @@ function scopedEventVisible(principal: AuthPrincipal, store: EventLookups, event
 
 export function startServer(options: BackendAppOptions & { port?: number; hostname?: string } = {}) {
   const configured = withClusterNodeDefaults(options);
-  const nodeIdentity = new ClusterNodeIdentity(readClusterNodeConfig(configured.env ?? process.env));
+  const nodeIdentity = new ClusterNodeIdentity(readClusterNodeConfig(process.env));
   const clusterNodeRegistry = new ClusterNodeRegistry(join(nodeIdentity.config.stateRoot, "cluster", "nodes.sqlite"));
   const clusterNodeSweep = setInterval(() => { try { clusterNodeRegistry.sweep(); } catch {} }, nodeIdentity.config.heartbeatMs);
   (clusterNodeSweep as ReturnType<typeof setInterval> & { unref?: () => void }).unref?.();
@@ -5353,7 +5353,7 @@ export function startServer(options: BackendAppOptions & { port?: number; hostna
       websocket: viewerWebSocket,
       async fetch(request, server) {
         if (draining) return new Response(null, {status:503, headers:{connection:"close"}});
-        if (clusterNodeApiPath.test(new URL(request.url).pathname)) return handleClusterNodeApi(request, clusterNodeRegistry, configured.env ?? process.env);
+        if (clusterNodeApiPath.test(new URL(request.url).pathname)) return handleClusterNodeApi(request, clusterNodeRegistry, process.env);
         if (new URL(request.url).pathname === "/api/v1/cluster/node" && request.method === "GET") return Response.json(nodeIdentity.record, { headers: { "cache-control": "no-store" } });
         await gatewayReady;
         if(new URL(request.url).pathname==="/readyz") await app.management.start();

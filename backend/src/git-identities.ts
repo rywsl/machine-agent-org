@@ -24,7 +24,8 @@ export type GitIdentityPublic = {
   updatedAt: number;
   lastUsedAt?: number;
 };
-export type GitCredentialAttempt = { identityId: string; env: Record<string, string> };
+/** @deprecated use GitAuthMaterial. The compatibility shape carries request headers and no process environment. */
+export type GitCredentialAttempt = { identityId: string; env: Record<string, string>; headers: Record<string, string> };
 
 type Remote = { key: string; host: string; origin: string };
 type IdentityRow = {
@@ -150,12 +151,8 @@ export class GitIdentities {
       if (!row) continue;
       const token = await this.secret.get(row.secret_ref);
       if (!token) continue;
-      const basic = Buffer.from((row.provider === "gitlab" && !row.account ? "oauth2" : row.account) + ":" + token).toString("base64");
-      result.push({ identityId: row.id, env: {
-        GIT_CONFIG_COUNT: "1",
-        GIT_CONFIG_KEY_0: `http.${remote.origin}.extraheader`,
-        GIT_CONFIG_VALUE_0: "Authorization: Basic " + basic,
-      } });
+      const username = row.provider === "gitlab" && !row.account ? "oauth2" : row.account;
+      result.push({ identityId: row.id, env: {}, headers: { authorization: basicAuthorization(username, token) } });
     }
     return result;
   }

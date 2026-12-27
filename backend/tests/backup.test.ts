@@ -29,7 +29,7 @@ import { verifyGatewayBundle } from "../src/git-recovery";
 import { AsyncProviderStateDatabase } from "../src/state-database";
 import { BunSqliteStateProvider } from "../src/storage-bun-sql";
 import { runCommand, type CommandResult } from "../runtime/podman";
-import { resolveGitExecutable } from "../runtime/git";
+import { resolveExternalGitExecutable } from "./native-test-git";
 
 test("objective backup trusts the current service journal over an earlier fetch event", () => {
   const db = new Database(":memory:");
@@ -94,7 +94,7 @@ function makeFixtureRemovable(path: string): void {
 }
 
 async function git(root: string, ...args: string[]): Promise<string> {
-  const result = await runCommand([resolveGitExecutable(), "-C", root, ...args], {
+  const result = await runCommand([resolveExternalGitExecutable(), "-C", root, ...args], {
     env: { GIT_CONFIG_GLOBAL: process.platform === "win32" ? "NUL" : "/dev/null", GIT_CONFIG_NOSYSTEM: "1" },
   });
   const decoder = new TextDecoder();
@@ -833,3 +833,4 @@ test("backup restores independent Machine commits and freezes a fresh authority 
     await expect(createBackup({root:source},join(root,"missing-tree"))).rejects.toThrow();
   }finally{await db.close();store.close();}
 }));
+

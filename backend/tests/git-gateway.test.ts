@@ -4,7 +4,7 @@ import { existsSync } from "node:fs";
 import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { resolveGitExecutable } from "../runtime/git";
+import { resolveExternalGitExecutable } from "./native-test-git";
 import { MachineGit } from "../src/machine-git";
 import { GitProjection } from "../src/git-projection";
 import { verifyGatewayBundle } from "../src/git-recovery";
@@ -450,7 +450,7 @@ test("real Git Smart HTTP round trips refs, merges, bundles and protected revisi
       GIT_CONFIG_COUNT:"1",GIT_CONFIG_KEY_0:"http.extraHeader",GIT_CONFIG_VALUE_0:"Authorization: Basic "+Buffer.from("mao:"+grant.token).toString("base64")};
     for(const key of ["PATH","Path","SystemRoot","WINDIR","TEMP","TMP","TMPDIR"])if(process.env[key])env[key]=process.env[key]!;
     const git=async(cwd:string,...args:string[])=>{
-      const child=Bun.spawn([resolveGitExecutable(),"-c","core.hooksPath=/dev/null","-c","user.name=Test","-c","user.email=test@factory.invalid",
+      const child=Bun.spawn([resolveExternalGitExecutable(),"-c","core.hooksPath=/dev/null","-c","user.name=Test","-c","user.email=test@factory.invalid",
         "-c","core.autocrlf=false",...args],{windowsHide: true, cwd,env,stdout:"pipe",stderr:"pipe",stdin:"ignore"});
       const [out,err,code]=await Promise.all([new Response(child.stdout).text(),new Response(child.stderr).text(),child.exited]);
       if(code!==0)throw new Error(args[0]+": "+err.replaceAll(grant.token,"[redacted]"));
@@ -754,3 +754,4 @@ test("GitLab PKCE binds the browser and account, rotates once and stops after an
     expect(history).not.toContain("test-code");
   } finally {await close();}
 });
+

@@ -4,7 +4,7 @@ import { mkdtempSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { resolveGitExecutable } from "../runtime/git";
+import { resolveExternalGitExecutable } from "./native-test-git";
 import { ArchiveJsonStrings } from "../src/archive-json-strings";
 import { rewriteLinkedGitBundle } from "../src/archive-linked-git";
 import { digestBytes } from "../src/legacy/foundation";
@@ -21,7 +21,7 @@ function gitFixture(root: string) {
   const imported = join(root, "imported");
   const original = join(root, "original.bundle");
   const replacement = join(root, "replacement.bundle");
-  const common = [resolveGitExecutable(), "--no-pager", "-c", "user.name=Machine Test", "-c", "user.email=test@example.invalid",
+  const common = [resolveExternalGitExecutable(), "--no-pager", "-c", "user.name=Machine Test", "-c", "user.email=test@example.invalid",
     "-c", "commit.gpgsign=false", "-c", `core.hooksPath=${join(root, "no-hooks")}`];
   const git = (repository: string, args: string[], input?: string | Uint8Array) => {
     const options = { cwd: root, stdin: input === undefined ? "ignore" : Buffer.from(input), stdout: "pipe", stderr: "pipe" } as const;
@@ -183,3 +183,4 @@ test("Machine Git credentials are not matched against object identifiers, timest
     })).toBeUndefined();
   });
 });
+

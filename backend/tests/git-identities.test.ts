@@ -73,7 +73,7 @@ test("GitLab identities accept a self-hosted host and an empty account", async (
     expect(created.status).toBe(200);
     const [attempt] = await f.gateway.sourceCredentials("https://gitlab.corp.example/team/project.git");
     expect(attempt.identityId).toBe(created.body.result.identityId);
-    expect(attempt.env.GIT_CONFIG_VALUE_0).toContain("Basic b2F1dGgyOmdscGF0LXRlc3Q=");
+    expect(attempt.headers.authorization).toBe("Basic b2F1dGgyOmdscGF0LXRlc3Q=");
   } finally { await f.close(); }
 });
 

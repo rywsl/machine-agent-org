@@ -1474,7 +1474,7 @@ export function createApp(options: BackendAppOptions = {}): BackendApp {
       const projection = store.getInteractiveInterface(interfaceId);
       if (!projection) return response({ code: "INTERACTIVE_INTERFACE_NOT_FOUND" }, 404);
       const systems = new Set(projection.bindings.map(binding => binding.businessSystemId));
-      if ([...systems].some(systemId => !canAccessSystem(principal, systemId))) return response({ code: "FORBIDDEN_SCOPE", message: "当前凭据没有交互界面关联生产单元权限" }, 403);
+      if ([...systems].some(systemId => !canAccessSystem(principal, systemId))) return response({ code: "FORBIDDEN_SCOPE", message: "当前凭据没有该业务系统权限" }, 403);
       const bindings: InteractiveInterfaceHttpBinding[] = await Promise.all(projection.bindings.map(async binding => {
         const unit = store.getBusinessUnit(binding.productionUnitId);
         const system = store.getBusinessSystem(binding.businessSystemId);
@@ -5186,7 +5186,8 @@ function readInteractiveInterfaceProjection(store: SqliteStore, businessSystemId
       let item = byId.get(String(row.id));
       if (!item) {
         let metadata: Record<string, unknown> = {};
-        try { const parsed = JSON.parse(String(row.metadata ?? "{}")); if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) metadata = parsed; } catch {}
+        try { const parsed = JSON.parse(String(row.metadata ?? "{}")); if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) metadata = parsed; }
+        catch { /* malformed optional metadata does not invalidate the interface projection */ }
         item = { id: String(row.id), name: String(row.name), ...(row.description ? { description: String(row.description) } : {}),
           status: row.status, desiredStatus: row.desired_status, ...(row.active_release_id ? { activeReleaseId: String(row.active_release_id) } : {}), metadata,
           createdAt: String(row.created_at), updatedAt: String(row.updated_at), bindings: [] } as InteractiveInterfaceProjection;

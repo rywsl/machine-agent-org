@@ -78,7 +78,7 @@ export async function recordInteractiveInterfaceActionReceipt(
   outcome: "applied" | "returned" | "no_change" | "failed" | "unknown",
   result: Record<string, unknown> = {},
   reason?: string,
-  now = new Date().toISOString(),
+  now: string,
 ) {
   const actionId = `interactive-interface:${requestId}`;
   const row = db.query<{ correlation_id?: string }>("SELECT correlation_id FROM action_requests WHERE id=?").get(actionId);

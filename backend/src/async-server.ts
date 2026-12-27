@@ -1081,7 +1081,7 @@ export function createAsyncApp(options: AsyncBusinessAppOptions = {}): AsyncBusi
           const projection = await business.getInteractiveInterface(interfaceId);
           if (!projection) return response({ code: "INTERACTIVE_INTERFACE_NOT_FOUND" }, 404);
           const systems = new Set(projection.bindings.map(binding => binding.businessSystemId));
-          if ([...systems].some(systemId => !explicitSystemScope(principal, systemId) && principal.role !== "admin")) return response({ code: "FORBIDDEN_SCOPE", message: "当前凭据没有交互界面关联生产单元权限" }, 403);
+          if ([...systems].some(systemId => !explicitSystemScope(principal, systemId) && principal.role !== "admin")) return response({ code: "FORBIDDEN_SCOPE", message: "当前凭据没有该业务系统权限" }, 403);
           const bindings: InteractiveInterfaceHttpBinding[] = await Promise.all(projection.bindings.map(async binding => {
             const unit = await business.getBusinessUnit(binding.productionUnitId);
             const system = await business.getBusinessSystem(binding.businessSystemId);
@@ -1668,7 +1668,8 @@ export function createAsyncApp(options: AsyncBusinessAppOptions = {}): AsyncBusi
             let item = byId.get(String(row.id));
             if (!item) {
               let metadata: Record<string, unknown> = {};
-              try { const parsed = JSON.parse(String(row.metadata ?? "{}")); if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) metadata = parsed; } catch {}
+              try { const parsed = JSON.parse(String(row.metadata ?? "{}")); if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) metadata = parsed; }
+              catch { /* malformed optional metadata does not invalidate the interface projection */ }
               item = { id: String(row.id), name: String(row.name), description: row.description ? String(row.description) : undefined,
                 status: row.status, desiredStatus: row.desired_status, metadata, bindings: [], runtime: row.observed_status ? { observedStatus: row.observed_status,
                   generation: Number(row.generation ?? 0), runtimeError: row.runtime_error ? String(row.runtime_error) : undefined } : undefined };

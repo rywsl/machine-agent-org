@@ -24,6 +24,10 @@ export function InteractiveInterfaceDashboard({
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
+    if (loadError) {
+      setLiveState("实时状态未连接");
+      return;
+    }
     const source = new EventSource(`/api/interactive-interfaces/${encodeURIComponent(initialSnapshot.interfaceId)}/events`);
     const onEvent = (event: MessageEvent<string>) => {
       try {
@@ -43,7 +47,7 @@ export function InteractiveInterfaceDashboard({
       source.removeEventListener("error", onError);
       source.close();
     };
-  }, [initialSnapshot.interfaceId]);
+  }, [initialSnapshot.interfaceId, loadError]);
 
   const execute = async (operation: InteractiveInterfaceOperation) => {
     setBusy(true); setOperationState("提交中");

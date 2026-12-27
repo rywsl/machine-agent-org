@@ -23,6 +23,9 @@ export type OperationReceipt = {
   requestId: string; sourceId: string; machineId?: string; sourceGeneration?: string; actionId: string; surface: "native" | "cli"; revision: string;
   inputDigest: string; state: "returned" | "failed"; result?: unknown; errorCode?: string; reconciled?: boolean;
   reconciliationId?: string; reconcilerId?: string; evidenceDigest?: string; at: string;
+  /** Non-sensitive operation fencing proof. Raw arbitration tokens are never
+   * persisted in the receipt. */
+  fencing?: { source: "mcp2cli"; leaseEpoch: number; tokenDigest?: string; evidenceRef: string };
 };
 export type Lease = { leaseId: string; requestId: string; owner: string; epoch: number; expiresAt: string; heartbeatAt: string; arbitrationToken?: string };
 export type Mcp2CliArbitrationRequest = {
@@ -60,6 +63,12 @@ const digest = (value: unknown) => digestBytes(canonicalBytes(value));
 const promise = <T>(value: T | Promise<T>) => Promise.resolve(value);
 const changed = async (result: { changes?: number } | Promise<{ changes?: number }>) => (await result).changes ?? 0;
 const isPromise = (value: unknown): value is Promise<unknown> => Boolean(value && typeof (value as Promise<unknown>).then === "function");
+const fencingFor = (requestId: string, epoch: number, arbitrationToken?: string) => ({
+  source: "mcp2cli" as const,
+  leaseEpoch: epoch,
+  ...(arbitrationToken && { tokenDigest: digest(arbitrationToken) }),
+  evidenceRef: `mcp2cli:${requestId}:${epoch}`,
+});
 
 /** Run one ledger state transition inside a real database transaction. Bun's
  * synchronous SQLite surface cannot await inside transaction(callback), so it
@@ -382,7 +391,7 @@ export class Mcp2CliLedger {
       if (lease.owner !== owner) throw new FactoryError("MCP2CLI_LEASE_OWNER", "租约所有者不匹配", { leaseId });
       const op = await this.operation(lease.request_id, tx); if (!op || op.state !== "leased" || op.lease_id !== leaseId || op.lease_epoch !== lease.epoch) throw new FactoryError("MCP2CLI_LEASE_CONFLICT", "租约没有绑定当前 leased 操作");
       arbitrationLease = lease; arbitrationOperation = op;
-      const receipt: OperationReceipt = { requestId: op.request_id, sourceId: op.source_id, machineId: op.machine_id || op.source_id, ...(op.source_generation && { sourceGeneration: op.source_generation }), actionId: op.action_id, surface: op.surface as "native" | "cli", revision: op.revision, inputDigest: op.input_digest, state: "returned", result, ...(reconciled && { reconciled: true }), at };
+      const receipt: OperationReceipt = { requestId: op.request_id, sourceId: op.source_id, machineId: op.machine_id || op.source_id, ...(op.source_generation && { sourceGeneration: op.source_generation }), actionId: op.action_id, surface: op.surface as "native" | "cli", revision: op.revision, inputDigest: op.input_digest, state: "returned", result, ...(reconciled && { reconciled: true }), fencing: fencingFor(op.request_id, lease.epoch, lease.arbitration_token ?? undefined), at };
       await run(tx, "UPDATE mcp2cli_operations SET state='returned',result_json=?,receipt_json=?,lease_id=NULL,updated_at=? WHERE request_id=? AND lease_epoch=?", json(result), json(receipt), at, op.request_id, lease.epoch);
       await run(tx, "UPDATE mcp2cli_leases SET status='released',heartbeat_at=? WHERE lease_id=? AND status='active'", at, leaseId);
       await this.event(op.request_id, reconciled ? "reconciled" : "returned", receipt, at, tx);
@@ -432,7 +441,7 @@ export class Mcp2CliLedger {
         }
         throw new FactoryError("MCP2CLI_RECONCILE_CONFLICT", "对账标识已经绑定到不同结果", { requestId, reconciliationId });
       }
-      const receipt: OperationReceipt = { requestId: op.request_id, sourceId: op.source_id, machineId: expectedMachineId, ...(op.source_generation && { sourceGeneration: op.source_generation }), actionId: op.action_id, surface: op.surface as "native" | "cli", revision: op.revision, inputDigest: op.input_digest, state, ...(state === "returned" ? { result: outcome.result } : { errorCode: errorCode ?? "EFFECT_FAILED" }), reconciled: true, reconciliationId, reconcilerId, evidenceDigest, at };
+      const receipt: OperationReceipt = { requestId: op.request_id, sourceId: op.source_id, machineId: expectedMachineId, ...(op.source_generation && { sourceGeneration: op.source_generation }), actionId: op.action_id, surface: op.surface as "native" | "cli", revision: op.revision, inputDigest: op.input_digest, state, ...(state === "returned" ? { result: outcome.result } : { errorCode: errorCode ?? "EFFECT_FAILED" }), reconciled: true, reconciliationId, reconcilerId, evidenceDigest, fencing: fencingFor(op.request_id, op.lease_epoch, undefined), at };
       await run(tx, "UPDATE mcp2cli_operations SET state=?,result_json=?,receipt_json=?,error_code=?,reconciliation_id=?,reconciler_id=?,evidence_digest=?,reconciliation_digest=?,updated_at=? WHERE request_id=? AND state='unknown'", state, state === "returned" ? json(outcome.result) : null, json(receipt), errorCode ?? null, reconciliationId, reconcilerId, evidenceDigest, reconciliationDigest, at, requestId);
       await this.event(requestId, "reconciled", { receipt, evidenceDigest, reconciliationId, reconcilerId }, at, tx);
       return receipt;

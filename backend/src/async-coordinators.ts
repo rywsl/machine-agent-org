@@ -1183,7 +1183,7 @@ export class AsyncOperatorCoordinator {
         attempt:claimed,primaryMachineId:assignment.primaryMachineId,native:false,script:true,
         ...(this.options.machineDevelopment && assignment.primaryMachineId && { runtime: { machineId: assignment.primaryMachineId,
           transition: (type, details) => this.options.machineDevelopment!.transitionRuntimeLifecycle(assignment.primaryMachineId!, type, details),
-          acquire: (machineId, kind, releaseId, configurationRef, bindingDigest) => this.options.machineDevelopment!.acquireCapabilityRuntime(machineId, kind, releaseId, configurationRef, bindingDigest) } }),
+          acquire: (machineId, kind, releaseId, configurationRef, bindingDigest, fencing) => this.options.machineDevelopment!.acquireCapabilityRuntime(machineId, kind, releaseId, configurationRef, bindingDigest, fencing) } }),
         active: async () => !signal.aborted && await store.ownsUnitRunClaim(claimed.id,claimId)});
       const calls = operatorMachines(this.options.authoredMachines, store, unit, claimed, claimId,
         async () => !signal.aborted && await store.ownsUnitRunClaim(unitRunId, claimId),
@@ -1490,7 +1490,7 @@ export class AsyncOperatorCoordinator {
         primaryMachineId: assigned.primaryMachineId, native: transport instanceof AcpTransport && !!platformContractRoot,
         ...(this.options.machineDevelopment && assigned.primaryMachineId && { runtime: { machineId: assigned.primaryMachineId,
           transition: (type, details) => this.options.machineDevelopment!.transitionRuntimeLifecycle(assigned.primaryMachineId!, type, details),
-          acquire: (machineId, kind, releaseId, configurationRef, bindingDigest) => this.options.machineDevelopment!.acquireCapabilityRuntime(machineId, kind, releaseId, configurationRef, bindingDigest) } }),
+          acquire: (machineId, kind, releaseId, configurationRef, bindingDigest, fencing) => this.options.machineDevelopment!.acquireCapabilityRuntime(machineId, kind, releaseId, configurationRef, bindingDigest, fencing) } }),
         active: async () => !signal.aborted && await store.ownsUnitRunClaim(claimed.id, claimId) });
       const assignment = { ...assigned, ...(inside && { capabilities: inside.summary() }) };
       const productionTask = program?.agentTask(assignment) ?? { ...assignment, program: undefined, execution: undefined };

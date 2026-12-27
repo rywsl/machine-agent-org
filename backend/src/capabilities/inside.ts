@@ -23,9 +23,9 @@ type Options = {
    * Leaving it unset fails closed when a source references another node. */
   clusterResolver?: ClusterCapabilityProjectionResolver;
   runtime?: { machineId: string; transition: (type: import("../machine-lifecycle-contract").MachineRuntimeLifecycleEvent["type"], details?: {
-    configurationRef?: string; bindingDigest?: string; releaseId?: string; incidentId?: string; reason?: string;
-  }) => Promise<unknown>; acquire?: (machineId: string, kind: "inside" | "application_mcp", releaseId?: string, configurationRef?: string, bindingDigest?: string) => Promise<{
-    ready: () => Promise<void>; stop: () => Promise<void>; generation: number; configurationRef: string; bindingDigest?: string;
+    configurationRef?: string; bindingDigest?: string; fencing?: import("../machine-lifecycle-contract").MachineRuntimeFencing; releaseId?: string; incidentId?: string; reason?: string;
+  }) => Promise<unknown>; acquire?: (machineId: string, kind: "inside" | "application_mcp", releaseId?: string, configurationRef?: string, bindingDigest?: string, fencing?: import("../machine-lifecycle-contract").MachineRuntimeFencing) => Promise<{
+    ready: (fencing?: import("../machine-lifecycle-contract").MachineRuntimeFencing) => Promise<void>; stop: () => Promise<void>; generation: number; configurationRef: string; bindingDigest?: string;
   }> };
 };
 type Permit = { id: string; operation: string; unitRunId: string; attempt: number; inputDigest: string; revision: string };

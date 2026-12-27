@@ -6,7 +6,6 @@ import type { CommandLedger } from "./management-command";
 import { FactoryError } from "./legacy/errors";
 import { MachineDevelopment, machineBasePath, machinePort, type MachineDevelopmentRecord, type MachinePublishCandidate, type MachineScope } from "./machine-development";
 import { configurationTaskRef, lifecycleNeedsSupervision, machineRuntimeLifecycleRef } from "./machine-lifecycle-contract";
-import { localMachineLifecycleRef } from "./machine-local-lifecycle";
 import { machineInstanceRef } from "./machine-development-types";
 import { MachinePostgres } from "./machine-postgres";
 import { MachineWebGateway, type MachineGatewayRoute } from "./machine-web-gateway";
@@ -383,46 +382,89 @@ export class MachineWebPlatform {
     if (this.closing) return;
     const tasks: { key: string; body: string; metadata: Record<string, unknown> }[] = [];
     const recoveryEvent = (lifecycle: { status: string; totalDeadline: string }, at: string): "failure" | "timeout" | "unknown_effect" =>
-      lifecycle.status === "failed" ? "failure" : Date.parse(lifecycle.totalDeadline) <= Date.parse(at) ? "timeout" : "unknown_effect";
-    for (const record of await this.development.list()) {
+      lifecycle.status === "failed" ? "failure" : "timeout";
+    const supervise = async (input: {
+      record: MachineDevelopmentRecord;
+      kind: "configuration" | "runtime" | "local";
+      lifecycle: { status: string; totalDeadline: string; nextWakeAt: string; accountableOwner?: { role: string; actor: string; context: string }; owner?: { role: string; actor: string; context: string }; epoch?: number; generation?: number };
+      ref: string;
+      expected: number;
+    }) => {
+      const event = recoveryEvent(input.lifecycle, now);
+      const owner = input.lifecycle.accountableOwner ?? input.lifecycle.owner;
+      const baseMetadata = {
+        source: "machine-lifecycle", kind: input.kind, machineId: input.record.machineId,
+        business_system_id: input.record.businessSystemId, ...(input.record.projectId && { project_id: input.record.projectId }),
+        ...(input.kind === "configuration" ? { taskRef: input.ref, epoch: input.expected, expectedEpoch: input.expected } :
+          { runtimeRef: input.ref, generation: input.expected, expectedGeneration: input.expected }),
+        accountableOwner: owner, nextWakeAt: input.lifecycle.nextWakeAt, totalDeadline: input.lifecycle.totalDeadline,
+        recoveryEvent: event,
+      };
+      // Unknown effects cannot be safely classified by the control plane.  A
+      // durable task is the handoff to Agent/Foreman and the lifecycle stays
+      // unchanged until a human or agent supplies evidence.
+      if (event === "unknown_effect") {
+        tasks.push({
+          key: `${input.kind}:${input.record.machineId}:${input.ref}:${input.expected}:${event}`,
+          body: `Machine ${input.kind === "configuration" ? "配置" : "运行"} 生命周期出现未知效果。请由 Agent 或 Foreman 核对外部实际结果后再决定恢复，确认前不要继续写入或重启。`,
+          metadata: { ...baseMetadata, recovery: "delegated", dispatch: "agent", ownerRole: "agent", delegated: true, foremanRequired: true },
+        });
+        return;
+      }
+      try {
+        // Re-read and CAS inside the development service.  If another
+        // reconciler already advanced the epoch/generation this call becomes
+        // a no-op, which keeps repeated watchdog ticks idempotent.
+        if (input.kind === "configuration") {
+          await this.development.transitionConfigurationTask(input.record.machineId, event, {
+            expectedEpoch: input.expected, at: now,
+            reason: `watchdog_${event}_safe_fallback`,
+          });
+        } else {
+          await this.development.transitionRuntimeLifecycle(input.record.machineId, event, {
+            expectedGeneration: input.expected, at: now,
+            reason: `watchdog_${event}_safe_fallback`,
+          });
+        }
+      } catch (error) {
+        // A failed CAS or invalid transition is itself a supervision event.
+        // Keep it visible instead of silently losing the recovery obligation.
+        tasks.push({
+          key: `${input.kind}:${input.record.machineId}:${input.ref}:${input.expected}:${event}:error`,
+          body: `Machine ${input.kind === "configuration" ? "配置" : "运行"} 生命周期未能自动完成安全兜底。请由 Foreman 核对当前代次后处理。`,
+          metadata: { ...baseMetadata, recovery: "automatic_failed", error: error instanceof Error ? error.message : String(error) },
+        });
+      }
+    };
+    const records = await this.development.list();
+    for (let record of records) {
+      // Legacy local records are upgraded before supervision so there is one
+      // runtime lifecycle source.  A missing Foreman-appointed backup owner
+      // deliberately blocks the upgrade and leaves a clear completion task.
+      if (record.state.localLifecycle) {
+        try {
+          record = await this.development.migrateLegacyLocalLifecycle(record.machineId) ?? record;
+        } catch (error) {
+          tasks.push({
+            key: `legacy-local-upgrade:${record.machineId}`,
+            body: "Machine 仍使用旧的本机生命周期，且缺少 Foreman 指定的备用责任人。请 Foreman 先补齐备用责任人，系统才会继续升级并监督该 Machine。",
+            metadata: {
+              source: "machine-lifecycle", kind: "legacy_local_upgrade", machineId: record.machineId,
+              business_system_id: record.businessSystemId, ...(record.projectId && { project_id: record.projectId }),
+              recovery: "blocked", dispatch: "foreman", ownerRole: "foreman", foremanRequired: true,
+              error: error instanceof Error ? error.message : String(error),
+            },
+          });
+          continue;
+        }
+      }
       const task = record.state.configurationTask;
       if (task && lifecycleNeedsSupervision(task, now)) {
-        const ref = configurationTaskRef(task);
-        tasks.push({
-          key: `configuration:${record.machineId}:${ref}:${task.epoch}`,
-          body: `Machine 配置生命周期已到期或错过检查点。请由负责的 ${task.accountableOwner.role} ${task.accountableOwner.actor} 处理，确认前不要继续配置或发布。`,
-          metadata: { source: "machine-lifecycle", kind: "configuration", machineId: record.machineId,
-            business_system_id: record.businessSystemId, ...(record.projectId && { project_id: record.projectId }),
-            taskRef: ref, epoch: task.epoch, accountableOwner: task.accountableOwner,
-            nextWakeAt: task.nextWakeAt, totalDeadline: task.totalDeadline,
-            recoveryEvent: recoveryEvent(task, now), expectedEpoch: task.epoch },
-        });
+        await supervise({ record, kind: "configuration", lifecycle: task, ref: configurationTaskRef(task), expected: task.epoch });
       }
       const runtime = record.state.runtimeLifecycle;
       if (runtime && lifecycleNeedsSupervision(runtime, now)) {
-        const ref = machineRuntimeLifecycleRef(runtime);
-        tasks.push({
-          key: `runtime:${record.machineId}:${ref}:${runtime.generation}`,
-          body: `Machine 运行生命周期已到期或错过检查点。请由负责的 ${runtime.accountableOwner.role} ${runtime.accountableOwner.actor} 处理，确认前不要恢复写入或重启。`,
-          metadata: { source: "machine-lifecycle", kind: "runtime", machineId: record.machineId,
-            business_system_id: record.businessSystemId, ...(record.projectId && { project_id: record.projectId }),
-            runtimeRef: ref, generation: runtime.generation, accountableOwner: runtime.accountableOwner,
-            nextWakeAt: runtime.nextWakeAt, totalDeadline: runtime.totalDeadline,
-            recoveryEvent: recoveryEvent(runtime, now), expectedGeneration: runtime.generation },
-        });
-      }
-      const local = record.state.localLifecycle;
-      if (local && lifecycleNeedsSupervision(local, now)) {
-        const ref = localMachineLifecycleRef(local);
-        tasks.push({
-          key: `local:${record.machineId}:${ref}:${local.generation}`,
-          body: `Machine 本机生命周期已到期或错过检查点。请由负责的 ${local.owner.role} ${local.owner.actor} 处理，确认前不要继续执行或重启。`,
-          metadata: { source: "machine-lifecycle", kind: "local", machineId: record.machineId,
-            business_system_id: record.businessSystemId, ...(record.projectId && { project_id: record.projectId }),
-            localRef: ref, generation: local.generation, accountableOwner: local.owner,
-            nextWakeAt: local.nextWakeAt, totalDeadline: local.totalDeadline,
-            recoveryEvent: recoveryEvent(local, now), expectedGeneration: local.generation },
-        });
+        await supervise({ record, kind: "runtime", lifecycle: runtime, ref: machineRuntimeLifecycleRef(runtime), expected: runtime.generation });
       }
     }
     if (tasks.length) await this.options.store.enqueueSupervisionTasks("machine-runtime", tasks);

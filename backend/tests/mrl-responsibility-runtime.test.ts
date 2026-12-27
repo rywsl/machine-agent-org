@@ -110,6 +110,27 @@ test("responsibility receipts preserve normalized inputs, rule revision, diagnos
   expect(result.receipt.normalizedInputs.invalidations).toEqual(result.spec.invalidations);
 });
 
+test("external lifecycle fencing references remain unverified until a trusted adapter binds them", () => {
+  const result = proveMachineResponsibilityClosure({
+    lifecycle: {
+      status: "ready",
+      accountableOwner: owner,
+      fencing: { source: "management", evidenceRef: "receipt:external-1" },
+    },
+    backup,
+  });
+  expect(result.receipt.fencingStatus).toBe("unverified");
+  const trusted = proveMachineResponsibilityClosure({
+    lifecycle: {
+      status: "ready",
+      accountableOwner: owner,
+      fencing: { source: "mcp2cli", leaseEpoch: 2, tokenDigest: "sha256:" + "d".repeat(64), evidenceRef: "mcp2cli:req-1:2" },
+    },
+    backup,
+  });
+  expect(trusted.receipt.fencingStatus).toBe("bound");
+});
+
 test("production adapter proves the complete lifecycle domain and closes each generation", () => {
   const runtime = proveMachineResponsibilityClosure({
     lifecycle: { status: "stopped", accountableOwner: owner, generation: 2, kind: "runtime" },

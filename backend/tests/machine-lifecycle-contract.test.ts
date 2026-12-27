@@ -7,6 +7,7 @@ import {
   machineRuntimeLifecycleRef,
   machineRuntimeReadyForUse,
   transitionMachineRuntimeLifecycle,
+  isTrustedMachineRuntimeFencing,
   transitionConfigurationTask,
   lifecycleNeedsSupervision,
 } from "../src/machine-lifecycle-contract";
@@ -118,6 +119,29 @@ test("runtime readiness cannot replace its bound configuration revision", () => 
     configurationRef: second, at: times.progressBy })).toThrow();
 });
 
+test("runtime fencing accepts only a structured non-sensitive summary and binds trusted sources to evidence", () => {
+  const owner = { role: "foreman" as const, actor: "foreman-a", context: "business-a" };
+  const fencing = {
+    source: "mcp2cli",
+    leaseEpoch: 4,
+    tokenDigest: "sha256:" + "c".repeat(64),
+    evidenceRef: "mcp2cli:req-1:4",
+  };
+  expect(isTrustedMachineRuntimeFencing(fencing)).toBe(true);
+  expect(isTrustedMachineRuntimeFencing({ ...fencing, evidenceRef: "other:req-1:4" })).toBe(false);
+  expect(isTrustedMachineRuntimeFencing({ ...fencing, tokenDigest: "raw-token" })).toBe(false);
+  const record = createMachineRuntimeLifecycle({ id: "runtime-fenced", machineId: "machine-orders", kind: "inside", owner,
+    now: times.now, totalDeadline: times.totalDeadline, fencing });
+  const started = transitionMachineRuntimeLifecycle(record, { type: "start", actor: owner, expectedGeneration: 0, at: times.claimBy });
+  const ready = transitionMachineRuntimeLifecycle(started, { type: "ready", actor: owner, expectedGeneration: 0,
+    configurationRef: "sha256:" + "a".repeat(64), fencing, at: times.progressBy });
+  expect(ready.fencing).toEqual(fencing);
+  expect(() => transitionMachineRuntimeLifecycle(started, { type: "ready", actor: owner, expectedGeneration: 0,
+    configurationRef: "sha256:" + "a".repeat(64), at: times.progressBy })).toThrow();
+  expect(() => createMachineRuntimeLifecycle({ id: "runtime-bad-fence", machineId: "machine-orders", kind: "inside", owner,
+    now: times.now, totalDeadline: times.totalDeadline, fencing: { ...fencing, tokenDigest: "bearer" } as any })).toThrow();
+});
+
 test("runtime lifecycle blocks unsafe recovery and preserves Foreman accountability", () => {
   const operator = { role: "operator" as const, actor: "operator-a", context: "ctx-a" };
   const foreman = { role: "foreman" as const, actor: "foreman-a", context: "business-a" };
@@ -170,6 +194,9 @@ test("lifecycle supervision is due only for non-terminal missed wakes or deadlin
   expect(lifecycleNeedsSupervision({ status: "published", nextWakeAt: "2026-12-26T00:00:00.000Z", totalDeadline: "2026-12-26T01:00:00.000Z" }, now)).toBe(false);
   expect(lifecycleNeedsSupervision({ status: "ready", nextWakeAt: "2026-12-26T03:00:00.000Z", totalDeadline: "2026-12-26T01:00:00.000Z" }, now)).toBe(true);
   expect(lifecycleNeedsSupervision({ status: "stopped", nextWakeAt: "2026-12-26T00:00:00.000Z", totalDeadline: "2026-12-26T01:00:00.000Z" }, now)).toBe(false);
+  expect(lifecycleNeedsSupervision({ status: "failed", nextWakeAt: "2026-12-26T00:00:00.000Z", totalDeadline: "2026-12-26T01:00:00.000Z" }, now)).toBe(false);
+  expect(lifecycleNeedsSupervision({ status: "blocked", nextWakeAt: "2026-12-26T00:00:00.000Z", totalDeadline: "2026-12-26T01:00:00.000Z" }, now)).toBe(false);
+  expect(lifecycleNeedsSupervision({ status: "reconfigure_required", nextWakeAt: "2026-12-26T00:00:00.000Z", totalDeadline: "2026-12-26T01:00:00.000Z" }, now)).toBe(false);
 });
 
 test("MRL recovery events are executable and remain generation fenced", () => {

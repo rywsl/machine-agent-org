@@ -10,6 +10,7 @@ import {
 import { FactoryError } from "./legacy/errors";
 import { canonicalBytes, digestBytes } from "./legacy/foundation";
 import { scriptResponsibility, type ResponsibilityFrame, type ResponsibilityDecision } from "./script-responsibility";
+import { isTrustedMachineRuntimeFencing } from "./machine-lifecycle-contract";
 
 /** A lifecycle view accepted by the production responsibility adapter.  Both
  * configuration/runtime records and local-machine records are supported by
@@ -26,6 +27,19 @@ export type MachineResponsibilityLifecycle = {
    * lifecycle. */
   script?: ResponsibilityFrame;
   evidence?: Record<string, unknown>[];
+  /** Non-sensitive runtime fencing evidence. Raw bearer tokens are never
+   * accepted here. The proof records the digest and epochs that bound the
+   * lifecycle case, when a trusted adapter has supplied them. */
+  fencing?: ResponsibilityFencingEvidence;
+};
+
+export type ResponsibilityFencingEvidence = {
+  source?: string;
+  leaseEpoch?: number;
+  connectionEpoch?: number;
+  generation?: number;
+  tokenDigest?: string;
+  evidenceRef?: string;
 };
 
 export type MachineResponsibilityClosureInput = {
@@ -57,6 +71,7 @@ export type ResponsibilityProofReceipt = {
       kind?: LifecycleKind;
       owner: ResponsibilityPrincipal;
       generation?: number;
+      fencing?: ResponsibilityFencingEvidence;
     };
     backup: ResponsibilityPrincipal;
     requiredRecoveryEvents: Array<"failure" | "timeout" | "unknown_effect">;
@@ -72,6 +87,8 @@ export type ResponsibilityProofReceipt = {
   obligationCodes: string[];
   diagnostics: ResponsibilityClosureProof["obligations"];
   evidenceRefs: string[];
+  fencingStatus: "bound" | "unverified" | "missing";
+  fencing?: ResponsibilityFencingEvidence;
   ok: boolean;
 };
 
@@ -160,6 +177,56 @@ function ownerFromScript(decision: ResponsibilityDecision): ResponsibilityPrinci
   };
 }
 
+function requiredBackupOwner(value: unknown): ResponsibilityPrincipal {
+  if (!principal(value)) {
+    throw new FactoryError("MACHINE_RESPONSIBILITY_BACKUP_REQUIRED", "Machine 生命周期缺少 Foreman 指定的备用责任人", {
+      action: "machine.responsibility.assign_backup",
+      reason: "backup_owner_missing",
+    });
+  }
+  if (value.role !== "foreman") {
+    throw new FactoryError("MACHINE_RESPONSIBILITY_BACKUP_INVALID", "Machine 备用责任人必须是 Foreman", {
+      action: "machine.responsibility.assign_backup",
+      reason: "backup_owner_must_be_foreman",
+    });
+  }
+  return value;
+}
+
+function validDigest(value: unknown): value is string {
+  return typeof value === "string" && /^(?:sha256:)?[0-9a-f]{64}$/i.test(value);
+}
+
+function normalizeFencing(value: unknown): ResponsibilityFencingEvidence | undefined {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
+  const input = value as Record<string, unknown>;
+  const result: ResponsibilityFencingEvidence = {};
+  if (typeof input.source === "string" && input.source.trim()) result.source = input.source.trim().slice(0, 192);
+  for (const key of ["leaseEpoch", "connectionEpoch", "generation"] as const) {
+    if (input[key] !== undefined) {
+      if (!Number.isSafeInteger(input[key]) || Number(input[key]) < 0) return undefined;
+      result[key] = Number(input[key]);
+    }
+  }
+  if (input.tokenDigest !== undefined) {
+    if (!validDigest(input.tokenDigest)) return undefined;
+    result.tokenDigest = input.tokenDigest.toLowerCase();
+  }
+  if (input.evidenceRef !== undefined) {
+    if (typeof input.evidenceRef !== "string" || !input.evidenceRef.trim() || input.evidenceRef.length > 512) return undefined;
+    result.evidenceRef = input.evidenceRef.trim();
+  }
+  return Object.keys(result).length ? result : undefined;
+}
+
+function fencingFromEvidence(evidence: Record<string, unknown>[] | undefined): ResponsibilityFencingEvidence | undefined {
+  for (const item of [...(evidence ?? [])].reverse()) {
+    const candidate = normalizeFencing(item.fencing ?? item.fencingEvidence);
+    if (candidate && (candidate.tokenDigest || candidate.leaseEpoch !== undefined || candidate.connectionEpoch !== undefined || candidate.evidenceRef)) return candidate;
+  }
+  return undefined;
+}
+
 function evidenceReferences(evidence: Record<string, unknown>[] | undefined): string[] {
   const refs = new Set<string>();
   for (const item of evidence ?? []) {
@@ -202,7 +269,8 @@ export function buildMachineResponsibilityClosureSpec(input: MachineResponsibili
   if (!currentOwner) {
     throw new FactoryError("MACHINE_RESPONSIBILITY_CLOSURE_INVALID", "Machine 生命周期没有当前责任人");
   }
-  const backup = principal(input.backup) ? input.backup : { role: "foreman", actor: "machine-supervisor" };
+  const fencing = normalizeFencing(lifecycle.fencing) ?? fencingFromEvidence(lifecycle.evidence);
+  const backup = requiredBackupOwner(input.backup);
   const kind = lifecycle.kind;
   const terminal = new Set((input.terminalStatuses
     ?? (lifecycle.kind ? defaultTerminalStatusesByKind[lifecycle.kind] : defaultTerminalStatuses))
@@ -272,16 +340,18 @@ export function proveMachineResponsibilityClosure(input: MachineResponsibilityCl
   const built = buildMachineResponsibilityClosureSpec(input);
   const proof = proveResponsibilityClosure(built.spec);
   const owner = built.scriptDecision ? ownerFromScript(built.scriptDecision) : ownerOf(input.lifecycle)!;
-  const backup = principal(input.backup) ? input.backup : { role: "foreman", actor: "machine-supervisor" };
+  const backup = requiredBackupOwner(input.backup);
   const terminalStatuses = [...new Set((input.terminalStatuses
     ?? (input.lifecycle.kind ? defaultTerminalStatusesByKind[input.lifecycle.kind] : defaultTerminalStatuses))
     .filter(status => typeof status === "string"))];
+  const fencing = normalizeFencing(input.lifecycle.fencing) ?? fencingFromEvidence(input.lifecycle.evidence);
   const normalizedInputs: ResponsibilityProofReceipt["normalizedInputs"] = {
     lifecycle: {
       status: input.lifecycle.status,
       ...(input.lifecycle.kind && { kind: input.lifecycle.kind }),
       owner,
       ...(typeof input.lifecycle.generation === "number" && { generation: input.lifecycle.generation }),
+      ...(fencing && { fencing: { ...fencing } }),
     },
     backup,
     requiredRecoveryEvents: [...(built.spec.requiredRecoveryEvents ?? recoveryEvents)],
@@ -302,6 +372,8 @@ export function proveMachineResponsibilityClosure(input: MachineResponsibilityCl
     obligationCodes: proof.obligations.map(item => item.code),
     diagnostics: proof.obligations.map(item => ({ ...item })),
     evidenceRefs: evidenceReferences(input.lifecycle.evidence),
+    fencingStatus: fencing ? (isTrustedMachineRuntimeFencing(fencing) ? "bound" : "unverified") : "missing",
+    ...(fencing && { fencing: { ...fencing } }),
     ok: proof.ok,
   };
   return { ...proof, spec: built.spec, receipt, ...(built.scriptDecision && { scriptDecision: built.scriptDecision }) };

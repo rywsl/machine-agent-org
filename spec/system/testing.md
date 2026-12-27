@@ -293,6 +293,7 @@
 | `backend/tests/archive-review.test.ts` | 业务指定 Operator 的审查配置、与输入摘要绑定的脱敏、CAS 附件闭包、不可审查内容排除和篡改校验 |
 | `backend/tests/machine-development-trial.test.ts` | 双控制面 Git 私有修订、试运行状态与回执隔离、开发授权撤销及发布基线变动 |
 | `backend/tests/machine-development.test.ts` | Machine Git 分支、签出、并发提交保留、发布与回滚审批、PostgreSQL 版本兼容声明、配置未发布时禁止启动 runtime、跨工厂业务包恢复及授权重置 |
+| `backend/tests/machine-backup-owner.test.ts` | Foreman 备用责任人持久化、历史 Machine 补齐、缺失时生命周期阻断、Operator 权限拒绝及 MRL 角色校验 |
 | `backend/tests/git-lfs.test.ts` | Git LFS 指针、仓库与下载来源隔离、跨域只读授权、传输完整性和撤销 |
 | `backend/tests/git-gateway.test.ts` | Git 独立令牌、保险箱连接、真实客户端互操作、引用保护和资源修订映射 |
 | `backend/tests/authored-machine.test.ts` | Bun Machine 固定源码快照、共享状态并发写入、防止过期工位提交、调用回执幂等和 Bundle 导入后两个无项目 Operator 通过邮箱客户端共享状态。设置 `MAO_TEST_AUTHORED_MACHINE_PODMAN=1` 让导入回归使用真实 Podman 容器执行 TS 入口 |
@@ -302,6 +303,7 @@
 | `backend/tests/browser-file.test.ts` | 工作台文件分块暂存、内联文件句柄、大小边界和服务关闭后的临时文件清理 |
 | `backend/tests/machine-web-gateway.test.ts` | 真实 Bun HTTP 监听验证管理子路径、共享与独立端口、浏览器来源隔离、两类鉴权、TLS 前置 Host、端口重绑、流与 WebSocket。 |
 | `backend/tests/machine-web-runtime.test.ts` | 同步和异步管理入口、申请所属业务隔离。设置 `MAO_TEST_WEB_RUNTIME=1` 后以真实 OCI Containerfile 验证健康切换、失败保留旧服务、进程重启与 Git 版本回滚。 |
+| `backend/tests/machine-watchdog-fallback.test.ts` | 监管器配置/运行生命周期的 failure、timeout 安全兜底、证据记录以及 epoch/generation 过期调用的幂等围栏。 |
 | `backend/tests/browser-captcha.test.ts` | 验证码模式与轮播排除、推荐策略、扫描脱敏、截图坐标空间与局部 CAPTCHA 附件绑定 |
 | `backend/tests/browser-authorization.test.ts` | 浏览器验证页与可见登录标识、登录弹窗和后台恢复、OAuth PKCE 状态和授权码幂等、设备码退避及 Vault 凭据边界；桌面启用失败返回受限错误码和当前状态；无头验收自动用真实 Chrome 验证整页登录跳转后延迟账号标记仍自动确认授权 |
 | `backend/tests/portable-sanitizer.test.ts` | CLI 分享包及其他继续调用通用脱敏规则的路径，覆盖提示词、嵌套配置、本地路径、URL 凭据和跨读取边界密钥 |

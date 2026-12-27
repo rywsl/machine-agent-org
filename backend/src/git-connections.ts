@@ -3,8 +3,10 @@ import { join } from "node:path";
 import { rm } from "node:fs/promises";
 import { GitAuthorization,type Authorization,type GitHttp } from "./git-authorization";
 import { GitProjection, gitOid, type GitEnv } from "./git-projection";
-import { HttpGitTransport } from "./git-http-transport";
-import type { GitAuthMaterial } from "./git-credentials";
+import type { GitRepository } from "./git-core/repository";
+import { HttpGitTransport, type GitRemoteTransportResult } from "./git-http-transport";
+import { loadSshAgentSigner, parseGitRemote, type GitAuthMaterial, type GitRemote, type GitSshSigner, type SshHostKeyPolicy } from "./git-credentials";
+import { SshGitTransport } from "./git-core/ssh/transport";
 import { deliverGitPush } from "./git-delivery";
 import { resolveGitBinding, transferGit, verifyGitBinding } from "./git-host-transfer";
 import type { GitBinding } from "./host-git-protocol";
@@ -16,12 +18,28 @@ import type { AsyncStateDatabase as DB } from "./state-database";
 
 export type Connection={
   id:string;url:string;account:string;login:"public"|"token"|"manager"|"ssh-agent"|"deploy-key"|"github-app"|"gitlab-oauth";write:boolean;expiresAt:number;
-  auth?:Authorization;
+  auth?:Authorization;identityId?:string;
   hostBinding?:GitBinding;
   secretRef?:string;host?:string;autoFetchMinutes:number;nextAt:number;
 };
 type Input=Record<string,unknown>;
 const forbidden=()=>rejectManagement("GIT_LOGIN_REQUIRED");
+
+type SshAuthMaterial = Extract<GitAuthMaterial,{kind:"ssh-key"|"ssh-agent"}>;
+type ResolvedSshCredential = { material:SshAuthMaterial; signer:GitSshSigner; hostKeyPolicy:SshHostKeyPolicy };
+type DirectSshTransport = {
+  fetch(remote:GitRemote,signer:GitSshSigner,hostKeyPolicy:SshHostKeyPolicy,cacheRoot:string,signal?:AbortSignal):Promise<GitRemoteTransportResult>;
+  observe(remote:GitRemote,signer:GitSshSigner,hostKeyPolicy:SshHostKeyPolicy,ref:string,signal?:AbortSignal):Promise<string|null>;
+  push(remote:GitRemote,signer:GitSshSigner,hostKeyPolicy:SshHostKeyPolicy,repository:GitRepository,ref:string,commit:string,expected:string|null,signal?:AbortSignal):Promise<{remoteOid:string;ref:string;status:"ok"}>;
+};
+export type GitConnectionsOptions = {
+  /** Resolve only registered, explicitly authorized SSH identities. */
+  sshAuthResolver?: (remote:GitRemote,connection:Connection)=>Promise<GitAuthMaterial[]>;
+  /** Called only after a complete fetch or push effect succeeds. */
+  recordSshIdentity?: (remote:GitRemote,identityId:string)=>Promise<void>;
+  /** Injectable transport for fixtures and platform-specific connectors. */
+  sshTransport?: DirectSshTransport;
+};
 
 /**
  * Git Credential Manager is retained as a readable legacy value so existing
@@ -55,22 +73,24 @@ export function hostGitEnv(_login:"manager"|"ssh-agent",_account:string):GitEnv 
 export class GitConnections {
   private readonly host:string;
   readonly authorization:GitAuthorization;
-  constructor(private readonly gateway:GitGateway,private readonly secret:SecretProvider,root:string,http?:GitHttp) {
+  private readonly sshAuthResolver?:GitConnectionsOptions["sshAuthResolver"];
+  private readonly recordSshIdentity?:GitConnectionsOptions["recordSshIdentity"];
+  private readonly sshTransport:DirectSshTransport;
+  constructor(private readonly gateway:GitGateway,private readonly secret:SecretProvider,root:string,http?:GitHttp,options:GitConnectionsOptions = {}) {
     this.host=fingerprint([process.env.MAO_EXECUTION_HOST_ID??hostname(),root]);
     this.authorization=new GitAuthorization(gateway,secret,this.host,http);
+    this.sshAuthResolver=options.sshAuthResolver;
+    this.recordSshIdentity=options.recordSshIdentity;
+    this.sshTransport=options.sshTransport ?? new SshGitTransport({tcp:true}) as unknown as DirectSshTransport;
   }
 
   private async check(db:DB,repo:Repository,expected:Connection,write=false,locked=false) {
     if(expected.login==="manager"&&!expected.hostBinding)rejectManagement("GIT_CREDENTIAL_PROVIDER_UNSUPPORTED");
-    // SSH credentials are consumed by the paired-host structured transport.
-    // A direct repository connection must never fall through to an empty
-    // environment and accidentally invoke a workstation helper.
-    if(expected.login==="ssh-agent"&&!expected.hostBinding)rejectManagement("GIT_TRANSPORT_UNSUPPORTED");
     // Host service renewals take the host lock before the repository lock.
     await verifyGitBinding(this.gateway,db,repo.id,expected);
     if(locked)repo=await loadRepository(db,repo.id,true);
     if(!repo.remote || repo.remote.id!==expected.id || repo.remote.expiresAt<=await dbNow(db)
-      || expected.login==="deploy-key"&&!expected.hostBinding?.deploy
+      || expected.login==="deploy-key"&&expected.hostBinding&&!expected.hostBinding.deploy
       || repo.remote.host && repo.remote.host!==this.host || write && !repo.remote.write) forbidden();
     return repo;
   }
@@ -121,6 +141,69 @@ export class GitConnections {
       body:JSON.stringify({operation:"download",transfers:["basic"],objects:[{oid:pointer.oid,size:pointer.size}],hash_algo:"sha256"})});
   }
 
+  private async sshCredentials(connection:Connection) {
+    const remote=parseGitRemote(connection.url);
+    if(!remote || remote.protocol!=="ssh")rejectManagement("GIT_REMOTE_INVALID");
+    if(!this.sshAuthResolver)rejectManagement("GIT_TRANSPORT_UNSUPPORTED");
+    const materials=(await this.sshAuthResolver(remote,connection)).filter((material):material is SshAuthMaterial =>
+      material.kind === "ssh-key" || material.kind === "ssh-agent");
+    if(!materials.length)rejectManagement("GIT_TRANSPORT_UNSUPPORTED");
+    const resolved:ResolvedSshCredential[]=[];
+    for(const material of materials) {
+      try {
+        const signer=material.kind === "ssh-key" ? material.signer : await loadSshAgentSigner(material.agent,material.fingerprint ?? connection.identityId);
+        resolved.push({material,signer,hostKeyPolicy:material.hostKeyPolicy});
+      } catch {
+        // An unavailable or unauthorized candidate must not block other registered identities.
+      }
+    }
+    if(!resolved.length)rejectManagement("GIT_TRANSPORT_UNSUPPORTED");
+    return {remote,credentials:resolved};
+  }
+
+  private ensureSshTransport():DirectSshTransport {
+    if(typeof this.sshTransport.fetch!=="function" || typeof this.sshTransport.observe!=="function" || typeof this.sshTransport.push!=="function")
+      rejectManagement("GIT_TRANSPORT_UNSUPPORTED");
+    return this.sshTransport;
+  }
+
+  private async directSshFetch(repo:Repository,connection:Connection,git:GitProjection,requestId:string,verify:(tx:DB)=>Promise<void>) {
+    await verify(this.gateway.db);
+    const {remote,credentials}=await this.sshCredentials(connection);
+    const transport=this.ensureSshTransport();
+    const cacheRoot=join(this.gateway.root,"git-transport-cache",repo.id,randomUuid());
+    try {
+      let fetched:GitRemoteTransportResult|undefined;
+      let identityId:string|undefined;
+      let last:unknown;
+      for(const credential of credentials) {
+        const attemptRoot=join(cacheRoot,randomUuid());
+        try {
+          fetched=await transport.fetch(remote,credential.signer,credential.hostKeyPolicy,attemptRoot);
+          identityId=credential.material.identityId;
+          break;
+        } catch(error) {
+          last=error;
+          await rm(attemptRoot,{recursive:true,force:true,maxRetries:4}).catch(()=>undefined);
+        }
+      }
+      if(!fetched)throw last??new Error("GIT_TRANSPORT_UNSUPPORTED");
+      if(!fetched.repository||!fetched.refs)rejectManagement("GIT_TRANSPORT_UNSUPPORTED");
+      await git.importRepository(fetched.repository,[...fetched.refs.values()]);
+      for(const [sourceRef,oid] of fetched.refs) {
+        const branch=sourceRef.replace(/^refs\/heads\//,"");
+        if(branch===sourceRef||!branch)continue;
+        await git.run(["update-ref","refs/remotes/origin/"+branch,oid,repo.refs["refs/remotes/origin/"+branch]??"0".repeat(oid.length)]);
+      }
+      const result=await this.gateway.publish(repo,await git.snapshot("fetch"),"git.fetch",requestId,"administrator",verify);
+      if(identityId&&this.recordSshIdentity)await this.recordSshIdentity(remote,identityId);
+      return result;
+    } finally {
+      await rm(cacheRoot,{recursive:true,force:true,maxRetries:4}).catch(()=>undefined);
+      for(const credential of credentials ?? []) await credential.signer.close().catch(()=>undefined);
+    }
+  }
+
   private async configure(repo:Repository,requestId:string,data:Input,origin:string,disconnect=false) {
     const now=await dbNow(this.gateway.db);
     let next:Connection|null=null;
@@ -131,18 +214,25 @@ export class GitConnections {
         && login!=="github-app" && login!=="gitlab-oauth")rejectManagement("GIT_LOGIN_INVALID");
       if(login==="manager" && data.hostBinding === undefined) rejectManagement("GIT_CREDENTIAL_PROVIDER_UNSUPPORTED");
       const deploy=login==="deploy-key";
-      if(deploy&&(!data.hostBinding||Object.keys(data).some(k=>!["repoId","requestId","login","write","hostBinding","ttlSeconds","autoFetchMinutes"].includes(k))))
+      if(deploy && Object.prototype.hasOwnProperty.call(data,"hostBinding") && data.hostBinding === undefined)
         rejectManagement("GIT_HOST_GRANT_INVALID");
-      const account=deploy?"":login==="public"?"public":data.account;
-      if(typeof account!=="string" || !deploy&&!/^[a-zA-Z0-9][a-zA-Z0-9_.@+-]{0,127}$/.test(account))rejectManagement("GIT_LOGIN_INVALID");
-      const url=deploy?"":parseRemote(data.url,login,account);
+      const boundDeploy=deploy&&data.hostBinding!==undefined;
+      const deployKeys=boundDeploy
+        ? ["repoId","requestId","login","write","hostBinding","ttlSeconds","autoFetchMinutes"]
+        : ["repoId","requestId","login","write","hostBinding","ttlSeconds","autoFetchMinutes","url","account","identityId"];
+      if(deploy&&Object.keys(data).some(k=>!deployKeys.includes(k)))
+        rejectManagement("GIT_HOST_GRANT_INVALID");
+      const account=boundDeploy?"":login==="public"?"public":data.account;
+      if(typeof account!=="string" || !boundDeploy&&!/^[a-zA-Z0-9][a-zA-Z0-9_.@+-]{0,127}$/.test(account))rejectManagement("GIT_LOGIN_INVALID");
+      const url=boundDeploy?"":parseRemote(data.url,login,account);
       const autoFetchMinutes=Number(data.autoFetchMinutes??0);
       const ttl=Number(data.ttlSeconds??86400);
       if(!Number.isInteger(autoFetchMinutes)||autoFetchMinutes<0||autoFetchMinutes>10080
         || !Number.isInteger(ttl) || ttl<60 || ttl>31_536_000)rejectManagement("GIT_GRANT_INVALID");
       const host=data.hostBinding===undefined&&(login==="manager"||login==="ssh-agent")?this.host:null;
       next={id:randomUuid(),url,login,account,write:data.write===true && login!=="public",autoFetchMinutes,
-        nextAt:now+autoFetchMinutes*60_000,expiresAt:now+ttl*1000,...(host && {host})};
+        nextAt:now+autoFetchMinutes*60_000,expiresAt:now+ttl*1000,...(host && {host}),
+        ...(typeof data.identityId === "string" && {identityId:data.identityId})};
       if(data.hostBinding!==undefined)next.hostBinding=await resolveGitBinding(this.gateway,repo.id,next,data.hostBinding);
       if(login==="token") {
         if(typeof data.token!=="string" || !/^[!-~]{1,8192}$/.test(data.token))rejectManagement("GIT_LOGIN_INVALID");
@@ -184,6 +274,40 @@ export class GitConnections {
     }
     return GitProjection.with(blob,{bundleRef:repo.bundleRef,refs:repo.refs},async git=>{
       if(connection.hostBinding)return transferGit(this.gateway,git,repo,connection,op,requestId,data,verify);
+      if(connection.login === "ssh-agent" || connection.login === "deploy-key") {
+        if(op === "fetch") return this.directSshFetch(repo,connection,git,requestId,verify);
+        const {remote,credentials}=await this.sshCredentials(connection);
+        const transport=this.ensureSshTransport();
+        let selected:ResolvedSshCredential|undefined;
+        const choose=async(branch:string) => {
+          let last:unknown;
+          for(const credential of credentials) {
+            try {
+              const oid=await transport.observe(remote,credential.signer,credential.hostKeyPolicy,branch);
+              selected=credential;
+              return oid;
+            } catch(error) { last=error; }
+          }
+          throw last??new Error("GIT_TRANSPORT_UNSUPPORTED");
+        };
+        try {
+          const result=await deliverGitPush(this.gateway.resources,repo,connection,op as "push"|"reconcile",requestId,data,verify,{
+            observe: branch => choose(branch),
+            includes: async (ancestor,commit) => git.repository.isAncestor(ancestor,commit).catch(() => false),
+            send: async (branch,commit,expected) => {
+              if(!selected) {
+                await choose(branch);
+              }
+              if(!selected)rejectManagement("GIT_TRANSPORT_UNSUPPORTED");
+              await transport.push(remote,selected.signer,selected.hostKeyPolicy,git.repository,branch,commit,expected);
+            },
+          });
+          if(selected&&this.recordSshIdentity&&result?.status === "confirmed") await this.recordSshIdentity(remote,selected.material.identityId);
+          return result;
+        } finally {
+          for(const credential of credentials) await credential.signer.close().catch(()=>undefined);
+        }
+      }
       if(op==="fetch") {
         await verify(db);
         const cacheRoot=join(this.gateway.root,"git-transport-cache",repo.id,randomUuid());

@@ -6,7 +6,7 @@ import { ResourceManager } from "./management-resources";
 import { historySchema, importGitHistory, exportGitHistory } from "./git-history";
 import type { BlobProvider, SecretProvider } from "./providers";
 import type { AsyncStateDatabase as DB } from "./state-database";
-import { GitConnections, type Connection } from "./git-connections";
+import { GitConnections, type Connection, type GitConnectionsOptions } from "./git-connections";
 import { gitHostChoices } from "./git-host-transfer";
 import type { ExecutionPlane } from "./execution-plane";
 import { cookieHeader,type GitHttp } from "./git-authorization";
@@ -40,6 +40,7 @@ const asPublic=(repo:Repository,hostBindings:unknown[])=>({
   repoId:repo.id,generation:repo.generation,refs:repo.refs,
   tokens:repo.grants.map(({id,write,expiresAt})=>({id,write,expiresAt})),
   remote:repo.remote && {id:repo.remote.id,url:repo.remote.url,account:repo.remote.account,login:repo.remote.login,
+    ...(repo.remote.identityId ? {identityId:repo.remote.identityId} : {}),
     ...(repo.remote.login === "manager" ? {migrationRequired:true,credentialProvider:"git-credential-manager"} : {}),
     hostBinding:repo.remote.hostBinding&&publicBinding(repo.remote.hostBinding),
     write:repo.remote.write,autoFetchMinutes:repo.remote.autoFetchMinutes,expiresAt:repo.remote.expiresAt,
@@ -68,19 +69,19 @@ async function grant(db:DB,repo:Repository,token:string,write:boolean) {
   return current;
 }
 
-export async function createGitGateway(db:DB,blob:BlobProvider,secret:SecretProvider,root:string,ledger:CommandLedger,resources:ResourceManager,http?:GitHttp,plane?:ExecutionPlane) {
+export async function createGitGateway(db:DB,blob:BlobProvider,secret:SecretProvider,root:string,ledger:CommandLedger,resources:ResourceManager,http?:GitHttp,plane?:ExecutionPlane,options?:GitConnectionsOptions) {
   await ledger.open();
   await resources.open();
   for(const ddl of schema)await db.exec(ddl);
-  return new GitGateway(db,blob,secret,root,ledger,resources,http,plane);
+  return new GitGateway(db,blob,secret,root,ledger,resources,http,plane,options);
 }
 
 export class GitGateway {
   private readonly connections:GitConnections;
   readonly identities:GitIdentities;
-  constructor(readonly db:DB,readonly blob:BlobProvider,secret:SecretProvider,readonly root:string,readonly ledger:CommandLedger,readonly resources:ResourceManager,readonly http?:GitHttp,readonly plane?:ExecutionPlane) {
+  constructor(readonly db:DB,readonly blob:BlobProvider,secret:SecretProvider,readonly root:string,readonly ledger:CommandLedger,readonly resources:ResourceManager,readonly http?:GitHttp,readonly plane?:ExecutionPlane,options?:GitConnectionsOptions) {
     this.identities=new GitIdentities(db,secret,ledger);
-    this.connections=new GitConnections(this,secret,root,http);
+    this.connections=new GitConnections(this,secret,root,http,options);
   }
 
   async syncDue() {return this.connections.syncDue();}

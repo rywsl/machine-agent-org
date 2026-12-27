@@ -1,6 +1,7 @@
 import { createPrivateKey, createPublicKey, sign, type KeyObject } from "node:crypto";
 import { lstatSync, readFileSync, realpathSync } from "node:fs";
 import { join } from "node:path";
+import type { SshAgentClient, SshAgentIdentity } from "./git-core/ssh/agent";
 
 /** Structured credentials consumed by a TypeScript Git transport. */
 export type GitRemote = {
@@ -35,7 +36,7 @@ export type GitAuthMaterial =
   | { kind: "http-basic"; identityId: string; credential: GitHttpCredential }
   | { kind: "http-bearer"; identityId: string; credential: GitHttpCredential }
   | { kind: "ssh-key"; identityId: string; signer: GitSshSigner; hostKeyPolicy: SshHostKeyPolicy }
-  | { kind: "ssh-agent"; identityId: string; agent: unknown; hostKeyPolicy: SshHostKeyPolicy };
+  | { kind: "ssh-agent"; identityId: string; agent: SshAgentClient; hostKeyPolicy: SshHostKeyPolicy; fingerprint?: string };
 
 export interface GitAuthResolver {
   resolve(remote: GitRemote, preferredId?: string): Promise<GitAuthMaterial[]>;
@@ -84,6 +85,38 @@ export function basicAuthorization(username: string, secret: string): string {
 
 export function bearerAuthorization(secret: string): string {
   return "Bearer " + secret;
+}
+
+/** Adapt one authorized SSH-agent identity to the signer contract consumed by the SSH transport. */
+export async function loadSshAgentSigner(agent: SshAgentClient, preferredFingerprint?: string): Promise<GitSshSigner> {
+  const identities=await agent.identities();
+  const identity=preferredFingerprint
+    ? identities.find(item=>item.fingerprint===preferredFingerprint)
+    : identities.length===1 ? identities[0] : undefined;
+  if(!identity) throw new Error("GIT_SSH_AGENT_FAILURE");
+  const name=sshBlobAlgorithm(identity);
+  const algorithmNames=name === "ssh-ed25519" ? ["ssh-ed25519"] as const
+    : name === "ecdsa-sha2-nistp256" ? ["ecdsa-sha2-nistp256"] as const
+      : name === "ssh-rsa" ? ["rsa-sha2-512","rsa-sha2-256"] as const : undefined;
+  if(!algorithmNames) throw new Error(gitCredentialErrorCodes.sshAlgorithmUnsupported);
+  return {
+    keyId:identity.fingerprint,
+    publicKeyBlob:new Uint8Array(identity.blob),
+    algorithmNames,
+    async sign(data,algorithm) {
+      const flags=algorithm === "rsa-sha2-256" ? 2 : algorithm === "rsa-sha2-512" ? 4 : 0;
+      return agent.sign(identity,data,flags);
+    },
+    async close() { await agent.close(); },
+  };
+}
+
+function sshBlobAlgorithm(identity:SshAgentIdentity):string {
+  const blob=Buffer.from(identity.blob);
+  if(blob.length<4) throw new Error(gitCredentialErrorCodes.deployKeyInvalid);
+  const length=blob.readUInt32BE(0);
+  if(length<1 || length>blob.length-4) throw new Error(gitCredentialErrorCodes.deployKeyInvalid);
+  return blob.subarray(4,4+length).toString("ascii");
 }
 
 function wireString(value: Uint8Array | string): Buffer {

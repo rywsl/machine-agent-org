@@ -6,7 +6,7 @@ import { requireHostKey, type SshHostKey } from "./host-key";
 import { TcpSshSessionFactory, type SshExecDuplexOptions, type SshExecDuplexResult, type SshSession as ClientSshSession } from "./client";
 import { parseAdvertisement, type GitAdvertisement } from "../protocol/advertisement";
 import { buildReceivePackRequest, buildUploadPackRequest, parseReportStatus, parseUploadPackResponse } from "../protocol/smart-http";
-import { decodePktLines, encodePktLine, pktDelimiter, pktFlush, pktResponseEnd, PktLineDecoder, type PktLine } from "../protocol/pkt-line";
+import { decodePktLine, decodePktLines, encodePktLine, pktDelimiter, pktFlush, pktResponseEnd, PktLineDecoder, type PktLine } from "../protocol/pkt-line";
 import { decodeSideBandPackets } from "../protocol/side-band";
 import { GitRepository } from "../repository";
 import { SHA1_FORMAT, SHA256_FORMAT, type GitObjectFormatName } from "../types";
@@ -202,15 +202,23 @@ export class SshGitTransport {
       }, signal);
       if (!selected) protocolError("SSH Git remote has no default ref");
       const format = formatForAdvertisement(result.advertisement);
-      const response = result.result.stdout.subarray(result.raw.length);
+      const response = Buffer.from(result.result.stdout).subarray(result.raw.length);
       let pack: Buffer;
-      try {
+      if (response.subarray(0, 4).toString("ascii") === "PACK") pack = response;
+      else try {
         pack = parseUploadPackResponse(response).pack;
       } catch {
-        const packets = decodePktLines(response);
-        const side = decodeSideBandPackets(packets.filter(packet => packet.kind !== "data" || [1, 2, 3].includes(packet.payload[0] as number)));
-        if (side.fatal) throw new SshTransportError(sshErrorCodes.protocol, "GIT_REMOTE_FETCH_REJECTED");
-        pack = side.pack;
+        try {
+          const packets = decodePktLines(response);
+          const side = decodeSideBandPackets(packets.filter(packet => packet.kind !== "data" || [1, 2, 3].includes(packet.payload[0] as number)));
+          if (side.fatal) throw new SshTransportError(sshErrorCodes.protocol, "GIT_REMOTE_FETCH_REJECTED");
+          pack = side.pack;
+        } catch (error) {
+          if (error instanceof SshTransportError) throw error;
+          const first = decodePktLine(response).next;
+          if (response.subarray(first, first + 4).toString("ascii") !== "PACK") throw new SshTransportError(sshErrorCodes.protocol, "GIT_PACK_INVALID");
+          pack = response.subarray(first);
+        }
       }
       if (pack.subarray(0, 4).toString("ascii") !== "PACK") protocolError("GIT_PACK_INVALID");
       const repository = await GitRepository.init(join(cacheRoot, "repo"), format === "sha256" ? SHA256_FORMAT : SHA1_FORMAT);

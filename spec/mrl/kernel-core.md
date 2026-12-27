@@ -1,9 +1,10 @@
 # MRL Kernel Core
 
-This document defines the first executable kernel boundary for the MRL
-formalization track. It is intentionally smaller than Lean4 and is used to
-prove that MRL declarations have a deterministic checked representation before
-they are admitted to MAO policy evaluation.
+This document defines the executable kernel boundary for the MRL formalization
+track. It is intentionally smaller than Lean4. Its completion target is a
+trusted MAO domain language that can prove business closure, complete
+responsibility, controlled execution and failure recovery before a rule is
+admitted to production policy evaluation.
 
 The Bun implementation is `backend/mrl/kernel.ts` and the CLI entry is
 `mrl kernel FILE... --json`.
@@ -36,14 +37,49 @@ have the same inferred type and normalize definitionally equal.
 
 ## Current boundary
 
-This core does not claim Lean4 compatibility. Persistent module resolution,
-dependent typing, explicit proof terms, inductive elimination, and implicit
-argument/type-class resolution are implemented as bounded Stage 2 through
-Stage 6 vertical slices. Tactics, general theorem induction, complete
-termination and coverage inference, and soundness/completeness proofs remain
-future stages.
-The existing rule MRL runtime remains the production compatibility path until
-the remaining stages are implemented and proven against the MAO policy corpus.
+This core does not claim Lean4 compatibility and does not make full Lean4 a
+release criterion. Persistent module resolution, dependent typing, explicit
+proof terms, inductive elimination, implicit argument/type-class resolution and
+indexed-family checking are bounded vertical slices that support the MAO
+domain. The production criterion is semantic completeness over the controlled
+system rather than general theorem-proving coverage.
+
+### MAO business-semantic completeness
+
+An MRL domain package is complete only when the kernel can check and replay all
+of the following obligations for its declared scope.
+
+1. Every Machine lifecycle state has a permitted transition, a finite terminal
+   path and a lifecycle owner.
+2. Every Operator, Foreman and script action has one responsible identity. A
+   script/Agent handoff records the author, the boundary and the next owner.
+3. Every MCP, CLI and CrossDesk route has a checked surface, Machine scope,
+   revision and authority epoch. Unlisted routes fail closed.
+4. Every write has a lease, generation, receipt and terminal outcome. Unknown
+   effects enter reconciliation and cannot be replayed under a new request ID.
+5. Every failure and departure edge names a responsible repair owner and a
+   finite recovery rule. No state may remain without an assigned next action.
+6. Node revocation, heartbeat loss and reconnect invalidate old desktop,
+   capability and lease credentials and produce replayable audit events.
+7. The checked result includes a deterministic proof receipt containing the
+   normalized inputs, rule revision, diagnostics, owner, next action and
+   evidence references.
+
+The acceptance baseline for these obligations is the combined MRL lifecycle
+and responsibility tests (`backend/mrl/machine-v2-design.test.ts`,
+`backend/tests/machine-lifecycle-contract.test.ts`), durable capability and
+reconciliation tests (`backend/tests/mcp2cli-ledger.test.ts`,
+`backend/tests/cluster-capability-relay.test.ts`), desktop fencing tests
+(`backend/tests/desktop-sharing.test.ts`) and real Bun process cluster tests
+(`backend/tests/cluster-network-server.test.ts`). A future language feature is
+valuable only when it strengthens one of these obligations or its proof
+receipt.
+
+The non-goals for this release are arbitrary metaprogramming and tactic
+ecosystems, a complete type-class implementation, general-purpose compilation,
+full mathematical library compatibility, open-ended effects and Lean4 source
+compatibility. The existing rule MRL runtime remains the production path while
+these domain obligations are checked against the MAO policy corpus.
 
 ## Stage 3 dependent-type vertical slice
 

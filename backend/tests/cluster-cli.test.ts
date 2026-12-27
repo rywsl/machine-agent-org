@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { main } from "../src/cli";
 
-test("cluster reconcile CLI posts the signed payload to the reconcile endpoint", async () => {
+test("cluster reconcile CLI posts the payload to the reconcile endpoint", async () => {
   const root = mkdtempSync(join(tmpdir(), "mao-cluster-cli-"));
   const payloadPath = join(root, "reconcile.json");
   const payload = { projectionId: "projection-1", requestId: "request-1", state: "failed" };

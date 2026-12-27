@@ -23,9 +23,9 @@ type Options = {
    * Leaving it unset fails closed when a source references another node. */
   clusterResolver?: ClusterCapabilityProjectionResolver;
   runtime?: { machineId: string; transition: (type: import("../machine-lifecycle-contract").MachineRuntimeLifecycleEvent["type"], details?: {
-    configurationRef?: string; releaseId?: string; incidentId?: string; reason?: string;
-  }) => Promise<unknown>; acquire?: (machineId: string, kind: "inside" | "application_mcp", releaseId?: string, configurationRef?: string) => Promise<{
-    ready: () => Promise<void>; stop: () => Promise<void>; generation: number; configurationRef: string;
+    configurationRef?: string; bindingDigest?: string; releaseId?: string; incidentId?: string; reason?: string;
+  }) => Promise<unknown>; acquire?: (machineId: string, kind: "inside" | "application_mcp", releaseId?: string, configurationRef?: string, bindingDigest?: string) => Promise<{
+    ready: () => Promise<void>; stop: () => Promise<void>; generation: number; configurationRef: string; bindingDigest?: string;
   }> };
 };
 type Permit = { id: string; operation: string; unitRunId: string; attempt: number; inputDigest: string; revision: string };
@@ -171,7 +171,7 @@ export async function prepareInside(options: Options) {
     }).open();
     const bridge = new Mcp2CliCatalogBridge(ledger, operator.id);
     const runtimeKind = sources.some(source => !!source.application) ? "application_mcp" : "inside";
-    const runtimeLease = options.runtime?.acquire ? await options.runtime.acquire(options.runtime.machineId, runtimeKind, undefined, revision) : undefined;
+    const runtimeLease = options.runtime?.acquire ? await options.runtime.acquire(options.runtime.machineId, runtimeKind, undefined, undefined, revision) : undefined;
     const runtimeStarted = runtimeLease ? true : options.runtime ? Boolean(await options.runtime.transition("start")) : false;
     const catalog = await new Catalog(sources,async source=>{
       if (!source.application) return loadSource(source);
@@ -223,7 +223,7 @@ export async function prepareInside(options: Options) {
     try {
       await verify(options, revision);
       if (runtimeLease) await runtimeLease.ready();
-      else if (runtimeStarted) await options.runtime!.transition("ready", { configurationRef: revision });
+      else if (runtimeStarted) await options.runtime!.transition("ready", { configurationRef: revision, bindingDigest: revision });
       return new InsideSession(options, revision, catalog, runtimeStarted, runtimeLease);
     } catch (error) {
       await catalog.close();

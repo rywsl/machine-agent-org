@@ -102,6 +102,24 @@ test("Inside capability sessions bind the shared Machine runtime lifecycle when 
   } finally { await f.close(); }
 });
 
+test("Inside runtime acquisition keeps the binding digest separate from configuration reference", async () => {
+  const f = await fixture(true);
+  await f.session.close();
+  const calls: Array<{ configurationRef?: string; bindingDigest?: string }> = [];
+  try {
+    const session = await prepareInside({ ...f.options, runtime: {
+      machineId: "producer",
+      transition: async () => ({ status: "starting" }),
+      acquire: async (_machineId, _kind, _releaseId, configurationRef, bindingDigest) => {
+        calls.push({ configurationRef, bindingDigest });
+        return { generation: 0, configurationRef: configurationRef!, bindingDigest, ready: async () => {}, stop: async () => {} };
+      },
+    } });
+    await session!.close();
+    expect(calls).toEqual([{ configurationRef: undefined, bindingDigest: f.session.revision }]);
+  } finally { await f.close(); }
+});
+
 test("host-approved writes reserve before dispatch and unknown effects stay fenced across restarts on both stores", {timeout:30_000}, async () => {
   for (const synchronous of [true,false]) {
     const f = await fixture(synchronous);

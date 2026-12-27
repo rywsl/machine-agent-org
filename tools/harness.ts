@@ -189,6 +189,7 @@ async function main(): Promise<number> {
     return verifyParity(spec, caseCount, json);
   }
   if (command === "verify") {
+    run("空 PATH Git 验收", [process.execPath, "--no-env-file", "--no-install", "tools/verify-native-git-free.ts"], true);
     // A bare test path is a name filter and may also match old release copies.
     run("工具与代码策略回归", [process.execPath, "test", "--preload", join(root, "tools/test-windows.ts"), "./tools/"]);
     const { mrl, unwitnessedRules } = verifyMrl(spec);

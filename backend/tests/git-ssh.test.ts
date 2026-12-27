@@ -49,7 +49,8 @@ test("SSH agent client parses identities and signs through an injected channel",
   expect(requests.map(item => item[0])).toEqual([11, 13]);
 });
 
-test("SSH agent client uses a native-free Unix socket channel", async () => {
+// Register only the platform transport that actually performs the handshake.
+if (process.platform !== "win32") test("SSH agent client uses a native-free Unix socket channel", async () => {
   const root = await mkdtemp(join(tmpdir(), "mao-ssh-agent-"));
   const socketPath = join(root, "agent.sock");
   const identityBlob = Buffer.from("socket-identity");
@@ -85,8 +86,7 @@ test("SSH agent client uses a native-free Unix socket channel", async () => {
   }
 });
 
-test("SSH agent client uses a native-free Windows named-pipe channel", async () => {
-  if (process.platform !== "win32") return;
+if (process.platform === "win32") test("SSH agent client uses a native-free Windows named-pipe channel", async () => {
   const pipePath = `\\\\.\\pipe\\mao-ssh-agent-${process.pid}-${Date.now()}`;
   const identityBlob = Buffer.from("named-pipe-identity");
   const server = createServer(socket => {

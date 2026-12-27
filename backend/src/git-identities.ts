@@ -4,7 +4,7 @@ import { upsert } from "./sql";
 import type { SecretProvider } from "./providers";
 import type { AsyncStateDatabase as DB } from "./state-database";
 import type { CommandLedger } from "./management-command";
-import { basicAuthorization, parseGitRemote, type GitAuthMaterial, type GitRemote } from "./git-credentials";
+import { basicAuthorization, parseGitRemote, type GitAuthMaterial } from "./git-credentials";
 
 export const gitIdentitySchema = [
   "CREATE TABLE IF NOT EXISTS management_git_identities (id VARCHAR(64) PRIMARY KEY,provider VARCHAR(24) NOT NULL,host VARCHAR(255) NOT NULL,account VARCHAR(191) NOT NULL,label VARCHAR(191) NOT NULL,secret_ref VARCHAR(255) NOT NULL,credential_digest VARCHAR(71) NOT NULL,enabled BOOLEAN NOT NULL,created_at BIGINT NOT NULL,updated_at BIGINT NOT NULL,last_used_at BIGINT)",
@@ -24,8 +24,9 @@ export type GitIdentityPublic = {
   updatedAt: number;
   lastUsedAt?: number;
 };
-/** @deprecated use GitAuthMaterial. The compatibility shape carries request headers and no process environment. */
-export type GitCredentialAttempt = { identityId: string; env: Record<string, string>; headers: Record<string, string> };
+
+/** @deprecated use authMaterials. This compatibility view contains request headers only. */
+export type GitCredentialAttempt = { identityId: string; headers: Record<string, string> };
 
 type Remote = { key: string; host: string; origin: string };
 type IdentityRow = {
@@ -135,32 +136,21 @@ export class GitIdentities {
     return receipt;
   }
 
+  /** @deprecated use authMaterials for TypeScript transports. */
   async credentials(url: string, preferredId?: string): Promise<GitCredentialAttempt[]> {
-    const remote = gitRemote(url);
-    if (!remote) return [];
-    const cached = await this.db.query<{ identity_id: string }>("SELECT identity_id FROM management_git_identity_matches WHERE remote_key=?").get(remote.key);
-    const rows = await this.db.query<IdentityRow>("SELECT * FROM management_git_identities WHERE host=? AND enabled=1 ORDER BY created_at,id").all(remote.host);
-    const byId = new Map(rows.map(row => [row.id, row]));
-    const order = preferredId ? [preferredId] : [cached?.identity_id ?? "", ...rows.map(row => row.id)];
-    const seen = new Set<string>();
-    const result: GitCredentialAttempt[] = [];
-    for (const id of order) {
-      if (!id || seen.has(id)) continue;
-      seen.add(id);
-      const row = byId.get(id);
-      if (!row) continue;
-      const token = await this.secret.get(row.secret_ref);
-      if (!token) continue;
-      const username = row.provider === "gitlab" && !row.account ? "oauth2" : row.account;
-      result.push({ identityId: row.id, env: {}, headers: { authorization: basicAuthorization(username, token) } });
-    }
-    return result;
+    const materials = await this.authMaterials(url, preferredId);
+    return materials.filter((material): material is Extract<GitAuthMaterial, { kind: "http-basic" | "http-bearer" }> =>
+      material.kind === "http-basic" || material.kind === "http-bearer").map(material => ({
+      identityId: material.identityId,
+      headers: { authorization: material.kind === "http-basic"
+        ? basicAuthorization(material.credential.username ?? "", material.credential.secret)
+        : `Bearer ${material.credential.secret}` },
+    }));
   }
 
   /**
    * Resolve credentials for a TypeScript Git transport. This structured API is
-   * the migration path away from GIT_CONFIG_* environment injection. The
-   * legacy credentials() method remains temporarily for old callers.
+   * credentials remain scoped to the TypeScript transport call.
    */
   async authMaterials(url: string, preferredId?: string): Promise<GitAuthMaterial[]> {
     const remote = gitRemote(url);

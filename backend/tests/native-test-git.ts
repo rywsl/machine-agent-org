@@ -8,3 +8,5 @@ export function resolveGitExecutable(): string {
   const installation = dirname(dirname(executable));
   return ["mingw64", "mingw32"].map((platform) => join(installation, platform, "bin", "git.exe")).find(existsSync) ?? executable;
 }
+
+export const resolveExternalGitExecutable = resolveGitExecutable;

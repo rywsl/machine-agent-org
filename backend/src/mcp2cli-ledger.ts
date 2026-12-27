@@ -420,11 +420,32 @@ export async function executeMcp2CliOperation<T>(ledger: Mcp2CliLedger, input: O
   await ledger.begin(input);
   const lease = await ledger.claim(input.requestId, input.owner, input.leaseSeconds ?? 30, now, input.role ?? "operator");
   let value: T;
+  let heartbeatError: unknown;
+  let renewing: Promise<void> | undefined;
+  const heartbeatMs = Math.max(100, Math.floor((input.leaseSeconds ?? 30) * 1000 / 3));
+  const heartbeat = setInterval(() => {
+    if (heartbeatError || renewing) return;
+    renewing = ledger.renew(lease.leaseId, input.owner, input.leaseSeconds ?? 30)
+      .then(() => undefined)
+      .catch(error => { heartbeatError ??= error; })
+      .finally(() => { renewing = undefined; });
+  }, heartbeatMs);
   try {
     value = await invoke();
   } catch (error) {
+    clearInterval(heartbeat);
+    await renewing;
     try { await ledger.unknown(lease.leaseId, input.owner, error instanceof FactoryError ? error.code : "TRANSPORT_ERROR", now); } catch { /* preserve the transport failure; recovery can expire or reconcile the lease */ }
     throw error;
+  }
+  clearInterval(heartbeat);
+  await renewing;
+  if (heartbeatError) {
+    try { await ledger.unknown(lease.leaseId, input.owner, "LEASE_HEARTBEAT_FAILED", now); } catch { /* the lease may already have expired */ }
+    throw new FactoryError("MCP2CLI_LEASE_HEARTBEAT_FAILED", "操作租约续期失败，外部效果需要核对", {
+      requestId: input.requestId,
+      cause: heartbeatError instanceof Error ? heartbeatError.message : String(heartbeatError),
+    });
   }
   try {
     const receipt = await ledger.returned(lease.leaseId, input.owner, value, now);

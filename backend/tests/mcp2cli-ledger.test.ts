@@ -74,6 +74,22 @@ test("all protocol adapters share the same durable execution wrapper", async () 
   } finally { db.close(); rmSync(root, { recursive: true, force: true }); }
 });
 
+test("durable execution renews a short lease while the provider is still running", async () => {
+  const { root, db } = open();
+  try {
+    const started = Date.now();
+    const ledger = await new Mcp2CliLedger(db, () => new Date(Date.parse("2026-12-26T12:00:00.000Z") + Date.now() - started).toISOString()).open();
+    const result = await executeMcp2CliOperation(ledger, {
+      requestId: "req-heartbeat", sourceId: "external", actionId: "external.slow", surface: "cli", revision: "rev-heartbeat", input: {}, owner: "operator-1", leaseSeconds: 1,
+    }, async () => {
+      await new Promise(resolve => setTimeout(resolve, 1_400));
+      return { ok: true };
+    });
+    expect(result.receipt.state).toBe("returned");
+    expect((await ledger.events("req-heartbeat")).map(event => event.kind)).toContain("renewed");
+  } finally { db.close(); rmSync(root, { recursive: true, force: true }); }
+});
+
 test("Catalog bridge replays durable returns and blocks unknown effects", async () => {
   const { root, db } = open();
   try {

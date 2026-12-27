@@ -427,8 +427,8 @@ export class SshClientSession {
           this.window = 2 ** 20;
         }
       } else if (type === MSG.channelExtendedData) {
-        const channel = packet.readUInt32BE(1);
-        if (channel === this.channelId) output.push(readSshString(packet, 9).value);
+        // Extended data is stderr for a session channel. Git's pack/protocol
+        // stream is stdout, so keep stderr out of the returned byte stream.
       } else if (type === MSG.channelSuccess) {
         if (packet.readUInt32BE(1) === this.channelId) requestResult = "success";
       } else if (type === MSG.channelFailure) {

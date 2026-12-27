@@ -6,7 +6,7 @@ import { decodeSshPacket, encodeSshPacket } from "../src/git-core/ssh/packet";
 import { readSshString, sshMpint, sshNameList, sshString, sshU32 } from "../src/git-core/ssh/wire";
 import { SshGitTransport } from "../src/git-core/ssh/transport";
 
-const MSG = { serviceRequest: 5, serviceAccept: 6, kexInit: 20, newKeys: 21, kexEcdhInit: 30, kexEcdhReply: 31, userauthRequest: 50, userauthSuccess: 52, channelOpen: 90, channelOpenConfirmation: 91, channelData: 94, channelEof: 96, channelClose: 97, channelRequest: 98, channelSuccess: 99 } as const;
+const MSG = { serviceRequest: 5, serviceAccept: 6, kexInit: 20, newKeys: 21, kexEcdhInit: 30, kexEcdhReply: 31, userauthRequest: 50, userauthSuccess: 52, channelOpen: 90, channelOpenConfirmation: 91, channelData: 94, channelExtendedData: 95, channelEof: 96, channelClose: 97, channelRequest: 98, channelSuccess: 99 } as const;
 const BLOCK_SIZE = 16;
 const MAC_SIZE = 32;
 type CipherState = { cipher: ReturnType<typeof createCipheriv>; mac: Buffer; sequence: number };
@@ -170,6 +170,7 @@ test("native-free SSH TCP transport completes KEX, encryption, publickey auth, c
       expect(execName.value.toString()).toBe("exec");
       seenCommand = readSshString(exec, execName.next + 1).value.toString();
       socket.write(encryptedPacket(Buffer.concat([Buffer.from([MSG.channelSuccess]), sshU32(execChannel)]), outbound));
+      socket.write(encryptedPacket(Buffer.concat([Buffer.from([MSG.channelExtendedData]), sshU32(execChannel), sshU32(1), sshString("progress")]), outbound));
       socket.write(encryptedPacket(Buffer.concat([Buffer.from([MSG.channelData]), sshU32(execChannel), sshString("hello")]), outbound));
       socket.write(encryptedPacket(Buffer.concat([Buffer.from([MSG.channelRequest]), sshU32(execChannel), sshString("exit-status"), Buffer.from([0]), sshU32(0)]), outbound));
       socket.write(encryptedPacket(Buffer.concat([Buffer.from([MSG.channelEof]), sshU32(execChannel)]), outbound));

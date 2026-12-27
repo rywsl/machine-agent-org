@@ -145,6 +145,7 @@ import { createHarnessUpgrade, harnessUpgradePath, upgradedImage, upgradedImageK
 import { discoverModelCatalog, harnessInterfaceForRuntime, modelHarnessCandidates, normalizeHarnessInterface, type HarnessInterfaceType } from "./harness-interfaces";
 import { apiMessageHeader, apiMessageKey } from "../../shared/api-messages";
 import { ClusterNodeIdentity, publicClusterNodeRecord, readClusterNodeConfig, withClusterNodeDefaults } from "./cluster-node";
+import { ensureDesktopMachineLifecycle, resolveDesktopMachineId } from "./desktop-machine";
 import { clusterNodeApiPath, handleClusterNodeApi } from "./cluster-node-http";
 import { ClusterNodeRegistry } from "./cluster-node-registry";
 
@@ -522,6 +523,7 @@ interface BackendAppOptions {
   harnessVerificationTimeoutMs?: number;
   buildHarnessImage?: HarnessImageBuilder;
   dispatchWork?: boolean;
+  desktopAutoStart?: boolean;
   clock?: Clock;
   uuid?: () => string;
   storage?: StorageProviders;
@@ -573,7 +575,16 @@ export function createApp(options: BackendAppOptions = {}): BackendApp {
   const unfencedStore={dbPath:store.dbPath,db:store.db};
   const interactiveInterfaceLedgerDb = store.db;
   if(storage.config.state==="sqlite")store.fenceWrites(writable);
+  const desktopMachineId = resolveDesktopMachineId(process.env);
   let machineWeb!: MachineWebPlatform;
+  let desktopLifecycleReady: Promise<void> | undefined;
+  const ensureDesktopLifecycle = () => {
+    if (!desktopLifecycleReady) desktopLifecycleReady = (async () => {
+      await management.start();
+      await ensureDesktopMachineLifecycle(machineWeb, desktopMachineId);
+    })().catch(error => { desktopLifecycleReady = undefined; throw error; });
+    return desktopLifecycleReady;
+  };
   const onMachineHostFailure = async (machineId:string, reason:string) => {
     const runtime = (await machineWeb.development.get(machineId))?.state.runtimeLifecycle;
     if (!runtime || !["starting", "ready"].includes(runtime.status)) return;
@@ -591,8 +602,7 @@ export function createApp(options: BackendAppOptions = {}): BackendApp {
   // surface as soon as its device lease is rejected so a stale watch session
   // cannot remain selectable after the device disappeared from the cluster.
   const onCrossDeskDeviceRevoked = () => {
-    const machineId = process.env.MAO_DESKTOP_MACHINE_ID;
-    void (machineId ? onMachineHostFailure(machineId, "crossdesk_device_revoked") : Promise.resolve())
+    void onMachineHostFailure(desktopMachineId, "crossdesk_device_revoked")
       .finally(() => { void desktop.disable(true); });
   };
   const onCrossDeskDeviceError = (error: unknown, initial = false) => {
@@ -601,8 +611,7 @@ export function createApp(options: BackendAppOptions = {}): BackendApp {
     // lifecycle, otherwise the runtime can remain `ready` after its device
     // lease is no longer known to be active. Keep retrying the lease in place.
     if (initial || (error instanceof FactoryError && error.code === "CROSSDESK_DEVICE_NOT_FOUND")) return;
-    const machineId = process.env.MAO_DESKTOP_MACHINE_ID;
-    void (machineId ? onMachineHostFailure(machineId, "crossdesk_device_heartbeat_failed") : Promise.resolve());
+    void onMachineHostFailure(desktopMachineId, "crossdesk_device_heartbeat_failed");
   };
   if (options.crossdeskDeviceRegistration) {
     const registration = options.crossdeskDeviceRegistration;
@@ -616,11 +625,10 @@ export function createApp(options: BackendAppOptions = {}): BackendApp {
     }));
   }
   else if (options.crossdeskDeviceBootstrap) {
-    const machineId = process.env.MAO_DESKTOP_MACHINE_ID;
-    desktop.setDeviceLease(new CrossDeskDeviceBootstrapLease({ ...options.crossdeskDeviceBootstrap, ...(machineId && { expectedMachineId: machineId }) }, globalThis.fetch, onCrossDeskDeviceRevoked, onCrossDeskDeviceError));
+    desktop.setDeviceLease(new CrossDeskDeviceBootstrapLease({ ...options.crossdeskDeviceBootstrap, expectedMachineId: desktopMachineId }, globalThis.fetch, onCrossDeskDeviceRevoked, onCrossDeskDeviceError));
   }
   const desktopHub = new DesktopSharingHub({ registry: crossdeskDevices });
-  desktopHub.add({id:"local",machineId:process.env.MAO_DESKTOP_MACHINE_ID,surfaceId:"desktop.local",desktop});
+  desktopHub.add({id:"local",machineId:desktopMachineId,surfaceId:"desktop.local",desktop});
   for (const peer of options.desktopPeers ?? []) desktopHub.addRemote(peer);
   const projectionPeers = options.desktopProjectionPeers ?? (options.desktopProjectionPeer ? [options.desktopProjectionPeer] : undefined);
   const desktopProjectionSource = options.desktopProjectionSource ?? (projectionPeers
@@ -662,7 +670,10 @@ export function createApp(options: BackendAppOptions = {}): BackendApp {
   const perceptionRuntime = options.desktopRuntime ? desktop.bindRuntime(options.desktopRuntime) : options.perceptionRuntime;
   const managedBrowser = new ManagedBrowser({ root: join(storageRoot, "browser"), ...options.browser });
   const researchBrowser = new ResearchBrowserRuntime({ root: join(storageRoot, "research-browser"), executable: options.browser?.executable, browser: managedBrowser });
-  const browserWorkbench = new BrowserWorkbench(managedBrowser, store, storage.secret, id => dispatchOperatorRun(id), { desktop:desktopHub, publicOrigin: process.env.MAO_PUBLIC_ORIGIN, localTest: options.browser?.allowLoopback });
+  const browserWorkbench = new BrowserWorkbench(managedBrowser, store, storage.secret, id => dispatchOperatorRun(id), {
+    desktop:desktopHub, desktopReady:ensureDesktopLifecycle, desktopAutoStart:options.desktopAutoStart === true,
+    publicOrigin: process.env.MAO_PUBLIC_ORIGIN, localTest: options.browser?.allowLoopback,
+  });
   const events = new EventBus(store);
   const interactiveInterfaceLedger = new Mcp2CliLedger(interactiveInterfaceLedgerDb, () => store.timestamp());
   const unsubscribeAuthorization = events.subscribe(event => browserWorkbench.onBusinessEvent(event));
@@ -691,11 +702,11 @@ export function createApp(options: BackendAppOptions = {}): BackendApp {
     },
   });
   desktop.setRuntimeLifecycleHook(async (type, details) => {
-    const machineId = process.env.MAO_DESKTOP_MACHINE_ID;
+    await ensureDesktopLifecycle();
+    const machineId = desktopMachineId;
     // A LocalDesktop must never run outside the durable Machine supervisor.
     // A no-op path here would make the hook look installed while silently
     // dropping every lifecycle transition, leaving CrossDesk unmanaged.
-    if (!machineId) throw new FactoryError("MACHINE_RUNTIME_LIFECYCLE_REQUIRED", "本机桌面缺少 MAO_DESKTOP_MACHINE_ID，无法绑定 Machine 生命周期监管器");
     const lifecycle = await machineWeb.development.get(machineId);
     const runtime = lifecycle?.state.runtimeLifecycle;
     if (!runtime || runtime.kind !== "desktop") throw new FactoryError("MACHINE_RUNTIME_LIFECYCLE_REQUIRED", "本机桌面未登记 desktop Machine 运行生命周期");
@@ -5597,7 +5608,12 @@ function scopedEventVisible(principal: AuthPrincipal, store: EventLookups, event
 }
 
 export function startServer(options: BackendAppOptions & { port?: number; hostname?: string } = {}) {
-  const configured = withClusterNodeDefaults(options);
+  const releaseConfigured = Boolean(options.crossdeskRelease?.manifest || process.env.MAO_CROSSDESK_MANIFEST);
+  const configured = withClusterNodeDefaults({
+    ...options,
+    desktopAutoStart: options.desktopAutoStart ?? (process.env.MAO_DESKTOP_AUTOSTART === "1"
+      || releaseConfigured && process.env.MAO_DESKTOP_AUTOSTART !== "0"),
+  });
   const nodeIdentity = new ClusterNodeIdentity(readClusterNodeConfig(process.env));
   const clusterNodeRegistry = new ClusterNodeRegistry(join(nodeIdentity.config.stateRoot, "cluster", "nodes.sqlite"));
   const app = createApp(configured);

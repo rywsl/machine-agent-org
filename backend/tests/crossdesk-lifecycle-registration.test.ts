@@ -7,15 +7,17 @@ import { createAsyncApp } from "../src/async-server";
 
 const root = () => mkdtempSync(join(tmpdir(), "mao-desktop-lifecycle-registration-"));
 
-test("sync LocalDesktop fails closed when MAO_DESKTOP_MACHINE_ID is absent", async () => {
+test("sync LocalDesktop auto-provisions its desktop Machine lifecycle", async () => {
   const storageRoot = root();
   const old = process.env.MAO_DESKTOP_MACHINE_ID;
   delete process.env.MAO_DESKTOP_MACHINE_ID;
   const app = createApp({ storageRoot, dbPath: ":memory:", legacyPath: ":memory:", dispatchWork: false });
   try {
     const local = app.desktop.list().find(item => item.id === "local")!.desktop;
-    await expect(local.enable()).rejects.toMatchObject({ code: "MACHINE_RUNTIME_LIFECYCLE_REQUIRED" });
+    await expect(local.enable()).rejects.toMatchObject({ code: "CROSSDESK_RELEASE_INVALID" });
     expect(local.status()).toBe("failed");
+    const runtime = (await app.machineWeb.development.get("desktop.local"))?.state.runtimeLifecycle;
+    expect(runtime).toMatchObject({ kind: "desktop", status: "degraded", configurationRef: expect.stringMatching(/^sha256:/) });
   } finally {
     if (old === undefined) delete process.env.MAO_DESKTOP_MACHINE_ID;
     else process.env.MAO_DESKTOP_MACHINE_ID = old;
@@ -24,15 +26,17 @@ test("sync LocalDesktop fails closed when MAO_DESKTOP_MACHINE_ID is absent", asy
   }
 });
 
-test("async LocalDesktop fails closed when MAO_DESKTOP_MACHINE_ID is absent", async () => {
+test("async LocalDesktop auto-provisions its desktop Machine lifecycle", async () => {
   const storageRoot = root();
   const old = process.env.MAO_DESKTOP_MACHINE_ID;
   delete process.env.MAO_DESKTOP_MACHINE_ID;
   const app = createAsyncApp({ root: storageRoot, env: { MAO_STORAGE_MODE: "local", FACTORY_ROOT: storageRoot, MAO_SQLITE_DSN: "sqlite://:memory:" } });
   try {
     const local = app.desktop.list().find(item => item.id === "local")!.desktop;
-    await expect(local.enable()).rejects.toMatchObject({ code: "MACHINE_RUNTIME_LIFECYCLE_REQUIRED" });
+    await expect(local.enable()).rejects.toMatchObject({ code: "CROSSDESK_RELEASE_INVALID" });
     expect(local.status()).toBe("failed");
+    const runtime = (await (await app.machineWeb).development.get("desktop.local"))?.state.runtimeLifecycle;
+    expect(runtime).toMatchObject({ kind: "desktop", status: "degraded", configurationRef: expect.stringMatching(/^sha256:/) });
   } finally {
     if (old === undefined) delete process.env.MAO_DESKTOP_MACHINE_ID;
     else process.env.MAO_DESKTOP_MACHINE_ID = old;

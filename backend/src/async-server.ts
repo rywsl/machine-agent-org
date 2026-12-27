@@ -151,6 +151,7 @@ import { publicForemanEventData } from "./foreman-tool-diagnostics";
 import { discoverModelCatalog, harnessInterfaceForRuntime, modelHarnessCandidates, normalizeHarnessInterface, type HarnessInterfaceType } from "./harness-interfaces";
 import { apiMessageHeader, apiMessageKey } from "../../shared/api-messages";
 import { ClusterNodeIdentity, publicClusterNodeRecord, readClusterNodeConfig, withClusterNodeDefaults } from "./cluster-node";
+import { ensureDesktopMachineLifecycle, resolveDesktopMachineId } from "./desktop-machine";
 import { clusterNodeApiPath, handleClusterNodeApi } from "./cluster-node-http";
 import { ClusterNodeRegistry } from "./cluster-node-registry";
 
@@ -378,6 +379,7 @@ export type AsyncBusinessAppOptions = AsyncStorageFactoryOptions & Pick<ArchiveR
   buildHarnessImage?: HarnessImageBuilder;
   machine?: AsyncCoordinatorOptions["machine"];
   legacyPlanResolver?: (id: string) => Promise<RunPlan>;
+  desktopAutoStart?: boolean;
 };
 
 export interface AsyncServer {
@@ -461,12 +463,13 @@ export function createAsyncApp(options: AsyncBusinessAppOptions = {}): AsyncBusi
   const crossdeskDevices = options.crossdeskDevices ?? new CrossDeskDeviceRegistry(join(asyncRoot,"crossdesk","devices.sqlite"));
   const ownsCrossdeskDevices = !options.crossdeskDevices;
   const platformBackupRoot = resolve(options.env?.MAO_PLATFORM_BACKUP_ROOT ?? process.env.MAO_PLATFORM_BACKUP_ROOT ?? join(options.root ?? options.env?.FACTORY_ROOT ?? process.env.FACTORY_ROOT ?? ".factory", "platform-backups"));
+  const desktopMachineId = resolveDesktopMachineId(env);
+  let desktopLifecycleReady: Promise<void> | undefined;
   const desktop = new LocalDesktop(hostRelease(asyncRoot,env,options.crossdeskRelease));
   // Revoke is terminal for this host projection. Tear down the local desktop
   // immediately so the workbench cannot keep a stale watch target alive.
   const onCrossDeskDeviceRevoked = () => {
-    const machineId = (options.env ?? process.env).MAO_DESKTOP_MACHINE_ID;
-    void (machineId ? onMachineHostFailure(machineId, "crossdesk_device_revoked") : Promise.resolve())
+    void onMachineHostFailure(desktopMachineId, "crossdesk_device_revoked")
       .finally(() => { void desktop.disable(true); });
   };
   const onCrossDeskDeviceError = (error: unknown, initial = false) => {
@@ -474,8 +477,7 @@ export function createAsyncApp(options: AsyncBusinessAppOptions = {}): AsyncBusi
     // is ready, a failed pulse must fence its Machine runtime immediately
     // while the lease keeps retrying on the next interval.
     if (initial || (error instanceof FactoryError && error.code === "CROSSDESK_DEVICE_NOT_FOUND")) return;
-    const machineId = (options.env ?? process.env).MAO_DESKTOP_MACHINE_ID;
-    void (machineId ? onMachineHostFailure(machineId, "crossdesk_device_heartbeat_failed") : Promise.resolve());
+    void onMachineHostFailure(desktopMachineId, "crossdesk_device_heartbeat_failed");
   };
   if (options.crossdeskDeviceRegistration) {
     const registration = options.crossdeskDeviceRegistration;
@@ -489,11 +491,10 @@ export function createAsyncApp(options: AsyncBusinessAppOptions = {}): AsyncBusi
     }));
   }
   else if (options.crossdeskDeviceBootstrap) {
-    const machineId = (options.env ?? process.env).MAO_DESKTOP_MACHINE_ID;
-    desktop.setDeviceLease(new CrossDeskDeviceBootstrapLease({ ...options.crossdeskDeviceBootstrap, ...(machineId && { expectedMachineId: machineId }) }, globalThis.fetch, onCrossDeskDeviceRevoked, onCrossDeskDeviceError));
+    desktop.setDeviceLease(new CrossDeskDeviceBootstrapLease({ ...options.crossdeskDeviceBootstrap, expectedMachineId: desktopMachineId }, globalThis.fetch, onCrossDeskDeviceRevoked, onCrossDeskDeviceError));
   }
   const desktopHub = new DesktopSharingHub({ registry: crossdeskDevices });
-  desktopHub.add({id:"local",machineId:(options.env ?? process.env).MAO_DESKTOP_MACHINE_ID,surfaceId:"desktop.local",desktop});
+  desktopHub.add({id:"local",machineId:desktopMachineId,surfaceId:"desktop.local",desktop});
   for (const peer of options.desktopPeers ?? []) desktopHub.addRemote(peer);
   const projectionPeers = options.desktopProjectionPeers ?? (options.desktopProjectionPeer ? [options.desktopProjectionPeer] : undefined);
   const desktopProjectionSource = options.desktopProjectionSource ?? (projectionPeers
@@ -577,18 +578,25 @@ export function createAsyncApp(options: AsyncBusinessAppOptions = {}): AsyncBusi
   });
   const clusterCapabilityResolver = options.clusterCapabilityResolver
     ?? ((projection: import("./capabilities/common").ClusterCapabilityProjectionRef) => management.resolveClusterCapabilityProjection(projection));
+  const ensureDesktopLifecycle = () => {
+    if (!desktopLifecycleReady) desktopLifecycleReady = (async () => {
+      await management.start();
+      await ensureDesktopMachineLifecycle(await machineWeb, desktopMachineId);
+    })().catch(error => { desktopLifecycleReady = undefined; throw error; });
+    return desktopLifecycleReady;
+  };
   machineWeb = storePromise.then(store => new MachineWebPlatform({authority:async()=> (await management.start()).ledger,root:asyncRoot,store,blob:storage.blob,
     env:options.env,provider:() => runtime}));
   const interactiveInterfaceSupervisor = storePromise.then(store => new InteractiveInterfaceSupervisor({
     store, root: asyncRoot, blob: storage.blob, env: options.env, provider: () => runtime,
   }));
   desktop.setRuntimeLifecycleHook(async (type, details) => {
+    await ensureDesktopLifecycle();
     const web = await machineWeb;
-    const machineId = (options.env ?? process.env).MAO_DESKTOP_MACHINE_ID;
+    const machineId = desktopMachineId;
     // A LocalDesktop must never run outside the durable Machine supervisor.
     // Returning here would make the hook look installed while silently
     // dropping every lifecycle transition, leaving CrossDesk unmanaged.
-    if (!machineId) throw new FactoryError("MACHINE_RUNTIME_LIFECYCLE_REQUIRED", "本机桌面缺少 MAO_DESKTOP_MACHINE_ID，无法绑定 Machine 生命周期监管器");
     const lifecycle = await web.development.get(machineId);
     const runtime = lifecycle?.state.runtimeLifecycle;
     if (!runtime || runtime.kind !== "desktop") throw new FactoryError("MACHINE_RUNTIME_LIFECYCLE_REQUIRED", "本机桌面未登记 desktop Machine 运行生命周期");
@@ -605,7 +613,8 @@ export function createAsyncApp(options: AsyncBusinessAppOptions = {}): AsyncBusi
   // application before any legacy repository can be exposed.
   const browserWorkbench = options.browserOwner ? Promise.resolve(options.browserOwner.workbench) : storePromise.then(store => new BrowserWorkbench(managedBrowser, store, storage.secret,
     id => { void dispatchersPromise.then(d => d.operator?.(id, store)).catch(() => undefined); },
-    { desktop:desktopHub, publicOrigin: (options.env ?? process.env).MAO_PUBLIC_ORIGIN, localTest: options.browser?.allowLoopback }));
+    { desktop:desktopHub, desktopReady:ensureDesktopLifecycle, desktopAutoStart:options.desktopAutoStart === true,
+      publicOrigin: (options.env ?? process.env).MAO_PUBLIC_ORIGIN, localTest: options.browser?.allowLoopback }));
   void browserWorkbench.catch(() => undefined);
   const registryWaiters = new Map<string, Set<() => void>>();
   const resumeAppliedRegistryWaiter = async (store: AsyncBusinessStore, id: string) => {
@@ -652,7 +661,12 @@ export function createAsyncApp(options: AsyncBusinessAppOptions = {}): AsyncBusi
     const info = await storage.blob.head(digest);
     if (!info) return undefined;
     return { path: await (await legacyPromise).warehouse.ensureLocal(digest), size: info.size };
-    }, [asyncRoot], { sourceCacheRoot: join(asyncRoot, "source-cache"), ...settings });
+    }, [asyncRoot], {
+      sourceCacheRoot: join(asyncRoot, "source-cache"),
+      identityResolver: async (url, identityId) => (await (await management.start()).git()).sourceCredentials(url, identityId),
+      identitySuccess: async (url, identityId) => (await (await management.start()).git()).recordSourceCredential(url, identityId),
+      ...settings,
+    });
   };
   const mailboxRequests = new WeakSet<Request>();
   type MailboxTransaction = { store: AsyncBusinessStore; inboxId: string; afterCommit: Array<() => Promise<void> | void> };
@@ -4488,7 +4502,13 @@ export function createAsyncApp(options: AsyncBusinessAppOptions = {}): AsyncBusi
 
 /** Starts the Promise-only control plane without constructing the sync server. */
 export async function startAsyncServer(options: AsyncBusinessAppOptions & { port?: number; hostname?: string } = {}): Promise<AsyncServer> {
-  const configured = withClusterNodeDefaults(options);
+  const runtimeEnv = options.env ?? process.env;
+  const releaseConfigured = Boolean(options.crossdeskRelease?.manifest || runtimeEnv.MAO_CROSSDESK_MANIFEST);
+  const configured = withClusterNodeDefaults({
+    ...options,
+    desktopAutoStart: options.desktopAutoStart ?? (runtimeEnv.MAO_DESKTOP_AUTOSTART === "1"
+      || releaseConfigured && runtimeEnv.MAO_DESKTOP_AUTOSTART !== "0"),
+  });
   const nodeIdentity = new ClusterNodeIdentity(readClusterNodeConfig(configured.env ?? process.env));
   const clusterNodeRegistry = new ClusterNodeRegistry(join(nodeIdentity.config.stateRoot, "cluster", "nodes.sqlite"));
   const app = createAsyncApp(configured);

@@ -52,7 +52,7 @@ export class BrowserWorkbench {
   private workbenchProjection = new AbortController();
   private settingsWrites = Promise.resolve();
   constructor(private chrome: ManagedBrowser, private store: Store, private secret: SecretProvider, dispatch: (id:string)=>void,
-    private options: {localTest?:boolean; publicOrigin?:string; desktop?:DesktopControl} = {}) {
+    private options: {localTest?:boolean; publicOrigin?:string; desktop?:DesktopControl; desktopReady?:()=>Promise<unknown>; desktopAutoStart?:boolean} = {}) {
     this.auth = new BrowserAuthorizations(store,chrome,secret, async (spec,secretRequestId) => {
       const runs = await completeBrowserResource(store,{signalId:spec.signalId,name:spec.name,accountId:spec.accountId,secretRequestId});
       for (const id of runs) dispatch(id);
@@ -66,10 +66,15 @@ export class BrowserWorkbench {
     this.sockets = new WorkbenchSockets(chrome,this.auth,store.clock,() => this.showWorkbench,
       options.publicOrigin && new URL(options.publicOrigin).origin, options.desktop);
     options.desktop?.onChange(() => this.sockets.changed());
-    this.restored = Promise.resolve(store.getPlatformRecord("browser.workbench")).then(saved => {
+    this.restored = Promise.resolve(store.getPlatformRecord("browser.workbench")).then(async saved => {
       if (this.stopped) return;
       this.showWorkbench = saved?.value.showWorkbench === true;
       if (saved?.value.enabled === true) chrome.setEnabled(true);
+      const desktopEnabled = saved?.value.desktopEnabled;
+      if (options.desktop && (desktopEnabled === true || desktopEnabled === undefined && options.desktopAutoStart === true)) {
+        await options.desktopReady?.().catch(() => undefined);
+        if (!this.stopped) await options.desktop.enable().catch(() => undefined);
+      }
       this.auth.startWatching();
     });
   }
@@ -95,13 +100,14 @@ export class BrowserWorkbench {
     return { ...this.chrome.status(), showWorkbench: this.showWorkbench,
       ...(this.options.desktop && { desktop: this.options.desktop.status() }) };
   }
-  private saveSettings(patch: {enabled?: boolean; showWorkbench?: boolean}, origin: string) {
+  private saveSettings(patch: {enabled?: boolean; showWorkbench?: boolean; desktopEnabled?: boolean}, origin: string) {
     const update = this.settingsWrites.then(async () => {
       if (this.stopped) throw Error("工作台正在关闭");
       const saved = await this.store.getPlatformRecord("browser.workbench");
       await this.store.setPlatformRecord("browser.workbench", {
         enabled: saved?.value.enabled === true,
         showWorkbench: saved?.value.showWorkbench === true,
+        desktopEnabled: saved?.value.desktopEnabled === true,
         origin: patch.enabled === undefined && typeof saved?.value.origin === "string" ? saved.value.origin : origin,
         ...patch,
       });
@@ -398,10 +404,13 @@ export class BrowserWorkbench {
         const payload = await body();
         if (typeof payload.enabled !== "boolean" || Object.keys(payload).length !== 1) return denied();
         if (!payload.enabled) {
+          await this.saveSettings({desktopEnabled:false},url.origin);
           await this.options.desktop.disable();
           return json({ desktop:this.options.desktop.status() });
         }
+        await this.saveSettings({desktopEnabled:true},url.origin);
         try {
+          await this.options.desktopReady?.();
           await this.options.desktop.enable();
           return json({ desktop:this.options.desktop.status() });
         } catch (error) {

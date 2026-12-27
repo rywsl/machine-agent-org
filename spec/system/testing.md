@@ -139,7 +139,7 @@
 | `backend/tests/cluster-cli.test.ts` | cluster reconcile CLI 的 URL、JSON 载荷、Bearer 凭据转发和非成功 HTTP 状态退出码 |
 | `backend/tests/management-plane-capability-path.test.ts` | 管理平面允许带投影凭据的 capability relay 与 reconcile 请求通过路由门禁 |
 | `backend/tests/cluster-capability-target-directory.test.ts` | 本地 active Machine/runtime/source provider 目录注册、撤销/过期投影拒绝、完整投影身份围栏、ready fail-closed、代际替换、撤销、shutdown 和 provider 清理 |
-| `backend/tests/crossdesk-lifecycle-registration.test.ts` | 同步与异步服务在缺少 `MAO_DESKTOP_MACHINE_ID` 时拒绝启用本机 CrossDesk，验证桌面不会绕过统一 Machine 生命周期监管器 |
+| `backend/tests/crossdesk-lifecycle-registration.test.ts` | 同步与异步服务在缺少 `MAO_DESKTOP_MACHINE_ID` 时自动创建隐藏 desktop Machine 生命周期，随后仍在发行配置无效时失败关闭并保留降级状态 |
 | `backend/tests/external-app-process.test.ts` | 独立外部应用进程的 CrossDesk 配置、应用故障、CrossDesk 修复、MCP 恢复、丢失客户端回执后的 effect evidence/reconcile，以及进程重启后 generation 变化、旧回执阻断和新实例空状态对账 |
 | `backend/tests/interactive-interface.test.ts` | 交互界面身份、发布、生产单元绑定、同步运行状态持久化、跨业务系统绑定拒绝和旧运行代次 fencing |
 | `backend/tests/interactive-interface-bridge.test.ts` | 交互界面 Bridge 的绑定、Machine、API revision 与 instanceRef fencing，角色授权，mcp2cli 写入幂等和未知效果回执 |

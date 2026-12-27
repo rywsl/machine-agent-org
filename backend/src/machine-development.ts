@@ -482,7 +482,66 @@ export class MachineDevelopment {
       WHERE s.status='active' AND u.status<>'archived'${systemId ? " AND m.business_system_id=?" : ""} ORDER BY m.machine_id`;
     const rows = await this.store.db.query<Row>(sql).all(...(systemId ? [systemId] : []));
     const records = await Promise.all(rows.map(async row => ({ row, unit: await this.store.getBusinessUnit(row.machine_id) })));
-    return records.flatMap(({ row, unit }) => unit?.kind === "machine" ? [this.decode(row, unit)] : []);
+    return records.flatMap(({ row, unit }) => unit?.kind === "machine"
+      && !(unit.metadata.source === "platform" && unit.metadata.capability === "local-desktop")
+      ? [this.decode(row, unit)] : []);
+  }
+
+  /** Provision the platform-owned Machine used by the local CrossDesk host. */
+  async ensureDesktopRuntime(machineId: string): Promise<{ machineId: string; configurationRef: string }> {
+    if (!machineIdentifier(machineId)) machineFailure("MACHINE_RUNTIME_LIFECYCLE_REQUIRED", "本机桌面 Machine 标识无效");
+    let unit = await this.store.getBusinessUnit(machineId);
+    let system = unit && await this.store.getBusinessSystem(unit.businessSystemId);
+    if (unit && (!system || system.status !== "active")) machineFailure("MACHINE_RUNTIME_LIFECYCLE_REQUIRED", "本机桌面监管系统不可用");
+    if (!unit) {
+      const systemId = `mao-desktop-system-${digestBytes(canonicalBytes(["mao.local-desktop-system/1", machineId])).slice(7, 39)}`;
+      system = await this.store.getBusinessSystem(systemId);
+      if (!system) system = await this.store.createBusinessSystem({ id: systemId, name: "本机桌面控制", metadata: { hidden: true, source: "platform", capability: "local-desktop" } });
+      if (system.status !== "active") machineFailure("MACHINE_RUNTIME_LIFECYCLE_REQUIRED", "本机桌面监管系统不可用");
+      await this.store.createBusinessUnit({ id: machineId, businessSystemId: system.id, kind: "machine", name: "本机桌面", status: "ready", metadata: { source: "platform", capability: "local-desktop" } });
+      unit = await this.store.getBusinessUnit(machineId);
+      system = unit && await this.store.getBusinessSystem(unit.businessSystemId);
+    }
+    if (!unit || !system || unit.kind !== "machine" || unit.status === "archived" || system.status !== "active") {
+      machineFailure("MACHINE_RUNTIME_LIFECYCLE_REQUIRED", "本机桌面 Machine 未登记或已归档");
+    }
+    const supervisor: MachineActor = { role: "foreman", id: "machine-supervisor", businessSystemId: unit.businessSystemId, projectId: unit.projectId };
+    let record = await this.get(machineId);
+    if (!record) {
+      const state: MachineDevelopmentState = { editors: [], decisions: [], releases: [], backupOwner: canonicalBusinessForeman(unit.businessSystemId) };
+      const command = this.store.db.dialect === "mysql" ? "INSERT IGNORE INTO" : "INSERT INTO";
+      const conflict = this.store.db.dialect === "mysql" ? "" : " ON CONFLICT(machine_id) DO NOTHING";
+      await this.commitState(machineId, 0, state, supervisor, async db =>
+        (await db.query(`${command} machine_development(machine_id,business_system_id,revision,state) VALUES (?,?,1,?)${conflict}`).run(machineId, unit!.businessSystemId, JSON.stringify(state))).changes ?? 0);
+      record = await this.get(machineId);
+    }
+    if (!record) machineFailure("MACHINE_RUNTIME_LIFECYCLE_REQUIRED", "本机桌面 Machine 生命周期初始化失败");
+    if (!record.state.backupOwner) {
+      const row = await this.row(machineId);
+      if (row) { record.state.backupOwner = canonicalBusinessForeman(unit.businessSystemId); await this.update(machineId, row, record.state, supervisor, unit.projectId); record = await this.get(machineId); }
+    }
+    if (!record) machineFailure("MACHINE_RUNTIME_LIFECYCLE_REQUIRED", "本机桌面 Machine 生命周期初始化失败");
+    const configurationRef = digestBytes(canonicalBytes(["mao.local-desktop-configuration/1", machineId]));
+    let current = record.state.runtimeLifecycle;
+    if (current && current.status !== "retired" && current.kind !== "desktop") machineFailure("MACHINE_RUNTIME_LIFECYCLE_REQUIRED", "本机桌面 Machine 已绑定其他运行能力生命周期");
+    if (current && current.status !== "retired" && current.configurationRef !== configurationRef) {
+      if (["ready", "degraded", "blocked"].includes(current.status)) { await this.transitionRuntimeLifecycle(machineId, "stop"); current = (await this.get(machineId))?.state.runtimeLifecycle; }
+      else if (current.status === "starting") { await this.transitionRuntimeLifecycle(machineId, "degrade", { reason: "desktop_runtime_reconfigured" }); await this.transitionRuntimeLifecycle(machineId, "stop"); current = (await this.get(machineId))?.state.runtimeLifecycle; }
+      if (current?.status === "stopping") { await this.transitionRuntimeLifecycle(machineId, "stopped"); current = (await this.get(machineId))?.state.runtimeLifecycle; }
+      if (current && current.status !== "retired") { await this.transitionRuntimeLifecycle(machineId, "retire", { reason: "desktop_configuration_changed" }); current = (await this.get(machineId))?.state.runtimeLifecycle; }
+    }
+    if (!current || current.status === "retired") {
+      await this.execute("machine.runtime.create", { systemId: unit.businessSystemId, machineId,
+        runtimeId: `desktop-${digestBytes(canonicalBytes(["mao.machine-desktop-runtime/1", machineId, configurationRef])).slice(7, 39)}`,
+        kind: "desktop", context: `business:${unit.businessSystemId}`, totalDeadline: new Date(Date.parse(this.store.timestamp()) + 24 * 60 * 60 * 1000).toISOString(), configurationRef,
+        [trustedLifecycleFencing]: true }, supervisor);
+    }
+    current = (await this.get(machineId))?.state.runtimeLifecycle;
+    if (!current || current.kind !== "desktop") machineFailure("MACHINE_RUNTIME_LIFECYCLE_REQUIRED", "本机桌面 Machine 运行生命周期初始化失败");
+    if (current.status === "starting") { await this.transitionRuntimeLifecycle(machineId, "degrade", { reason: "desktop_runtime_recovered" }); await this.transitionRuntimeLifecycle(machineId, "stop"); current = (await this.get(machineId))?.state.runtimeLifecycle; }
+    else if (["ready", "degraded", "blocked"].includes(current.status)) { await this.transitionRuntimeLifecycle(machineId, "stop"); current = (await this.get(machineId))?.state.runtimeLifecycle; }
+    if (current?.status === "stopping") await this.transitionRuntimeLifecycle(machineId, "stopped");
+    return { machineId, configurationRef };
   }
 
   private async checkActor(actor: MachineActor, systemId: string, projectId?: string) {

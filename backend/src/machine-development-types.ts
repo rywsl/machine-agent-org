@@ -137,8 +137,10 @@ export type MachineDevelopmentState = {
   /** Shared runtime lifecycle for the active Web, desktop, Inside or app MCP capability. */
   runtimeLifecycle?: import("./machine-lifecycle-contract").MachineRuntimeLifecycle;
   runtimeLifecycleHistory?: import("./machine-lifecycle-contract").MachineRuntimeLifecycle[];
-  /** Explicit Docker-like local lifecycle, including script accountability. */
+  /** @deprecated Legacy read-only migration input. New writes use
+   * runtimeLifecycle with kind="local". */
   localLifecycle?: import("./machine-local-lifecycle").LocalMachineLifecycle;
+  /** @deprecated Legacy history retained only until migration. */
   localLifecycleHistory?: import("./machine-local-lifecycle").LocalMachineLifecycle[];
   /** SQL owns the heads. CAS retains the Git object index and immutable source trees. */
   versions?: { refs: Record<string, string>; objectRoot: string };

@@ -369,7 +369,11 @@ export function machineRuntimeReadyForUse(record: MachineRuntimeLifecycle): bool
  */
 export function lifecycleNeedsSupervision(record: { status: string; nextWakeAt: string; totalDeadline: string }, now: string): boolean {
   if (!instant(now) || !instant(record.nextWakeAt) || !instant(record.totalDeadline)) return false;
-  if (record.status === "retired" || record.status === "published" || record.status === "stopped" || record.status === "removed") return false;
+  // Failure and blocked states are deliberate safety holds.  They remain
+  // inspectable and recoverable through an explicit owner action, but should
+  // not cause the watchdog to enqueue the same recovery forever after the
+  // automatic failure/timeout migration has already been applied.
+  if (["retired", "published", "stopped", "removed", "failed", "blocked", "reconfigure_required"].includes(record.status)) return false;
   const at = Date.parse(now);
   return Date.parse(record.nextWakeAt) <= at || Date.parse(record.totalDeadline) <= at;
 }

@@ -178,6 +178,8 @@ Git 客户端操作在临时裸仓库内运行，按 SQL 引用快照和已核�
 
 配置任务缺失、状态未完成、责任交接越界或发布绑定不一致分别报 `MACHINE_CONFIGURATION_UNAVAILABLE`、`MACHINE_CONFIGURATION_REQUIRED`、`MACHINE_CONFIGURATION_FORBIDDEN` 和 `MACHINE_CONFIGURATION_CONFLICT`。历史 Machine 没有配置任务字段时保持原有发布兼容路径。
 
+每个有生命周期的 Machine 都必须保存由 Foreman 指定的备用责任人。缺少备用责任人时生命周期启动、升级和恢复均保持阻断，并向 Foreman 写入补齐任务。旧的 `localLifecycle` 会在受版本号保护的迁移中合并到唯一的 `runtimeLifecycle(kind=local)`，不再由两个状态记录分别监督。监管器对普通 `failure` 和 `timeout` 自动执行带 epoch/generation 条件的安全兜底迁移，迁移证据写入生命周期回执。无法判断外部实际效果时只派发 Agent 处理任务，同时保留 Foreman 的审批和接管责任。
+
 ## 7. 验收测试
 
 - 验收：`backend/tests/machine-lifecycle-contract.test.ts#configuration tasks keep a bounded lifecycle and only publish approved revisions`
@@ -193,6 +195,8 @@ Git 客户端操作在临时裸仓库内运行，按 SQL 引用快照和已核�
 - 验收：`backend/tests/machine-development.test.ts#capability runtimes migrate legacy Machines, fence generations and keep kinds isolated`
 
 - 验收：`backend/tests/machine-web-runtime.test.ts#Web Machine manual stops survive controller restart and stale requests cannot restart the replacement`
+
+- 验收：`backend/tests/machine-watchdog-fallback.test.ts#supervisor recovery helpers apply failure and timeout with epoch or generation fencing`
 
 - 验收：`backend/tests/machine-web-runtime.test.ts#Foreman validates, simulates and publishes pinned Web Machine probes before admission and rollback`
 
@@ -253,6 +257,6 @@ Git 客户端操作在临时裸仓库内运行，按 SQL 引用快照和已核�
 
 ### 本机 Machine 的统一生命周期
 
-本机 authored Machine 还必须保存独立的 `localLifecycle`。该记录提供类似容器的 `created`、`starting`、`running`、`stopping`、`stopped`、`failed` 和 `removed` 状态，以及 `start`、`started`、`stop`、`stopped`、`restart`、`fail`、`remove` 和 `handoff` 事件。每次事件核对责任人、generation、时间窗口和故障证据。`machine.local.inspect` 返回稳定生命周期引用和历史，`machine.local.create` 与 `machine.local.transition` 通过同一 Machine 状态版本事务持久化。`restart` 推进 generation，旧代次的启动回执不能恢复新实例。`remove` 是终态，终态不能再次启动。
+本机 authored Machine 与 Web、desktop、Inside 和 application MCP 共用 `runtimeLifecycle`，其中本机能力使用 `kind=local`。`machine.local.create` 和 `machine.local.transition` 只是兼容入口，持久化结果只写入这一个运行生命周期，不再写第二套 `localLifecycle`。旧版本若仍有 `localLifecycle`，第一次本机启动、管理写入或显式迁移会把它转换为 `kind=local`，并通过同一 Machine 状态版本事务保存。对外的 `machine.local.inspect` 继续返回 `created`、`starting`、`running`、`stopping`、`stopped`、`failed` 和 `removed` 兼容状态以及稳定引用，内部状态仍使用 `declared`、`starting`、`ready`、`degraded`、`blocked`、`stopping`、`stopped` 和 `retired`。每次事件核对责任人、generation、时间窗口和故障证据。`restart` 推进 generation，旧代次的启动回执不能恢复新实例。`remove` 映射到 `retire`，终态不能再次启动。
 
 脚本边界可以绑定 `script` 元数据，包含脚本编号、作者角色、作者、上下文和命令摘要。脚本作者保留审计责任，即便运行时故障已交给同业务 Foreman。Operator 无法把脚本责任伪造为 Foreman。Operator 编写的脚本由原作者上下文进入修复会话，Foreman 编写的脚本直接保持 Foreman 责任并禁止伪造 Operator 修复领取。Operator 解决不了时只能通过 `handoff` 产生新的责任 epoch，Foreman 接管后才能继续生命周期事件。默认本机状态为 stopped，未显式启动时不能接受工作。

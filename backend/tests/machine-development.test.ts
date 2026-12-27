@@ -648,8 +648,9 @@ test("machine.local API uses the shared runtime lifecycle as its only writable s
     const service = new MachineDevelopment({ root, store, blob });
     const created = await service.execute("machine.dev.create", { systemId: system.id, name: "Local API Machine" }, foreman) as MachineDevelopmentRecord;
     const args = { systemId: system.id, machineId: created.machineId, lifecycleId: "local-api-1", totalDeadline: new Date(Date.now() + 60_000).toISOString() };
-    const initial = await service.execute("machine.local.create", args, foreman) as { local: { status: string; ref: string } };
+    const initial = await service.execute("machine.local.create", { ...args, desired: "running" }, foreman) as { local: { status: string; desired: string; ref: string } };
     expect(initial.local.status).toBe("created");
+    expect(initial.local.desired).toBe("running");
     expect((await service.get(created.machineId))?.state.localLifecycle).toBeUndefined();
     expect((await service.get(created.machineId))?.state.runtimeLifecycle).toMatchObject({ kind: "local", status: "declared" });
     await service.execute("machine.local.transition", { ...args, type: "start", expectedGeneration: 0 }, foreman);

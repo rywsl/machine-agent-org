@@ -20,12 +20,15 @@ import {
   machineRuntimeLifecycleRef,
   transitionConfigurationTask,
   transitionMachineRuntimeLifecycle,
+  normalizeMachineRuntimeFencing,
+  isTrustedMachineRuntimeFencing,
   type MachineCapabilityKind,
+  type MachineRuntimeFencing,
   type MachineRuntimeLifecycleEvent,
   type ConfigurationTaskEvent,
   type LifecycleOwner,
 } from "./machine-lifecycle-contract";
-import { createLocalMachineLifecycle, localMachineLifecycleRef, transitionLocalMachineLifecycle, type LocalMachineLifecycleEvent } from "./machine-local-lifecycle";
+import { localMachineLifecycleRef, type LocalMachineLifecycle } from "./machine-local-lifecycle";
 import { assertMachineResponsibilityClosure, type MachineResponsibilityLifecycle } from "./mrl-responsibility-runtime";
 import type { CommandLedger } from "./management-command";
 import type { AsyncStateDatabase } from "./state-database";
@@ -38,6 +41,20 @@ export * from "./machine-development-types";
 type Store = SqliteStore | AsyncBusinessStore;
 type Row = { machine_id: string; business_system_id: string; revision: number; state: string };
 export type MachineDevelopmentRecord = { machineId: string; businessSystemId: string; projectId?: string; name: string; state: MachineDevelopmentState };
+
+// Only in-process capability adapters receive this authority.  Public
+// management calls can attach an evidence reference, but cannot assert lease
+// epochs or token digests as if they were produced by a trusted adapter.
+const trustedLifecycleFencing = Symbol("mao.trustedLifecycleFencing");
+
+function managementFencing(value: unknown, trusted: boolean): MachineRuntimeFencing | undefined {
+  if (trusted) return isTrustedMachineRuntimeFencing(value) ? normalizeMachineRuntimeFencing(value) : undefined;
+  if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
+  const input = value as Record<string, unknown>;
+  if (Object.keys(input).some(key => key !== "evidenceRef") || typeof input.evidenceRef !== "string"
+    || !input.evidenceRef || input.evidenceRef.length > 512 || /[\u0000-\u001f\u007f]/.test(input.evidenceRef)) return undefined;
+  return { source: "management", evidenceRef: input.evidenceRef };
+}
 
 const readOperations = new Set(["machine.dev.list", "machine.dev.status", "machine.dev.history", "machine.dev.diff",
   "machine.instance.inspect",
@@ -113,25 +130,7 @@ export class MachineDevelopment {
       generation: state.runtimeLifecycle.generation,
       kind: "runtime",
       evidence: state.runtimeLifecycle.evidence,
-    });
-    if (state.localLifecycle) lifecycles.push({
-      status: state.localLifecycle.status,
-      owner: state.localLifecycle.owner,
-      generation: state.localLifecycle.generation,
-      kind: "local",
-      evidence: state.localLifecycle.evidence,
-      ...(state.localLifecycle.script && {
-        script: {
-          release: state.localLifecycle.script.commandDigest,
-          entry: state.localLifecycle.script.id,
-          origin: state.localLifecycle.script.id,
-          authored: { ...state.localLifecycle.script.author },
-          contextState: "resume",
-          businessForeman: { actor: state.backupOwner!.actor, context: state.backupOwner!.context },
-          phase: "initial",
-          assessed: "retry_script",
-        },
-      }),
+      ...(state.runtimeLifecycle.fencing && { fencing: { ...state.runtimeLifecycle.fencing } }),
     });
     for (const lifecycle of lifecycles) {
       const proof = assertMachineResponsibilityClosure({ lifecycle, backup: state.backupOwner });
@@ -141,7 +140,6 @@ export class MachineDevelopment {
       lifecycle.evidence = [...lifecycle.evidence, { type: "mrl_responsibility_closure", ...proof.receipt }].slice(-128);
       if (lifecycle.kind === "configuration" && state.configurationTask) state.configurationTask.evidence = lifecycle.evidence;
       if (lifecycle.kind === "runtime" && state.runtimeLifecycle) state.runtimeLifecycle.evidence = lifecycle.evidence;
-      if (lifecycle.kind === "local" && state.localLifecycle) state.localLifecycle.evidence = lifecycle.evidence;
     }
   }
 
@@ -162,7 +160,8 @@ export class MachineDevelopment {
    * The accountable owner remains the lifecycle owner, while the write is
    * fenced by the Machine revision and the management ledger. */
   async transitionRuntimeLifecycle(machineId: string, type: MachineRuntimeLifecycleEvent["type"], details: {
-    configurationRef?: string; bindingDigest?: string; releaseId?: string; incidentId?: string; reason?: string;
+    configurationRef?: string; bindingDigest?: string; fencing?: import("./machine-lifecycle-contract").MachineRuntimeLifecycle["fencing"]; releaseId?: string; incidentId?: string; reason?: string;
+    expectedGeneration?: number; at?: string;
   } = {}): Promise<import("./machine-lifecycle-contract").MachineRuntimeLifecycle | undefined> {
     const row = await this.row(machineId);
     const unit = row && await this.store.getBusinessUnit(machineId);
@@ -170,12 +169,15 @@ export class MachineDevelopment {
     const state = JSON.parse(row.state) as MachineDevelopmentState;
     const runtime = state.runtimeLifecycle;
     if (!runtime) return;
+    if (details.expectedGeneration !== undefined && runtime.generation !== details.expectedGeneration) return runtime;
     const event = {
       type,
       actor: { ...runtime.accountableOwner },
       expectedGeneration: runtime.generation,
+      ...(details.at && { at: details.at }),
       ...(details.configurationRef && { configurationRef: details.configurationRef }),
       ...(details.bindingDigest && { bindingDigest: details.bindingDigest }),
+      ...(details.fencing && { fencing: { ...details.fencing } }),
       ...(details.releaseId && { releaseId: details.releaseId }),
       ...(details.incidentId && { incidentId: details.incidentId }),
       ...(details.reason && { reason: details.reason }),
@@ -192,6 +194,41 @@ export class MachineDevelopment {
       return result.changes ?? 0;
     });
     if (!changes) machineFailure("MACHINE_DEVELOPMENT_CONFLICT", "Machine 运行生命周期已发生变化，请读取最新状态后重试");
+    return next;
+  }
+
+  /** Apply a supervisor-owned recovery event to the configuration lifecycle.
+   * The event actor is the persisted accountable owner, while the database
+   * write remains fenced by the supervisor ledger and Machine revision. */
+  async transitionConfigurationTask(machineId: string, type: ConfigurationTaskEvent["type"], details: {
+    expectedEpoch?: number; at?: string; reason?: string;
+  } = {}): Promise<import("./machine-lifecycle-contract").ConfigurationTask | undefined> {
+    const row = await this.row(machineId);
+    const unit = row && await this.store.getBusinessUnit(machineId);
+    if (!row || !unit || unit.kind !== "machine" || unit.status === "archived") return;
+    const state = JSON.parse(row.state) as MachineDevelopmentState;
+    const task = state.configurationTask;
+    if (!task) return;
+    if (details.expectedEpoch !== undefined && task.epoch !== details.expectedEpoch) return task;
+    const event = {
+      type,
+      actor: { ...task.accountableOwner },
+      expectedEpoch: task.epoch,
+      ...(details.at && { at: details.at }),
+      ...(details.reason && { reason: details.reason }),
+    } as ConfigurationTaskEvent;
+    const next = transitionConfigurationTask(task, event);
+    state.configurationTask = next;
+    this.assertResponsibilityClosure(state);
+    const ledgerActor: MachineActor = { role: "foreman", id: "machine-supervisor", businessSystemId: unit.businessSystemId, projectId: unit.projectId };
+    const changes = await this.commitState(machineId, row.revision, state, ledgerActor, async db => {
+      const result = await db.query(`UPDATE machine_development SET state=?,revision=revision+1 WHERE machine_id=? AND revision=?
+        AND EXISTS (SELECT 1 FROM business_units u JOIN business_systems s ON s.id=u.business_system_id
+          WHERE u.id=? AND u.kind='machine' AND u.status<>'archived' AND s.status='active')`)
+        .run(JSON.stringify(state), machineId, row.revision, machineId);
+      return result.changes ?? 0;
+    });
+    if (!changes) machineFailure("MACHINE_DEVELOPMENT_CONFLICT", "Machine 配置生命周期已发生变化，请读取最新状态后重试");
     return next;
   }
 
@@ -230,6 +267,14 @@ export class MachineDevelopment {
     }
     if (!record) machineFailure("MACHINE_RUNTIME_LIFECYCLE_REQUIRED", "本机 Machine 生命周期迁移失败");
     this.requireBackupOwner(record.state, machineId);
+    if (record.state.localLifecycle) {
+      const legacyRow = await this.row(machineId);
+      if (!legacyRow) machineFailure("MACHINE_RUNTIME_LIFECYCLE_REQUIRED", "本机 Machine 生命周期迁移失败");
+      this.migrateLegacyLocalState(record.state);
+      await this.update(machineId, legacyRow, record.state, supervisor, unit.projectId);
+      record = await this.get(machineId);
+      if (!record) machineFailure("MACHINE_RUNTIME_LIFECYCLE_REQUIRED", "本机 Machine 生命周期迁移失败");
+    }
     const configurationTask = record.state.configurationTask;
     if (configurationTask && configurationTask.status !== "retired" && configurationTask.status !== "published") {
       machineFailure("MACHINE_CONFIGURATION_REQUIRED", "当前配置任务尚未发布，不能启动本机运行时");
@@ -267,6 +312,7 @@ export class MachineDevelopment {
         totalDeadline,
         configurationRef,
         ...(releaseId && { releaseId }),
+        [trustedLifecycleFencing]: true,
       }, supervisor);
     }
     current = (await this.get(machineId))?.state.runtimeLifecycle;
@@ -315,11 +361,11 @@ export class MachineDevelopment {
   /** Acquire the durable lifecycle for a non-Web Machine capability.  Inside
    * and application adapters must not silently run when the Machine has no
    * lifecycle row or when another capability owns the active generation. */
-  async acquireCapabilityRuntime(machineId: string, kind: MachineCapabilityKind, releaseId?: string, configurationRefOverride?: string, bindingDigest?: string): Promise<{
+  async acquireCapabilityRuntime(machineId: string, kind: MachineCapabilityKind, releaseId?: string, configurationRefOverride?: string, bindingDigest?: string, fencing?: MachineRuntimeFencing): Promise<{
     generation: number;
     configurationRef: string;
     bindingDigest?: string;
-    ready: () => Promise<void>;
+    ready: (readyFencing?: MachineRuntimeFencing) => Promise<void>;
     stop: () => Promise<void>;
   }> {
     if (kind === "local" || kind === "web" || kind === "desktop") {
@@ -352,8 +398,13 @@ export class MachineDevelopment {
     if (current && current.kind !== kind && current.status !== "retired") {
       machineFailure("MACHINE_RUNTIME_LIFECYCLE_REQUIRED", `Machine 已绑定 ${current.kind} 运行能力生命周期`);
     }
+    // A previously bound fence is the default for a replay of the same
+    // runtime.  A caller that supplies a different fence must create a new
+    // lifecycle generation instead of silently mutating the existing one.
+    const requestedFencing = fencing ?? current?.fencing;
     if (current && current.status !== "retired" && (current.configurationRef !== configurationRef
-      || current.bindingDigest !== bindingDigest || current.releaseId !== releaseId)) {
+      || current.bindingDigest !== bindingDigest || current.releaseId !== releaseId
+      || JSON.stringify(current.fencing) !== JSON.stringify(requestedFencing))) {
       await this.transitionRuntimeLifecycle(machineId, "retire", { reason: `${kind}_source_changed` });
       current = (await this.get(machineId))?.state.runtimeLifecycle;
     }
@@ -364,6 +415,8 @@ export class MachineDevelopment {
         context: `business:${unit.businessSystemId}`, totalDeadline: new Date(Date.parse(this.store.timestamp()) + 24 * 60 * 60 * 1000).toISOString(),
         configurationRef, ...(releaseId && { releaseId }),
         ...(bindingDigest && { bindingDigest }),
+        ...(fencing && { fencing }),
+        [trustedLifecycleFencing]: true,
       }, supervisor);
     }
     current = (await this.get(machineId))?.state.runtimeLifecycle;
@@ -387,13 +440,13 @@ export class MachineDevelopment {
     let ready = false, released = false;
     return {
       generation, configurationRef, ...(bindingDigest && { bindingDigest }),
-      ready: async () => {
+      ready: async (readyFencing = requestedFencing) => {
         if (released || ready) return;
         const latest = (await this.get(machineId))?.state.runtimeLifecycle;
         if (!latest || latest.kind !== kind || latest.generation !== generation || latest.status !== "starting") {
           machineFailure("MACHINE_DEVELOPMENT_CONFLICT", "Machine 能力启动代次已失效");
         }
-        await this.transitionRuntimeLifecycle(machineId, "ready", { configurationRef, bindingDigest, releaseId });
+        await this.transitionRuntimeLifecycle(machineId, "ready", { configurationRef, bindingDigest, fencing: readyFencing, releaseId });
         ready = true;
       },
       stop: async () => {
@@ -468,6 +521,31 @@ export class MachineDevelopment {
       return result.changes??0;
     });
     if (!changes) machineFailure("MACHINE_DEVELOPMENT_CONFLICT", "Machine 配置已发生变化，请读取最新状态后重试");
+  }
+
+  /**
+   * Upgrade the pre-runtime local record in memory before a write.  The
+   * caller persists the resulting state with the same revision CAS as the
+   * requested operation, so migration and the operation cannot be observed as
+   * two independent writes.
+   */
+  private migrateLegacyLocalState(state: MachineDevelopmentState): boolean {
+    const local = state.localLifecycle;
+    if (!local) return false;
+    const migrated = migrateLocalLifecycle(local);
+    if (!state.runtimeLifecycle) state.runtimeLifecycle = migrated;
+    else state.runtimeLifecycle = {
+      ...state.runtimeLifecycle,
+      evidence: [...state.runtimeLifecycle.evidence, {
+        type: "legacy_local_lifecycle_superseded",
+        legacyRef: localMachineLifecycleRef(local),
+      }].slice(-128),
+    };
+    const history = [...(state.runtimeLifecycleHistory ?? []), ...(state.localLifecycleHistory ?? []).map(migrateLocalLifecycle)];
+    state.runtimeLifecycleHistory = history.slice(-64);
+    delete state.localLifecycle;
+    delete state.localLifecycleHistory;
+    return true;
   }
 
   private async create(args: Record<string, unknown>, actor: MachineActor, systemId: string) {
@@ -552,6 +630,21 @@ export class MachineDevelopment {
     return record;
   }
 
+  /** Upgrade a legacy local lifecycle before supervision or local execution.
+   * This is intentionally a separate, fenced write so the watchdog can report
+   * a missing backup owner instead of creating a second local state machine. */
+  async migrateLegacyLocalLifecycle(machineId: string): Promise<MachineDevelopmentRecord | undefined> {
+    const row = await this.row(machineId);
+    const unit = row && await this.store.getBusinessUnit(machineId);
+    if (!row || !unit || unit.kind !== "machine" || unit.status === "archived") return;
+    const state = JSON.parse(row.state) as MachineDevelopmentState;
+    if (!state.localLifecycle) return this.decode(row, unit);
+    this.migrateLegacyLocalState(state);
+    const supervisor: MachineActor = { role: "foreman", id: "machine-supervisor", businessSystemId: unit.businessSystemId, projectId: unit.projectId };
+    await this.update(machineId, row, state, supervisor, unit.projectId);
+    return this.get(machineId);
+  }
+
   async execute(op: string, args: Record<string, unknown>, actor: MachineActor, workspace?: MachineWorkspace): Promise<unknown> {
     if (!machineDevelopmentOperations.has(op)) machineFailure("MACHINE_DEVELOPMENT_INVALID", "Machine 开发操作无效");
     if(optionsWrite.includes(op))await this.guard();
@@ -603,46 +696,97 @@ export class MachineDevelopment {
     if (op === "machine.dev.status") return record;
     if (op === "machine.lifecycle.inspect") {
       const task = state.configurationTask;
-      return { machineId, backupOwner: state.backupOwner,
+      return { machineId,
+        backupOwner: state.backupOwner,
         task: task && { ...task, ref: configurationTaskRef(task) },
         history: (state.configurationHistory ?? []).map(item => ({ ...item, ref: configurationTaskRef(item) })),
       };
     }
     if (op === "machine.runtime.inspect") {
       const runtime = state.runtimeLifecycle;
-      return { machineId, backupOwner: state.backupOwner,
+      return { machineId,
+        backupOwner: state.backupOwner,
         runtime: runtime && { ...runtime, ref: machineRuntimeLifecycleRef(runtime) },
         history: (state.runtimeLifecycleHistory ?? []).map(item => ({ ...item, ref: machineRuntimeLifecycleRef(item) })),
       };
     }
     if (op === "machine.local.inspect") {
-      const local = state.localLifecycle;
+      const runtime = state.runtimeLifecycle?.kind === "local" ? state.runtimeLifecycle : undefined;
+      const local = runtime ? localLifecycleFromRuntime(runtime) : state.localLifecycle;
+      const runtimeHistory = (state.runtimeLifecycleHistory ?? []).filter(item => item.kind === "local").map(localLifecycleFromRuntime);
+      const legacyHistory = state.localLifecycleHistory ?? [];
       return { machineId, backupOwner: state.backupOwner, local: local && { ...local, ref: localMachineLifecycleRef(local) },
-        history: (state.localLifecycleHistory ?? []).map(item => ({ ...item, ref: localMachineLifecycleRef(item) })) };
+        history: [...runtimeHistory, ...legacyHistory].map(item => ({ ...item, ref: localMachineLifecycleRef(item) })) };
     }
     if (op === "machine.local.create") {
       this.requireForeman(actor);
-      if (state.localLifecycle && state.localLifecycle.status !== "removed") machineFailure("MACHINE_CONFIGURATION_CONFLICT", "当前 Machine 已有未移除的本机生命周期");
-      if (state.localLifecycle) state.localLifecycleHistory = [...(state.localLifecycleHistory ?? []), state.localLifecycle].slice(-64);
+      this.migrateLegacyLocalState(state);
+      if (state.runtimeLifecycle && state.runtimeLifecycle.status !== "retired") machineFailure("MACHINE_CONFIGURATION_CONFLICT", "当前 Machine 已有未退役的本机生命周期");
+      if (state.runtimeLifecycle) state.runtimeLifecycleHistory = [...(state.runtimeLifecycleHistory ?? []), state.runtimeLifecycle].slice(-64);
       const script = args.script && typeof args.script === "object" && !Array.isArray(args.script)
         ? args.script as Record<string, unknown>
         : args.scriptId !== undefined || args.scriptAuthorActor !== undefined || args.commandDigest !== undefined
           ? { id: args.scriptId, author: args.scriptAuthorActor, authorRole: args.scriptAuthorRole, context: args.scriptContext, commandDigest: args.commandDigest }
           : undefined;
-      const local = createLocalMachineLifecycle({ id: detail(args.lifecycleId ?? args.id, 192, "需要本机生命周期编号"), machineId,
-        owner: lifecycleContext(actor, args.context, machineId), now: this.store.timestamp(), totalDeadline: detail(args.totalDeadline, 64, "需要本机生命周期截止时间"),
-        ...(args.desired !== undefined && { desired: args.desired as "running" | "stopped" }),
+      const lifecycleId = detail(args.lifecycleId ?? args.id, 192, "需要本机生命周期编号");
+      const owner = lifecycleContext(actor, args.context, machineId);
+      const metadata = {
+        type: "local_metadata",
+        desired: args.desired === undefined ? "stopped" : args.desired,
         ...(script && { script: { id: detail(script.id, 192, "脚本编号无效"), author: lifecycleContext({ role: script.authorRole === "foreman" ? "foreman" : "operator", id: detail(script.author, 192, "脚本作者无效") }, detail(script.context ?? args.context, 192, "脚本上下文无效"), machineId), context: detail(script.context ?? args.context, 192, "脚本上下文无效"), commandDigest: detail(script.commandDigest, 192, "脚本摘要无效") } }),
+      } as Record<string, unknown>;
+      if (metadata.desired !== "running" && metadata.desired !== "stopped") machineFailure("MACHINE_CONFIGURATION_INVALID", "本机生命周期目标状态无效");
+      const runtime = createMachineRuntimeLifecycle({
+        id: lifecycleId,
+        machineId,
+        kind: "local",
+        owner,
+        now: this.store.timestamp(),
+        totalDeadline: detail(args.totalDeadline, 64, "需要本机生命周期截止时间"),
+        configurationRef: localRuntimeConfigurationRef(`machine:${machineId}:${lifecycleId}`),
+        evidence: [metadata],
       });
-      state.localLifecycle = local; await this.update(machineId, row, state, actor, unit.projectId);
+      state.runtimeLifecycle = runtime;
+      await this.update(machineId, row, state, actor, unit.projectId);
+      const local = localLifecycleFromRuntime(runtime);
       return { machineId, local: { ...local, ref: localMachineLifecycleRef(local) } };
     }
     if (op === "machine.local.transition") {
-      const local = state.localLifecycle; if (!local) machineFailure("MACHINE_CONFIGURATION_UNAVAILABLE", "当前 Machine 没有本机生命周期");
+      this.migrateLegacyLocalState(state);
+      const runtime = state.runtimeLifecycle;
+      if (!runtime || runtime.kind !== "local") machineFailure("MACHINE_CONFIGURATION_UNAVAILABLE", "当前 Machine 没有本机生命周期");
       const type = args.type; if (!["start", "started", "stop", "stopped", "restart", "fail", "failure", "timeout", "unknown_effect", "remove", "handoff"].includes(type as string)) machineFailure("MACHINE_CONFIGURATION_INVALID", "本机生命周期事件无效");
-      const event = { type: type as LocalMachineLifecycleEvent["type"], actor: lifecycleContext(actor, local.owner.context, machineId), expectedGeneration: Number(args.expectedGeneration), ...(args.at !== undefined && { at: detail(args.at, 64, "事件时间无效") }), ...(type === "fail" && { incidentId: detail(args.incidentId, 192, "需要故障编号"), reason: detail(args.reason, 1500, "需要失败原因") }), ...(["failure", "timeout", "unknown_effect"].includes(type as string) && { reason: detail(args.reason, 1500, "需要恢复原因") }), ...(type === "remove" && args.reason !== undefined && { reason: detail(args.reason, 1500, "需要移除原因") }), ...(type === "handoff" && { target: lifecycleContext({ role: "foreman", id: detail(args.targetActor, 192, "需要接手 Foreman 编号") }, args.targetContext ?? `business:${systemId}`, machineId), reason: detail(args.reason, 1500, "需要交接原因") }) } as LocalMachineLifecycleEvent;
-      const next = transitionLocalMachineLifecycle(local, event); state.localLifecycle = next; await this.update(machineId, row, state, actor, unit.projectId);
-      return { machineId, local: { ...next, ref: localMachineLifecycleRef(next) } };
+      const eventType = type === "started" ? "ready" : type === "fail" ? "block" : type === "remove" ? "retire" : type as string;
+      const lifecycleActor = lifecycleContext(actor, runtime.accountableOwner.context, machineId);
+      const at = args.at === undefined ? undefined : detail(args.at, 64, "事件时间无效");
+      const common = { actor: lifecycleActor, expectedGeneration: Number(args.expectedGeneration), ...(at && { at }) };
+      const runtimeEvent = (kind: import("./machine-lifecycle-contract").MachineRuntimeLifecycleEvent["type"], generation: number): import("./machine-lifecycle-contract").MachineRuntimeLifecycleEvent => ({
+        ...common,
+        type: kind,
+        expectedGeneration: generation,
+        ...(kind === "ready" && { configurationRef: runtime.configurationRef ?? localRuntimeConfigurationRef(`machine:${machineId}:${runtime.id}`), ...(runtime.releaseId && { releaseId: runtime.releaseId }) }),
+        ...(kind === "block" && { incidentId: detail(args.incidentId, 192, "需要故障编号"), reason: detail(args.reason, 1500, "需要失败原因") }),
+        ...(["degrade", "failure", "timeout", "unknown_effect"].includes(kind) && { reason: detail(args.reason, 1500, "需要恢复原因") }),
+        ...(kind === "retire" && args.reason !== undefined && { reason: detail(args.reason, 1500, "需要移除原因") }),
+        ...(kind === "handoff" && { target: lifecycleContext({ role: "foreman", id: detail(args.targetActor, 192, "需要接手 Foreman 编号") }, args.targetContext ?? `business:${systemId}`, machineId), reason: detail(args.reason, 1500, "需要交接原因") }),
+      }) as import("./machine-lifecycle-contract").MachineRuntimeLifecycleEvent;
+      let next = runtime;
+      if (type === "restart") {
+        if (!["ready", "degraded", "blocked", "stopped"].includes(next.status)) {
+          machineFailure("MACHINE_CONFIGURATION_INVALID", "本机生命周期当前状态不能重启");
+        }
+        if (["ready", "degraded", "blocked"].includes(next.status)) {
+          next = transitionMachineRuntimeLifecycle(next, runtimeEvent("stop", next.generation));
+          next = transitionMachineRuntimeLifecycle(next, runtimeEvent("stopped", next.generation));
+        }
+        next = transitionMachineRuntimeLifecycle(next, runtimeEvent("start", next.generation));
+      } else {
+        next = transitionMachineRuntimeLifecycle(next, runtimeEvent(eventType as import("./machine-lifecycle-contract").MachineRuntimeLifecycleEvent["type"], next.generation));
+      }
+      state.runtimeLifecycle = next;
+      await this.update(machineId, row, state, actor, unit.projectId);
+      const local = localLifecycleFromRuntime(next);
+      return { machineId, local: { ...local, ref: localMachineLifecycleRef(local) } };
     }
     if (op === "machine.runtime.create") {
       if (state.runtimeLifecycle && state.runtimeLifecycle.status !== "retired") {
@@ -664,12 +808,16 @@ export class MachineDevelopment {
       if (activeConfigurationTask && configurationRef !== configurationTaskRef(activeConfigurationTask)) {
         machineFailure("MACHINE_CONFIGURATION_CONFLICT", "运行生命周期必须绑定当前配置任务");
       }
+      const trusted = (args as Record<PropertyKey, unknown>)[trustedLifecycleFencing] === true;
+      const fencing = args.fencing === undefined ? undefined : managementFencing(args.fencing, trusted);
+      if (args.fencing !== undefined && !fencing) machineFailure("MACHINE_CONFIGURATION_INVALID", "运行围栏摘要无效");
       const runtime = createMachineRuntimeLifecycle({
         id: detail(args.runtimeId ?? args.id, 192, "需要运行生命周期编号"), machineId, kind: kind as MachineCapabilityKind,
         owner: lifecycleContext(actor, args.context, machineId), now: this.store.timestamp(),
         totalDeadline: detail(args.totalDeadline, 64, "需要运行生命周期截止时间"),
         configurationRef,
         ...(args.bindingDigest !== undefined && { bindingDigest: detail(args.bindingDigest, 192, "绑定摘要无效") }),
+        ...(fencing && { fencing }),
         releaseId: args.releaseId === undefined ? undefined : detail(args.releaseId, 192, "发布编号无效"),
       });
       state.runtimeLifecycle = runtime;
@@ -683,11 +831,18 @@ export class MachineDevelopment {
       if (!["start", "ready", "degrade", "block", "failure", "timeout", "unknown_effect", "stop", "stopped", "retire", "handoff"].includes(type as string)) {
         machineFailure("MACHINE_CONFIGURATION_INVALID", "运行生命周期事件无效");
       }
+      const trusted = (args as Record<PropertyKey, unknown>)[trustedLifecycleFencing] === true;
+      const eventFencing = type === "ready" && args.fencing !== undefined
+        ? managementFencing(args.fencing, trusted) : undefined;
+      if (type === "ready" && args.fencing !== undefined && !eventFencing) {
+        machineFailure("MACHINE_CONFIGURATION_INVALID", "运行围栏摘要无效");
+      }
       const event: MachineRuntimeLifecycleEvent = {
         type: type as MachineRuntimeLifecycleEvent["type"], actor: lifecycleContext(actor, runtime.accountableOwner.context, machineId),
         expectedGeneration: Number(args.expectedGeneration), ...(args.at !== undefined && { at: detail(args.at, 64, "事件时间无效") }),
         ...(type === "ready" && { configurationRef: detail(args.configurationRef, 192, "配置引用无效") }),
         ...(type === "ready" && args.bindingDigest !== undefined && { bindingDigest: detail(args.bindingDigest, 192, "绑定摘要无效") }),
+        ...(eventFencing && { fencing: eventFencing }),
         ...(type === "ready" && args.releaseId !== undefined && { releaseId: detail(args.releaseId, 192, "发布编号无效") }),
         ...(type === "degrade" && { reason: detail(args.reason, 1500, "需要降级原因") }),
         ...(["failure", "timeout", "unknown_effect"].includes(type as string) && { reason: detail(args.reason, 1500, "需要恢复原因") }),
@@ -1177,6 +1332,74 @@ export class MachineDevelopment {
 }
 function canDevelop(actor: MachineActor, state: MachineDevelopmentState) {
   return actor.role !== "operator" || state.editors.includes(actor.id) || state.approval?.scope.publishers.includes(actor.id) === true;
+}
+
+/**
+ * The local lifecycle API predates the shared runtime lifecycle.  Keep its
+ * response shape for existing clients, but derive it from the runtime record
+ * so there is only one persisted state machine.
+ */
+function localLifecycleFromRuntime(runtime: import("./machine-lifecycle-contract").MachineRuntimeLifecycle): LocalMachineLifecycle {
+  const status: LocalMachineLifecycle["status"] = runtime.status === "declared" ? "created"
+    : runtime.status === "ready" ? "running"
+      : runtime.status === "degraded" || runtime.status === "blocked" ? "failed"
+        : runtime.status === "retired" ? "removed" : runtime.status;
+  const metadata = [...runtime.evidence].reverse().find(item => item.type === "local_metadata");
+  const script = metadata?.script && typeof metadata.script === "object" && !Array.isArray(metadata.script)
+    ? metadata.script as LocalMachineLifecycle["script"] : undefined;
+  const metadataDesired = metadata?.desired === "running" || metadata?.desired === "stopped" ? metadata.desired : undefined;
+  const desired: LocalMachineLifecycle["desired"] = runtime.status === "declared"
+    ? metadataDesired ?? "stopped"
+    : ["ready", "starting", "degraded", "blocked"].includes(runtime.status) ? "running" : "stopped";
+  return {
+    id: runtime.id,
+    machineId: runtime.machineId,
+    status,
+    desired,
+    owner: { ...runtime.accountableOwner },
+    ...(script && { script: { ...script, author: { ...script.author } } }),
+    generation: runtime.generation,
+    revision: runtime.evidence.length,
+    nextWakeAt: runtime.nextWakeAt,
+    totalDeadline: runtime.totalDeadline,
+    ...(runtime.incidentId && { incidentId: runtime.incidentId }),
+    evidence: runtime.evidence.map(item => ({ ...item })),
+  };
+}
+
+function runtimeLocalStatus(status: LocalMachineLifecycle["status"]): import("./machine-lifecycle-contract").MachineRuntimeStatus {
+  return status === "created" ? "declared" : status === "running" ? "ready"
+    : status === "failed" ? "blocked" : status === "removed" ? "retired" : status;
+}
+
+function localRuntimeMetadata(local: LocalMachineLifecycle): Record<string, unknown> {
+  return {
+    type: "local_metadata",
+    desired: local.desired,
+    ...(local.script && { script: { ...local.script, author: { ...local.script.author } } }),
+  };
+}
+
+/** Convert an old local record into the shared runtime record. */
+function migrateLocalLifecycle(local: LocalMachineLifecycle): import("./machine-lifecycle-contract").MachineRuntimeLifecycle {
+  const configurationRef = localRuntimeConfigurationRef(`legacy:${local.machineId}:${local.id}`);
+  return {
+    id: local.id,
+    machineId: local.machineId,
+    kind: "local",
+    status: runtimeLocalStatus(local.status),
+    accountableOwner: { ...local.owner },
+    generation: local.generation,
+    configurationRef,
+    nextWakeAt: local.nextWakeAt,
+    totalDeadline: local.totalDeadline,
+    ...(local.incidentId && { incidentId: local.incidentId }),
+    evidence: [localRuntimeMetadata(local), ...local.evidence.map(item => ({ ...item })), {
+      type: "legacy_local_lifecycle_migrated",
+      legacyRevision: local.revision,
+      legacyRef: localMachineLifecycleRef(local),
+    }],
+  };
 }
 
 function lifecycleContext(actor: Pick<MachineActor, "role" | "id">, value: unknown, machineId: string): LifecycleOwner {

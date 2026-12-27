@@ -42,6 +42,7 @@ import { handleMachineWebApi, machineWebApiPath, managementActor } from "./machi
 import { readOperatorEvidence, readRunWorkLog, workLogBefore } from "./run-work-log";
 import { EventBus } from "./event-bus";
 import { eventStreamResponse } from "./event-stream";
+import { Mcp2CliLedger } from "./mcp2cli-ledger";
 import { projectForemanTalkEvent, projectForemanTalkSources, restoreForemanTalkSources } from "./foreman-talk-source";
 import { cancelledForemanMessage, cancelledForemanPage, cancelledRetryInfo, cancelledRetryKey, cancelledSource, readCancelledCursor, type CancelledSourceRow } from "./foreman-cancelled";
 import { foremanHistoryPage } from "./foreman-history";
@@ -89,7 +90,7 @@ import { cancelForemanPatrolPath, experienceReviewNotSkippable, invalidExperienc
 import { businessResourceRoutes, recoverBusinessResourceWaits } from "./business-resource-grants";
 import { continuationChanged, continuationSource, factoryAdmissionFailure, factoryJoin, invalidContinuation, invalidFactoryJoin, isFactoryJoin } from "./factory-run";
 import type { InteractiveInterfaceProjection } from "./interactive-interface";
-import { interactiveInterfaceOperationResult, interactiveInterfaceSnapshot, type InteractiveInterfaceHttpBinding } from "./interactive-interface-http";
+import { enqueueInteractiveInterfaceAction, executeInteractiveInterfaceOperation, interactiveInterfaceErrorStatus, interactiveInterfaceSnapshot, type InteractiveInterfaceHttpBinding } from "./interactive-interface-http";
 import { factoryTargetUnavailable, type FactoryRunContinuation } from "./factory-run";
 import { prepareProjectSources, type PrepareProjectSources } from "./project-source-mounts";
 import { repositoryReference } from "./project-sources";
@@ -568,6 +569,7 @@ export function createApp(options: BackendAppOptions = {}): BackendApp {
     throw new FactoryError("MANAGEMENT_FENCED","管理写入已冻结，请先核对恢复点");
   }
   const unfencedStore={dbPath:store.dbPath,db:store.db};
+  const interactiveInterfaceLedgerDb = store.db;
   if(storage.config.state==="sqlite")store.fenceWrites(writable);
   let machineWeb!: MachineWebPlatform;
   const onMachineHostFailure = async (machineId:string, reason:string) => {
@@ -650,6 +652,7 @@ export function createApp(options: BackendAppOptions = {}): BackendApp {
   const researchBrowser = new ResearchBrowserRuntime({ root: join(storageRoot, "research-browser"), executable: options.browser?.executable, browser: managedBrowser });
   const browserWorkbench = new BrowserWorkbench(managedBrowser, store, storage.secret, id => dispatchOperatorRun(id), { desktop:desktopHub, publicOrigin: process.env.MAO_PUBLIC_ORIGIN, localTest: options.browser?.allowLoopback });
   const events = new EventBus(store);
+  const interactiveInterfaceLedger = new Mcp2CliLedger(interactiveInterfaceLedgerDb, () => store.timestamp());
   const unsubscribeAuthorization = events.subscribe(event => browserWorkbench.onBusinessEvent(event));
   const deliveries = new DeliveryWebhookManager(store, events, storage?.secret ?? new LocalSecretProvider(vault), globalThis.fetch, store.clock, async () => (await management.start()).ledger);
   const runtimeRevisions = new RuntimeRevisionStore(store);
@@ -1465,7 +1468,7 @@ export function createApp(options: BackendAppOptions = {}): BackendApp {
       return handleMachineWebApi(request,machineWeb,{role:principal.role,subject:managementActor(request,principal.role),
         system:id => canAccessSystem(principal,id)});
     }
-    const interactiveInterfacePath = url.pathname.match(/^\/api\/v1\/interactive-interfaces\/([^/]+)\/(snapshot|operations)$/);
+    const interactiveInterfacePath = url.pathname.match(/^\/api\/v1\/interactive-interfaces\/([^/]+)\/(snapshot|operations|events)$/);
     if (interactiveInterfacePath && principal) {
       const interfaceId = decodeURIComponent(interactiveInterfacePath[1]!);
       const projection = store.getInteractiveInterface(interfaceId);
@@ -1481,19 +1484,54 @@ export function createApp(options: BackendAppOptions = {}): BackendApp {
         const machine = store.getBusinessUnit(machineId);
         const health = machine?.status === "ready" ? (projection.runtime?.observedStatus === "blocked" ? "blocked" : projection.runtime?.observedStatus === "degraded" ? "degraded" : "ready") : "blocked";
         return { bindingId: binding.id, productionUnitId: binding.productionUnitId, productionUnitName: contract?.name ?? unit?.name ?? binding.productionUnitId,
-          businessSystemId: binding.businessSystemId, machineId, machineName: machine?.name ?? machineId, required: binding.role === "required", health,
+          businessSystemId: binding.businessSystemId, machineId, machineName: machine?.name ?? machineId, required: binding.role === "required", access: binding.access, health,
           ...(projection.runtime?.instanceRef && { instanceRef: projection.runtime.instanceRef }), apiRevision: machine?.machineRef ?? "current", lastUpdatedAt: projection.runtime?.updatedAt ?? projection.updatedAt };
       });
       const snapshot = interactiveInterfaceSnapshot(projection, bindings);
-      if (interactiveInterfacePath[2] === "snapshot" && request.method === "POST") return response(snapshot);
+      if (interactiveInterfacePath[2] === "snapshot" && (request.method === "POST" || request.method === "GET")) return response(snapshot);
+      if (interactiveInterfacePath[2] === "events" && request.method === "GET") {
+        const cursor = Number(request.headers.get("last-event-id") ?? url.searchParams.get("cursor") ?? 0);
+        if (!Number.isSafeInteger(cursor) || cursor < 0) return response({ code: "INVALID_CURSOR" }, 400);
+        return eventStreamResponse({
+          cursor,
+          clock: store.clock,
+          signal: AbortSignal.any([request.signal, eventStreams.signal]),
+          after: (sequence, limit) => events.after(sequence, limit),
+          subscribe: wake => events.subscribe(wake),
+          visible: event => {
+            const data = event.data && typeof event.data === "object" && !Array.isArray(event.data) ? event.data as Record<string, unknown> : {};
+            return data.interfaceId === interfaceId;
+          },
+          project: data => data,
+        });
+      }
       if (interactiveInterfacePath[2] === "operations" && request.method === "POST") {
-        const body = await readJson(request);
-        if (typeof body.requestId !== "string" || !body.requestId || typeof body.operation !== "string" || !body.operation) return response({ code: "INTERACTIVE_INTERFACE_OPERATION_INVALID" }, 400);
-        const result = interactiveInterfaceOperationResult(body.requestId, body.operation, snapshot);
-        if (result.kind === "unwired_write" && principal.role === "viewer") return response({ code: "FORBIDDEN_ROLE", message: "查看者不能执行交互界面控制操作" }, 403);
-        if (result.errorCode === "INTERACTIVE_INTERFACE_CONTROL_UNWIRED") return response(result, 501);
-        if (result.kind === "unknown") return response(result, 400);
-        return response(result);
+        try {
+          const body = await readJson(request);
+          const actor = { id: managementActor(request, principal.role), role: principal.role } as const;
+          const result = await executeInteractiveInterfaceOperation({
+            interfaceId,
+            requestId: body.requestId,
+            operation: body.operation,
+            ...(body.args && { args: body.args }),
+            ...(body.bindingId && { bindingId: body.bindingId }),
+            ...(body.productionUnitId && { productionUnitId: body.productionUnitId }),
+            ...(body.machineId && { machineId: body.machineId }),
+            ...(body.instanceRef && { instanceRef: body.instanceRef }),
+            ...(body.apiRevision && { apiRevision: body.apiRevision }),
+          }, {
+            snapshot,
+            actor,
+            ledger: interactiveInterfaceLedger,
+            now: () => store.timestamp(),
+            publish: (type, data) => { events.publish(type, data); },
+            enqueue: input => enqueueInteractiveInterfaceAction(store.db, input, store.timestamp()),
+          });
+          return response(result, result.state === "accepted" ? 202 : result.state === "unknown" ? 202 : result.state === "failed" ? 409 : 200);
+        } catch (error) {
+          const code = error instanceof FactoryError ? error.code : "INTERACTIVE_INTERFACE_OPERATION_FAILED";
+          return response({ code, message: error instanceof Error ? error.message : "交互界面操作失败" }, interactiveInterfaceErrorStatus(code));
+        }
       }
       return response({ code: "METHOD_NOT_ALLOWED" }, 405);
     }    if (crossDeskDeviceApiPath.test(url.pathname)) {
@@ -4244,7 +4282,10 @@ export function createApp(options: BackendAppOptions = {}): BackendApp {
       const statuses = runStatusQuery(visibleSystems.filter(id => !principal || canAccessSystem(principal, id)));
       const runs = new Map(store.db.query<{ status: string; total: number }>(statuses.sql)
         .all(...statuses.params).map(row => [row.status, Number(row.total)]));
-      const running = countRunningFactoryWorkstations(factoryGraph.nodes);
+      const running = countRunningFactoryWorkstations(factoryGraph.nodes.flatMap((node) => {
+        const active = (node.metadata as Record<string, unknown> | undefined)?.active;
+        return typeof active === "number" ? [{ metadata: { active } }] : [];
+      }));
       const platformDefaults = readPlatformSettings();
       const completed = Number(runs.get("completed") ?? runs.get("SUCCEEDED") ?? 0);
       const { exceptions, signals: operatorSignals } = await operatorAttention(store.db, recentSignals,
@@ -4957,7 +4998,7 @@ function graphProjection(store: SqliteStore, scope: string, workarea: string | n
         metadata: { description: item.description, interfaceId: item.id, binding_count: item.bindings.length,
           desiredStatus: item.desiredStatus, ...(item.runtime?.runtimeError ? { runtimeError: item.runtime.runtimeError } : {}) },
       }));
-      const unitNodeById = new Map(nodes.map(node => [String(node.productionUnitId ?? node.id), String(node.id)]));
+      const unitNodeById = new Map(nodes.map(node => [String((node.metadata as Record<string, unknown> | undefined)?.productionUnitId ?? node.id), String(node.id)]));
       const interfaceEdges = interactive.flatMap(item => item.bindings.flatMap(binding => {
         const target = unitNodeById.get(binding.productionUnitId);
         return target ? [{ id: `interactive-interface:${item.id}:${binding.id}`, source: item.id, target,
@@ -5059,7 +5100,10 @@ function graphProjection(store: SqliteStore, scope: string, workarea: string | n
         desiredStatus: item.desiredStatus, ...(item.runtime?.runtimeError ? { runtimeError: item.runtime.runtimeError } : {}) },
     }));
     const interfaceEdges = interactive.flatMap(item => item.bindings.flatMap(binding => {
-      const target = nodes.find(node => node.id === binding.productionUnitId || node.metadata?.productionUnitId === binding.productionUnitId)?.id;
+      const target = nodes.find(node => {
+        const metadata = node.metadata as Record<string, unknown> | undefined;
+        return node.id === binding.productionUnitId || metadata?.productionUnitId === binding.productionUnitId;
+      })?.id;
       return target ? [{ id: `interactive-interface:${item.id}:${binding.id}`, source: item.id, target,
         kind: "interactive_interface", status: binding.role === "required" ? (item.runtime?.observedStatus ?? item.status) : "ready",
         metadata: { virtual: true, interfaceId: item.id, bindingId: binding.id, productionUnitId: binding.productionUnitId,

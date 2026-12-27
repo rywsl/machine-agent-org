@@ -53,6 +53,7 @@ import { webProductionView } from "./web-production-view";
 import { architectureGraph, architectureInputGraph, emptyBusinessArchitecture, initialArchitectureProblem,
   machinePublicationProblem, productionLifecycleStates, readBusinessArchitecture, resolveProductionUnitReference, validateBusinessArchitecture, visibleBusinessArchitecture, type ProductionUnitContract } from "./production-architecture";
 import { eventStreamResponse } from "./event-stream";
+import { Mcp2CliLedger } from "./mcp2cli-ledger";
 import { projectForemanTalkEvent, projectForemanTalkSources, restoreForemanTalkSources } from "./foreman-talk-source";
 import { cancelledForemanPage, cancelledRetryInfo, cancelledRetryKey, readCancelledCursor } from "./foreman-cancelled";
 import { foremanHistoryPage } from "./foreman-history";
@@ -63,7 +64,7 @@ import { architectureGraphConflict, staleGraphConflict } from "./business-graph-
 import { executeOfflineGraphPlan, readGraphShadowCases, readGraphShadowProviderApproval } from "./business-graph-harness-shadow";
 import { createAsyncStorageProviders, closeAsyncStorage, type AsyncStorageFactoryOptions } from "./storage-factory";
 import type { AsyncStorageProviders } from "./storage-factory";
-import { interactiveInterfaceOperationResult, interactiveInterfaceSnapshot, type InteractiveInterfaceHttpBinding } from "./interactive-interface-http";
+import { enqueueInteractiveInterfaceAction, executeInteractiveInterfaceOperation, interactiveInterfaceErrorStatus, interactiveInterfaceSnapshot, type InteractiveInterfaceHttpBinding } from "./interactive-interface-http";
 import { businessSystemDisabled, businessSystemHidden, type Artifact, type BusinessConversion, type Event, type ForemanEnvelope, type HarnessProfile, type TalkMessage } from "./models";
 import { isMachineProducerProof } from "./machine-provenance";
 import { configurationTaskRef } from "./machine-lifecycle-contract";
@@ -1074,7 +1075,7 @@ export function createAsyncApp(options: AsyncBusinessAppOptions = {}): AsyncBusi
           return handleMachineWebApi(request,await machineWeb,{role:principal.role,subject:managementActor(request,principal.role),
             system:id => explicitSystemScope(principal,id)});
         }
-        const interactiveInterfacePath = url.pathname.match(/^\/api\/async\/interactive-interfaces\/([^/]+)\/(snapshot|operations)$/);
+        const interactiveInterfacePath = url.pathname.match(/^\/api\/async\/interactive-interfaces\/([^/]+)\/(snapshot|operations|events)$/);
         if (interactiveInterfacePath && principal) {
           const interfaceId = decodeURIComponent(interactiveInterfacePath[1]!);
           const projection = await business.getInteractiveInterface(interfaceId);
@@ -1090,19 +1091,54 @@ export function createAsyncApp(options: AsyncBusinessAppOptions = {}): AsyncBusi
             const machine = await business.getBusinessUnit(machineId);
             const health = machine?.status === "ready" ? (projection.runtime?.observedStatus === "blocked" ? "blocked" : projection.runtime?.observedStatus === "degraded" ? "degraded" : "ready") : "blocked";
             return { bindingId: binding.id, productionUnitId: binding.productionUnitId, productionUnitName: contract?.name ?? unit?.name ?? binding.productionUnitId,
-              businessSystemId: binding.businessSystemId, machineId, machineName: machine?.name ?? machineId, required: binding.role === "required", health,
+              businessSystemId: binding.businessSystemId, machineId, machineName: machine?.name ?? machineId, required: binding.role === "required", access: binding.access, health,
               ...(projection.runtime?.instanceRef && { instanceRef: projection.runtime.instanceRef }), apiRevision: machine?.machineRef ?? "current", lastUpdatedAt: projection.runtime?.updatedAt ?? projection.updatedAt };
           }));
           const snapshot = interactiveInterfaceSnapshot(projection, bindings);
-          if (interactiveInterfacePath[2] === "snapshot" && method === "POST") return response(snapshot);
+          if (interactiveInterfacePath[2] === "snapshot" && (method === "POST" || method === "GET")) return response(snapshot);
+          if (interactiveInterfacePath[2] === "events" && method === "GET") {
+            const cursor = Number(request.headers.get("last-event-id") ?? url.searchParams.get("cursor") ?? 0);
+            if (!Number.isSafeInteger(cursor) || cursor < 0) return response({ code: "INVALID_CURSOR" }, 400);
+            return eventStreamResponse({
+              cursor,
+              clock: business.clock,
+              signal: AbortSignal.any([request.signal, eventStreams.signal]),
+              after: (sequence, limit) => business.eventsAfter(sequence, limit),
+              subscribe: wake => business.onEvent(wake),
+              visible: event => {
+                const data = event.data && typeof event.data === "object" && !Array.isArray(event.data) ? event.data as Record<string, unknown> : {};
+                return data.interfaceId === interfaceId;
+              },
+              project: data => data,
+            });
+          }
           if (interactiveInterfacePath[2] === "operations" && method === "POST") {
-            const input = await body();
-            if (typeof input.requestId !== "string" || !input.requestId || typeof input.operation !== "string" || !input.operation) return response({ code: "INTERACTIVE_INTERFACE_OPERATION_INVALID" }, 400);
-            const result = interactiveInterfaceOperationResult(input.requestId, input.operation, snapshot);
-            if (result.kind === "unwired_write" && principal.role === "viewer") return response({ code: "FORBIDDEN_ROLE", message: "查看者不能执行交互界面控制操作" }, 403);
-            if (result.errorCode === "INTERACTIVE_INTERFACE_CONTROL_UNWIRED") return response(result, 501);
-            if (result.kind === "unknown") return response(result, 400);
-            return response(result);
+            try {
+              const input = await textBody(request);
+              const actor = { id: managementActor(request, principal.role), role: principal.role } as const;
+              const result = await executeInteractiveInterfaceOperation({
+                interfaceId,
+                requestId: typeof input.requestId === "string" ? input.requestId : "",
+                operation: typeof input.operation === "string" ? input.operation : "",
+                ...(input.args && typeof input.args === "object" && !Array.isArray(input.args) ? { args: input.args as Record<string, unknown> } : {}),
+                ...(typeof input.bindingId === "string" && { bindingId: input.bindingId }),
+                ...(typeof input.productionUnitId === "string" && { productionUnitId: input.productionUnitId }),
+                ...(typeof input.machineId === "string" && { machineId: input.machineId }),
+                ...(typeof input.instanceRef === "string" && { instanceRef: input.instanceRef }),
+                ...(typeof input.apiRevision === "string" && { apiRevision: input.apiRevision }),
+              }, {
+                snapshot,
+                actor,
+                ledger: new Mcp2CliLedger(business.db, () => business.timestamp()),
+                now: () => business.timestamp(),
+                publish: (type, data) => business.appendEvent(type, data).then(() => undefined),
+                enqueue: input => enqueueInteractiveInterfaceAction(business.db, input, business.timestamp()),
+              });
+              return response(result, result.state === "accepted" ? 202 : result.state === "unknown" ? 202 : result.state === "failed" ? 409 : 200);
+            } catch (error) {
+              const code = error instanceof FactoryError ? error.code : "INTERACTIVE_INTERFACE_OPERATION_FAILED";
+              return response({ code, message: error instanceof Error ? error.message : "交互界面操作失败" }, interactiveInterfaceErrorStatus(code));
+            }
           }
           return response({ code: "METHOD_NOT_ALLOWED" }, 405);
         }        if (crossDeskDeviceApiPath.test(url.pathname)) {

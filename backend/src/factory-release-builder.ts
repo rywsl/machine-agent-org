@@ -10,7 +10,6 @@ import { GitRepository } from "./git-core/repository";
 export type SourceReleaseRegistration = ReleaseRegistration & {
   repository: string;
   podman: string;
-  git: string;
   image: string;
   slots: string;
   factoryRoot: string;

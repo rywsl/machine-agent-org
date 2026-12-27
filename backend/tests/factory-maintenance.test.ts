@@ -93,7 +93,7 @@ test("candidate identity and business probes gate publication and confirm rollba
   } });
   const endpoint = (path: string) => new URL(path, http.url).href;
   const release = { resource: "factory", inventory: dirs.inventory, repository: dirs.repository, approvals: dirs.approvals, initial, authority,
-    podman: process.execPath, git: gitBinary, image: "sha256:" + "0".repeat(64), slots: dirs.slots,
+    podman: process.execPath, image: "sha256:" + "0".repeat(64), slots: dirs.slots,
     candidateRepository: dirs.candidates, candidatePaths: ["backend/src"],
     factoryRoot: dirs.factory, checkpoints: dirs.checkpoints, revisionProbe: endpoint("healthz"), readinessProbe: endpoint("readyz"),
     businessProbe: endpoint("business"), businessField: "system", businessValue: "fixture", allowForeman: true };

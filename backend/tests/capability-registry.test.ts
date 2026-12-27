@@ -72,6 +72,32 @@ test("cluster capability registry persists redacted projections, heartbeats and 
   } finally { await db.close(); }
 });
 
+test("a heartbeat already reading a projection cannot resurrect it after revoke", async () => {
+  const db = AsyncProviderStateDatabase.from(new BunSqliteStateProvider({ dsn: "sqlite://:memory:" }));
+  const registry = await new ClusterCapabilityRegistry(db).open();
+  try {
+    const first = await registry.register(registrationInput());
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    const register = registry.register.bind(registry);
+    let started = false;
+    registry.register = (async input => {
+      started = true;
+      await gate;
+      return register(input);
+    }) as typeof registry.register;
+
+    const heartbeat = registry.heartbeat(first.projection.projectionId, first.authToken);
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(started).toBe(true);
+    await registry.revoke(first.projection.projectionId);
+    release();
+
+    await expect(heartbeat).rejects.toHaveProperty("code", "CLUSTER_CAPABILITY_NOT_FOUND");
+    expect((await registry.get(first.projection.projectionId))?.status).toBe("revoked");
+  } finally { await db.close(); }
+});
+
 test("cluster capability registry fences one write lease and records event cursor", async () => {
   const clock = new FakeClock(new Date("2026-12-27T00:00:00Z"));
   const db = AsyncProviderStateDatabase.from(new BunSqliteStateProvider({ dsn: "sqlite://:memory:" }));
@@ -123,3 +149,9 @@ test("concurrent capability lease acquisition has one winner", async () => {
     });
   } finally { await db.close(); }
 });
+
+
+
+
+
+

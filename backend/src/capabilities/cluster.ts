@@ -233,6 +233,9 @@ export class ClusterCapabilityRegistry {
     let result!: ClusterCapabilityProjection;
     await this.db.transaction(async tx => {
       const previous = await tx.query<ProjectionRow>("SELECT * FROM cluster_capability_projections WHERE projection_id=?").get(projectionId);
+      // Revocation is terminal. A heartbeat that read the row before revoke
+      // must not be able to call register afterwards and resurrect it.
+      if (previous?.status === "revoked") fail("CLUSTER_CAPABILITY_NOT_FOUND", "能力投影不存在或已撤销");
       const changed = previous && (previous.status !== "active" || JSON.stringify([previous.cluster_id, previous.node_id, previous.machine_id, previous.runtime_id, previous.source_id, previous.protocol,
         previous.source_revision, previous.source_generation, previous.catalog_digest, previous.lifecycle_ref, previous.surfaces_json, previous.endpoint])
         !== JSON.stringify([clusterId, nodeId, machineId, runtimeId, sourceId, input.protocol, sourceRevision, sourceGeneration, catalogDigest, input.lifecycleRef, JSON.stringify(nextSurfaces), relayEndpoint]));
@@ -305,11 +308,27 @@ export class ClusterCapabilityRegistry {
   }
   async sweep(at = this.clock.now().toISOString()) {
     const expired = await this.db.query<ProjectionRow>("SELECT * FROM cluster_capability_projections WHERE status='active' AND lease_expires_at IS NOT NULL AND lease_expires_at<=?").all(at);
-    for (const row of expired) await this.db.transaction(async tx => { await tx.query("UPDATE cluster_capability_projections SET status='expired',updated_at=?,lease_expires_at=NULL WHERE projection_id=? AND status='active'").run(at, row.projection_id);
-      await tx.query("DELETE FROM cluster_capability_leases WHERE projection_id=?").run(row.projection_id); await this.event({ kind: "projection_expired", projectionId: row.projection_id, clusterId: row.cluster_id, nodeId: row.node_id, machineId: row.machine_id, runtimeId: row.runtime_id, sourceId: row.source_id, at }, tx); });
+    let expiredProjectionCount = 0;
+    for (const row of expired) await this.db.transaction(async tx => {
+      const changed = await tx.query("UPDATE cluster_capability_projections SET status='expired',updated_at=?,lease_expires_at=NULL WHERE projection_id=? AND status='active' AND lease_expires_at IS NOT NULL AND lease_expires_at<=?").run(at, row.projection_id, at);
+      if (!(changed.changes ?? 0)) return;
+      expiredProjectionCount += 1;
+      // The projection transition is guarded by its expiry predicate and runs
+      // in the same transaction. Once it succeeds, every lease attached to
+      // that terminal projection is stale and may be removed together.
+      await tx.query("DELETE FROM cluster_capability_leases WHERE projection_id=?").run(row.projection_id);
+      await this.event({ kind: "projection_expired", projectionId: row.projection_id, clusterId: row.cluster_id, nodeId: row.node_id, machineId: row.machine_id, runtimeId: row.runtime_id, sourceId: row.source_id, at }, tx);
+    });
     const leases = await this.db.query<LeaseRow>("SELECT * FROM cluster_capability_leases WHERE expires_at<=?").all(at);
-    for (const lease of leases) { await this.db.query("DELETE FROM cluster_capability_leases WHERE projection_id=?").run(lease.projection_id); await this.event({ kind: "lease_expired", projectionId: lease.projection_id, clusterId: lease.cluster_id, machineId: lease.machine_id, runtimeId: lease.runtime_id, epoch: lease.epoch, at }); }
-    return { projections: expired.length, leases: leases.length };
+    let expiredLeaseCount = 0;
+    for (const lease of leases) {
+      const changed = await this.db.query("DELETE FROM cluster_capability_leases WHERE projection_id=? AND epoch=? AND holder_id=? AND token_digest=? AND expires_at<=?")
+        .run(lease.projection_id, lease.epoch, lease.holder_id, lease.token_digest, at);
+      if (!(changed.changes ?? 0)) continue;
+      expiredLeaseCount += 1;
+      await this.event({ kind: "lease_expired", projectionId: lease.projection_id, clusterId: lease.cluster_id, machineId: lease.machine_id, runtimeId: lease.runtime_id, epoch: lease.epoch, at });
+    }
+    return { projections: expiredProjectionCount, leases: expiredLeaseCount };
   }
   async acquireLease(projectionId: string, input: { holderId: string; kind?: ClusterCapabilityLease["kind"]; ttlMs?: number }): Promise<ClusterCapabilityLeaseGrant> {
     const row = await this.active(projectionId), holderId = id(input.holderId, "holderId"), kind = input.kind ?? "service", ttl = Math.trunc(input.ttlMs ?? 30_000);
@@ -346,17 +365,36 @@ export class ClusterCapabilityRegistry {
     return { lease: { projectionId, clusterId: currentRow.cluster_id, machineId: currentRow.machine_id, runtimeId: currentRow.runtime_id, holderId, kind, epoch, expiresAt }, token };
   }
   async renewLease(projectionId: string, input: { holderId: string; epoch: number; token: string; ttlMs?: number }) {
-    const row = await this.active(projectionId), lease = required(await this.db.query<LeaseRow>("SELECT * FROM cluster_capability_leases WHERE projection_id=?").get(projectionId), "CLUSTER_CAPABILITY_LEASE_STALE", "能力租约已失效"), ttl = Math.trunc(input.ttlMs ?? 30_000);
-    if (lease.holder_id !== id(input.holderId, "holderId") || lease.epoch !== input.epoch || !tokenMatches(lease.token_digest, input.token)
-      || !Number.isSafeInteger(ttl) || ttl < 1_000 || ttl > 120_000) fail("CLUSTER_CAPABILITY_LEASE_STALE", "能力租约已失效");
-    const expiresAt = new Date(this.clock.now().getTime() + ttl).toISOString(); await this.db.query("UPDATE cluster_capability_leases SET expires_at=?,updated_at=? WHERE projection_id=?").run(expiresAt, this.clock.now().toISOString(), projectionId);
-    await this.event({ kind: "lease_renewed", projectionId, clusterId: row.cluster_id, machineId: row.machine_id, runtimeId: row.runtime_id, epoch: lease.epoch });
-    return { projectionId, clusterId: lease.cluster_id, machineId: lease.machine_id, runtimeId: lease.runtime_id, holderId: lease.holder_id, kind: lease.kind, epoch: lease.epoch, expiresAt } as ClusterCapabilityLease;
+    const holderId = id(input.holderId, "holderId"), ttl = Math.trunc(input.ttlMs ?? 30_000);
+    if (!Number.isSafeInteger(ttl) || ttl < 1_000 || ttl > 120_000) fail("CLUSTER_CAPABILITY_LEASE_STALE", "能力租约已失效");
+    const now = this.clock.now(), at = now.toISOString(), expiresAt = new Date(now.getTime() + ttl).toISOString();
+    let result!: ClusterCapabilityLease;
+    await this.db.transaction(async tx => {
+      const row = required(await tx.query<ProjectionRow>("SELECT * FROM cluster_capability_projections WHERE projection_id=?").get(projectionId), "CLUSTER_CAPABILITY_LEASE_STALE", "能力租约已失效");
+      const lease = required(await tx.query<LeaseRow>("SELECT * FROM cluster_capability_leases WHERE projection_id=?").get(projectionId), "CLUSTER_CAPABILITY_LEASE_STALE", "能力租约已失效");
+      if (row.status !== "active" || (row.lease_expires_at && Date.parse(row.lease_expires_at) <= now.getTime())
+        || lease.holder_id !== holderId || lease.epoch !== input.epoch || !tokenMatches(lease.token_digest, input.token)
+        || Date.parse(lease.expires_at) <= now.getTime()) fail("CLUSTER_CAPABILITY_LEASE_STALE", "能力租约已失效");
+      const changed = await tx.query("UPDATE cluster_capability_leases SET expires_at=?,updated_at=? WHERE projection_id=? AND holder_id=? AND epoch=? AND token_digest=? AND expires_at>?")
+        .run(expiresAt, at, projectionId, holderId, input.epoch, lease.token_digest, at);
+      if ((changed.changes ?? 0) !== 1) fail("CLUSTER_CAPABILITY_LEASE_STALE", "能力租约已失效");
+      result = { projectionId, clusterId: lease.cluster_id, machineId: lease.machine_id, runtimeId: lease.runtime_id, holderId: lease.holder_id, kind: lease.kind, epoch: lease.epoch, expiresAt };
+      await this.event({ kind: "lease_renewed", projectionId, clusterId: row.cluster_id, machineId: row.machine_id, runtimeId: row.runtime_id, epoch: lease.epoch, at }, tx);
+    });
+    return result;
   }
   async releaseLease(projectionId: string, input: { holderId: string; epoch: number; token: string }) {
-    const row = required(await this.row(projectionId), "CLUSTER_CAPABILITY_LEASE_STALE", "能力租约已失效"), lease = required(await this.db.query<LeaseRow>("SELECT * FROM cluster_capability_leases WHERE projection_id=?").get(projectionId), "CLUSTER_CAPABILITY_LEASE_STALE", "能力租约已失效");
-    if (lease.holder_id !== id(input.holderId, "holderId") || lease.epoch !== input.epoch || !tokenMatches(lease.token_digest, input.token)) fail("CLUSTER_CAPABILITY_LEASE_STALE", "能力租约已失效");
-    await this.db.query("DELETE FROM cluster_capability_leases WHERE projection_id=?").run(projectionId); await this.event({ kind: "lease_released", projectionId, clusterId: row.cluster_id, machineId: row.machine_id, runtimeId: row.runtime_id, epoch: lease.epoch });
+    const holderId = id(input.holderId, "holderId"), now = this.clock.now(), at = now.toISOString();
+    await this.db.transaction(async tx => {
+      const row = required(await tx.query<ProjectionRow>("SELECT * FROM cluster_capability_projections WHERE projection_id=?").get(projectionId), "CLUSTER_CAPABILITY_LEASE_STALE", "能力租约已失效");
+      const lease = required(await tx.query<LeaseRow>("SELECT * FROM cluster_capability_leases WHERE projection_id=?").get(projectionId), "CLUSTER_CAPABILITY_LEASE_STALE", "能力租约已失效");
+      if (lease.holder_id !== holderId || lease.epoch !== input.epoch || !tokenMatches(lease.token_digest, input.token)
+        || Date.parse(lease.expires_at) <= now.getTime()) fail("CLUSTER_CAPABILITY_LEASE_STALE", "能力租约已失效");
+      const changed = await tx.query("DELETE FROM cluster_capability_leases WHERE projection_id=? AND holder_id=? AND epoch=? AND token_digest=? AND expires_at>?")
+        .run(projectionId, holderId, input.epoch, lease.token_digest, at);
+      if ((changed.changes ?? 0) !== 1) fail("CLUSTER_CAPABILITY_LEASE_STALE", "能力租约已失效");
+      await this.event({ kind: "lease_released", projectionId, clusterId: row.cluster_id, machineId: row.machine_id, runtimeId: row.runtime_id, epoch: lease.epoch, at }, tx);
+    });
   }
   private async relayLease(row: ProjectionRow, lease: ClusterCapabilityRelayRequest["lease"]) {
     const value = required(lease, "CLUSTER_CAPABILITY_LEASE_REQUIRED", "写入能力需要有效租约");
@@ -444,8 +482,26 @@ export class ClusterCapabilityRegistry {
       try {
         const result = await action.invoke(request.input ?? {}, requestId, { revision, sourceGeneration: row.source_generation, requestId });
         const persistedResult = result === undefined ? null : result;
-        const completion = await this.db.query("UPDATE cluster_capability_relay_calls SET status='completed',result_json=?,updated_at=? WHERE projection_id=? AND request_id=? AND status='pending'")
-          .run(JSON.stringify(persistedResult), this.clock.now().toISOString(), row.projection_id, requestId);
+        const completionAt = this.clock.now().toISOString();
+        const completion = await this.db.query(`UPDATE cluster_capability_relay_calls
+          SET status='completed',result_json=?,updated_at=?
+          WHERE projection_id=? AND request_id=? AND status='pending'
+            AND source_generation=? AND connection_epoch=?
+            AND lease_epoch=? AND lease_holder_id=? AND lease_token_digest=?
+            AND EXISTS (
+              SELECT 1 FROM cluster_capability_projections p
+              WHERE p.projection_id=? AND p.status='active'
+                AND p.source_generation=? AND p.connection_epoch=?
+            )
+            AND EXISTS (
+              SELECT 1 FROM cluster_capability_leases l
+              WHERE l.projection_id=? AND l.epoch=? AND l.holder_id=?
+                AND l.token_digest=? AND l.expires_at>?
+            )`)
+          .run(JSON.stringify(persistedResult), completionAt, row.projection_id, requestId,
+            row.source_generation, Number(row.connection_epoch), writeLease.epoch, writeLease.holder_id, writeLease.token_digest,
+            row.projection_id, row.source_generation, Number(row.connection_epoch),
+            row.projection_id, writeLease.epoch, writeLease.holder_id, writeLease.token_digest, completionAt);
         if ((completion.changes ?? 0) === 1) return persistedResult;
         // A reconciler may have fenced this pending row while the provider
         // call was still returning. Never overwrite its durable receipt with
@@ -457,8 +513,20 @@ export class ClusterCapabilityRegistry {
         if (settled?.status === "failed") fail("CLUSTER_CAPABILITY_OPERATION_FAILED", "集群能力写入已确认失败");
         fail("CLUSTER_CAPABILITY_RECONCILIATION_REQUIRED", "写入请求已有未确定结果");
       } catch (error) {
-        const settled = await this.db.query("UPDATE cluster_capability_relay_calls SET status='unknown',updated_at=? WHERE projection_id=? AND request_id=? AND status='pending'")
-          .run(this.clock.now().toISOString(), row.projection_id, requestId);
+        const settledAt = this.clock.now().toISOString();
+        const settled = await this.db.query(`UPDATE cluster_capability_relay_calls
+          SET status='unknown',updated_at=?
+          WHERE projection_id=? AND request_id=? AND status='pending'
+            AND source_generation=? AND connection_epoch=?
+            AND lease_epoch=? AND lease_holder_id=? AND lease_token_digest=?
+            AND EXISTS (
+              SELECT 1 FROM cluster_capability_projections p
+              WHERE p.projection_id=? AND p.status='active'
+                AND p.source_generation=? AND p.connection_epoch=?
+            )`)
+          .run(settledAt, row.projection_id, requestId,
+            row.source_generation, Number(row.connection_epoch), writeLease.epoch, writeLease.holder_id, writeLease.token_digest,
+            row.projection_id, row.source_generation, Number(row.connection_epoch));
         if ((settled.changes ?? 0) !== 1) {
           const current = await this.db.query<{ status: string; result_json: string | null }>(
             "SELECT status,result_json FROM cluster_capability_relay_calls WHERE projection_id=? AND request_id=?"

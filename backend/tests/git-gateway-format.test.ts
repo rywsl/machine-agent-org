@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { GitRepository } from "../src/git-core/repository";
 import { SHA256_FORMAT } from "../src/git-core/types";
+import { deliverGitPush } from "../src/git-delivery";
 import { createGitGateway, loadRepository, migrateGitObjectFormats } from "../src/git-gateway";
 import { GitProjection, projectionFormat } from "../src/git-projection";
 import { verifyGatewayBundle } from "../src/git-recovery";
@@ -93,6 +94,15 @@ test("Git gateway persists SHA-256 history and verifies its recovery closure", {
       await git.importPack(pack,head);
       expect(git.repository.format().name).toBe("sha256");
       expect((await git.repository.readCommit(head)).parents).toEqual([first]);
+      await git.repository.refs.update("refs/heads/topic",first,null);
+      const topic=await git.snapshot("push");
+      await GitProjection.with(blob,topic,async reopened=>{
+        await reopened.importPack(pack,head);
+        await reopened.repository.refs.update("refs/heads/main",head,null);
+        const published=await reopened.snapshot("push");
+        const bundle=await blob.get(published.bundleRef!.slice(6));
+        expect(()=>verifyGatewayBundle(bundle,published.refs,[first,head],"sha256")).not.toThrow();
+      });
     });
     expect((await send("repositories",{repoId:"explicit",objectFormat:"sha256"})).status).toBe(200);
     const explicit=await loadRepository(db,"explicit");
@@ -105,6 +115,26 @@ test("Git gateway persists SHA-256 history and verifies its recovery closure", {
     expect(body.gitEngine).toBe("typescript");
     expect(body).not.toHaveProperty("gitAvailable");
     expect(body.repositories.find(item=>item.repoId==="orders")?.objectFormat).toBe("sha256");
+
+    const connection={
+      id:randomUUID(),url:"https://example.invalid/remote.git",account:"test",login:"token",write:true,
+      expiresAt:Date.now()+60_000,autoFetchMinutes:0,nextAt:0,
+    } as const;
+    let sends=0;
+    let observed=first;
+    const push=(op:"push"|"reconcile",data:Record<string,unknown>)=>
+      deliverGitPush(resources,saved,connection,op,randomUUID(),data,async()=>{},{
+        observe:async()=>observed,
+        includes:(ancestor,descendant)=>source.isAncestor(ancestor,descendant),
+        send:async()=>{ sends++; observed=head; throw new Error("lost acknowledgement"); },
+      });
+    await expect(push("push",{oid:head,expectedRemoteOid:oldOid})).rejects.toThrow("GIT_REF_INVALID");
+    const pending=await push("push",{oid:head,expectedRemoteOid:first});
+    expect(pending.status).toBe("uncertain");
+    expect(await db.query("SELECT expected_oid,target_oid FROM management_git_deliveries WHERE effect_id=?")
+      .get(pending.effectId)).toEqual({expected_oid:first,target_oid:head});
+    expect(await push("reconcile",{effectId:pending.effectId})).toMatchObject({status:"confirmed",oid:head});
+    expect(sends).toBe(1);
   } finally {
     await db.close();
     await rm(root,{recursive:true,force:true,maxRetries:4});

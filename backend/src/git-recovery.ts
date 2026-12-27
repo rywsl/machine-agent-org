@@ -76,9 +76,12 @@ export async function verifyGatewayHistory(db:Database,reader:Pick<BlobProvider,
     ON g.mapping_id=h.mapping_id WHERE g.mapping_id IS NULL LIMIT 1`).get())invalidGit();
   if(known.has("management_git_repositories")) {
     // Old backups predate the optional object_format column.
-    for(const row of db.query("SELECT * FROM management_git_repositories").all()){
+    const hasFormat=db.query("PRAGMA table_info(management_git_repositories)").all().some(row=>row.name==="object_format");
+    const columns=hasFormat?"repo_id,refs_json,bundle_ref,object_format":"repo_id,refs_json,bundle_ref";
+    for(const row of db.query("SELECT "+columns+" FROM management_git_repositories").all()){
       const refs=JSON.parse(row.refs_json);
       if(!refs||typeof refs!=="object"||Array.isArray(refs))invalidGit();
+      if(row.object_format!=null && row.object_format!=="sha1" && row.object_format!=="sha256")invalidGit();
       if(row.bundle_ref===null) {
         if(Object.keys(refs).length||mappings.has(row.repo_id))invalidGit();
         continue;

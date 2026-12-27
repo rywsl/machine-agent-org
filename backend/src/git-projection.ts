@@ -35,6 +35,8 @@ export const branchName = (value:unknown) => {
 };
 
 export type Projection = {bundleRef:string|null; refs:Record<string,string>; objectFormat?:GitObjectFormatName};
+const headRef=(refs:Record<string,string>)=>refs["refs/heads/main"]?"refs/heads/main":
+  Object.keys(refs).filter(ref=>ref.startsWith("refs/heads/")).sort()[0];
 
 export async function limitedBytes(stream:ReadableStream<Uint8Array>|null, limit=maxBytes):Promise<Buffer> {
   if (!stream) return Buffer.alloc(0);
@@ -81,10 +83,8 @@ export class GitProjection {
           return {ref:key,next:id,expected:null};
         });
         await repository.refs.transact(changes);
-        const headRef = base.refs["refs/heads/main"]
-          ? "refs/heads/main"
-          : Object.keys(base.refs).find(ref => ref.startsWith("refs/heads/"));
-        if (headRef) await repository.refs.setHead({ kind: "symbolic", ref: headRef });
+        const head=headRef(base.refs);
+        if (head) await repository.refs.setHead({ kind: "symbolic", ref: head });
       } else if (Object.keys(base.refs).length) rejectManagement("GIT_OBJECT_MISSING");
       return await use(git);
     } finally { await rm(dir,{recursive:true,force:true,maxRetries:4}); }
@@ -114,7 +114,10 @@ export class GitProjection {
     if(canonicalJson(refs)===canonicalJson(this.base.refs))return this.base;
     if(!Object.keys(refs).length)return {bundleRef:null,refs,objectFormat:this.repository.format().name};
     await this.validateHistory();
-    const bytes=await this.repository.createBundle({refs:new Map(Object.entries(refs)),includeHead:true});
+    const bundled=new Map(Object.entries(refs));
+    const head=headRef(refs);
+    if(head)bundled.set("HEAD",refs[head]);
+    const bytes=await this.repository.createBundle({refs:bundled});
     if (bytes.byteLength>maxBytes)rejectManagement("GIT_SIZE_LIMIT");
     const digest=digestBytes(bytes);
     if(await this.blob.put(bytes,digest)!==digest)rejectManagement("GIT_OBJECT_MISSING");

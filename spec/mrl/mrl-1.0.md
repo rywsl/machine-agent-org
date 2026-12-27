@@ -1370,6 +1370,7 @@ set until its soundness and elaboration stages are accepted.
 | MRL-PROOF-TRANSITION-EMPTY | 运行期证明 | 生命周期转移为空 | 转移关系没有派生边 |
 | MRL-PROOF-TERMINAL-UNDECLARED | 运行期证明 | 未声明终态 | 生命周期闭包证明未提供至少一个终态名称 |
 | MRL-PROOF-TRANSITION-COLUMNS | 运行期证明 | 生命周期列索引无效 | 转移关系的来源、目标、期限或作用域列无效 |
+| MRL-PROOF-TRANSITION-MUTABLE | 运行期证明 | 生命周期转移关系可变 | 生命周期转移关系不能是 `@input` 或 `@open`，必须由已审查规则派生 |
 | MRL-PROOF-TRANSITION-DEADLINE | 运行期证明 | 生命周期期限无效 | 非终态转移没有有限正期限，或终态期限不符合声明 |
 | MRL-PROOF-TRANSITION-DEADEND | 运行期证明 | 生命周期死端 | 转移目标不是终态且没有任何出边 |
 | MRL-PROOF-TRANSITION-CYCLE | 运行期证明 | 生命周期非终止循环 | 从某个声明来源不能到达任何终态 |

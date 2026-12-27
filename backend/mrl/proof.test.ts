@@ -199,3 +199,26 @@ test("MRL closed-loop proof rejects lifecycle dead ends and cycles", () => {
   });
   expect(cycleResult.obligations.some(item => item.code === "MRL-PROOF-TRANSITION-CYCLE")).toBe(true);
 });
+
+test("MRL closed-loop proof rejects caller-controlled transition facts", () => {
+  const source = `module mutable_lifecycle.
+    @input rel state(flow: string, current: string).
+    @input rel edge(flow: string, current: string, next: string, seconds: int).
+    rel responsibility(role: string, actor: string, case_id: string, dispatch: string).
+    rel candidate(action: string, case_id: string, seconds: int).
+    responsibility("operator", "op", F, "script") :- state(F, "created").
+    candidate("start", F, 10) :- state(F, "created").`;
+  const result = proveClosedLoop(buildRuleProgram([{ name: "mutable_lifecycle", source }]), {
+    state: [["default", "created"]],
+    edge: [["default", "created", "ready", 0]],
+  }, {
+    transitionRelation: "edge",
+    transitionSourceColumn: 1,
+    transitionTargetColumn: 2,
+    transitionDeadlineColumn: 3,
+    transitionScopeColumns: [0],
+    transitionTerminalTargets: ["ready"],
+  });
+  expect(result.ok).toBe(false);
+  expect(result.obligations.some(item => item.code === "MRL-PROOF-TRANSITION-MUTABLE")).toBe(true);
+});

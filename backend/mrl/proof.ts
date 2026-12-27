@@ -231,6 +231,8 @@ export function proveClosedLoop(program: RuleProgram, facts: Record<string, Row[
     const transitionRelationErrors = (code: string, message: string) => add(code, "failed", message, relation);
     if (!declaration) {
       transitionRelationErrors("MRL-PROOF-TRANSITION-MISSING", `required transition relation ${relation} is not declared`);
+    } else if (declaration.input || declaration.open) {
+      transitionRelationErrors("MRL-PROOF-TRANSITION-MUTABLE", "transition relation must be closed and derived");
     } else if (!transitions.length) {
       transitionRelationErrors("MRL-PROOF-TRANSITION-EMPTY", "transition relation has no declared edges");
     } else if (!terminals.size) {

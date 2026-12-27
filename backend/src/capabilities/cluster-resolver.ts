@@ -22,7 +22,7 @@ type RegistrySource = ClusterCapabilityRegistry | (() => Promise<ClusterCapabili
 
 const loadRegistry = async (source: RegistrySource) => typeof source === "function" ? source() : source;
 
-function matchesProjection(registration: ClusterCapabilityProjection, projection: Parameters<ClusterCapabilityProjectionResolver>[0]) {
+export function matchesClusterCapabilityProjection(registration: ClusterCapabilityProjection, projection: Parameters<ClusterCapabilityProjectionResolver>[0]) {
   return registration.projectionId === projection.projectionId
     && registration.clusterId === projection.clusterId
     && registration.nodeId === projection.nodeId
@@ -46,10 +46,12 @@ export function registryBackedClusterCapabilityResolver(
   const factory = options.clientFactory ?? httpClusterCapabilityRelayClient;
   return async projection => {
     const active = await (await loadRegistry(registry)).listRelayRegistrations(options.clusterId ?? projection.clusterId);
-    const registration = active.find(item => matchesProjection(item, projection));
+    const registration = active.find(item => matchesClusterCapabilityProjection(item, projection));
     if (!registration) throw new FactoryError("CLUSTER_CAPABILITY_PROJECTION_UNAVAILABLE", "集群能力投影不存在、已撤销或版本已变更");
     const client = await factory(registration);
     if (!client || typeof client.relay !== "function") throw new FactoryError("CLUSTER_CAPABILITY_RESOLVER_INVALID", "集群能力解析器未返回 relay 客户端");
+    if (client.registration && !matchesClusterCapabilityProjection(client.registration, projection))
+      throw new FactoryError("CLUSTER_CAPABILITY_RESOLVER_METADATA_MISMATCH", "集群能力解析器客户端元数据与来源不一致");
     return { ...client, registration, connectionEpoch: registration.connectionEpoch };
   };
 }

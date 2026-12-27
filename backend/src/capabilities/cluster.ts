@@ -71,6 +71,19 @@ const required = <T>(value: T | null | undefined, code: string, message: string)
   if (value == null) throw new FactoryError(code, message);
   return value;
 };
+function matchesProjection(registration: ClusterCapabilityProjection, projection: import("./common").ClusterCapabilityProjectionRef) {
+  return registration.projectionId === projection.projectionId
+    && registration.clusterId === projection.clusterId
+    && registration.nodeId === projection.nodeId
+    && registration.runtimeId === projection.runtimeId
+    && registration.sourceRevision === projection.sourceRevision
+    && registration.sourceGeneration === projection.sourceGeneration
+    && registration.lifecycleRef === projection.lifecycleRef
+    && (projection.machineId === undefined || registration.machineId === projection.machineId)
+    && (projection.sourceId === undefined || registration.sourceId === projection.sourceId)
+    && (projection.catalogDigest === undefined || registration.catalogDigest === projection.catalogDigest)
+    && (projection.connectionEpoch === undefined || registration.connectionEpoch === projection.connectionEpoch);
+}
 const id = (value: unknown, field: string) => typeof value === "string" && idPattern.test(value) ? value : fail("CLUSTER_CAPABILITY_INVALID", `${field} 无效`);
 const revision = (value: unknown, field: string) => typeof value === "string" && revisionPattern.test(value) ? value : fail("CLUSTER_CAPABILITY_INVALID", `${field} 无效`);
 function endpoint(value: unknown) {
@@ -281,9 +294,13 @@ export class ClusterCapabilityRegistry {
     const resolver = required<ClusterCapabilityTargetResolver>(this.targetResolver, "CLUSTER_CAPABILITY_RELAY_UNAVAILABLE", "目标节点未配置能力中继");
     const provider = required<Provider>(await resolver(this.project(row), request.operation), "CLUSTER_CAPABILITY_LIFECYCLE_UNAVAILABLE", "目标 Machine 生命周期不可用");
     if (request.operation === "catalog") {
+      const exposed = JSON.parse(row.surfaces_json) as ClusterCapabilitySurfaces;
       return { catalogDigest: row.catalog_digest, actions: provider.actions.map(action => ({ name: action.name, description: action.description.slice(0, 500), input: action.input,
         effect: (action.binding as { effect?: "read" | "write" } | undefined)?.effect,
-        revision: `sha256:${digest(JSON.stringify([row.source_revision, row.source_generation, action.name, action.input]))}` })), resources: provider.resources ?? [], prompts: provider.prompts ?? [] } satisfies ClusterCapabilityRelayCatalog;
+        revision: `sha256:${digest(JSON.stringify([row.source_revision, row.source_generation, action.name, action.input]))}` })),
+        resources: exposed.resources ? provider.resources ?? [] : [],
+        prompts: exposed.prompts ? provider.prompts ?? [] : [],
+      } satisfies ClusterCapabilityRelayCatalog;
     }
     if (request.operation === "call") {
       const action = required(provider.actions.find(item => item.name === request.actionId), "CLUSTER_CAPABILITY_ACTION_NOT_FOUND", "目标能力不存在");
@@ -447,6 +464,8 @@ export async function clusterCapabilityProvider(source: import("./common").Sourc
   if (!projection) throw new FactoryError("CLUSTER_CAPABILITY_INVALID", "缺少集群能力投影");
   const client = await resolver(projection);
   const registration = client.registration;
+  if (registration && !matchesProjection(registration, projection))
+    throw new FactoryError("CLUSTER_CAPABILITY_RESOLVER_METADATA_MISMATCH", "集群能力解析器返回了与来源不一致的投影元数据");
   const machineId = registration?.machineId ?? projection.machineId;
   const sourceId = registration?.sourceId ?? projection.sourceId;
   const catalogDigest = registration?.catalogDigest ?? projection.catalogDigest;
@@ -508,9 +527,9 @@ export async function clusterCapabilityProvider(source: import("./common").Sourc
       },
     };
   });
-  const resources = (catalog.resources ?? []).filter(item => !source.surfaces?.resources || typeof source.surfaces.resources === "string"
+  const resources = (registration?.surfaces.resources !== false ? catalog.resources ?? [] : []).filter(item => !source.surfaces?.resources || typeof source.surfaces.resources === "string"
     || source.surfaces.resources.allow.includes(item.uri));
-  const prompts = (catalog.prompts ?? []).filter(item => !source.surfaces?.prompts || typeof source.surfaces.prompts === "string"
+  const prompts = (registration?.surfaces.prompts !== false ? catalog.prompts ?? [] : []).filter(item => !source.surfaces?.prompts || typeof source.surfaces.prompts === "string"
     || source.surfaces.prompts.allow.includes(item.name));
   return {
     actions,

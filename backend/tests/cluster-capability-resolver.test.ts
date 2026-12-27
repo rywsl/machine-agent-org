@@ -5,6 +5,7 @@ import { FakeClock } from "../src/legacy/foundation";
 import { Catalog } from "../src/capabilities/catalog";
 import { ClusterCapabilityRegistry } from "../src/capabilities/cluster";
 import { inProcessClusterCapabilityRelayClient, registryBackedClusterCapabilityResolver, guardedClusterCapabilityTargetResolver } from "../src/capabilities/cluster-resolver";
+import { clusterCapabilityProvider } from "../src/capabilities/cluster";
 import type { Provider } from "../src/capabilities/common";
 
 const lifecycleRef = "sha256:" + "b".repeat(64);
@@ -99,6 +100,32 @@ test("registry-backed resolver fails closed on stale and revoked projections", a
     await expect(resolver(projection)).rejects.toMatchObject({ code: "CLUSTER_CAPABILITY_PROJECTION_UNAVAILABLE" });
     await source.revoke(base.projectionId);
     await expect(resolver(projection)).rejects.toMatchObject({ code: "CLUSTER_CAPABILITY_PROJECTION_UNAVAILABLE" });
+  } finally {
+    await sourceDb.close();
+    await targetDb.close();
+  }
+});
+
+test("resolver rejects a relay client whose protected registration does not match the source", async () => {
+  const sourceDb = await db();
+  const targetDb = await db();
+  const source = await new ClusterCapabilityRegistry(sourceDb).open();
+  const target = await new ClusterCapabilityRegistry(targetDb).open();
+  try {
+    const published = await target.register(base);
+    const registration = { ...published.projection, endpoint: base.endpoint, token: published.authToken };
+    const resolver = registryBackedClusterCapabilityResolver(source, {
+      clientFactory: () => ({
+        registration: { ...registration, machineId: "machine-other" },
+        connectionEpoch: registration.connectionEpoch,
+        relay: async () => ({ catalogDigest: digest, actions: [], resources: [], prompts: [] }),
+      }),
+    });
+    await source.register(base);
+    const projection = { projectionId: base.projectionId, clusterId: base.clusterId, nodeId: base.nodeId, runtimeId: base.runtimeId,
+      sourceRevision: base.sourceRevision, sourceGeneration: base.sourceGeneration, lifecycleRef, machineId: base.machineId };
+    await expect(clusterCapabilityProvider({ id: "remote", machine: base.machineId, protocol: "mcp", clusterProjection: projection, allow: {} }, resolver))
+      .rejects.toMatchObject({ code: "CLUSTER_CAPABILITY_RESOLVER_METADATA_MISMATCH" });
   } finally {
     await sourceDb.close();
     await targetDb.close();

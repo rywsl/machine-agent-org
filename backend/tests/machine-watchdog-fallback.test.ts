@@ -5,7 +5,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SqliteStore } from "../src/db";
 import { MachineDevelopment, type MachineActor, type MachineDevelopmentRecord } from "../src/machine-development";
+import { FakeClock } from "../src/legacy/foundation";
+import { MachineWebPlatform } from "../src/machine-web-platform";
 import { LocalBlobProvider } from "../src/providers";
+import { LocalProvider } from "../src/legacy/sandbox";
 
 test("supervisor recovery helpers apply failure and timeout with epoch or generation fencing", async () => {
   const root = mkdtempSync(join(tmpdir(), "mao-machine-recovery-helper-"));
@@ -46,6 +49,38 @@ test("supervisor recovery helpers apply failure and timeout with epoch or genera
       expectedGeneration: 1, at: at(4), reason: "stale_generation",
     })).toMatchObject({ status: "blocked", generation: 0 });
   } finally {
+    store.close();
+    await rm(root, { recursive: true, force: true, maxRetries: 3 });
+  }
+});
+
+test("Machine Web watchdog applies a due timeout once and records the safe hold", async () => {
+  const root = mkdtempSync(join(tmpdir(), "mao-machine-watchdog-"));
+  const clock = new FakeClock(new Date("2026-12-27T00:00:00.000Z"));
+  const store = new SqliteStore(":memory:", ":memory:", { clock });
+  const platform = new MachineWebPlatform({
+    root, store, blob: new LocalBlobProvider(join(root, "cas")), provider: () => new LocalProvider(),
+  });
+  try {
+    const system = store.createBusinessSystem({ name: "Watchdog" });
+    const foreman: MachineActor = { role: "foreman", id: "watchdog-foreman", businessSystemId: system.id };
+    const created = await platform.development.execute("machine.dev.create", { systemId: system.id, name: "Watchdog Machine" }, foreman) as MachineDevelopmentRecord;
+    await platform.development.execute("machine.runtime.create", {
+      systemId: system.id, machineId: created.machineId, runtimeId: "watchdog-runtime", kind: "local",
+      totalDeadline: "2026-12-27T00:00:10.000Z",
+    }, foreman);
+    await platform.development.transitionRuntimeLifecycle(created.machineId, "start", { at: "2026-12-27T00:00:01.000Z" });
+    clock.advance(20);
+    await platform.superviseLifecycles();
+    const first = (await platform.development.get(created.machineId))?.state.runtimeLifecycle;
+    expect(first).toMatchObject({ status: "blocked", generation: 0 });
+    expect(first?.evidence.some(item => item.type === "timeout" && item.reason === "watchdog_timeout_safe_fallback")).toBe(true);
+    await platform.superviseLifecycles();
+    const second = (await platform.development.get(created.machineId))?.state.runtimeLifecycle;
+    expect(second?.generation).toBe(0);
+    expect(second?.evidence.filter(item => item.type === "timeout")).toHaveLength(1);
+  } finally {
+    await platform.close();
     store.close();
     await rm(root, { recursive: true, force: true, maxRetries: 3 });
   }

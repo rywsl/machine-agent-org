@@ -68,6 +68,19 @@ test("replace fences the old projection before closing its provider", async () =
   await expect(directory.resolve(second, "catalog")).resolves.toMatchObject({ actions: [{ name: "second" }] });
 });
 
+test("an in-flight readiness probe cannot return a revoked or replaced provider", async () => {
+  let release!: (ready: boolean) => void;
+  const pending = new Promise<boolean>(resolve => { release = resolve; });
+  const directory = new ClusterCapabilityTargetDirectory();
+  const first = projection();
+  const second = projection({ sourceGeneration: "source-generation-2", connectionEpoch: 2 });
+  await directory.register({ projection: first, provider: provider(), isReady: () => pending });
+  const resolving = directory.resolve(first, "catalog");
+  await directory.replace({ projection: second, provider: provider() });
+  release(true);
+  await expect(resolving).rejects.toMatchObject({ code: "CLUSTER_CAPABILITY_TARGET_STALE" });
+});
+
 test("revoke removes the target and closes its provider", async () => {
   const closed: string[] = [];
   const directory = new ClusterCapabilityTargetDirectory();

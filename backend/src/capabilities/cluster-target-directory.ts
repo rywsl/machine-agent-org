@@ -96,6 +96,12 @@ export class ClusterCapabilityTargetDirectory {
       try { ready = await entry.isReady(entry.projection, operation); } catch { ready = false; }
       if (!ready) throw new FactoryError("CLUSTER_CAPABILITY_LIFECYCLE_UNAVAILABLE", "目标 Machine 生命周期未就绪", { projectionId: projection.projectionId });
     }
+    // A readiness probe can yield while another lifecycle transition replaces
+    // or revokes the target. Re-check the map before returning the provider so
+    // an in-flight resolve can never resurrect an old generation.
+    const current = this.entries.get(projection.projectionId);
+    if (!current) throw unavailable("集群能力目标已撤销", { projectionId: projection.projectionId });
+    if (current !== entry) throw stale("集群能力目标在解析期间已替换", { projectionId: projection.projectionId });
     return entry.provider;
   }
 

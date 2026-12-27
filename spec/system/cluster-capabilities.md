@@ -57,6 +57,7 @@
 - 验收：`backend/tests/cluster-capability-target-directory.test.ts#target directory requires an exact machine/runtime/source identity`
 - 验收：`backend/tests/cluster-capability-target-directory.test.ts#target directory fails closed when the runtime is not ready`
 - 验收：`backend/tests/cluster-capability-target-directory.test.ts#replace fences the old projection before closing its provider`
+- 验收：`backend/tests/cluster-capability-target-directory.test.ts#an in-flight readiness probe cannot return a revoked or replaced provider`
 - 验收：`backend/tests/cluster-capability-target-directory.test.ts#revoke removes the target and closes its provider`
 
 ## 8. 错误示范与正确示范

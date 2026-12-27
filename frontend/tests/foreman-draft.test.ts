@@ -9,7 +9,7 @@ import { createForemanDraft, createForemanDrafts } from "../src/foreman-draft";
 import { sessionTranscript } from "../src/foreman-talk-history";
 import { hostActions } from "../src/components/ExecutionHosts";
 import { approvedAccounts, registrationTitle, bindingScope, replacementGrant, type Binding } from "../src/components/HostBindings";
-import { gitGrant, gitHostKey } from "../src/components/GitConnections";
+import { gitMigrationOptions } from "../src/components/GitConnections";
 import { RecoveryItem, reviewAction } from "../src/components/RecoveryInbox";
 import { delta, conflictActions, SessionList } from "../src/components/ForemanSessions";
 import { foremanDefaultWidthCss, foremanDefaultWidthPercent } from "../src/components/ForemanResizeHandle";
@@ -97,19 +97,17 @@ test("delegated login choices distinguish Operator actions and pin the Git host 
   expect(registrationTitle("zh-CN",chat,names)).toBe("厂长对话 · 会话");
   expect(registrationTitle("zh-CN",browser,names)).toBe("报表工位 · save · 提交表单");
   const target={scope:"space",version:3,resourceId:"git:reports",branch:"main",name:"Windows",hostId:"alpha",
-    action:"git.fetch" as const,login:"ssh-agent" as const};
-  const form=new FormData();
-  for(const [key,value] of Object.entries({hours:"1",interval:"45",token:"must-stay-local",privateKey:"private",access:"write",account:"reports"}))form.set(key,value);
-  expect(gitGrant(form,"token",target)).toEqual({url:"",account:"reports",login:"ssh-agent",ttlSeconds:3600,write:false,autoFetchMinutes:45,
-    hostBinding:{scope:"space",resourceId:"git:reports",expectedVersion:3,branch:"main"}});
-  expect(gitGrant(form,"github-app",{...target,action:"git.push"})).toMatchObject({autoFetchMinutes:0,write:true});
-  form.set("url","ssh://git@example.invalid/orders");
-  form.set("privateKey","synthetic");
-  expect(gitGrant(form,"github-app",{...target,login:"deploy-key"})).toEqual({
-    login:"deploy-key",write:false,ttlSeconds:3600,autoFetchMinutes:45,
-    hostBinding:{resourceId:target.resourceId,scope:target.scope,expectedVersion:target.version,branch:target.branch}});
-  for(const change of [{branch:"other"},{scope:"other"},{hostId:"other"},{version:4},{action:"git.push" as const}])
-    expect(gitHostKey({...target,...change})).not.toBe(gitHostKey(target));
+    action:"git.fetch" as const,login:"token",token:"must-stay-local",privateKey:"private"};
+  const remote={id:"original",url:"https://github.com/company/orders",account:"reports",login:"manager",write:false,
+    migrationRequired:true,expiresAt:Date.now()+60_000,hostBinding:target};
+  const identities=[{id:"local",provider:"github" as const,host:"github.com",account:"reports",label:"Local"}];
+  const repo={repoId:"orders",remote,hostBindings:[target]};
+  const [choice]=gitMigrationOptions("zh-CN",repo,identities);
+  expect(choice.input).toEqual({hostBinding:{scope:"space",resourceId:"git:reports",expectedVersion:3,branch:"main"}});
+  for(const change of [{branch:"other"},{scope:"other"},{hostId:"other"},{action:"git.push" as const},{login:"manager"},{login:"deploy-key"},{login:"ssh-agent"}])
+    expect(gitMigrationOptions("zh-CN",{...repo,hostBindings:[{...target,...change}]},identities)).toEqual([]);
+  expect(gitMigrationOptions("zh-CN",{...repo,hostBindings:[]},identities)).toEqual([]);
+  expect(gitMigrationOptions("zh-CN",{...repo,hostBindings:[{...target,version:4}]},identities)[0].key).not.toBe(choice.key);
 });
 
 test("restored Foreman turns require evidence and never offer automatic replay",()=>{
@@ -149,11 +147,14 @@ test("managed host, Git, evidence and revision controls preserve approval bounda
     action:"machine.call",resourceId:"machine:m",expiresAt:prior.expiresAt});
   for (const overrides of [{revoked:false},{expiresAt:0},{checkpoint:{}},{reservation:{}},{deviceId:"gpu-1"}])
     expect(replacementGrant({...prior,...overrides},"h2")).toBeUndefined();
-  const form=new FormData();
-  form.set("access","write");form.set("token","fixture");form.set("privateKey","fixture-pem");form.set("hours","12");
-  expect(gitGrant(form,"public")).toEqual({url:"",login:"public",write:false,ttlSeconds:43200,autoFetchMinutes:0});
-  expect(gitGrant(form,"token")).not.toHaveProperty("privateKey");
-  expect(gitGrant(form,"ssh-agent")).not.toHaveProperty("token");
+  const remote={id:"manager",url:"https://gitlab.example:8443/group/project",login:"manager",account:"old",write:false,
+    expiresAt:Date.now()+60_000,migrationRequired:true};
+  const identity={id:"new",host:"gitlab.example:8443",provider:"gitlab" as const,account:"",label:"GitLab",token:"fixture",privateKey:"fixture-pem"};
+  const repo={remote,hostBindings:[],repoId:"project"};
+  const options=gitMigrationOptions("zh-CN",repo,[identity,{...identity,host:"gitlab.example",id:"foreign"}]);
+  expect(options.map(option=>option.input)).toEqual([{identityId:"new"}]);
+  for(const change of [{login:"public"},{login:"token"},{login:"ssh-agent"},{migrationRequired:false},{expiresAt:0},{url:"http://gitlab.example:8443/group/project"}])
+    expect(gitMigrationOptions("zh-CN",{...repo,remote:{...remote,...change}},[identity])).toEqual([]);
   expect(reviewAction({kind:"delivery",value:{effect_id:"x",operation:"git.push",target_id:"repo",spec_hash:"test",fence:1}})).toBe("git");
   const a={size:3,digest:"a"}, b={size:3,digest:"b"};
   expect(delta({keep:a,edit:a,remove:b},{keep:a,edit:b,added:a}).map(row=>row.path)).toEqual(["added","edit","remove"]);

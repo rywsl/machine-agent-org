@@ -5,6 +5,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Page } from "rebrowser-puppeteer-core";
 import type { BackendApp } from "../src/server";
+import { loadRepository, saveRepository } from "../src/git-gateway";
+import { VaultStore } from "../src/vault";
 import { operatorCredentialKey } from "../src/operator-credential-delegation";
 import { businessResourceSignal } from "../src/business-resource-grants";
 import { loginSpec } from "../src/browser-authorization";
@@ -288,7 +290,8 @@ if (chrome) {
     const puppeteer = fromWeb("rebrowser-puppeteer-core").default;
     const root = mkdtempSync(join(tmpdir(), "mao-settings-ui-"));
     const dbPath = join(root, "factory.db");
-    const app = startServer({ storageRoot: root, dbPath, legacyPath: dbPath, port: 0, hostname: "127.0.0.1", dispatchWork: false, browser });
+    const vault = new VaultStore(join(root, "vault.json"), join(root, "vault.key"), undefined, {});
+    const app = startServer({ storageRoot: root, dbPath, legacyPath: dbPath, port: 0, hostname: "127.0.0.1", dispatchWork: false, browser, vault });
     try {
       const browser = await puppeteer.launch({ executablePath: chrome, headless: true, userDataDir: join(root, "chrome") });
       try {
@@ -815,8 +818,11 @@ if (chrome) {
   test("host selectors show the approved Operator action and do not fall back after a Git grant disappears", {timeout:45_000},()=>withPage(async(page,url,app)=>{
     const scope=app.store.createBusinessSystem({name:"Sales"}).id;
     const registration={resourceId:"harness:operator:reports",scope,action:"harness.operator",ownerVersion:"approved"};
-    const choice={hostId:"node-1",name:"Office",scope,resourceId:"git:report",version:4,branch:"orders",login:"ssh-agent",action:"git.push"};
+    const choice={hostId:"node-1",name:"Office",scope,resourceId:"git:report",version:4,branch:"orders",login:"token",action:"git.push"};
+    const remote={id:"original",login:"manager",migrationRequired:true,url:"https://github.com/team/reports.git",account:"alice",
+      write:true,expiresAt:Date.now()+60_000,hostBinding:choice};
     let granted=true;
+    let migration:Record<string,unknown>|undefined;
     await page.setRequestInterception(true);
     page.on("request",async request=>{
       const path=new URL(request.url()).pathname;
@@ -825,7 +831,13 @@ if (chrome) {
         capability:{cpu:2,memoryMiB:1024,platform:"linux",arch:"x64",bun:"1",capabilities:["host.harness.1"],gpus:[],
           ownerResources:[registration,{...registration,scope:"other",ownerVersion:"not-approved"}]}}]});
       if(path==="/api/v1/business-systems/"+scope+"/units")return reply({items:[{id:"reports",kind:"operator",name:"报表工位"}]});
-      if(path==="/api/v1/git/repositories")return reply({gitEngine:"typescript",repositories:[{repoId:"ui",tokens:[],hostBindings:granted?[choice]:[]}]});
+      if(path==="/api/v1/git/repositories")return reply({gitEngine:"typescript",repositories:[{
+        repoId:"ui",tokens:[],remote:migration?{...remote,login:"token",migrationRequired:false}:remote,hostBindings:granted?[choice]:[],
+      }]});
+      if(path==="/api/v1/git/migrate"&&request.method()==="POST"){
+        migration=JSON.parse(request.postData()!);
+        return reply({result:{connectionId:"replaced"}});
+      }
       return request.continue();
     });
     await page.goto(url,{waitUntil:"domcontentloaded"});
@@ -842,26 +854,46 @@ if (chrome) {
     await page.select(registrationField,"approved");
     expect(await page.$eval(root+" .config-grid",el=>el.textContent)).toContain("允许动作工位执行");
     await page.click(".git-connections summary");
-    const picker=".git-connections .session-actions select";
-    await page.waitForFunction(selector=>document.querySelector(selector)?.textContent?.includes("ui"),{},picker);
-    await page.select(picker,"ui");
-    const form=".git-connections .floor-form";
-    const target=form+" select:has(option[value=local])";
+    const form=".git-migration";
+    const target=form+" select";
+    const submit=form+" .secondary-button";
+    const refresh=".git-connections > .session-actions button";
     await page.waitForSelector(target);
     const branch=await page.$eval(target,el=>Array.from((el as HTMLSelectElement).options).find(o=>o.text.includes("Office · orders · 推送"))!.value);
     await page.select(target,branch);
-    expect(await page.$eval(form,el=>el.textContent)).toContain("允许动作推送");
-    expect(await page.$eval(form+" input[name=interval]",el=>(el as HTMLInputElement).disabled)).toBe(true);
+    await page.waitForSelector(submit+":enabled");
     expect(await page.$$(form+" input[name=token]")).toHaveLength(0);
     granted=false;
-    await page.click(".git-connections > .session-actions button");
-    await page.waitForSelector(form+" button[type=submit]:disabled");
-    expect(await page.$eval(target,el=>(el as HTMLSelectElement).value)).toBe(branch);
-    await page.select(target,"local");
-    await page.waitForSelector(form+" button[type=submit]:enabled");
+    await page.click(refresh);
+    await page.waitForSelector(target,{hidden:true});
+    expect(await page.$eval(form,el=>el.textContent)).toContain("请先在原主机授权此分支的账号。");
+    expect(await page.$(submit)).toBeNull();
+    granted=true;
+    await page.click(refresh);
+    await page.waitForSelector(submit+":disabled");
+    expect(await page.$eval(target,el=>(el as HTMLSelectElement).value)).toBe("");
+    expect(migration).toBeUndefined();
+    await page.select(target,branch);
+    page.once("dialog",dialog=>void dialog.accept());
+    await page.click(submit);
+    await page.waitForSelector(form,{hidden:true});
+    expect(typeof migration?.requestId).toBe("string");
+    expect(migration).toEqual({repoId:"ui",connectionId:"original",requestId:migration?.requestId,
+      hostBinding:{scope,resourceId:choice.resourceId,branch:"orders",expectedVersion:4}});
   }));
 
-  test("Git settings register a repository and isolate revoked client tokens from remote login", { timeout: 45_000 }, () => withPage(async (page,url) => {
+  test("Git settings register an identity and isolate revoked client tokens from remote login", { timeout: 45_000 }, () => withPage(async (page,url,app) => {
+    const {db,git}=await app.management.start();
+    const gateway=await git();
+    const repoId="ui-repo";
+    const post=async(action:string,data:Record<string,unknown>={})=>{
+      const response=await gateway.handle(new Request(url+"api/v1/git/"+action,{
+        method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({repoId,requestId:crypto.randomUUID(),...data}),
+      }),true);
+      expect(response!.ok).toBe(true);
+      return await response!.json() as {token:string;result:{tokenId:string}};
+    };
+    const inventory=()=>page.evaluate(async()=>await (await fetch("/api/v1/git/repositories")).json());
     await page.evaluateOnNewDocument(() => localStorage.setItem("mao-m18-web-layout", JSON.stringify({ theme: "dark" })));
     await page.setViewport({width:375,height:800});
     await page.goto(url,{waitUntil:"domcontentloaded"});
@@ -869,48 +901,87 @@ if (chrome) {
     await page.evaluate(()=>document.querySelectorAll<HTMLButtonElement>(".sidebar .nav-item")[4].click());
     await page.waitForSelector(".git-connections summary");
     await page.click(".git-connections summary");
-    await page.waitForSelector(".git-connections input[name=name]");
-    await expectFormFields(page, ".git-connections input, .git-connections select", 2);
-    const rows = await page.$$eval(".git-connections > .session-actions", groups => groups.map(group => {
+    const form=".git-connections .floor-form";
+    const account=form+" input[name=account]";
+    const password=form+" input[name=token]";
+    await page.waitForSelector(account);
+    expect(await page.$(".git-connections input[name=name]")).toBeNull();
+    expect(await page.$(".git-migration")).toBeNull();
+    await expectFormFields(page, form+" :is(input,select)", 5);
+    const rows = await page.$$eval(form+" .config-field", groups => groups.map(group => {
       const field = group.querySelector("input,select")!;
-      const button = group.querySelector("button")!;
       return {
-        label: field.closest("label")?.querySelector("span")?.textContent,
+        label: group.querySelector("span")?.textContent,
         color: getComputedStyle(field).backgroundColor,
         fits: group.scrollWidth <= group.clientWidth,
-        aligned: field.getBoundingClientRect().height === button.getBoundingClientRect().height,
+        height: field.getBoundingClientRect().height,
       };
     }));
-    expect(rows.map(row => row.label)).toEqual(["代码仓库", "名称"]);
+    expect(rows.map(row => row.label)).toEqual(["平台","账号","显示名称（可选）","GitLab 服务域名","Personal Access Token"]);
     for (const row of rows) {
       expect(row.color).not.toBe("rgb(255, 255, 255)");
-      expect(row.fits && row.aligned).toBe(true);
+      expect(row.fits).toBe(true);
+      expect(row.height).toBe(rows[0].height);
     }
-    await page.type(".git-connections input[name=name]","ui-repo");
-    await page.waitForFunction(() => document.activeElement?.matches(".git-connections input[name=name]") &&
-      getComputedStyle(document.activeElement).boxShadow !== "none");
+    await page.type(account,"alice");
+    await page.waitForFunction(selector => document.activeElement?.matches(selector) &&
+      getComputedStyle(document.activeElement).boxShadow !== "none",{},account);
+    const pat="synthetic-ui-git-identity-token";
+    expect(await page.$eval(password,el=>(el as HTMLInputElement).type)).toBe("password");
+    await page.type(password,pat);
     await page.setViewport({width:1366,height:800});
-    const created=page.waitForResponse(r=>r.request().method()==="POST"&&r.url().endsWith("/git/repositories"));
-    await page.click(".git-connections button[type=submit]");
-    expect((await created).ok()).toBe(true);
-    await page.waitForSelector(".git-connections .control-entry details summary");
-    await page.click(".git-connections .control-entry details summary");
-    await expectFormFields(page, ".git-connections details :is(input,select)", 2);
-    const granted=page.waitForResponse(r=>r.url().endsWith("/git/tokens"));
-    await page.click(".git-connections details button[type=submit]");
-    expect((await granted).ok()).toBe(true);
-    await page.waitForSelector(".git-connections details input[readonly]");
-    await expectFormFields(page, ".git-connections details input[readonly]", 1);
-    expect(await page.$eval(".git-connections details input[readonly]",el=>(el as HTMLInputElement).value.startsWith("mao_git_"))).toBe(true);
-    await page.waitForSelector(".git-connections details .text-button:enabled");
+    const created=page.waitForResponse(r=>r.request().method()==="POST"&&r.url().endsWith("/git/identities"));
+    await page.click(form+" button[type=submit]");
+    const response=await created;
+    expect(response.ok()).toBe(true);
+    const {result:{identityId}}=await response.json();
+    const revoke=".git-identity-entry:not(.git-migration) .git-revoke";
+    await page.waitForSelector(revoke+":enabled");
+    expect(await page.$eval(password,el=>(el as HTMLInputElement).value)).toBe("");
+    expect(await page.evaluate(()=>document.body.textContent+JSON.stringify(localStorage))).not.toContain(pat);
+    expect((await inventory()).repositories).toHaveLength(0);
+    await post("repositories");
+    const legacyUrl="https://github.com/team/reports.git";
+    await saveRepository(db,{...await loadRepository(db,repoId),remote:{
+      id:"original",url:legacyUrl,login:"manager",account:"alice",write:false,expiresAt:Date.now()+60_000,autoFetchMinutes:0,nextAt:0,
+    }});
+    const grant=await post("tokens");
+    expect(grant.token.startsWith("mao_git_")).toBe(true);
+    expect((await inventory()).repositories[0].tokens).toMatchObject([{id:grant.result.tokenId}]);
+    await page.click(".git-connections > .session-actions button");
+    await page.waitForSelector(".git-migration select");
+    await page.select(".git-migration select",identityId);
     page.once("dialog",dialog=>void dialog.accept());
-    const revoked=page.waitForResponse(r=>r.url().endsWith("/git/revoke"));
-    await page.click(".git-connections details .text-button");
+    const migrated=page.waitForResponse(r=>r.url().endsWith("/git/migrate"));
+    await page.click(".git-migration .secondary-button");
+    expect((await migrated).ok()).toBe(true);
+    await page.waitForSelector(".git-migration",{hidden:true});
+    await post("revoke",{tokenId:grant.result.tokenId});
+    const after=await inventory();
+    expect(after.repositories[0]).toMatchObject({repoId,tokens:[],remote:{url:legacyUrl,login:"token",account:"alice",identityId,write:false}});
+    expect(JSON.stringify(after)).not.toContain("mao_git_");
+    expect(JSON.stringify(after)).not.toContain(pat);
+    page.once("dialog",dialog=>void dialog.accept());
+    const revoked=page.waitForResponse(r=>r.url().endsWith("/git/identity-revoke"));
+    await page.click(revoke);
     expect((await revoked).ok()).toBe(true);
-    await page.waitForSelector(".git-connections details input[readonly]",{hidden:true});
-    const inventory=await page.evaluate(async()=>await (await fetch("/api/v1/git/repositories")).json());
-    expect(inventory.repositories[0]).toMatchObject({repoId:"ui-repo",tokens:[],remote:null});
-    expect(JSON.stringify(inventory)).not.toContain("mao_git_");
+    await page.waitForSelector(revoke,{hidden:true});
+    expect(await gateway.identities.list()).toEqual([]);
+    await post("repositories",{repoId:"expired"});
+    await saveRepository(db,{...await loadRepository(db,"expired"),remote:{
+      id:"expired-login",url:legacyUrl,login:"manager",account:"alice",write:false,expiresAt:1,autoFetchMinutes:0,nextAt:0,
+    }});
+    await page.click(".git-connections > .session-actions button");
+    await page.waitForSelector(".git-migration .git-revoke:enabled");
+    expect(await page.$eval(".git-migration",el=>el.textContent)).toContain("Git 连接已过期");
+    expect(await page.$(".git-migration select")).toBeNull();
+    page.once("dialog",dialog=>void dialog.accept());
+    const disconnected=page.waitForResponse(r=>r.url().endsWith("/git/disconnect"));
+    await page.click(".git-migration .git-revoke");
+    expect((await disconnected).ok()).toBe(true);
+    await page.waitForSelector(".git-migration",{hidden:true});
+    expect((await loadRepository(db,"expired")).remote).toBeNull();
+    expect((await loadRepository(db,repoId)).remote?.identityId).toBe(identityId);
   }));
 
   test("Foreman restore review keeps the old turn paused until explicit verified continuation",{timeout:45_000},()=>withPage(async(page,url,app)=>{

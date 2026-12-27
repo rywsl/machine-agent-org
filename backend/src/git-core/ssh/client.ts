@@ -89,17 +89,17 @@ class SocketConnection {
       this.buffer = Buffer.concat([this.buffer, Buffer.from(chunk)]);
       const dataWaiters = this.dataWaiters.splice(0);
       for (const resolve of dataWaiters) resolve();
-      if (this.packetMode) this.pump();
+      if (this.packetMode) this.pumpSafely();
     });
     socket.on("error", error => {
       this.error = error;
-      this.pump();
+      this.pumpSafely();
       const dataWaiters = this.dataWaiters.splice(0);
       for (const resolve of dataWaiters) resolve();
     });
     socket.on("close", () => {
       if (!this.error) this.error = new Error("SSH connection closed");
-      this.pump();
+      this.pumpSafely();
       const dataWaiters = this.dataWaiters.splice(0);
       for (const resolve of dataWaiters) resolve();
     });
@@ -152,7 +152,7 @@ class SocketConnection {
         this.buffer = this.buffer.subarray(end + 2);
         if (!line.startsWith("SSH-2.0-") && !line.startsWith("SSH-1.99-")) continue;
         this.packetMode = true;
-        this.pump();
+        this.pumpSafely();
         return line;
       }
       if (this.buffer.length > 8192) throw new SshTransportError(sshErrorCodes.protocol, "SSH server identification is too long");
@@ -178,7 +178,7 @@ class SocketConnection {
       cipher: createCipheriv("aes-128-ctr", keys.keyS2C, keys.ivS2C),
       mac: keys.macS2C,
     };
-    this.pump();
+    this.pumpSafely();
   }
 
   private async waitForData(signal?: AbortSignal): Promise<void> {
@@ -207,6 +207,15 @@ class SocketConnection {
     const waiter = this.waiters.shift();
     if (waiter) waiter(packet);
     else this.queue.push(packet);
+  }
+
+  private pumpSafely(): void {
+    try {
+      this.pump();
+    } catch (error) {
+      this.error = error instanceof Error ? error : new Error(String(error));
+      while (this.waiters.length) this.waiters.shift()!(Buffer.alloc(0));
+    }
   }
 
   private pump(): void {
@@ -277,7 +286,7 @@ class SocketConnection {
         if (this.error) reject(this.error);
         else resolve(value);
       });
-      this.pump();
+      this.pumpSafely();
     });
   }
 

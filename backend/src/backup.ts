@@ -1,8 +1,8 @@
 import { createHash } from "node:crypto";
-import { chmodSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { copyFile, open } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { basename, dirname, join, resolve, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { inflateSync } from "node:zlib";
 import type { Database } from "bun:sqlite";
 import { FactoryError } from "./legacy/errors";
@@ -12,7 +12,18 @@ import { holdRestoredWork, maintenanceDrain } from "./backup-recovery";
 import { ManagedDatabase } from "./sqlite";
 import { assertAllowedTable } from "./sql";
 import { LocalMachineGit } from "./machine-git-local";
-import { deflate, gitBundle, loose, readGitBundle, sha1, unpackGit, type GitObject, type GitObjects } from "./machine-git-pack";
+import {
+  deflate,
+  gitBundle,
+  loose,
+  readGitBundle,
+  SHA1_PACK_FORMAT,
+  SHA256_PACK_FORMAT,
+  unpackGit,
+  type GitObject,
+  type GitObjects,
+  type GitPackFormat,
+} from "./machine-git-pack";
 import { collectManagementRoots } from "./management-retention";
 import { resolveStorageProviderConfig } from "./providers";
 import { assertIndependentConstitutionAuthority } from "./constitution-authority";
@@ -412,6 +423,9 @@ function secretNames(root: string): string[] {
 type RegistryObjectKind = "blob" | "tree" | "commit" | "tag";
 type RegistryObject = { kind: RegistryObjectKind; body: Buffer };
 const registryOid = /^[0-9a-f]{40}$/;
+const registryOidFor = (format: "sha1" | "sha256") => new RegExp(`^[0-9a-f]{${format === "sha1" ? 40 : 64}}$`);
+const registryHash = (raw: Uint8Array, format: "sha1" | "sha256") => createHash(format).update(raw).digest("hex");
+const registryPackFormat = (format: "sha1" | "sha256"): GitPackFormat => format === "sha1" ? SHA1_PACK_FORMAT : SHA256_PACK_FORMAT;
 
 function registryError(code: string, message: string, path?: string): never {
   throw new FactoryError(code, message, path ? { path } : undefined);
@@ -437,18 +451,18 @@ function registryGitDirectory(source: string): { root: string; git: string } {
 function registryFormat(git: string, source: string): "sha1" | "sha256" {
   const config = stat(join(git, "config"))?.isFile() ? readFileSync(join(git, "config"), "utf8") : "";
   const objectFormat = /^\s*objectFormat\s*=\s*(sha1|sha256)\s*$/mi.exec(config)?.[1] ?? "sha1";
-  if (objectFormat !== "sha1") registryError("BACKUP_UNSUPPORTED", "Registry 的 SHA-256 对象格式尚未支持", source);
-  return objectFormat;
+  return objectFormat as "sha1" | "sha256";
 }
 
-function registryRefs(git: string): Map<string, string> {
+function registryRefs(git: string, format: "sha1" | "sha256"): Map<string, string> {
+  const oid = registryOidFor(format);
   const refs = new Map<string, string>();
   const packed = join(git, "packed-refs");
   if (stat(packed)?.isFile()) {
     for (const line of readFileSync(packed, "utf8").split(/\r?\n/)) {
       if (!line || line.startsWith("#") || line.startsWith("^")) continue;
       const [id, ref, ...extra] = line.split(" ");
-      if (!registryOid.test(id) || !ref || extra.length || !registryRefName(ref)) registryError("BACKUP_SOURCE_CORRUPT", "Registry 的 packed refs 格式不合法", packed);
+      if (!oid.test(id) || !ref || extra.length || !registryRefName(ref)) registryError("BACKUP_SOURCE_CORRUPT", "Registry 的 packed refs 格式不合法", packed);
       refs.set(ref, id);
     }
   }
@@ -461,7 +475,7 @@ function registryRefs(git: string): Map<string, string> {
       else if (entry.isFile()) {
         const ref = child;
         const id = readFileSync(join(git, ref), "utf8").trim();
-        if (!registryRefName(ref) || !registryOid.test(id)) registryError("BACKUP_SOURCE_CORRUPT", "Registry 的 ref 格式不合法", join(git, ref));
+        if (!registryRefName(ref) || !oid.test(id)) registryError("BACKUP_SOURCE_CORRUPT", "Registry 的 ref 格式不合法", join(git, ref));
         refs.set(ref, id);
       }
     }
@@ -470,7 +484,8 @@ function registryRefs(git: string): Map<string, string> {
   return refs;
 }
 
-function registryHead(git: string, refs: Map<string, string>): { head: string | null; oid: string } {
+function registryHead(git: string, refs: Map<string, string>, format: "sha1" | "sha256"): { head: string | null; oid: string } {
+  const oid = registryOidFor(format);
   const text = readFileSync(join(git, "HEAD"), "utf8").trim();
   if (text.startsWith("ref: ")) {
     const head = text.slice(5);
@@ -479,26 +494,27 @@ function registryHead(git: string, refs: Map<string, string>): { head: string | 
     if (!oid) registryError("BACKUP_SOURCE_CORRUPT", "Registry 的 HEAD 引用不存在", join(git, "HEAD"));
     return { head, oid };
   }
-  if (!registryOid.test(text)) registryError("BACKUP_SOURCE_CORRUPT", "Registry 的 detached HEAD 不合法", join(git, "HEAD"));
+  if (!oid.test(text)) registryError("BACKUP_SOURCE_CORRUPT", "Registry 的 detached HEAD 不合法", join(git, "HEAD"));
   return { head: null, oid: text };
 }
 
-function registryObjects(git: string): GitObjects {
+function registryObjects(git: string, format: "sha1" | "sha256"): GitObjects {
+  const oid = registryOidFor(format);
   const objects: GitObjects = new Map();
   const looseRoot = join(git, "objects");
   if (stat(looseRoot)?.isDirectory()) {
     for (const directory of readdirSync(looseRoot, { withFileTypes: true })) {
       if (!directory.isDirectory() || !/^[0-9a-f]{2}$/.test(directory.name)) continue;
       for (const file of readdirSync(join(looseRoot, directory.name))) {
-        if (!/^[0-9a-f]{38}$/.test(file)) continue;
+        if (!new RegExp(`^[0-9a-f]{${format === "sha1" ? 38 : 62}}$`).test(file)) continue;
         const id = directory.name + file;
         const raw = inflateSync(readFileSync(join(looseRoot, directory.name, file)));
         const nul = raw.indexOf(0);
         const match = /^(blob|tree|commit|tag) (\d+)$/.exec(raw.toString("ascii", 0, nul));
-        if (nul < 0 || !match || Number(match[2]) !== raw.length - nul - 1 || !registryOid.test(id)) registryError("BACKUP_SOURCE_CORRUPT", "Registry loose object 格式不合法", join(looseRoot, directory.name, file));
+        if (nul < 0 || !match || Number(match[2]) !== raw.length - nul - 1 || !oid.test(id)) registryError("BACKUP_SOURCE_CORRUPT", "Registry loose object 格式不合法", join(looseRoot, directory.name, file));
         const kind = match[1] as RegistryObjectKind;
         const body = raw.subarray(nul + 1);
-        const actual = sha1(raw);
+        const actual = registryHash(raw, format);
         if (actual !== id) registryError("BACKUP_SOURCE_CORRUPT", "Registry loose object 校验失败", join(looseRoot, directory.name, file));
         objects.set(id, { kind, body });
       }
@@ -506,49 +522,65 @@ function registryObjects(git: string): GitObjects {
   }
   const packRoot = join(looseRoot, "pack");
   if (stat(packRoot)?.isDirectory()) {
-    for (const file of readdirSync(packRoot)) {
-      if (!/^pack-[0-9a-f]{40}\.pack$/.test(file)) continue;
-      for (const [id, object] of unpackGit(readFileSync(join(packRoot, file)), true)) objects.set(id, object);
+    const packLength = format === "sha1" ? 40 : 64;
+    const packPattern = new RegExp(`^pack-[0-9a-f]{${packLength}}\\.pack$`);
+    let pending = readdirSync(packRoot).filter((file) => packPattern.test(file));
+    let lastError: unknown;
+    while (pending.length) {
+      const next: string[] = [];
+      let progress = false;
+      for (const file of pending) {
+        try {
+          for (const [id, object] of unpackGit(readFileSync(join(packRoot, file)), true, objects, registryPackFormat(format))) objects.set(id, object);
+          progress = true;
+        } catch (error) {
+          lastError = error;
+          next.push(file);
+        }
+      }
+      if (!progress) throw lastError;
+      pending = next;
     }
   }
   return objects;
 }
 
-function registryObject(objects: GitObjects, id: string): RegistryObject {
+function registryObject(objects: GitObjects, id: string, format: "sha1" | "sha256"): RegistryObject {
   const object = objects.get(id) as RegistryObject | undefined;
-  if (!object || !registryOid.test(id)) registryError("BACKUP_SOURCE_CORRUPT", "Registry 引用指向缺失对象");
+  if (!object || !registryOidFor(format).test(id)) registryError("BACKUP_SOURCE_CORRUPT", "Registry 引用指向缺失对象");
   return object;
 }
 
-function collectRegistryObjects(objects: GitObjects, refs: Map<string, string>): GitObjects {
+function collectRegistryObjects(objects: GitObjects, refs: Map<string, string>, format: "sha1" | "sha256"): GitObjects {
   const reachable: GitObjects = new Map();
   const pending = [...refs.values()];
   while (pending.length) {
     const id = pending.pop()!;
     if (reachable.has(id)) continue;
-    const object = registryObject(objects, id);
+    const object = registryObject(objects, id, format);
     reachable.set(id, object);
     if (object.kind === "commit") {
       const text = object.body.toString("utf8");
       const boundary = text.indexOf("\n\n");
-      const tree = /^tree ([0-9a-f]{40})$/m.exec(text.slice(0, boundary))?.[1];
+      const tree = new RegExp(`^tree ([0-9a-f]{${format === "sha1" ? 40 : 64}})$`, "m").exec(text.slice(0, boundary))?.[1];
       if (!tree) registryError("BACKUP_SOURCE_CORRUPT", "Registry commit 缺少 tree");
-      pending.push(tree, ...Array.from(text.slice(0, boundary).matchAll(/^parent ([0-9a-f]{40})$/gm), match => match[1]));
+      pending.push(tree, ...Array.from(text.slice(0, boundary).matchAll(new RegExp(`^parent ([0-9a-f]{${format === "sha1" ? 40 : 64}})$`, "gm")), match => match[1]));
     } else if (object.kind === "tag") {
-      const target = /^object ([0-9a-f]{40})$/m.exec(object.body.toString("utf8"))?.[1];
+      const target = new RegExp(`^object ([0-9a-f]{${format === "sha1" ? 40 : 64}})$`, "m").exec(object.body.toString("utf8"))?.[1];
       if (!target) registryError("BACKUP_SOURCE_CORRUPT", "Registry tag 缺少 object");
       pending.push(target);
     } else if (object.kind === "tree") {
       for (let at = 0; at < object.body.length;) {
         const space = object.body.indexOf(32, at);
         const end = object.body.indexOf(0, at);
-        if (space <= at || end <= space || end + 21 > object.body.length) registryError("BACKUP_SOURCE_CORRUPT", "Registry tree 格式不合法");
+        const oidBytes = format === "sha1" ? 20 : 32;
+        if (space <= at || end <= space || end + 1 + oidBytes > object.body.length) registryError("BACKUP_SOURCE_CORRUPT", "Registry tree 格式不合法");
         const mode = object.body.toString("ascii", at, space);
         const name = object.body.subarray(space + 1, end).toString("utf8");
         if (!name || name === "." || name === ".." || name.includes("/") || name.toLowerCase() === ".git") registryError("BACKUP_SOURCE_CORRUPT", "Registry tree 路径不合法");
-        const child = object.body.toString("hex", end + 1, end + 21);
+        const child = object.body.toString("hex", end + 1, end + 1 + oidBytes);
         if (mode === "40000" || mode === "040000" || mode === "100644" || mode === "100755" || mode === "120000") pending.push(child);
-        at = end + 21;
+        at = end + 1 + oidBytes;
       }
     }
   }
@@ -558,10 +590,10 @@ function collectRegistryObjects(objects: GitObjects, refs: Map<string, string>):
 function registrySnapshot(source: string) {
   const repository = registryGitDirectory(source);
   const objectFormat = registryFormat(repository.git, source);
-  const refs = registryRefs(repository.git);
-  const { head, oid } = registryHead(repository.git, refs);
-  const objects = registryObjects(repository.git);
-  collectRegistryObjects(objects, new Map([["HEAD", oid], ...refs]));
+  const refs = registryRefs(repository.git, objectFormat);
+  const { head, oid } = registryHead(repository.git, refs, objectFormat);
+  const objects = registryObjects(repository.git, objectFormat);
+  collectRegistryObjects(objects, new Map([["HEAD", oid], ...refs]), objectFormat);
   return { ...repository, objectFormat, refs, head, oid, objects };
 }
 
@@ -569,9 +601,9 @@ async function createRegistryBundle(directory: string, stage: string): Promise<R
   const source = resolve(directory);
   const before = registrySnapshot(source);
   const allRefs = new Map<string, string>([["HEAD", before.oid], ...before.refs]);
-  const objects = collectRegistryObjects(before.objects, allRefs);
+  const objects = collectRegistryObjects(before.objects, allRefs, before.objectFormat);
   const bundlePath = join(stage, bundleName);
-  writeFileSync(bundlePath, gitBundle(allRefs, objects), { mode: 0o600 });
+  writeFileSync(bundlePath, gitBundle(allRefs, objects, registryPackFormat(before.objectFormat)), { mode: 0o600 });
   const after = registrySnapshot(source);
   if (before.oid !== after.oid || before.head !== after.head || canonicalJson(Object.fromEntries(before.refs)) !== canonicalJson(Object.fromEntries(after.refs))) {
     throw new FactoryError("BACKUP_BUSY", "Registry 的 HEAD 或引用在备份期间发生变化", { path: source });
@@ -589,11 +621,10 @@ function validRegistryBundle(value: unknown): value is RegistryBundle {
 
 async function verifyRegistryBundle(path: string, registry: RegistryBundle): Promise<boolean> {
   try {
-    if (registry.object_format !== "sha1") return false;
-    const parsed = readGitBundle(readFileSync(path), () => true);
+    const parsed = readGitBundle(readFileSync(path), () => true, registryPackFormat(registry.object_format));
     const expected = new Map<string, string>([["HEAD", registry.head_oid], ...Object.entries(registry.refs)]);
     if (canonicalJson(Object.fromEntries(parsed.refs)) !== canonicalJson(Object.fromEntries(expected))) return false;
-    collectRegistryObjects(parsed.objects, parsed.refs);
+    collectRegistryObjects(parsed.objects, parsed.refs, registry.object_format);
     return true;
   } catch { return false; }
 }
@@ -601,18 +632,20 @@ async function verifyRegistryBundle(path: string, registry: RegistryBundle): Pro
 async function restoreRegistryBundle(stage: string, registry: RegistryBundle): Promise<void> {
   const directory = join(stage, "registry");
   const bundle = join(stage, bundleName);
-  if (registry.object_format !== "sha1") throw new FactoryError("BACKUP_UNSUPPORTED", "Registry 的 SHA-256 对象格式尚未支持", { path: bundleName });
-  const parsed = readGitBundle(readFileSync(bundle), () => true);
+  const format = registry.object_format;
+  const parsed = readGitBundle(readFileSync(bundle), () => true, registryPackFormat(registry.object_format));
   const expected = new Map<string, string>([["HEAD", registry.head_oid], ...Object.entries(registry.refs)]);
   if (canonicalJson(Object.fromEntries(parsed.refs)) !== canonicalJson(Object.fromEntries(expected))) throw new FactoryError("BACKUP_CORRUPT", "Registry bundle 引用不一致", { path: bundleName });
-  const objects = collectRegistryObjects(parsed.objects, parsed.refs);
+  const objects = collectRegistryObjects(parsed.objects, parsed.refs, format);
   mkdirSync(join(directory, ".git", "objects", "info"), { recursive: true });
   mkdirSync(join(directory, ".git", "objects", "pack"), { recursive: true });
   mkdirSync(join(directory, ".git", "refs", "heads"), { recursive: true });
   mkdirSync(join(directory, ".git", "refs", "tags"), { recursive: true });
   const gitDirectory = join(directory, ".git");
   writeFileSync(join(gitDirectory, "HEAD"), registry.head ? `ref: ${registry.head}\n` : `${registry.head_oid}\n`, "utf8");
-  writeFileSync(join(gitDirectory, "config"), "[core]\n\trepositoryformatversion = 0\n\tbare = false\n", "utf8");
+  writeFileSync(join(gitDirectory, "config"), format === "sha256"
+    ? "[core]\n\trepositoryformatversion = 1\n\tbare = false\n[extensions]\n\tobjectFormat = sha256\n"
+    : "[core]\n\trepositoryformatversion = 0\n\tbare = false\n", "utf8");
   for (const [id, object] of objects) {
     const objectPath = join(gitDirectory, "objects", id.slice(0, 2), id.slice(2));
     mkdirSync(dirname(objectPath), { recursive: true });
@@ -624,30 +657,42 @@ async function restoreRegistryBundle(stage: string, registry: RegistryBundle): P
     writeFileSync(refPath, `${id}\n`, "utf8");
   }
   const materialize = (tree: string, root: string): void => {
-    const object = registryObject(objects, tree);
+    const object = registryObject(objects, tree, format);
     if (object.kind !== "tree") throw new FactoryError("BACKUP_CORRUPT", "Registry tree 对象类型不一致", { path: bundleName });
     for (let at = 0; at < object.body.length;) {
       const space = object.body.indexOf(32, at);
       const end = object.body.indexOf(0, at);
-      if (space <= at || end <= space || end + 21 > object.body.length) throw new FactoryError("BACKUP_CORRUPT", "Registry tree 格式不合法", { path: bundleName });
+      const oidBytes = format === "sha1" ? 20 : 32;
+      if (space <= at || end <= space || end + 1 + oidBytes > object.body.length) throw new FactoryError("BACKUP_CORRUPT", "Registry tree 格式不合法", { path: bundleName });
       const mode = object.body.toString("ascii", at, space);
       const name = object.body.subarray(space + 1, end).toString("utf8");
-      const id = object.body.toString("hex", end + 1, end + 21);
+      const id = object.body.toString("hex", end + 1, end + 1 + oidBytes);
       const target = join(root, name);
       if (mode === "40000" || mode === "040000") { mkdirSync(target, { recursive: true }); materialize(id, target); }
       else if (mode === "100644" || mode === "100755" || mode === "120000") {
-        const blob = registryObject(objects, id);
+        const blob = registryObject(objects, id, format);
         if (blob.kind !== "blob") throw new FactoryError("BACKUP_CORRUPT", "Registry blob 对象类型不一致", { path: bundleName });
         mkdirSync(dirname(target), { recursive: true });
-        writeFileSync(target, blob.body);
-        if (mode === "100755") chmodSync(target, 0o755);
+        if (mode === "120000") {
+          const linkTarget = blob.body.toString("utf8");
+          const resolved = resolve(dirname(target), linkTarget);
+          const fromRoot = relative(directory, resolved);
+          const escaped = isAbsolute(linkTarget) || /^[A-Za-z]:[\\/]/.test(linkTarget) || /^\\\\/.test(linkTarget)
+            || linkTarget.includes("\0") || fromRoot.startsWith("..") || isAbsolute(fromRoot);
+          if (escaped || !linkTarget) throw new FactoryError("BACKUP_CORRUPT", "Registry symlink target escapes the restored tree", { path: bundleName });
+          try { symlinkSync(linkTarget, target); }
+          catch (error) { throw new FactoryError("BACKUP_UNSUPPORTED", "无法在当前平台恢复 Registry symlink", { path: bundleName, cause: String(error) }); }
+        } else {
+          writeFileSync(target, blob.body);
+          if (mode === "100755") chmodSync(target, 0o755);
+        }
       }
-      at = end + 21;
+    at = end + 1 + oidBytes;
     }
   };
-  const commit = registryObject(objects, registry.head_oid);
+  const commit = registryObject(objects, registry.head_oid, format);
   if (commit.kind !== "commit") throw new FactoryError("BACKUP_CORRUPT", "Registry HEAD 不是 commit", { path: bundleName });
-  const tree = /^tree ([0-9a-f]{40})$/m.exec(commit.body.toString("utf8"))?.[1];
+  const tree = new RegExp(`^tree ([0-9a-f]{${format === "sha1" ? 40 : 64}})$`, "m").exec(commit.body.toString("utf8"))?.[1];
   if (!tree) throw new FactoryError("BACKUP_CORRUPT", "Registry HEAD 缺少 tree", { path: bundleName });
   materialize(tree, directory);
 }

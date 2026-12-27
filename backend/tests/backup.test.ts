@@ -1,9 +1,10 @@
 // @external-acceptance-file
 import { expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
-import { randomUUID } from "node:crypto";
-import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, readdirSync, rmSync, unlinkSync } from "node:fs";
+import { createHash, randomUUID } from "node:crypto";
+import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, readlinkSync, readdirSync, rmSync, unlinkSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { deflateSync } from "node:zlib";
 import { AsyncBusinessStore } from "../src/async-db";
 import { AsyncBusinessKernel } from "../src/async-kernel";
 import { assertObjectiveOperationsResolved, createBackup, restoreBackup, stageDrainedBackup, verifyBackup } from "../src/backup";
@@ -115,6 +116,32 @@ async function registryFixture(root: string): Promise<string> {
   await git(root, "add", "station.yaml");
   await git(root, "-c", "user.name=Backup Test", "-c", "user.email=backup@example.test", "-c", "commit.gpgsign=false", "commit", "--quiet", "-m", "Registry fixture");
   return git(root, "rev-parse", "HEAD");
+}
+
+async function sha256RegistryFixture(root: string, symlinkTarget?: string): Promise<string> {
+  const gitRoot = join(root, ".git");
+  mkdirSync(join(gitRoot, "objects"), { recursive: true });
+  mkdirSync(join(gitRoot, "refs", "heads"), { recursive: true });
+  await Bun.write(join(gitRoot, "config"), "[core]\n\trepositoryformatversion = 1\n\tbare = false\n[extensions]\n\tobjectFormat = sha256\n");
+  const writeObject = async (kind: string, body: Buffer): Promise<string> => {
+    const raw = Buffer.concat([Buffer.from(`${kind} ${body.length}\0`), body]);
+    const id = createHash("sha256").update(raw).digest("hex");
+    const path = join(gitRoot, "objects", id.slice(0, 2), id.slice(2));
+    mkdirSync(join(gitRoot, "objects", id.slice(0, 2)), { recursive: true });
+    await Bun.write(path, deflateSync(raw));
+    return id;
+  };
+  const blob = await writeObject("blob", Buffer.from("name: sha256\n"));
+  const entries = [Buffer.concat([Buffer.from(`100644 station.yaml\0`), Buffer.from(blob, "hex")])];
+  if (symlinkTarget !== undefined) {
+    const link = await writeObject("blob", Buffer.from(symlinkTarget));
+    entries.push(Buffer.concat([Buffer.from("120000 station-link\0"), Buffer.from(link, "hex")]));
+  }
+  const tree = await writeObject("tree", Buffer.concat(entries));
+  const commit = await writeObject("commit", Buffer.from(`tree ${tree}\nauthor Backup Test <backup@example.test> 0 +0000\ncommitter Backup Test <backup@example.test> 0 +0000\n\nSHA-256 Registry fixture\n`));
+  await Bun.write(join(gitRoot, "HEAD"), "ref: refs/heads/main\n");
+  await Bun.write(join(gitRoot, "refs", "heads", "main"), `${commit}\n`);
+  return commit;
 }
 
 test("backs up a shared WAL database and warehouse and restores business IDs and bytes", async () => inTemporaryDirectory(async (root) => {
@@ -767,12 +794,41 @@ test("recovers a detached Registry HEAD whose commit has no named ref", { timeou
   expect(symbolic.exitCode).toBe(1);
 }));
 
+test("backs up and restores a SHA-256 Registry with a relative symlink", { timeout: 120_000 }, async () => inTemporaryDirectory(async (root) => {
+  const source = join(root, "live");
+  const registry = join(root, "sha256-registry");
+  const destination = join(root, "backup");
+  const restoreRoot = join(root, "restored");
+  const oid = await sha256RegistryFixture(registry, "station.yaml");
+  Context.open(source).close();
+  const manifest = await createBackup({ root: source, registry }, destination);
+  expect(manifest.registry).toMatchObject({ object_format: "sha256", head_oid: oid, head: "refs/heads/main" });
+  expect(await verifyBackup(destination)).toEqual({ ok: true, problems: [] });
+  const restored = await restoreBackup(destination, restoreRoot);
+  expect(await Bun.file(join(restored.registry!, "station.yaml")).text()).toBe("name: sha256\n");
+  const link = join(restored.registry!, "station-link");
+  expect(lstatSync(link).isSymbolicLink()).toBe(true);
+  expect(readlinkSync(link)).toBe("station.yaml");
+  expect(await Bun.file(join(restored.registry!, ".git", "config")).text()).toContain("objectFormat = sha256");
+}));
+
+test("rejects Registry symlinks that escape the restored tree", { timeout: 120_000 }, async () => inTemporaryDirectory(async (root) => {
+  const source = join(root, "live");
+  const registry = join(root, "sha256-registry");
+  const destination = join(root, "backup");
+  const restoreRoot = join(root, "restored");
+  await sha256RegistryFixture(registry, "../../outside");
+  Context.open(source).close();
+  await createBackup({ root: source, registry }, destination);
+  await expect(restoreBackup(destination, restoreRoot)).rejects.toMatchObject({ code: "BACKUP_CORRUPT" });
+  expect(existsSync(restoreRoot)).toBe(false);
+}));
+
 import { MachineGit } from "../src/machine-git";
 import { LocalMachineGit } from "../src/machine-git-local";
 import { CommandLedger } from "../src/management-command";
 import { ResourceManager } from "../src/management-resources";
 import { managementDatabase } from "../src/management-plane";
-import { createHash } from "node:crypto";
 
 test("backup restores independent Machine commits and freezes a fresh authority with verified revision roots",{timeout:30000},async()=>inTemporaryDirectory(async root=>{
   const source=join(root,"source"),target=join(root,"checkpoint"),restored=join(root,"restored");

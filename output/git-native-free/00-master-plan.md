@@ -920,13 +920,13 @@ Git Credential Manager 是外部 helper。核心包不能继续读取它。旧 m
 - `SshGitTransport` 和 direct `GitConnections` SSH 路径已有离线 duplex fixture。尚缺真实外部 GitHub/GitLab SSH 服务器互操作、真实 Windows named-pipe agent 环境以及 protocol v2 的独立验收。服务端返回不支持的算法或认证失败时保持稳定拒绝，不回退到本机 ssh。
 - SHA-256 repository/core、Smart HTTP 和 GitProjection 已有离线 fixture，但没有真实外部 GitHub/GitLab SHA-256 远端互操作证据。部分历史业务表和 `gitOid` 兼容入口仍按 SHA-1 约束，不能把所有业务 SQL 记录宣称为 64 位 OID 已迁移。
 - OpenPGP 非 RSA、非 v4 signature type 和 Windows named-pipe 实机环境仍返回稳定 unsupported 或缺少实机证据。SSH TCP fixture 是离线协议证据，不替代外部服务器兼容性验收。
-- SourceFetcher checkout 对 symlink 采用受控 materialization 策略，Registry backup restore 保留符号链接。若产品要求源码 checkout 也保持原生 symlink，需要增加独立 materializer 合同和平台测试。
+- SourceFetcher checkout 使用明确的 `materialize-file` 策略。只接受相对、且解析后仍位于 checkout 内的 symlink target，然后把链接替换为包含 target 文本的普通文件。Registry backup restore 继续按独立策略保留经过验证的符号链接。
 - 未重复执行此前已失败的全量 `bun run verify:bun`。本轮采用受影响定向测试、`bun run tools/native-git-policy.ts`、`bun run tools/harness.ts docs` 和 backend build 作为当前证据，符合 `AGENTS.md` 的失败后定向复验规则。历史 `output/` 副本中的独立失败不计入生产主目录结论。
 
 ### 当前建议的后续顺序
 
 1. 在 Linux、macOS、Windows named pipe 和 rootless container 运行空 PATH smoke，补真实外部 Git SHA-256/SSH 互操作。
-2. 为 source checkout symlink 策略、OpenPGP 非 RSA 和 protocol v2 ls-refs/fetch 增加独立合同测试。
+2. 为 OpenPGP 非 RSA 和 protocol v2 ls-refs/fetch 增加独立合同测试。SourceFetcher checkout symlink 策略已有定向合同测试，仍可补平台差异验证。
 3. 对真实外部互操作和发布 smoke 留存可重放 receipt。只有这些证据齐全后，才把本方案标题和发布说明改成“完全替代”。
 
 ### 当前复现命令

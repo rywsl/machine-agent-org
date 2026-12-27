@@ -51,7 +51,7 @@
 | Pack reader/writer | `backend/src/machine-git-pack.ts`, `git-core/repository.ts` | v2/v3、OFS_DELTA、REF_DELTA、外部 base、checksum、预算 | 已验证 | `bun test backend/tests/git-sha256-pack.test.ts` | 真实外部 SHA-256 pack 互操作仍需补证据 |
 | Refs/HEAD | `backend/src/git-core/repository.ts` | CAS、批量事务、packed-refs 只读兼容、symbolic/detached HEAD | 已验证 | `bun test backend/tests/git-core.test.ts` | `transact` 逐项写入，必须验证失败时不会留下部分更新 |
 | Commit/tree parser | `backend/src/git-core/object-store.ts`, `repository.ts` | continuation header、multi-parent、raw message、tree mode 100644/100755/120000/160000 | 已验证 | `bun test backend/tests/git-core.test.ts` | 非 UTF-8 message、tag object 和特殊 tree mode 需覆盖 |
-| Archive | `backend/src/git-core/repository.ts` | 稳定 tar、路径拒绝、symlink/gitlink 策略、大小限制 | 已验证定向能力 | `bun test backend/tests/git-core.test.ts` | symlink 需决定 archive 与 checkout 的一致策略 |
+| Archive | `backend/src/git-core/repository.ts`, `backend/src/source-fetcher.ts` | 稳定 tar、路径拒绝、symlink/gitlink 策略、大小限制、checkout materializer | 已验证定向能力 | `bun test backend/tests/git-core.test.ts backend/tests/source-fetcher.test.ts -t "symlink|source checkout"` | backup restore 保留符号链接，SourceFetcher checkout 使用 materialize-file，平台差异仍需验收 |
 
 ### 4.2 Smart HTTP 和 HTTPS remote
 
@@ -184,7 +184,7 @@ bun run --cwd frontend tsc --noEmit -p ../backend/tsconfig.json --pretty false
 - [ ] SHA-1 和 SHA-256 的 loose、tree、commit、pack、bundle、backup 全部通过格式一致性测试。
 - [ ] OpenPGP RSA 和 SSHSIG 签名验证通过，unsigned/invalid/unsupported 语义稳定。
 - [ ] Registry、changesets、backup、candidate、release 在无 Git 环境通过。
-- [ ] symlink 恢复按明确安全策略验证，不能静默物化成普通文件。
+- [x] symlink 恢复和 source checkout 按明确安全策略验证。Registry backup restore 保留受控 symlink，SourceFetcher checkout 只 materialize 受控相对链接，不能接受逃逸目标。
 - [ ] Containerfile、release schema、capacity、doctor、文档没有 Git 运行时要求。
 - [ ] 阶段提交已推送，主方案第 16 节与实际状态一致。
 
@@ -195,6 +195,6 @@ bun run --cwd frontend tsc --noEmit -p ../backend/tsconfig.json --pretty false
 1. `SshGitTransport` 已提供 SSH upload-pack/receive-pack `discover/fetch/observe/push`，`GitConnections` 已接入显式 signer、agent identity 和 host-key policy。当前证据是离线 duplex fixture，真实外部服务器兼容性仍需补充。
 2. Windows named-pipe agent 共享实现和离线 framing fixture 已存在，仍需在 Windows 实机补充连接、断开和超时证据。
 3. 本轮没有重复此前已失败的全量 `bun run verify:bun`。按 `AGENTS.md` 只执行受影响定向测试、native policy、docs check 和 backend build。
-4. 真实外部 GitHub/GitLab SHA-256 与 SSH 互操作、protocol v2、source checkout symlink 策略仍需平台验收，不能由离线 fixture 代替。
+4. 真实外部 GitHub/GitLab SHA-256 与 SSH 互操作、protocol v2 仍需平台验收，不能由离线 fixture 代替。Source checkout symlink 策略已有离线合同测试，仍需按发布平台确认普通文件 materialization 的预期。
 
 在第 2、4 项关闭前，发布说明只能称为“原生 Git 依赖已移除，外部 SSH/SHA-256 和平台互操作仍有边界”，不能称为所有 Git transport 形态均已完成。

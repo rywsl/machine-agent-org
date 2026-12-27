@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
-import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { chmod, mkdir, unlink } from "node:fs/promises";
-import { join, resolve } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { visitZipFiles, writeArchiveStream } from "./business-archive-files";
 import { repositoryReference } from "./project-sources";
 import { HttpGitTransport, type GitRemoteTransport } from "./git-http-transport";
@@ -40,6 +40,51 @@ export class SourceToolUnavailableError extends Error {
 type CachedSource = SourceFetchResult & { url: string };
 const DEFAULT_ARCHIVE_LIMIT = 512 * 1024 * 1024;
 const archiveTooLarge = () => new Error("source repository archive exceeds the configured limit");
+
+/**
+ * Source checkouts use a portable symlink policy. A symlink is accepted only
+ * when its target is relative and remains lexically inside the checkout, then
+ * materialized as a regular text file containing that target. This keeps
+ * source mounts safe on platforms where creating symlinks needs extra
+ * privileges and prevents a checkout from reaching outside the cache root.
+ */
+export const sourceCheckoutSymlinkPolicy = "materialize-file" as const;
+
+export function validateSourceSymlinkTarget(root: string, linkPath: string, target: string): string {
+  if (!target || /[\u0000\r\n]/.test(target) || target.includes("\\") || isAbsolute(target) || /^[A-Za-z]:/.test(target)) {
+    throw new Error("source checkout contains an unsafe symlink");
+  }
+  const checkout = resolve(root);
+  const resolved = resolve(dirname(linkPath), target);
+  const entry = relative(checkout, resolved);
+  if (!entry || entry === ".." || entry.startsWith(".." + sep) || isAbsolute(entry)) {
+    throw new Error("source checkout contains an unsafe symlink");
+  }
+  return resolved;
+}
+
+function sanitizeCheckoutEntry(checkout: string, path: string): void {
+  const info = lstatSync(path);
+  if (info.isDirectory()) {
+    for (const name of readdirSync(path)) sanitizeCheckoutEntry(checkout, join(path, name));
+    return;
+  }
+  if (info.isSymbolicLink()) {
+    const target = readlinkSync(path, "utf8");
+    validateSourceSymlinkTarget(checkout, path, target);
+    unlinkSync(path);
+    writeFileSync(path, target, "utf8");
+    return;
+  }
+  if (!info.isFile()) throw new Error("source checkout contains a special file");
+}
+
+export function sanitizeSourceCheckout(checkout: string): string {
+  const root = resolve(checkout);
+  if (!lstatSync(root).isDirectory()) throw new Error("source checkout is not a directory");
+  for (const name of readdirSync(root)) sanitizeCheckoutEntry(root, join(root, name));
+  return root;
+}
 
 function digest(bytes: Uint8Array): string {
   return `sha256:${createHash("sha256").update(bytes).digest("hex")}`;
@@ -187,7 +232,8 @@ export class SourceFetcher {
     const temporary = mkdtempSync(join(resolve(this.options.cacheRoot), ".source-adopt-"));
     const temporaryCheckout = join(temporary, "checkout");
     try {
-      cpSync(sourcePath, temporaryCheckout, { recursive: true, force: false });
+      cpSync(sourcePath, temporaryCheckout, { recursive: true, force: false, verbatimSymlinks: true });
+      sanitizeSourceCheckout(temporaryCheckout);
       const result: SourceFetchResult = { checkout: target, revision, digest: sourceDigest, tool: metadata.tool === "github-archive" ? "github-archive" : "git" };
       this.commitCache(temporary, root, temporaryCheckout, result, reference);
       return result;
@@ -286,6 +332,7 @@ export class SourceFetcher {
   private commitCache(temporary: string, root: string, temporaryCheckout: string, result: SourceFetchResult, url: string): void {
     mkdirSync(resolve(this.options.cacheRoot), { recursive: true });
     mkdirSync(root, { recursive: true });
+    sanitizeSourceCheckout(temporaryCheckout);
     const metadataPath = join(temporaryCheckout, ".mao-source.json");
     writeFileSync(metadataPath, JSON.stringify({ ...result, url }, null, 2) + "\n", "utf8");
     if (existsSync(root)) {

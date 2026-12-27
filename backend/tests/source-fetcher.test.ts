@@ -1,8 +1,8 @@
 import { expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { SourceFetcher, SourceToolUnavailableError, githubArchiveApiUrl } from "../src/source-fetcher";
+import { SourceFetcher, SourceToolUnavailableError, githubArchiveApiUrl, sourceCheckoutSymlinkPolicy } from "../src/source-fetcher";
 import { prepareProjectSources } from "../src/project-source-mounts";
 import { createZip } from "../src/zip";
 import { ForemanSources } from "../src/foreman-sources";
@@ -231,6 +231,31 @@ test("source fetcher adopts a checkout prepared by the trusted Foreman", () => {
     expect(adopted?.tool).toBe("git");
     expect(readFileSync(join(adopted!.checkout, "README.md"), "utf8")).toContain("prepared by foreman");
     expect(fetcher.fetch("https://github.com/owner/repo.git")).resolves.toEqual(adopted);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+    rmSync(workspace, { recursive: true, force: true });
+  }
+});
+
+test("source checkout materializes safe symlinks and rejects links escaping the checkout", () => {
+  const root = mkdtempSync(join(tmpdir(), "mao-source-symlink-policy-"));
+  const workspace = mkdtempSync(join(tmpdir(), "mao-source-symlink-workspace-"));
+  try {
+    const checkout = join(workspace, "project");
+    mkdirSync(checkout, { recursive: true });
+    writeFileSync(join(checkout, "README.md"), "source\n");
+    symlinkSync("README.md", join(checkout, "alias"));
+    expect(sourceCheckoutSymlinkPolicy).toBe("materialize-file");
+    const fetcher = new SourceFetcher({ cacheRoot: root });
+    const adopted = fetcher.adopt(repository, checkout);
+    expect(adopted).toBeDefined();
+    expect(lstatSync(join(adopted!.checkout, "alias")).isFile()).toBe(true);
+    expect(readFileSync(join(adopted!.checkout, "alias"), "utf8")).toBe("README.md");
+
+    const unsafe = join(workspace, "unsafe");
+    mkdirSync(unsafe, { recursive: true });
+    symlinkSync("../../outside", join(unsafe, "escape"));
+    expect(fetcher.adopt(repository + "-unsafe", unsafe)).toBeUndefined();
   } finally {
     rmSync(root, { recursive: true, force: true });
     rmSync(workspace, { recursive: true, force: true });

@@ -122,6 +122,7 @@ import { humanActionClaimTimeoutSeconds, humanActionCardTtlSeconds, redactHumanA
 import { businessConversionIdentity as conversionIdentity, conversionRowsById, planConversionUpgrade, sqliteConversionsNeedUpgrade, uniqueConversionIndex, type ConversionIdentityRow } from "./business-conversions";
 import { ensureRegistryRunIndexes, latestForemanReply, sqliteBusinessIndexes, sqliteForemanHistoryIndexes } from "./sqlite-business-indexes";
 import { interactiveInterfaceSchema, createInteractiveInterfaceSync, createInteractiveInterfaceReleaseSync, bindInteractiveInterfaceSync, setInteractiveInterfaceRuntimeSync, getInteractiveInterfaceProjectionSync, listInteractiveInterfaceRowsSync, parseInteractiveInterfaceRow, type CreateInteractiveInterfaceInput, type CreateInteractiveInterfaceReleaseInput, type BindInteractiveInterfaceInput, type SetInteractiveInterfaceRuntimeInput, type InteractiveInterface, type InteractiveInterfaceRelease, type InteractiveInterfaceBinding, type InteractiveInterfaceRuntime, type InteractiveInterfaceProjection } from "./interactive-interface";
+import { validateArtifactFileGrant } from "./artifact-file-grants";
 
 export const BUSINESS_RECORD_SCHEMA = "mao.business-record/1";
 
@@ -3394,6 +3395,14 @@ export class SqliteStore {
   }
 
   registerArtifactFiles(artifactId: string, files: ReadonlyArray<Omit<ArtifactFileGrant, "artifactId">>): void {
+    if (!files.length) return;
+    if (!this.db.query("SELECT 1 FROM artifacts WHERE id=?").get(artifactId)) throw new Error("artifact file grant target does not exist");
+    const positions = new Set<number>();
+    for (const file of files) {
+      validateArtifactFileGrant(file);
+      if (positions.has(file.position)) throw new Error("duplicate artifact file grant position");
+      positions.add(file.position);
+    }
     const insert = this.db.query("INSERT INTO artifact_file_grants (artifact_id,position,digest,size) VALUES (?,?,?,?)");
     for (const { position, digest, size } of files) insert.run(artifactId, position, digest, size);
   }

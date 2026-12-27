@@ -11,6 +11,7 @@
 - 实现：`backend/src/mcp2cli-ledger.ts#executeMcp2CliOperation`
 - 接线：`backend/src/capabilities/catalog.ts#Catalog` 的写 action 通过可选 `CatalogExecutionBoundary` 进入 `Mcp2CliCatalogBridge`。`InsideSession` 为每个受控会话注入同一业务数据库中的 ledger、machine scope、operator scope 和 source generation。读 action 继续使用原生快速路径。
 - CLI：`backend/src/cli.ts#runMcp2CliCommand` 提供 `factory mcp2cli` 的 begin、claim、renew、return、unknown、reconcile、get、events、expire 和 recover 入口。CLI 默认使用 `<FACTORY_ROOT|.factory>/mcp2cli.sqlite`，每次命令重新打开同一台账，因此进程重启不会丢失状态。
+- 跨节点：`backend/src/mcp2cli-ledger.ts#Mcp2CliArbitrator` 是受保护集群仲裁的注入边界。配置后，claim、renew、return、unknown、expire 和 provisional recovery 都携带分布式 token、epoch 与 role，远端仲裁租约先于本地台账生效，释放失败不会伪造本地成功。没有仲裁器时仍保持单节点本地台账兼容模式。
 
 ## 3. 接口
 
@@ -44,6 +45,8 @@
 18. 本机 MAO 不在 Bun 进程内绕过 CrossDesk host。host 发现未随 bind manifest 固化的受管应用时，发送受限的 `application_provider.request`，父端只从当前桌面 generation 登记的 reviewed provider 返回 catalog 或一次工具结果，再以 `application_provider.response` 回写。父端复核 application、tool、revision、generation、接管状态和结果大小，host 收到异常或未登记应用时 fail closed。该回调只用于同一 CrossDesk pipe，不开放 URL、TCP、shell 或任意子进程。
 19. application provider 的登记和资源生命周期必须成对结束。应用重连、CrossDesk 握手失败、代次变化、会话关闭或 host 撤销时，先撤销 host 端登记，再关闭 provider 实例。清理错误不得覆盖原始故障，同一 provider 不得重复关闭。
 20. CLI 参数按命令白名单解析。重复 flag、未知 flag、缺少值、额外 positional、非法 JSON、非法 surface、非法 role 和非法 state 都在触及台账前返回 usage error。requestId 冲突与租约边界错误继续由 ledger 返回持久化错误码，不以 CLI 文本替代状态。
+21. 多 MAO 集群必须把同一 `Mcp2CliArbitrator` 接到每个节点的 ledger。仲裁 token 与本地 lease 一对一绑定，节点重启后旧 token 不能续租或释放新 epoch。仲裁器拒绝时不得创建本地 leased 状态，避免两个 MAO 同时向同一外部应用 dispatch。仲裁 epoch 必须等于本地 `lease_epoch`，续租返回的 token 和 epoch 不一致会被拒绝。
+22. `claimed` 事件持久记录 `role`、`sourceId`、`machineId`、`actionId`、`surface` 和 `revision`。因此 Foreman 选择 native MCP 或 CLI 的路由既在 operation row 中可审计，也在租约事件中可追踪。surface 不是调用方在回放时可以改变的自由参数。
 
 ## 6. 错误
 
@@ -64,6 +67,7 @@
 - 验收：`backend/tests/mcp2cli-cli.test.ts#mcp2cli CLI keeps the durable ledger across commands`
 - 验收：`backend/tests/mcp2cli-cli.test.ts#mcp2cli CLI records unknown effects and reconciles them`
 - 验收：`backend/tests/mcp2cli-cli.test.ts#mcp2cli CLI rejects malformed or conflicting arguments`
+- 验收：`backend/tests/mcp2cli-ledger.test.ts#mcp2cli cross-node arbitrator fences the same request across ledgers`
 
 ## 8. 错误示范与正确示范
 

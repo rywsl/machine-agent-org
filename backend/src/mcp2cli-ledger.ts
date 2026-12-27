@@ -11,7 +11,7 @@ export type Mcp2CliOperationRow = {
   reconciliation_id: string | null; reconciler_id: string | null; evidence_digest: string | null; reconciliation_digest: string | null;
   created_at: string; updated_at: string;
 };
-type LeaseRow = { lease_id: string; request_id: string; owner: string; epoch: number; status: LeaseStatus | "provisional"; expires_at: string; heartbeat_at: string };
+type LeaseRow = { lease_id: string; request_id: string; owner: string; epoch: number; status: LeaseStatus | "provisional"; expires_at: string; heartbeat_at: string; arbitration_token: string | null; arbitration_role: Mcp2CliPrincipalRole | null };
 type EventRow = { event_id: string; request_id: string; kind: string; body: string; at: string; event_seq: number };
 
 export type LedgerState = "pending" | "leased" | "returned" | "unknown" | "failed";
@@ -24,7 +24,17 @@ export type OperationReceipt = {
   inputDigest: string; state: "returned" | "failed"; result?: unknown; errorCode?: string; reconciled?: boolean;
   reconciliationId?: string; reconcilerId?: string; evidenceDigest?: string; at: string;
 };
-export type Lease = { leaseId: string; requestId: string; owner: string; epoch: number; expiresAt: string; heartbeatAt: string };
+export type Lease = { leaseId: string; requestId: string; owner: string; epoch: number; expiresAt: string; heartbeatAt: string; arbitrationToken?: string };
+export type Mcp2CliArbitrationRequest = {
+  requestId: string; sourceId: string; machineId: string; actionId: string; surface: "native" | "cli"; revision: string;
+  owner: string; role: Mcp2CliPrincipalRole; leaseSeconds: number; epoch: number;
+};
+export type Mcp2CliArbitrationLease = { token: string; epoch: number; expiresAt: string };
+export type Mcp2CliArbitrator = {
+  acquire(request: Mcp2CliArbitrationRequest): Promise<Mcp2CliArbitrationLease>;
+  renew(request: Mcp2CliArbitrationRequest & { token: string }): Promise<Mcp2CliArbitrationLease>;
+  release(request: Mcp2CliArbitrationRequest & { token: string }): Promise<void>;
+};
 export type Mcp2CliPrincipalRole = "foreman" | "operator";
 export type Mcp2CliAuthorizationContext = {
   requestId: string; sourceId: string; machineId: string; sourceGeneration?: string; actionId: string;
@@ -113,6 +123,8 @@ export async function ensureMcp2CliLedgerSchema(db: Database): Promise<void> {
       status VARCHAR(16) NOT NULL,
       expires_at VARCHAR(64) NOT NULL,
       heartbeat_at VARCHAR(64) NOT NULL,
+      arbitration_token VARCHAR(255),
+      arbitration_role VARCHAR(16),
       created_at VARCHAR(64) NOT NULL
     );
     CREATE UNIQUE INDEX IF NOT EXISTS mcp2cli_active_lease_idx ON mcp2cli_leases(request_id, status);
@@ -145,6 +157,8 @@ export async function ensureMcp2CliLedgerSchema(db: Database): Promise<void> {
     if (!/duplicate(?:\s+column)?|already exists|exists/i.test(detail)) throw error;
   }
   for (const statement of [
+    "ALTER TABLE mcp2cli_leases ADD COLUMN arbitration_token VARCHAR(255)",
+    "ALTER TABLE mcp2cli_leases ADD COLUMN arbitration_role VARCHAR(16)",
     "ALTER TABLE mcp2cli_operations ADD COLUMN machine_id VARCHAR(192)",
     "ALTER TABLE mcp2cli_operations ADD COLUMN source_generation VARCHAR(192)",
     "ALTER TABLE mcp2cli_operations ADD COLUMN reconciliation_id VARCHAR(192)",
@@ -173,6 +187,7 @@ export class Mcp2CliLedger {
     /** Maximum caller/server clock skew accepted for explicit operation times. */
     private readonly maxClockSkewMs = 5 * 60 * 1000,
     private readonly authorization: Mcp2CliAuthorization = {},
+    private readonly arbitrator?: Mcp2CliArbitrator,
   ) {}
 
   async open(): Promise<this> { await ensureMcp2CliLedgerSchema(this.db); return this; }
@@ -245,14 +260,35 @@ export class Mcp2CliLedger {
   }
 
   async claim(requestId: string, owner: string, leaseSeconds = 30, now?: string, role: Mcp2CliPrincipalRole = "operator"): Promise<Lease> {
-    try { return await withTransaction(this.db, tx => this.claimTx(requestId, owner, leaseSeconds, now, role, tx)); }
-    catch (error) {
+    if (!this.arbitrator) {
+      try { return await withTransaction(this.db, tx => this.claimTx(requestId, owner, leaseSeconds, now, role, tx)); }
+      catch (error) {
+        if (/unique|constraint|locked|transaction/i.test(String(error))) throw new FactoryError("MCP2CLI_LEASE_HELD", "操作已被其他执行者领取", { requestId });
+        throw error;
+      }
+    }
+    const current = await this.operation(requestId);
+    if (!current) throw new FactoryError("MCP2CLI_OPERATION_NOT_FOUND", "操作台账不存在", { requestId });
+    const existing = current.lease_id ? await this.lease(current.lease_id) : null;
+    const at = this.now(now);
+    if (existing?.status === "active" && existing.owner === owner && Date.parse(existing.expires_at) > Date.parse(at)) {
+      return { leaseId: existing.lease_id, requestId, owner, epoch: existing.epoch, expiresAt: existing.expires_at, heartbeatAt: existing.heartbeat_at, ...(existing.arbitration_token && { arbitrationToken: existing.arbitration_token }) };
+    }
+    const arbitration = await this.arbitrator.acquire({ requestId, sourceId: current.source_id, machineId: current.machine_id || current.source_id, actionId: current.action_id, surface: current.surface as "native" | "cli", revision: current.revision, owner, role, leaseSeconds, epoch: current.lease_epoch + 1 });
+    try {
+      const claimed = await withTransaction(this.db, tx => this.claimTx(requestId, owner, leaseSeconds, now, role, tx, arbitration));
+      if (claimed.arbitrationToken !== arbitration.token) {
+        await this.arbitrator.release({ requestId, sourceId: current.source_id, machineId: current.machine_id || current.source_id, actionId: current.action_id, surface: current.surface as "native" | "cli", revision: current.revision, owner, role, leaseSeconds, epoch: arbitration.epoch, token: arbitration.token }).catch(() => {});
+      }
+      return claimed;
+    } catch (error) {
+      await this.arbitrator.release({ requestId, sourceId: current.source_id, machineId: current.machine_id || current.source_id, actionId: current.action_id, surface: current.surface as "native" | "cli", revision: current.revision, owner, role, leaseSeconds, epoch: arbitration.epoch, token: arbitration.token }).catch(() => {});
       if (/unique|constraint|locked|transaction/i.test(String(error))) throw new FactoryError("MCP2CLI_LEASE_HELD", "操作已被其他执行者领取", { requestId });
       throw error;
     }
   }
 
-  private async claimTx(requestId: string, owner: string, leaseSeconds = 30, now?: string, role: Mcp2CliPrincipalRole = "operator", db: Database = this.db): Promise<Lease> {
+  private async claimTx(requestId: string, owner: string, leaseSeconds = 30, now?: string, role: Mcp2CliPrincipalRole = "operator", db: Database = this.db, arbitration?: Mcp2CliArbitrationLease): Promise<Lease> {
     identifier(requestId, "requestId"); identifier(owner, "owner");
     if (!Number.isFinite(leaseSeconds) || leaseSeconds <= 0 || leaseSeconds > 86400) throw new FactoryError("MCP2CLI_LEASE_INVALID", "租约时长无效");
     const at = this.now(now), initial = await this.operation(requestId, db);
@@ -261,7 +297,7 @@ export class Mcp2CliLedger {
     await this.authorize(role, { requestId, sourceId: current.source_id, machineId: current.machine_id || current.source_id, ...(current.source_generation && { sourceGeneration: current.source_generation }), actionId: current.action_id, surface: current.surface as "native" | "cli", revision: current.revision, inputDigest: current.input_digest, principalId: owner });
     const existing = current.lease_id ? await this.lease(current.lease_id, db) : null;
     if (existing?.status === "active" && Date.parse(existing.expires_at) > Date.parse(at)) {
-      if (existing.owner === owner) return { leaseId: existing.lease_id, requestId, owner, epoch: existing.epoch, expiresAt: existing.expires_at, heartbeatAt: existing.heartbeat_at };
+      if (existing.owner === owner) return { leaseId: existing.lease_id, requestId, owner, epoch: existing.epoch, expiresAt: existing.expires_at, heartbeatAt: existing.heartbeat_at, ...(existing.arbitration_token && { arbitrationToken: existing.arbitration_token }) };
       throw new FactoryError("MCP2CLI_LEASE_HELD", "操作已被其他执行者领取", { requestId });
     }
     if (existing?.status === "active") {
@@ -275,8 +311,9 @@ export class Mcp2CliLedger {
       if (!current) throw new FactoryError("MCP2CLI_OPERATION_NOT_FOUND", "操作台账不存在", { requestId });
     }
     const epoch = current.lease_epoch + 1, leaseId = randomUuid(), expiresAt = new Date(Date.parse(at) + leaseSeconds * 1000).toISOString();
+    if (arbitration && arbitration.epoch !== epoch) throw new FactoryError("MCP2CLI_ARBITRATION_EPOCH", "跨节点仲裁代次与本地台账不一致", { requestId, arbitrationEpoch: arbitration.epoch, ledgerEpoch: epoch });
     try {
-      await run(db, "INSERT INTO mcp2cli_leases(lease_id,request_id,owner,epoch,status,expires_at,heartbeat_at,created_at) VALUES (?,?,?,?,?,?,?,?)", leaseId, requestId, owner, epoch, "provisional", expiresAt, at, at);
+      await run(db, "INSERT INTO mcp2cli_leases(lease_id,request_id,owner,epoch,status,expires_at,heartbeat_at,arbitration_token,arbitration_role,created_at) VALUES (?,?,?,?,?,?,?,?,?,?)", leaseId, requestId, owner, epoch, "provisional", expiresAt, at, arbitration?.token ?? null, arbitration ? role : null, at);
     } catch (error) {
       if (/unique|constraint/i.test(String(error))) throw new FactoryError("MCP2CLI_LEASE_HELD", "操作已被其他执行者领取", { requestId });
       throw error;
@@ -288,12 +325,23 @@ export class Mcp2CliLedger {
       throw new FactoryError("MCP2CLI_LEASE_CONFLICT", "操作代次已经变化", { requestId });
     }
     await run(db, "UPDATE mcp2cli_leases SET status='active' WHERE lease_id=? AND status='provisional'", leaseId);
-    await this.event(requestId, "claimed", { leaseId, owner, epoch, expiresAt }, at, db);
-    return { leaseId, requestId, owner, epoch, expiresAt, heartbeatAt: at };
+    await this.event(requestId, "claimed", { leaseId, owner, role, epoch, expiresAt, sourceId: current.source_id, machineId: current.machine_id || current.source_id, actionId: current.action_id, surface: current.surface, revision: current.revision }, at, db);
+    return { leaseId, requestId, owner, epoch, expiresAt, heartbeatAt: at, ...(arbitration?.token && { arbitrationToken: arbitration.token }) };
   }
 
   async renew(leaseId: string, owner: string, leaseSeconds = 30, now?: string): Promise<Lease> {
-    return withTransaction(this.db, tx => this.renewTx(leaseId, owner, leaseSeconds, now, tx));
+    if (!this.arbitrator) return withTransaction(this.db, tx => this.renewTx(leaseId, owner, leaseSeconds, now, tx));
+    const lease = await this.lease(leaseId), op = lease ? await this.operation(lease.request_id) : null;
+    if (!lease || !op || !lease.arbitration_token) return withTransaction(this.db, tx => this.renewTx(leaseId, owner, leaseSeconds, now, tx));
+    const arbitration = await this.arbitrator.renew({ requestId: op.request_id, sourceId: op.source_id, machineId: op.machine_id || op.source_id, actionId: op.action_id, surface: op.surface as "native" | "cli", revision: op.revision, owner, role: lease.arbitration_role ?? "operator", leaseSeconds, epoch: lease.epoch, token: lease.arbitration_token });
+    if (arbitration.epoch !== lease.epoch || arbitration.token !== lease.arbitration_token) throw new FactoryError("MCP2CLI_ARBITRATION_EPOCH", "续租返回的跨节点仲裁围栏不一致", { leaseId });
+    let renewed: Lease;
+    try { renewed = await withTransaction(this.db, tx => this.renewTx(leaseId, owner, leaseSeconds, now, tx)); }
+    catch (error) {
+      await this.arbitrator.release({ requestId: op.request_id, sourceId: op.source_id, machineId: op.machine_id || op.source_id, actionId: op.action_id, surface: op.surface as "native" | "cli", revision: op.revision, owner, role: lease.arbitration_role ?? "operator", leaseSeconds, epoch: lease.epoch, token: lease.arbitration_token }).catch(() => {});
+      throw error;
+    }
+    return { ...renewed, expiresAt: arbitration.expiresAt, arbitrationToken: arbitration.token };
   }
 
   private async renewTx(leaseId: string, owner: string, leaseSeconds = 30, now?: string, db: Database = this.db): Promise<Lease> {
@@ -314,30 +362,43 @@ export class Mcp2CliLedger {
     return lease;
   }
 
+  private async releaseArbitration(op: Mcp2CliOperationRow | null, lease: LeaseRow | null, owner?: string): Promise<void> {
+    if (!this.arbitrator || !op || !lease?.arbitration_token) return;
+    try { await this.arbitrator.release({ requestId: op.request_id, sourceId: op.source_id, machineId: op.machine_id || op.source_id, actionId: op.action_id, surface: op.surface as "native" | "cli", revision: op.revision, owner: owner ?? lease.owner, role: lease.arbitration_role ?? "operator", leaseSeconds: 30, epoch: lease.epoch, token: lease.arbitration_token }); }
+    catch (error) { throw new FactoryError("MCP2CLI_ARBITRATION_RELEASE_FAILED", "本地状态已提交，但跨节点仲裁租约未能释放，必须由 Foreman 处理", { requestId: op.request_id, cause: error instanceof Error ? error.message : String(error) }); }
+  }
+
   async returned(leaseId: string, owner: string, result: unknown, now?: string, reconciled = false): Promise<OperationReceipt> {
-    return withTransaction(this.db, async tx => {
+    let arbitrationLease: LeaseRow | null = null, arbitrationOperation: Mcp2CliOperationRow | null = null;
+    const receipt = await withTransaction(this.db, async tx => {
       const at = this.now(now), lease = await this.lease(leaseId, tx);
       if (!lease || lease.status !== "active" || Date.parse(lease.expires_at) <= Date.parse(at)) throw new FactoryError("MCP2CLI_LEASE_EXPIRED", "租约已失效", { leaseId });
       if (lease.owner !== owner) throw new FactoryError("MCP2CLI_LEASE_OWNER", "租约所有者不匹配", { leaseId });
       const op = await this.operation(lease.request_id, tx); if (!op || op.state !== "leased" || op.lease_id !== leaseId || op.lease_epoch !== lease.epoch) throw new FactoryError("MCP2CLI_LEASE_CONFLICT", "租约没有绑定当前 leased 操作");
+      arbitrationLease = lease; arbitrationOperation = op;
       const receipt: OperationReceipt = { requestId: op.request_id, sourceId: op.source_id, machineId: op.machine_id || op.source_id, ...(op.source_generation && { sourceGeneration: op.source_generation }), actionId: op.action_id, surface: op.surface as "native" | "cli", revision: op.revision, inputDigest: op.input_digest, state: "returned", result, ...(reconciled && { reconciled: true }), at };
       await run(tx, "UPDATE mcp2cli_operations SET state='returned',result_json=?,receipt_json=?,lease_id=NULL,updated_at=? WHERE request_id=? AND lease_epoch=?", json(result), json(receipt), at, op.request_id, lease.epoch);
       await run(tx, "UPDATE mcp2cli_leases SET status='released',heartbeat_at=? WHERE lease_id=? AND status='active'", at, leaseId);
       await this.event(op.request_id, reconciled ? "reconciled" : "returned", receipt, at, tx);
       return receipt;
     });
+    await this.releaseArbitration(arbitrationOperation, arbitrationLease, owner);
+    return receipt;
   }
 
   async unknown(leaseId: string, owner: string, errorCode = "EFFECT_UNKNOWN", now?: string): Promise<void> {
+    let arbitrationLease: LeaseRow | null = null, arbitrationOperation: Mcp2CliOperationRow | null = null;
     await withTransaction(this.db, async tx => {
       const at = this.now(now), lease = await this.lease(leaseId, tx);
       if (!lease || lease.status !== "active" || Date.parse(lease.expires_at) <= Date.parse(at)) throw new FactoryError("MCP2CLI_LEASE_EXPIRED", "租约已失效", { leaseId });
       if (lease.owner !== owner) throw new FactoryError("MCP2CLI_LEASE_OWNER", "租约所有者不匹配", { leaseId });
       const op = await this.operation(lease.request_id, tx); if (!op || op.state !== "leased" || op.lease_id !== leaseId || op.lease_epoch !== lease.epoch) throw new FactoryError("MCP2CLI_LEASE_CONFLICT", "租约没有绑定当前 leased 操作");
+      arbitrationLease = lease; arbitrationOperation = op;
       await run(tx, "UPDATE mcp2cli_operations SET state='unknown',error_code=?,lease_id=NULL,updated_at=? WHERE request_id=? AND lease_epoch=?", identifier(errorCode, "errorCode"), at, op.request_id, lease.epoch);
       await run(tx, "UPDATE mcp2cli_leases SET status='released',heartbeat_at=? WHERE lease_id=? AND status='active'", at, leaseId);
       await this.event(op.request_id, "unknown", { errorCode }, at, tx);
     });
+    await this.releaseArbitration(arbitrationOperation, arbitrationLease, owner);
   }
 
   async reconcile(requestId: string, outcome: { state: "returned" | "failed"; result?: unknown; errorCode?: string; evidence: Mcp2CliReconciliationEvidence; reconciliationId: string; reconcilerId: string; reconcilerRole?: Mcp2CliPrincipalRole }, now?: string): Promise<OperationReceipt> {
@@ -373,21 +434,26 @@ export class Mcp2CliLedger {
   }
 
   async expire(now?: string): Promise<string[]> {
-    return withTransaction(this.db, async tx => {
+    const expiredLeases: Array<{ operation: Mcp2CliOperationRow | null; lease: LeaseRow }> = [];
+    const expired = await withTransaction(this.db, async tx => {
       const at = this.now(now), leases = await query<LeaseRow>(tx, "SELECT * FROM mcp2cli_leases WHERE status='active' AND expires_at<=?", at), expired: string[] = [];
       for (const lease of leases) {
         if (!await run(tx, "UPDATE mcp2cli_leases SET status='expired',heartbeat_at=? WHERE lease_id=? AND status='active'", at, lease.lease_id)) continue;
         await run(tx, "UPDATE mcp2cli_operations SET state='unknown',lease_id=NULL,updated_at=?,error_code='LEASE_EXPIRED' WHERE request_id=? AND state='leased' AND lease_epoch=?", at, lease.request_id, lease.epoch);
+        expiredLeases.push({ operation: await this.operation(lease.request_id, tx), lease });
         await this.event(lease.request_id, "expired", { leaseId: lease.lease_id, epoch: lease.epoch }, at, tx); expired.push(lease.request_id);
       }
       return expired;
     });
+    for (const item of expiredLeases) await this.releaseArbitration(item.operation, item.lease);
+    return expired;
   }
 
   /** Repair rows left by a process crash before a provisional lease was
    * promoted. The sweep is idempotent and never re-dispatches an effect. */
   async recover(now?: string): Promise<string[]> {
-    return withTransaction(this.db, async tx => {
+    const recoveredLeases: Array<{ operation: Mcp2CliOperationRow | null; lease: LeaseRow }> = [];
+    const repaired = await withTransaction(this.db, async tx => {
       const at = this.now(now), rows = await query<LeaseRow>(tx, "SELECT * FROM mcp2cli_leases WHERE status='provisional'"), repaired: string[] = [];
       for (const lease of rows) {
         await run(tx, "UPDATE mcp2cli_leases SET status='revoked',heartbeat_at=? WHERE lease_id=? AND status='provisional'", at, lease.lease_id);
@@ -396,10 +462,13 @@ export class Mcp2CliLedger {
           await run(tx, "UPDATE mcp2cli_operations SET state='unknown',lease_id=NULL,error_code='LEASE_RECOVERY',updated_at=? WHERE request_id=? AND state='leased' AND lease_epoch=?", at, lease.request_id, lease.epoch);
           await this.event(lease.request_id, "recovered", { leaseId: lease.lease_id, epoch: lease.epoch }, at, tx);
         }
+        recoveredLeases.push({ operation: op, lease });
         repaired.push(lease.request_id);
       }
       return repaired;
     });
+    for (const item of recoveredLeases) await this.releaseArbitration(item.operation, item.lease);
+    return repaired;
   }
 
   async get(requestId: string): Promise<Mcp2CliOperationRow | null> { identifier(requestId, "requestId"); return this.operation(requestId); }

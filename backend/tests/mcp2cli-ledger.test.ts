@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { ManagedDatabase } from "../src/sqlite";
-import { executeMcp2CliOperation, Mcp2CliCatalogBridge, Mcp2CliLedger } from "../src/mcp2cli-ledger";
+import { executeMcp2CliOperation, Mcp2CliCatalogBridge, Mcp2CliLedger, type Mcp2CliArbitrator } from "../src/mcp2cli-ledger";
 import { Catalog } from "../src/capabilities/catalog";
 import { applicationContract, applicationProvider, type ApplicationRecipe } from "../src/capabilities/application";
 import { CrossDeskApplicationCatalog } from "../src/crossdesk-application-catalog";
@@ -39,6 +39,76 @@ test("mcp2cli lease renewal fences owners and records a returned receipt", async
     expect(receipt.state).toBe("returned");
     expect((await ledger.get("req-2"))?.state).toBe("returned");
     expect((await ledger.events("req-2")).map(event => event.kind)).toEqual(["created", "claimed", "renewed", "returned"]);
+  } finally { db.close(); rmSync(root, { recursive: true, force: true }); }
+});
+
+test("mcp2cli cross-node arbitrator fences the same request across ledgers", async () => {
+  const first = open(), second = open();
+  const active = new Map<string, { token: string; owner: string; epoch: number }>();
+  const arbitrator: Mcp2CliArbitrator = {
+    async acquire(input) {
+      const current = active.get(input.requestId);
+      if (current) throw new Error("distributed lease held");
+      const token = `arb-${input.requestId}-${input.epoch}`;
+      active.set(input.requestId, { token, owner: input.owner, epoch: input.epoch });
+      return { token, epoch: input.epoch, expiresAt: new Date(Date.now() + input.leaseSeconds * 1000).toISOString() };
+    },
+    async renew(input) {
+      const current = active.get(input.requestId);
+      if (!current || current.token !== input.token || current.owner !== input.owner) throw new Error("distributed lease stale");
+      return { token: current.token, epoch: current.epoch, expiresAt: new Date(Date.now() + input.leaseSeconds * 1000).toISOString() };
+    },
+    async release(input) {
+      const current = active.get(input.requestId);
+      if (current?.token === input.token && current.owner === input.owner) active.delete(input.requestId);
+    },
+  };
+  try {
+    const left = await new Mcp2CliLedger(first.db, () => "2026-12-26T12:00:00.000Z", undefined, {}, arbitrator).open();
+    const right = await new Mcp2CliLedger(second.db, () => "2026-12-26T12:00:00.000Z", undefined, {}, arbitrator).open();
+    const input = { requestId: "distributed-1", sourceId: "app", machineId: "machine-a", actionId: "app.write", surface: "cli" as const, revision: "rev-1", input: { id: "A" } };
+    await left.begin(input); await right.begin(input);
+    const lease = await left.claim(input.requestId, "node-a");
+    await expect(right.claim(input.requestId, "node-b")).rejects.toThrow("distributed lease held");
+    const renewed = await left.renew(lease.leaseId, "node-a");
+    expect(renewed.arbitrationToken).toBe(lease.arbitrationToken);
+    await left.returned(renewed.leaseId, "node-a", { ok: true });
+    const secondLease = await right.claim(input.requestId, "node-b");
+    expect(secondLease.epoch).toBe(1);
+    expect(active.get(input.requestId)?.owner).toBe("node-b");
+  } finally { first.db.close(); second.db.close(); rmSync(first.root, { recursive: true, force: true }); rmSync(second.root, { recursive: true, force: true }); }
+});
+
+test("mcp2cli rejects arbitration epoch drift and surfaces release failures", async () => {
+  const { root, db } = open();
+  let releaseCalls = 0;
+  const drift: Mcp2CliArbitrator = {
+    async acquire(input) { return { token: "drift", epoch: input.epoch + 1, expiresAt: new Date(Date.now() + 30_000).toISOString() }; },
+    async renew() { return { token: "drift", epoch: 99, expiresAt: new Date(Date.now() + 30_000).toISOString() }; },
+    async release() { releaseCalls++; throw new Error("arbiter offline"); },
+  };
+  try {
+    const ledger = await new Mcp2CliLedger(db, () => "2026-12-26T12:00:00.000Z", undefined, {}, drift).open();
+    await ledger.begin({ requestId: "drift-1", sourceId: "app", actionId: "app.write", surface: "native", revision: "rev-1", input: { id: "A" } });
+    await expect(ledger.claim("drift-1", "operator")).rejects.toMatchObject({ code: "MCP2CLI_ARBITRATION_EPOCH" });
+    expect((await ledger.get("drift-1"))?.state).toBe("pending");
+
+    const stable: Mcp2CliArbitrator = {
+      async acquire(input) { return { token: "stable", epoch: input.epoch, expiresAt: new Date(Date.now() + 30_000).toISOString() }; },
+      async renew(input) { return { token: input.token, epoch: input.epoch, expiresAt: new Date(Date.now() + 30_000).toISOString() }; },
+      async release() { releaseCalls++; throw new Error("arbiter offline"); },
+    };
+    const second = await new Mcp2CliLedger(db, () => "2026-12-26T12:00:00.000Z", undefined, {}, stable).open();
+    await second.begin({ requestId: "release-1", sourceId: "app", actionId: "app.write", surface: "cli", revision: "rev-1", input: { id: "B" } });
+    const lease = await second.claim("release-1", "operator");
+    await expect(second.returned(lease.leaseId, "operator", { ok: true })).rejects.toMatchObject({ code: "MCP2CLI_ARBITRATION_RELEASE_FAILED" });
+    expect((await second.get("release-1"))?.state).toBe("returned");
+    expect(releaseCalls).toBeGreaterThan(0);
+
+    await second.begin({ requestId: "expire-release-1", sourceId: "app", actionId: "app.write", surface: "cli", revision: "rev-1", input: { id: "C" } });
+    await second.claim("expire-release-1", "operator", 1);
+    await expect(second.expire("2026-12-26T12:00:02.000Z")).rejects.toMatchObject({ code: "MCP2CLI_ARBITRATION_RELEASE_FAILED" });
+    expect((await second.get("expire-release-1"))?.state).toBe("unknown");
   } finally { db.close(); rmSync(root, { recursive: true, force: true }); }
 });
 

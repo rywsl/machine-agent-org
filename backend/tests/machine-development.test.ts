@@ -674,6 +674,33 @@ test("capability runtimes migrate legacy Machines, fence generations and keep ki
   }
 });
 
+test("capability runtime creation rejects unpublished configuration tasks", async () => {
+  const root = mkdtempSync(join(tmpdir(), "mao-capability-runtime-config-gate-"));
+  const store = new SqliteStore(":memory:", ":memory:");
+  const blob = new LocalBlobProvider(join(root, "cas"));
+  try {
+    const system = store.createBusinessSystem({ name: "Capability configuration gate" });
+    const foreman: MachineActor = { role: "foreman", id: "foreman-config-gate", businessSystemId: system.id };
+    const service = new MachineDevelopment({ root, store, blob });
+    const created = await service.execute("machine.dev.create", { systemId: system.id, name: "Capability Gate Machine" }, foreman) as MachineDevelopmentRecord;
+    const now = Date.now();
+    const at = (seconds: number) => new Date(now + seconds * 1000).toISOString();
+    await service.execute("machine.lifecycle.create", {
+      systemId: system.id, machineId: created.machineId, taskId: "config-gate-1",
+      now: at(0), claimBy: at(10), progressBy: at(20), totalDeadline: at(60),
+    }, foreman);
+    await expect(service.acquireCapabilityRuntime(created.machineId, "inside", "release-inside"))
+      .rejects.toHaveProperty("code", "MACHINE_CONFIGURATION_REQUIRED");
+    await expect(service.execute("machine.runtime.create", {
+      systemId: system.id, machineId: created.machineId, runtimeId: "inside-gate-1", kind: "inside",
+      context: `business:${system.id}`, totalDeadline: at(60),
+    }, foreman)).rejects.toHaveProperty("code", "MACHINE_CONFIGURATION_REQUIRED");
+  } finally {
+    store.close();
+    await rm(root, { recursive: true, force: true, maxRetries: 3 });
+  }
+});
+
 test("Operator edits to Foreman-owned paths create a request that Foreman can merge", async () => {
   const root = mkdtempSync(join(tmpdir(), "mao-machine-code-request-"));
   const store = new SqliteStore(":memory:", ":memory:");

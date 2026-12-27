@@ -206,8 +206,12 @@ export class MachineDevelopment {
       record = await this.get(machineId);
     }
     if (!record) machineFailure("MACHINE_RUNTIME_LIFECYCLE_REQUIRED", "本机 Machine 生命周期迁移失败");
-    const configurationRef = record.state.configurationTask && record.state.configurationTask.status !== "retired"
-      ? configurationTaskRef(record.state.configurationTask)
+    const configurationTask = record.state.configurationTask;
+    if (configurationTask && configurationTask.status !== "retired" && configurationTask.status !== "published") {
+      machineFailure("MACHINE_CONFIGURATION_REQUIRED", "当前配置任务尚未发布，不能启动本机运行时");
+    }
+    const configurationRef = configurationTask?.status === "published"
+      ? configurationTaskRef(configurationTask)
       : localRuntimeConfigurationRef(sourceRef);
     const now = this.store.timestamp();
     const totalDeadline = new Date(Date.parse(now) + 24 * 60 * 60 * 1000).toISOString();
@@ -308,8 +312,12 @@ export class MachineDevelopment {
       record = await this.get(machineId);
     }
     if (!record) machineFailure("MACHINE_RUNTIME_LIFECYCLE_REQUIRED", "Machine 生命周期迁移失败");
-    const configurationRef = configurationRefOverride ?? (record.state.configurationTask && record.state.configurationTask.status !== "retired"
-      ? configurationTaskRef(record.state.configurationTask)
+    const configurationTask = record.state.configurationTask;
+    if (configurationTask && configurationTask.status !== "retired" && configurationTask.status !== "published") {
+      machineFailure("MACHINE_CONFIGURATION_REQUIRED", "当前配置任务尚未发布，不能启动 Machine 能力运行时");
+    }
+    const configurationRef = configurationRefOverride ?? (configurationTask?.status === "published"
+      ? configurationTaskRef(configurationTask)
       : capabilityRuntimeConfigurationRef(machineId, kind));
     let current = (await this.get(machineId))?.state.runtimeLifecycle;
     if (current && current.kind !== kind && current.status !== "retired") {
@@ -581,6 +589,9 @@ export class MachineDevelopment {
       }
       const activeConfigurationTask = state.configurationTask && state.configurationTask.status !== "retired"
         ? state.configurationTask : undefined;
+      if (activeConfigurationTask && activeConfigurationTask.status !== "published") {
+        machineFailure("MACHINE_CONFIGURATION_REQUIRED", "当前配置任务尚未发布，不能创建运行生命周期");
+      }
       const configurationRef = args.configurationRef === undefined
         ? activeConfigurationTask && configurationTaskRef(activeConfigurationTask)
         : detail(args.configurationRef, 192, "配置引用无效");

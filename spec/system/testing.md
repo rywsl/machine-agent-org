@@ -198,6 +198,8 @@
 | `backend/tests/git-manager-migration.test.ts` | 旧 manager 连接只读提示、手动迁移、凭据撤销和轮询隔离。 |
 | `backend/tests/git-gateway-v2-external.test.ts` | 外部验收。原生客户端以两种对象格式执行 v2 克隆、增量、浅克隆、部分克隆与推送。 |
 | `backend/tests/git-http-backend-external.test.ts` | 外部验收。TypeScript 客户端与独立 Git HTTP 服务双向传输并复核 SHA-1 和 SHA-256 引用。 |
+| `backend/tests/git-hosted-external.test.ts` | 设置 MAO_TEST_GIT_HOSTED=1，仅读取 GitHub、GitLab 示例仓库并校验 v2 对象闭包，禁止凭据和重定向。 |
+| `backend/tests/git-ssh-pipe-external.test.ts` | Windows 显式设置 MAO_TEST_SSH_PIPE_AGENT=1，通过隔离的命名管道与 WSL 一次性 OpenSSH agent 验证签名、超时、断开和关闭。 |
 | `backend/tests/git-openssh-external.test.ts` | 显式外部验收。非 root Unix 账号通过 MAO_TEST_SSHD 指定 sshd，真实 OpenSSH 与 Git 验证部署密钥、agent 和双格式传输。 |
 | `backend/tests/git-signature-external.test.ts` | 外部验收。原生 Git、OpenSSH、GnuPG 生成签名提交，验证可信公钥与篡改拒绝。 |
 | `backend/tests/git-ssh-policy.test.ts` | 默认应用的主机密钥固定、部署密钥口令、授权、轮换、撤销和成功身份缓存。 |

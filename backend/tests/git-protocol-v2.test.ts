@@ -35,6 +35,17 @@ test("protocol v2 advertisement contains capabilities without refs", () => {
   expect(parsed.objectFormat).toBe("sha1");
 });
 
+test("v2 permits a single matching HTTP service preamble before the version packet", () => {
+  const service = Buffer.from("# service=git-upload-pack\n");
+  const version = Buffer.from("version 2\n");
+  const bytes = encodePktLines([service, "flush", version, Buffer.from("ls-refs=unborn\n"), "flush"]);
+  expect(parseAdvertisement(bytes, "git-upload-pack")).toMatchObject({ protocol: 2, service: "git-upload-pack" });
+  expect(() => parseAdvertisement(bytes, "git-receive-pack")).toThrow("service-mismatch");
+  expect(() => parseAdvertisement(encodePktLines([service, version, "flush"]))).toThrow("service-framing");
+  expect(() => parseAdvertisement(encodePktLines([service, "flush", service, "flush", version, "flush"]))).toThrow("service-framing");
+  expect(() => parseAdvertisement(encodePktLines(["flush", "flush", version, "flush"]))).toThrow("v2-framing");
+});
+
 test("protocol v2 request framing carries capabilities and command arguments", () => {
   const lsRefs = buildV2LsRefsRequest({ peel: true, symrefs: true, unborn: true, refPrefixes: ["refs/heads/", "HEAD"] });
   expect(decodePktLines(lsRefs).map(packet => packet.kind)).toEqual(["data", "delimiter", "data", "data", "data", "data", "data", "flush"]);

@@ -47,6 +47,7 @@ export function parseAdvertisement(input: Uint8Array, expectedService?: GitAdver
       continue;
     }
     if (text.startsWith("# service=")) {
+      if (index !== 0 || packets[1]?.kind !== "flush") error("service-framing");
       const candidate = text.slice("# service=".length);
       if (candidate !== "git-upload-pack" && candidate !== "git-receive-pack") return error("service");
       service = candidate;
@@ -54,7 +55,10 @@ export function parseAdvertisement(input: Uint8Array, expectedService?: GitAdver
       continue;
     }
     if (text === "version 2") {
-      if (index !== 0 || packets.at(-1)?.kind !== "flush" || expectedService === "git-receive-pack") error("v2-framing");
+      // Hosted HTTP frontends may retain the service header and its flush.
+      // In either form version 2 must be the first packet of the advertisement.
+      if (index !== (service ? 2 : 0) || packets.at(-1)?.kind !== "flush"
+        || service === "git-receive-pack" || expectedService === "git-receive-pack") error("v2-framing");
       protocol = 2;
       continue;
     }

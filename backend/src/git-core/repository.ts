@@ -29,6 +29,7 @@ function tarHeader(name: string, size: number, mode: string, type = "0") {
   Buffer.from("0000000\0").copy(header, 108);
   Buffer.from("0000000\0").copy(header, 116);
   Buffer.from(size.toString(8).padStart(11, "0") + "\0").copy(header, 124);
+  // A fixed timestamp keeps release and backup archives byte-stable.
   Buffer.from("00000000000\0").copy(header, 136);
   header.fill(32, 148, 156);
   header[156] = type.charCodeAt(0);
@@ -47,7 +48,11 @@ function validatePath(path: string) {
 
 export class GitRefStore {
   constructor(readonly root: string, private readonly validator: (ref: string) => boolean = isValidRefName) {}
-  private refPath(ref: string) { assertRefName(ref); return join(this.root, ref); }
+  private refPath(ref: string) {
+    assertRefName(ref);
+    if (!this.validator(ref)) throw new GitCoreError("GIT_REF_INVALID", "ref is outside the repository policy");
+    return join(this.root, ref);
+  }
   async list(namespace?: string) {
     const result = new Map<RefName, ObjectId>();
     const base = join(this.root, "refs");
@@ -77,7 +82,7 @@ export class GitRefStore {
     if (current !== expected) throw new GitCoreError("GIT_REF_MOVED", "ref changed while updating");
     const lock = this.refPath(ref) + ".lock";
     await writeFile(lock, next + "\n", { flag: "wx", mode: 0o600 });
-    try { await rm(this.refPath(ref), { force: true }); await import("node:fs/promises").then(fs => fs.rename(lock, this.refPath(ref))); }
+    try { await import("node:fs/promises").then(fs => fs.rename(lock, this.refPath(ref))); }
     finally { await rm(lock, { force: true }); }
   }
   async delete(ref: RefName, expected: ObjectId | null) {
@@ -118,6 +123,10 @@ export class GitRepository {
     if (isObjectId(spec)) { if (expected) await this.objects.read(spec, expected); return spec; }
     const direct = await this.refs.read(spec).catch(() => null);
     if (direct) { if (expected) await this.objects.read(direct, expected); return direct; }
+    if (/^[A-Za-z0-9][A-Za-z0-9._/-]*$/.test(spec) && !spec.startsWith("refs/")) {
+      const branch = await this.refs.read("refs/heads/" + spec).catch(() => null);
+      if (branch) { if (expected) await this.objects.read(branch, expected); return branch; }
+    }
     if (spec === "HEAD") {
       const head = await this.refs.head();
       if (head.kind === "unborn") throw new GitCoreError("GIT_REF_UNSET", "HEAD is unborn");
@@ -127,7 +136,7 @@ export class GitRepository {
     if (peel) return this.resolve(peel[1], peel[2] as typeof expected);
     throw new GitCoreError("GIT_REF_UNKNOWN", "revision is unknown");
   }
-  async readCommit(id: ObjectId) { const body = await this.objects.read(await this.resolve(id, "commit"), "commit"); const parsed = parseCommitBody(body.body); return { id, ...parsed, body: body.body };
+  async readCommit(id: ObjectId) { const resolved = await this.resolve(id, "commit"); const body = await this.objects.read(resolved, "commit"); const parsed = parseCommitBody(body.body); return { id: resolved, ...parsed, body: body.body };
   }
   async readTree(id: ObjectId) { const body = await this.objects.read(await this.resolve(id, "tree"), "tree"); return parseTreeBody(body.body).map(entry => ({ ...entry, name: entry.name })); }
   async files(commit: ObjectId, paths?: readonly string[]) {
@@ -161,7 +170,7 @@ export class GitRepository {
   async commit(input: CommitInput) { const header = commitHeader(input); const body = Buffer.concat([Buffer.from(header.headers.map(([key, value]) => key + " " + value + "\n").join("")), Buffer.from("\n"), Buffer.from(header.message)]); return this.objects.write({ kind: "commit", body }); }
   async createBundle(options: BundleOptions = {}) { const refs = new Map(options.refs ?? await this.refs.list("refs")); const objects = await this.objects.reachable([...refs.values()]); return gitBundle(refs, objects); }
   async importBundle(bundle: Uint8Array) { const parsed = readGitBundle(bundle, isValidRefName); for (const [id, object] of parsed.objects) await this.objects.write(object); return { refs: parsed.refs, objects: parsed.objects } satisfies BundleReceipt; }
-  async exportPack(roots: readonly ObjectId[]) { const objects = await this.objects.reachable(roots); const refs = new Map<RefName, ObjectId>(roots.map((id, index) => ["refs/heads/root-" + index, id])); return gitBundle(refs, objects).subarray(gitBundle(refs, objects).indexOf(Buffer.from("PACK"))); }
+  async exportPack(roots: readonly ObjectId[]) { const objects = await this.objects.reachable(roots); const refs = new Map<RefName, ObjectId>(roots.map((id, index) => ["refs/heads/root-" + index, id])); const bundle = gitBundle(refs, objects); const start = bundle.indexOf(Buffer.from("PACK")); if (start < 0) throw new GitCoreError("GIT_PACK_INVALID", "generated bundle has no pack"); return bundle.subarray(start); }
   async importPack(pack: Uint8Array) { const { unpackGit } = await import("../machine-git-pack"); const objects = unpackGit(Buffer.from(pack)); for (const object of objects.values()) await this.objects.write(object); return { objects, bytes: pack.byteLength }; }
   async fsck() { const refs = await this.refs.list(); const objects = await this.objects.reachable([...refs.values()]); return { refs: refs.size, objects: objects.size }; }
   async archive(commit: ObjectId, options: ArchiveOptions = {}) {

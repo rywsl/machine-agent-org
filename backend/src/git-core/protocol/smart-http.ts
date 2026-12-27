@@ -81,8 +81,9 @@ export function buildReceivePackRequest(commands: readonly ReceiveCommand[], pac
   if (!commands.length || commands.some(command => !oid.test(command.oldOid) || !oid.test(command.newOid) || !command.ref.startsWith("refs/"))) protocolError("commands");
   const lines: Buffer[] = [];
   commands.forEach((command, index) => {
-    const options = index === 0 && capabilities.length ? `\0${capabilities.join(" ")}` : "";
-    lines.push(encodePktLine(Buffer.from(`${command.oldOid} ${command.newOid} ${command.ref}${options}\0${(command.options ?? []).join("\0")}\n`.replace("\0\n", "\n"))));
+    const capabilityText = index === 0 && capabilities.length ? `\0${capabilities.join(" ")}` : "";
+    const optionText = command.options?.length ? `\0${command.options.join("\0")}` : "";
+    lines.push(encodePktLine(Buffer.from(`${command.oldOid} ${command.newOid} ${command.ref}${capabilityText}${optionText}\n`)));
   });
   lines.push(pktFlush(), Buffer.from(pack));
   return Buffer.concat(lines);

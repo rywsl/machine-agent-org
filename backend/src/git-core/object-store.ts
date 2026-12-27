@@ -80,7 +80,12 @@ export class LooseObjectStore implements GitObjectStore {
         const parsed = parseCommitBody(object.body);
         pending.push({ id: parsed.tree, kind: "tree" }, ...parsed.parents.map(id => ({ id, kind: "commit" as const })));
       } else if (object.kind === "tree") {
-        for (const entry of parseTreeBody(object.body)) pending.push({ id: entry.oid, kind: entry.kind === "tree" ? "tree" : "blob" });
+        for (const entry of parseTreeBody(object.body)) {
+          // A gitlink records a commit from another repository. Its object is
+          // intentionally outside this repository's reachable object graph.
+          if (entry.kind === "gitlink") continue;
+          pending.push({ id: entry.oid, kind: entry.kind === "tree" ? "tree" : "blob" });
+        }
       }
     }
     return result;
@@ -126,7 +131,7 @@ export class QuarantineObjectStore implements GitObjectStore {
         const commit = parseCommitBody(object.body);
         pending.push(commit.tree, ...commit.parents);
       } else if (object.kind === "tree") {
-        pending.push(...parseTreeBody(object.body).map(entry => entry.oid));
+        pending.push(...parseTreeBody(object.body).filter(entry => entry.kind !== "gitlink").map(entry => entry.oid));
       }
     }
     return result;

@@ -61,6 +61,7 @@ test("SSH Git transport performs upload-pack fetch over one duplex session", asy
     const transport = new SshGitTransport({ factory: new FixtureSession(source.repository, source.commit) });
     const fetched = await transport.fetch(remote, signer, hostKeyPolicy, join(root, "cache"));
     expect(fetched.revision).toBe(source.commit);
+    expect(await fetched.repository!.resolve("HEAD")).toBe(source.commit);
     expect(fetched.repository).toBeDefined();
     expect((await fetched.repository!.files(source.commit)).get("README.md")?.data?.toString()).toBe("ssh transport\n");
   } finally { rmSync(root, { recursive: true, force: true }); }

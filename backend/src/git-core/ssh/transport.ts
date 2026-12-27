@@ -184,7 +184,7 @@ export class SshGitTransport {
 
   async fetch(remote: GitRemote, signer: GitSshSigner, hostKeyPolicy: SshHostKeyPolicy,
     cacheRoot: string, signal?: AbortSignal, requestedRef?: string): Promise<SshGitFetchResult> {
-    if (requestedRef !== undefined) assertRefName(requestedRef);
+    if (requestedRef !== undefined && !assertRefName(requestedRef).startsWith("refs/heads/")) protocolError("GIT_REF_INVALID");
     const session = await this.factory().connect(remote, signer, hostKeyPolicy, signal);
     try {
       let selected: GitAdvertisement["refs"][number] | undefined;
@@ -237,7 +237,6 @@ export class SshGitTransport {
       }
       await repository.objects.reachable([...refs.values()]);
       const files = await repository.checkoutFiles(selected.oid);
-      await repository.refs.transact([...refs].map(([ref, next]) => ({ ref, next, expected: null })));
       const checkout = join(cacheRoot, "checkout");
       await mkdir(checkout);
       for (const [path, entry] of files) {
@@ -247,7 +246,11 @@ export class SshGitTransport {
         await writeFile(target, entry.data ?? Buffer.alloc(0), { flag: "wx", mode: entry.mode === "100755" ? 0o755 : 0o644 });
         if (entry.mode === "120000") await chmod(target, 0o644);
       }
-      return { revision: selected.oid, digest: digestBytes(await repository.archive(selected.oid)), checkout,
+      const digest = digestBytes(await repository.archive(selected.oid));
+      signal?.throwIfAborted();
+      await repository.refs.transact([...refs].map(([ref, next]) => ({ ref, next, expected: null })));
+      await repository.refs.setHead({ kind: "symbolic", ref: selected.name });
+      return { revision: selected.oid, digest, checkout,
         protocol: result.advertisement.protocol, repository, refs };
     } finally { await session.close(); }
   }

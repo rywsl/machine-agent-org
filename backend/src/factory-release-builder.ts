@@ -1,11 +1,12 @@
 import { constants, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { isAbsolute, join, relative, sep } from "node:path";
 import { createBackup, restoreBackup, verifyBackup } from "./backup";
-import { digestFileSync, SystemClock, type Clock } from "./legacy/foundation";
+import { digestBytes, digestFileSync, SystemClock, type Clock } from "./legacy/foundation";
 import { readConstitutionAuthority } from "./constitution-authority";
 import { releaseManifest, revisionPattern, type ReleaseRegistration } from "./factory-releases";
 import { candidatePath } from "./factory-source-candidates";
 import { GitRepository } from "./git-core/repository";
+import { isValidRefName } from "./git-core/types";
 
 export type SourceReleaseRegistration = ReleaseRegistration & {
   repository: string;
@@ -28,14 +29,15 @@ export type SourceReleaseRegistration = ReleaseRegistration & {
 };
 
 const imagePattern = /^(?:sha256:[a-f0-9]{64}|[a-zA-Z0-9._:/-]+@sha256:[a-f0-9]{64})$/;
-const sourceRefPattern = /^refs\/(?:heads|remotes)\/[A-Za-z0-9][A-Za-z0-9._/-]+$/;
+const sourceRefPattern = /^refs\/(?:heads|remotes)\/[A-Za-z0-9][A-Za-z0-9._/-]*$/;
+const nativeHelper = /(?:^|[\\/])(?:git(?:-lfs|-credential(?:-[\w-]+)?|-upload-pack|-receive-pack|-remote-https?)?|ssh(?:-agent|-add|-keygen)?)(?:\.exe|\.bat|\.cmd)?$/i;
 const gitRepository = (root: string) => new GitRepository(existsSync(join(root, ".git")) ? join(root, ".git") : root);
 
 export function validateSourceRelease(reg: SourceReleaseRegistration) {
   const protectedPaths = [reg.inventory, reg.authority, reg.repository, reg.slots, reg.factoryRoot, reg.checkpoints,
     ...(reg.approvals ? [reg.approvals] : []), ...(reg.candidateRepository ? [reg.candidateRepository] : [])];
-  if (![...protectedPaths, reg.podman].every(path => typeof path === "string" && isAbsolute(path))
-      || (!reg.approvals && !reg.sourceRef) || (reg.sourceRef && !sourceRefPattern.test(reg.sourceRef))
+  if (Object.hasOwn(reg, "git") || ![...protectedPaths, reg.podman].every(path => typeof path === "string" && isAbsolute(path)) || nativeHelper.test(reg.podman)
+      || (!reg.approvals && !reg.sourceRef) || (reg.sourceRef && (!sourceRefPattern.test(reg.sourceRef) || !isValidRefName(reg.sourceRef)))
       || (reg.allowForeman !== undefined && typeof reg.allowForeman !== "boolean")
       || (reg.candidateRepository && (!Array.isArray(reg.candidatePaths) || !reg.candidatePaths.length
         || reg.candidatePaths.some(path => typeof path !== "string" || !candidatePath(path))
@@ -69,19 +71,16 @@ function sourceApproval(reg: SourceReleaseRegistration, revision: string) {
 }
 
 async function authorizeSource(reg: SourceReleaseRegistration, revision: string) {
-  if (reg.sourceRef && await gitRepository(reg.repository).resolve(reg.sourceRef + "^{commit}").catch(() => "") === revision) {
+  if (reg.sourceRef && await registeredCandidate(reg) === revision) {
     return { source: reg.sourceRef };
   }
   throw new Error("source-release-approval-required");
 }
 
-export function registeredCandidate(reg: SourceReleaseRegistration) {
+export async function registeredCandidate(reg: SourceReleaseRegistration) {
   if (!reg.sourceRef) return;
   try {
-    const root = existsSync(join(realpathSync(reg.repository), ".git")) ? join(realpathSync(reg.repository), ".git") : realpathSync(reg.repository);
-    const path = join(root, reg.sourceRef);
-    const revision = readFileSync(path, "utf8").trim();
-    if (revisionPattern.test(revision)) return revision;
+    return await gitRepository(reg.repository).resolve(reg.sourceRef, "commit");
   } catch { /* The registered source ref is absent or malformed. */ }
 }
 
@@ -135,6 +134,7 @@ export function checkBunReleaseArtifacts(files: readonly { path: string }[]) {
   const paths = new Set(files.map(file => file.path));
   for (const path of paths) {
     if (/(?:^|\/)node(?:js)?(?:\.exe)?$/i.test(path)) throw new Error("source-release-node-runtime: " + path);
+    if (nativeHelper.test(path)) throw new Error("source-release-native-helper: " + path);
   }
   for (const name of ["native-release.ts", "container-launchers.mjs", "zcode-bun.mjs",
     "deepseek-bun.mjs", "deepseek-ptc.mjs", "deepseek-ptc-types.mjs"]) {
@@ -175,7 +175,8 @@ export function stageArtifacts(input: string, output: string) {
   return files;
 }
 
-export async function prepareSourceRelease(reg: SourceReleaseRegistration, revision: string, anchorVersion: number, clock: Clock = new SystemClock(), expected?: string) {
+export async function prepareSourceRelease(reg: SourceReleaseRegistration, revision: string, anchorVersion: number, clock: Clock = new SystemClock(),
+  expected?: string, runContainer: typeof command = command) {
   if (!revisionPattern.test(revision)) throw new Error("source-release-commit-invalid");
   const authority = readConstitutionAuthority(reg.authority, anchorVersion);
   const approval = sourceApproval(reg, revision);
@@ -197,7 +198,7 @@ export async function prepareSourceRelease(reg: SourceReleaseRegistration, revis
   }
   const localCandidate = approval ? undefined : await authorizeCandidate(reg, revision, expected);
   const verification = approval ?? localCandidate ?? await authorizeSource(reg, revision);
-  if (await command(reg.podman, ["info", "--format", "{{.Host.Security.Rootless}}"], reg.repository, 15_000) !== "true") {
+  if (await runContainer(reg.podman, ["info", "--format", "{{.Host.Security.Rootless}}"], reg.repository, 15_000) !== "true") {
     throw new Error("source-release-rootless-container-required");
   }
   const request = mkdtempSync(join(reg.slots, ".build-"));
@@ -216,20 +217,25 @@ export async function prepareSourceRelease(reg: SourceReleaseRegistration, revis
       object = await resolveCommit(repository);
     }
     if (object !== revision) throw new Error("source-release-commit-mismatch");
-    const archive = await gitRepository(repository).archive(object);
+    const archive = await gitRepository(repository).archive(object, { symlink: "reject", gitlink: "reject" });
     writeFileSync(source, archive, { mode: 0o600, flag: "wx" });
-    await command(reg.podman, ["run", "--rm", "--pull=never", "--network=none", "--cap-drop=all", "--security-opt=no-new-privileges",
+    await runContainer(reg.podman, ["run", "--rm", "--pull=never", "--network=none", "--cap-drop=all", "--security-opt=no-new-privileges",
       "--read-only", "--pids-limit=512", "--tmpfs=/tmp:rw,exec,size=8g",
       "--mount", `type=bind,source=${source},destination=/input/source.tar,ro`,
       "--mount", `type=bind,source=${output},destination=/output`,
       "--entrypoint", "/bin/sh", reg.image, "-c", compile], reg.repository, 1_800_000);
     const files = stageArtifacts(realpathSync(output), staged);
     await captureCheckpoint();
-    sourceApproval(reg, revision);
+    // Publication must still have the original authorization after the isolated build.
+    const currentApproval = sourceApproval(reg, revision);
+    if (approval && !currentApproval) throw new Error("source-release-approval-required");
+    if (localCandidate) {
+      if (!await authorizeCandidate(reg, revision, expected)) throw new Error("source-release-approval-required");
+    } else if (!approval) await authorizeSource(reg, revision);
     renameSync(staged, directory);
     writeFileSync(join(reg.inventory, revision + ".json"), JSON.stringify({ revision, directory, checkpoint, files,
       verified: true, rollbackCompatible: true, authorityVersion: authority.entries.length,
-      verification: { source: verification.source } }), { encoding: "utf8", flag: "wx", mode: 0o640, flush: true });
+      verification: { source: verification.source, archiveDigest: digestBytes(archive) } }), { encoding: "utf8", flag: "wx", mode: 0o640, flush: true });
     return releaseManifest(reg, revision);
   } finally { rmSync(request, { recursive: true, force: true }); }
 }

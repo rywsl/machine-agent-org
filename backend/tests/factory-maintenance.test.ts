@@ -22,16 +22,16 @@ test("supervisor detects failure, reconciles a previous restart and verifies rec
   try {
     await worker.tick();
     expect(restarts).toBe(1);
-    const jobs = () => worker.handle({ id: "r-01234567", op: "maintenance.jobs", args: {} }).result;
-    expect(jobs()).toMatchObject([{ resource: "factory", phase: "checking" }]);
+    const jobs = async () => (await worker.handle({ id: "r-01234567", op: "maintenance.jobs", args: {} })).result;
+    expect(await jobs()).toMatchObject([{ resource: "factory", phase: "checking" }]);
     worker.close();
     worker = launch();
     await worker.tick();
     expect(restarts).toBe(1);
     healthy = true;
     await worker.tick();
-    expect(jobs()).toMatchObject([{ resource: "factory", phase: "verified" }]);
-    expect(worker.handle({ id: "r-01234567", op: "maintenance.repair", args: { resource: "other", requestId: "x" } }).ok).toBe(false);
+    expect(await jobs()).toMatchObject([{ resource: "factory", phase: "verified" }]);
+    expect((await worker.handle({ id: "r-01234567", op: "maintenance.repair", args: { resource: "other", requestId: "x" } })).ok).toBe(false);
   } finally {
     worker.close();
     rmSync(root, { recursive: true, force: true });
@@ -107,7 +107,7 @@ test("candidate identity and business probes gate publication and confirm rollba
   const worker = new FactoryMaintenance(dirs.maintenance, maintenance, undefined, restart,
     async (_registration, revision) => ({ revision, checkpoint, directory: join(dirs.slots, revision) }));
   const handle = (op: string, args = {}) => worker.handle({ id: "r-01234567", op, args });
-  const status = () => handle("maintenance.releases").result;
+  const status = async () => (await handle("maintenance.releases")).result;
   const oldMaintenanceDir = process.env.MAO_MAINTENANCE_DIR;
   process.env.MAO_MAINTENANCE_DIR = dirs.maintenance;
   let canWrite = true;
@@ -158,17 +158,17 @@ test("candidate identity and business probes gate publication and confirm rollba
     await worker.tick();
     await worker.tick();
     await worker.tick();
-    expect(status()).toMatchObject({ active: accepted, phase: "verified" });
-    expect(handle("maintenance.release", { revision: rejected, expected: accepted, requestId: "bad-release" }).ok).toBe(true);
+    expect(await status()).toMatchObject({ active: accepted, phase: "verified" });
+    expect((await handle("maintenance.release", { revision: rejected, expected: accepted, requestId: "bad-release" })).ok).toBe(true);
     await worker.tick();
     await worker.tick();
-    expect(status()).toMatchObject({ active: rejected, phase: "checking" });
+    expect(await status()).toMatchObject({ active: rejected, phase: "checking" });
     const db = new ManagedDatabase(databasePath);
     try { db.query("UPDATE release_state SET phase_at=0 WHERE singleton=1").run(); } finally { db.close(); }
     await worker.tick();
     await worker.tick();
     await worker.tick();
-    expect(status()).toMatchObject({ active: accepted, phase: "rolled_back" });
+    expect(await status()).toMatchObject({ active: accepted, phase: "rolled_back" });
   } finally {
     await mailbox.stop();
     mailbox.remove();

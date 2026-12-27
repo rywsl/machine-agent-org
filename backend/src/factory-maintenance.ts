@@ -154,7 +154,7 @@ export class FactoryMaintenance {
     }).immediate();
   }
 
-  handle(request: CtlRequest): CtlResponse | Promise<CtlResponse> {
+  async handle(request: CtlRequest): Promise<CtlResponse> {
     const { id, op, args } = request;
     const reply = (result: unknown): CtlResponse => ({ id, ok: true, result, error: null });
     const denied = (code: string): CtlResponse => ({ id, ok: false, result: null, error: { code, message: code } });
@@ -166,7 +166,7 @@ export class FactoryMaintenance {
       return reply({
         active: status.active, previous: status.previous, pending: status.pending, phase: status.phase,
         signedVersionFloor: status.before_version, resource: this.config.release.resource,
-        foremanAllowed: this.config.release.allowForeman === true, candidate: registeredCandidate(this.config.release),
+        foremanAllowed: this.config.release.allowForeman === true, candidate: await registeredCandidate(this.config.release),
         sourceWorkspaces: Boolean(this.candidates),
         lastRequest: request && { id: request.id, candidate: request.candidate, phase: request.phase, detail: request.detail },
       });
@@ -175,14 +175,14 @@ export class FactoryMaintenance {
       if (!this.candidates || typeof args.owner !== "string" || typeof args.workspace !== "string") return denied("MAINTENANCE_INVALID");
       try {
         if (op === "maintenance.source.begin" && typeof args.expected === "string" && Object.keys(args).length === 3) {
-          return (async () => { try { return reply(await this.candidates.begin(args.owner, args.workspace, args.expected)); } catch (error) { const detail = error instanceof Error && /^candidate-[a-z-]+$/.test(error.message) ? error.message : "candidate-operation-failed"; return denied(detail); } })();
+          return reply(await this.candidates.begin(args.owner, args.workspace, args.expected));
         }
         if (op === "maintenance.source.read" && typeof args.path === "string" && Object.keys(args).length === 3) {
-          return (async () => { try { return reply(await this.candidates.read(args.owner, args.workspace, args.path)); } catch (error) { const detail = error instanceof Error && /^candidate-[a-z-]+$/.test(error.message) ? error.message : "candidate-operation-failed"; return denied(detail); } })();
+          return reply(await this.candidates.read(args.owner, args.workspace, args.path));
         }
         if (op === "maintenance.source.commit" && typeof args.expected === "string" && typeof args.message === "string"
           && Array.isArray(args.files) && Object.keys(args).length === 5) {
-          return (async () => { try { return reply(await this.candidates.commit(args.owner, args.workspace, args.expected, args.message, args.files as CandidateFileEdit[])); } catch (error) { const detail = error instanceof Error && /^candidate-[a-z-]+$/.test(error.message) ? error.message : "candidate-operation-failed"; return denied(detail); } })();
+          return reply(await this.candidates.commit(args.owner, args.workspace, args.expected, args.message, args.files as CandidateFileEdit[]));
         }
       } catch (error) {
         const detail = error instanceof Error && /^candidate-[a-z-]+$/.test(error.message) ? error.message : "candidate-operation-failed";

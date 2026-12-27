@@ -52,12 +52,14 @@ async function fixture(protocol: "mcp" | "openapi" | "graphql") {
   const client: ClusterCapabilityRelayClient = {
     registration: relayRegistration,
     connectionEpoch: relayRegistration.connectionEpoch,
+    leaseTtlMs: 1_000,
     relay: request => registry.relay({ ...request, authToken: registration.authToken }),
     acquireLease: async input => {
       const grant = await registry.acquireLease(registration.projection.projectionId, { holderId: input?.holderId ?? "operator-a", kind: "agent", ttlMs: input?.ttlMs });
       return { ...grant.lease, token: grant.token };
     },
     releaseLease: async lease => registry.releaseLease(registration.projection.projectionId, lease),
+    renewLease: async (lease, ttlMs) => ({ ...(await registry.renewLease(registration.projection.projectionId, { ...lease, ttlMs })), token: lease.token }),
   };
   const projection: ClusterCapabilityProjection = registration.projection;
   const source: Source = {
@@ -117,5 +119,26 @@ test("cluster relay fences catalog digest, connection epoch and write lease", as
     const revision = (catalog as any).actions.find((item: any) => item.name === "update").revision;
     await expect(f.registry.relay({ ...base, operation: "call", actionId: "update", surface: "cli", input: { value: "x" }, revision,
       requestId: "without-lease", authToken: f.registration.authToken })).rejects.toHaveProperty("code", "CLUSTER_CAPABILITY_LEASE_REQUIRED");
+  } finally { await f.db.close(); }
+});
+
+test("cluster relay renews a short write lease during a long target call", async () => {
+  const f = await fixture("mcp");
+  try {
+    let renewals = 0;
+    const client = f.client;
+    const renew = client.renewLease!;
+    client.renewLease = async (lease, ttlMs) => { renewals += 1; return renew(lease, ttlMs); };
+    const catalog = new Catalog([f.source], undefined, undefined, async () => client);
+    await catalog.open();
+    const revision = catalog.describe("remote.update", "cli").revision;
+    const originalInvoke = f.registry.relay.bind(f.registry);
+    f.registry.relay = async request => {
+      if (request.operation === "call") await new Promise(resolve => setTimeout(resolve, 1_400));
+      return originalInvoke(request);
+    };
+    await expect(catalog.invoke("remote.update", "cli", { value: "slow" }, revision, "request-slow")).resolves.toMatchObject({ updated: "slow" });
+    expect(renewals).toBeGreaterThan(0);
+    await catalog.close();
   } finally { await f.db.close(); }
 });

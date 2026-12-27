@@ -40,9 +40,11 @@ export type ClusterCapabilityProjectionResolver = (projection: import("./common"
 export type ClusterCapabilityRelayLease = { projectionId: string; holderId: string; epoch: number; token: string; expiresAt: string };
 export type ClusterCapabilityRelayClient = {
   connectionEpoch?: number;
+  leaseTtlMs?: number;
   registration?: ClusterCapabilityProjection;
   relay: (request: Omit<ClusterCapabilityRelayRequest, "authToken">) => Promise<unknown>;
   acquireLease?: (input?: { holderId?: string; ttlMs?: number }) => Promise<ClusterCapabilityRelayLease>;
+  renewLease?: (lease: ClusterCapabilityRelayLease, ttlMs?: number) => Promise<ClusterCapabilityRelayLease>;
   releaseLease?: (lease: ClusterCapabilityRelayLease) => Promise<void>;
 };
 export type ClusterCapabilityRegistrationInput = Omit<ClusterCapabilityProjection, "status" | "lastSeen" | "updatedAt" | "leaseExpiresAt" | "connectionEpoch" | "projectionId"> & {
@@ -431,6 +433,10 @@ export function httpClusterCapabilityRelayClient(registration: ClusterCapability
       const value = await request(leaseEndpoint + "/acquire", { projectionId: projection.projectionId, authToken: projection.token, holderId: input?.holderId ?? "mao-cluster-relay", kind: "agent", ttlMs: input?.ttlMs });
       return { ...value.lease, token: value.token } as ClusterCapabilityRelayLease;
     },
+    renewLease: async (lease, ttlMs) => {
+      const value = await request(leaseEndpoint + "/renew", { ...lease, authToken: projection.token, ...(ttlMs !== undefined ? { ttlMs } : {}) });
+      return { ...value, token: lease.token } as ClusterCapabilityRelayLease;
+    },
     releaseLease: async lease => { await request(leaseEndpoint + "/release", { ...lease, authToken: projection.token }); },
   } as ClusterCapabilityRelayClient & { _base?: typeof base };
 }
@@ -456,6 +462,28 @@ export async function clusterCapabilityProvider(source: import("./common").Sourc
   if (!catalog || !Array.isArray(catalog.actions) || catalog.catalogDigest !== catalogDigest)
     throw new FactoryError("CLUSTER_CAPABILITY_BAD_CATALOG", "集群能力目录无效或摘要不一致");
   let lease: ClusterCapabilityRelayLease | undefined;
+  let leaseHeartbeat: ReturnType<typeof setInterval> | undefined;
+  let leaseRenewing: Promise<void> | undefined;
+  let leaseHeartbeatError: unknown;
+  const leaseTtlMs = client.leaseTtlMs ?? 30_000;
+  const stopLeaseHeartbeat = () => {
+    if (leaseHeartbeat) clearInterval(leaseHeartbeat);
+    leaseHeartbeat = undefined;
+  };
+  const startLeaseHeartbeat = () => {
+    if (leaseHeartbeat || !client.renewLease) return;
+    leaseHeartbeat = setInterval(() => {
+      if (!lease || leaseHeartbeatError || leaseRenewing) return;
+      leaseRenewing = client.renewLease!(lease, leaseTtlMs)
+        .then(next => { lease = next; })
+        .catch(error => { leaseHeartbeatError ??= error; })
+        .finally(() => { leaseRenewing = undefined; });
+    }, Math.max(100, Math.floor(leaseTtlMs / 3)));
+    (leaseHeartbeat as ReturnType<typeof setInterval> & { unref?: () => void }).unref?.();
+  };
+  const assertLeaseHealthy = () => {
+    if (leaseHeartbeatError) throw new FactoryError("CLUSTER_CAPABILITY_LEASE_HEARTBEAT_FAILED", "集群能力租约续期失败，外部效果需要核对");
+  };
   const actions = catalog.actions.filter(action => Object.prototype.hasOwnProperty.call(source.allow, action.name)).map(action => {
     const grant = source.allow[action.name];
     if (action.effect && action.effect !== grant.effect) throw new FactoryError("EFFECT_MISMATCH", "集群能力效果与授权不一致");
@@ -466,13 +494,17 @@ export async function clusterCapabilityProvider(source: import("./common").Sourc
       async invoke(input: Obj, requestId?: string, context?: import("./common").InvocationContext) {
         if (grant.effect === "write") {
           if (!requestId) throw new FactoryError("WRITE_REQUEST_INVALID", "写入能力缺少请求 ID");
+          assertLeaseHealthy();
           if (!lease) {
             if (!client.acquireLease) throw new FactoryError("CLUSTER_CAPABILITY_LEASE_REQUIRED", "写入能力未配置租约客户端");
-            lease = await client.acquireLease();
+            lease = await client.acquireLease({ ttlMs: leaseTtlMs });
+            startLeaseHeartbeat();
           }
         }
-        return client.relay({ ...base, operation: "call", requestId, actionId: action.name, surface: grant.surface, input,
+        const result = await client.relay({ ...base, operation: "call", requestId, actionId: action.name, surface: grant.surface, input,
           revision: targetRevision, lease });
+        assertLeaseHealthy();
+        return result;
       },
     };
   });
@@ -488,6 +520,10 @@ export async function clusterCapabilityProvider(source: import("./common").Sourc
     subscribeResource: resources.length ? uri => client.relay({ ...base, operation: "resource.subscribe", uri }) : undefined,
     unsubscribeResource: resources.length ? uri => client.relay({ ...base, operation: "resource.unsubscribe", uri }) : undefined,
     getPrompt: prompts.length ? (name, input) => client.relay({ ...base, operation: "prompt.get", promptName: name, input }) as Promise<Obj> : undefined,
-    close: async () => { if (lease && client.releaseLease) await client.releaseLease(lease); },
+    close: async () => {
+      stopLeaseHeartbeat();
+      await leaseRenewing?.catch(() => undefined);
+      if (lease && client.releaseLease) await client.releaseLease(lease);
+    },
   };
 }

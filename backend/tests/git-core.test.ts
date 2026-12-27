@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -11,6 +12,7 @@ import { readGitBundle } from "../src/machine-git-pack";
 import { rewriteLinkedGitBundle } from "../src/archive-linked-git";
 import type { MachineDevelopmentState } from "../src/machine-development-types";
 import { LocalBlobProvider } from "../src/providers";
+import { digestFile } from "../src/legacy/foundation";
 
 async function repository() {
   const root = mkdtempSync(join(tmpdir(), "mao-git-core-"));
@@ -343,5 +345,60 @@ test("Machine CAS projection rechecks its generation and publishes changed and d
     rmSync(lock);
     await store.project(async () => true);
     expect(Object.fromEntries(await disk.refs())).toEqual({ [main]: next, [side]: next });
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test("Machine SHA-256 streams large workspace files to a single CAS object and a verified Git mirror", { timeout: 30_000 }, async () => {
+  const root = mkdtempSync(join(tmpdir(), "mao-machine-sha256-file-"));
+  const cas = new LocalBlobProvider(join(root, "cas"));
+  const uploads: string[] = [], downloads: string[] = [];
+  try {
+    const size = 8 * 1024 * 1024 + 41;
+    const data = Buffer.alloc(size, 0x61);
+    const digest = "sha256:" + createHash("sha256").update(data).digest("hex");
+    const gitOid = createHash("sha256").update("blob " + size + "\0").update(data).digest("hex");
+    const blob = {
+      head: (id: string) => cas.head(id),
+      put: async (bytes: string | Uint8Array | ArrayBuffer, id?: string) => {
+        if (typeof bytes === "string") uploads.push(id!);
+        else if (bytes.byteLength >= size) throw new Error("buffered a large upload");
+        return cas.put(bytes, id);
+      },
+      putFile: (path: string) => cas.putFile(path),
+      get: async (id: string) => {
+        if (id === digest) throw new Error("buffered a large download");
+        return cas.get(id);
+      },
+      getFile: async (id: string, path: string) => {
+        downloads.push(id);
+        return cas.getFile(id, path);
+      },
+    };
+    const state: MachineDevelopmentState = { decisions: [], editors: [], releases: [] };
+    const machine = new MachineGit(root, "files", blob);
+    await machine.ensure(undefined, SHA256_FORMAT);
+    await machine.openVersions(state, true);
+    mkdirSync(join(root, "src"));
+    writeFileSync(join(root, "src", "binary"), data);
+    const workspace = { root, container: false };
+    const base = await machine.commit(workspace, "src", "main", null, "large data", "dev");
+    await machine.seal(state);
+    await machine.project();
+    expect(base.commit).toHaveLength(64);
+    expect(uploads).toEqual([digest]);
+    const mirror = new GitRepository(machine.path);
+    const commit = await mirror.readCommit(await mirror.resolve("HEAD"));
+    expect((await mirror.readTree(commit.tree))[0]?.oid).toBe(gitOid);
+    expect((await mirror.objects.read(gitOid, "blob")).body.equals(data)).toBe(true);
+    const cold = new MachineGit(join(root, "cold"), "files", blob);
+    await cold.openVersions(state);
+    await cold.checkout("main", workspace, "checkout", ["binary"]);
+    expect(await digestFile(join(root, "checkout", "binary"))).toBe(digest);
+    expect(downloads).toEqual([digest]);
+    writeFileSync(join(root, "checkout", "small"), "edit");
+    const update = await cold.commit(workspace, "checkout", "main", base.commit, "small edit", "dev", undefined, [], ["small"]);
+    expect(update.changedPaths).toEqual(["small"]);
+    expect(uploads).toEqual([digest]);
+    expect(downloads).toEqual([digest]);
   } finally { rmSync(root, { recursive: true, force: true }); }
 });

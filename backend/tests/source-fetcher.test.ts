@@ -222,6 +222,31 @@ test("project source preparation forwards a manually selected Git identity", asy
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
+test("project sources retain the full SHA-256 Git revision independently from the checkout digest", async () => {
+  const root = mkdtempSync(join(tmpdir(), "mao-source-sha256-"));
+  const revision = "b".repeat(64), digest = "sha256:" + "c".repeat(64);
+  const project = {
+    id: "sha256-project", name: "SHA-256", metadata: {}, createdAt: "", updatedAt: "", secretRequests: [],
+    sources: [{ id: "repo", projectId: "sha256-project", kind: "repo_url" as const, repoUrl: repository, metadata: {}, createdAt: "" }],
+  };
+  try {
+    const transport = checkoutTransport({ revision });
+    const fetcher = new SourceFetcher({
+      cacheRoot: root,
+      transport: { fetch: async (url, auth, cache) => ({ ...await transport.fetch(url, auth, cache), digest }) },
+    });
+    for (const cloneRepositories of [true, false]) {
+      const prepared = await prepareProjectSources(project, () => undefined, [root], {
+        cloneRepositories, strict: true, sourceFetcher: fetcher,
+      });
+      try {
+        expect(prepared.facts[0]).toMatchObject({ commit: revision, source_digest: digest, source_tool: "git" });
+        expect(fetcher.cached(repository)).toMatchObject({ revision, digest });
+      } finally { prepared.close(); }
+    }
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
 test("manual source identities cannot fall back to another identity or an anonymous cache", async () => {
   const root = mkdtempSync(join(tmpdir(), "mao-source-auth-"));
   const attempts: string[] = [];

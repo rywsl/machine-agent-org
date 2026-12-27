@@ -46,8 +46,13 @@ describe("production service runtime selection", () => {
     expect(containerfile).toContain("bun /opt/mao-installer/container-launchers.mjs");
     expect(containerfile).toContain('test -z "$(command -v node)"');
     expect(containerfile).not.toContain("node_modules/node-linux-");
-    for (const tool of ["git", "git-lfs", "curl", "jq", "openssh-client", "python3", "make", "g++", "rsync"]) {
+    for (const tool of ["curl", "jq", "python3", "make", "g++", "rsync"]) {
       expect(containerfile).toContain(tool);
+    }
+    // Repository operations and SSH credentials are provided by the built-in
+    // TypeScript engine. The runtime image must not install native Git tools.
+    for (const tool of ["git", "git-lfs", "openssh-client"]) {
+      expect(containerfile).not.toMatch(new RegExp(`^\\s+${tool.replace("-", "\\-")}\\s`, "mi"));
     }
   });
 });

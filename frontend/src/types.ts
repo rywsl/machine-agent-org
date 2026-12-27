@@ -1,4 +1,4 @@
-export type Page = "dashboard" | "compose" | "assets" | "logs" | "settings" | "browser";
+export type Page = "dashboard" | "compose" | "operator" | "assets" | "logs" | "settings" | "browser";
 export type Scope = "factory" | "workarea";
 export type ThemeMode = "light" | "dark";
 export type InspectorTab = "node" | "releases" | "conversions" | "integrations" | "package";
@@ -24,6 +24,20 @@ export interface OperatorBindingView {
   reason?: string;
   requiredRuntime?: string;
   configuredRuntimes?: string[];
+}
+
+export interface ActiveOperatorPage {
+  id: string;
+  label: string;
+  businessSystemId: string;
+  businessSystemName: string;
+  projectId?: string;
+  runId: string;
+  unitRunId: string;
+  harness?: string;
+  model?: string;
+  status: "running";
+  updatedAt?: string;
 }
 
 export interface GraphNode {

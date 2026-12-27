@@ -5,6 +5,7 @@ import type { WebLogCategory } from "../../backend/src/web-log-category";
 import { archiveSha256 } from "./archive-sha256";
 import type { ProjectUploadFile } from "./project-upload";
 import type {
+  ActiveOperatorPage,
   RunWorkLogPage,
   AssetPageData,
   AssetRecord,
@@ -80,6 +81,11 @@ export class ApiError extends Error {
   }
 }
 
+function rethrowRequestFailure(cause: unknown): never {
+  if (cause instanceof Error && cause.name === "AbortError") throw cause;
+  throw new ApiError(tr(documentLocale(), "无法连接本地服务"), 0, null);
+}
+
 export function authHeaders(): Record<string, string> {
   const runtime = globalThis as typeof globalThis & { __MAO_AUTH_TOKEN__?: string; __MAO_CSRF_TOKEN__?: string };
   const token = runtime.__MAO_AUTH_TOKEN__ ?? import.meta.env.VITE_MAO_AUTH_TOKEN
@@ -93,10 +99,15 @@ export function authHeaders(): Record<string, string> {
 }
 
 export async function api<T>(path: string, options: RequestInit = {}): Promise<T> {
-  const response = await fetch(path, {
-    ...options,
-    headers: { Accept: "application/json", ...authHeaders(), ...(options.headers ?? {}) },
-  });
+  let response: Response;
+  try {
+    response = await fetch(path, {
+      ...options,
+      headers: { Accept: "application/json", ...authHeaders(), ...(options.headers ?? {}) },
+    });
+  } catch (cause) {
+    rethrowRequestFailure(cause);
+  }
   let payload: unknown = null;
   try {
     payload = await response.json();
@@ -135,6 +146,8 @@ export const getMentions = (query = "", scope?: WebScope, signal?: AbortSignal) 
 };
 export const getGraph = (scope: "factory" | "workarea", workarea?: string, signal?: AbortSignal) =>
   api<Graph>(`/api/web/graph?scope=${scope}${workarea ? `&workarea=${encodeURIComponent(workarea)}` : ""}`, { signal });
+export const getActiveOperators = (scope?: WebScope, signal?: AbortSignal) =>
+  api<ActiveOperatorPage[]>(`/api/web/operators/active${scopeQuery(scope).replace(/^&/, "?")}`, { signal });
 export const getFactoryContinuations = (systemId: string, signal?: AbortSignal) =>
   api<{ factory_join: FactoryJoin; items: FactoryContinuation[] }>(`/api/v1/business-systems/${encodeURIComponent(systemId)}/continuations`, { signal });
 export const updateBusinessSystemControl = (systemId: string, patch: { status?: "active" | "disabled" | "archived"; hidden?: boolean; factory_join?: FactoryJoin }) =>
@@ -485,13 +498,23 @@ export const cancelBusinessRunFaultRecheck = (systemId: string, runId: string, t
   api<{ status: "cancelled"; wait: BusinessRunFaultRecheck }>(`/api/v1/business-systems/${encodeURIComponent(systemId)}/runs/${encodeURIComponent(runId)}/fault-wait/cancel`, {
     method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(target),
   });
-export const getRunWorkLog = (systemId: string, runId: string, signal: AbortSignal, cursor?: { direction: "before" | "after"; seq: number }) =>
-  api<RunWorkLogPage>(`/api/v1/business-systems/${encodeURIComponent(systemId)}/runs/${encodeURIComponent(runId)}/work-log${cursor ? `?${cursor.direction}=${cursor.seq}` : ""}`, { signal });
+export const getRunWorkLog = (systemId: string, runId: string, signal: AbortSignal, cursor?: { direction: "before" | "after"; seq: number }, unitRunId?: string) => {
+  const query = new URLSearchParams();
+  if (unitRunId) query.set("unit_run_id", unitRunId);
+  if (cursor) query.set(cursor.direction, String(cursor.seq));
+  const suffix = query.toString() ? `?${query.toString()}` : "";
+  return api<RunWorkLogPage>(`/api/v1/business-systems/${encodeURIComponent(systemId)}/runs/${encodeURIComponent(runId)}/work-log${suffix}`, { signal });
+};
 
 async function downloadFile(path: string, name: string, fallback: string, showServerError = false): Promise<void> {
   const target = new URL(path, window.location.origin);
   if (target.origin !== window.location.origin) throw new Error(tr(documentLocale(), "文件下载地址无效"));
-  const response = await fetch(target, { headers: authHeaders(), redirect: "error" });
+  let response: Response;
+  try {
+    response = await fetch(target, { headers: authHeaders(), redirect: "error" });
+  } catch (cause) {
+    rethrowRequestFailure(cause);
+  }
   if (!response.ok) {
     const payload = showServerError ? await response.json().catch(() => null) : null;
     const message = localizedApiMessage(documentLocale(), payload, response.headers.get(apiMessageHeader))
@@ -664,9 +687,18 @@ export const downloadAssetFile = (path: string, name: string) => downloadFile(pa
 export const fetchAssetFile = async (path: string): Promise<Blob> => {
   const target = new URL(path, window.location.origin);
   if (target.origin !== window.location.origin) throw new Error(tr(documentLocale(), "文件预览地址无效"));
-  const response = await fetch(target, { headers: authHeaders(), redirect: "error" });
+  let response: Response;
+  try {
+    response = await fetch(target, { headers: authHeaders(), redirect: "error" });
+  } catch (cause) {
+    rethrowRequestFailure(cause);
+  }
   if (!response.ok) throw new ApiError(tr(documentLocale(), "无法读取资产文件"), response.status, null);
-  return response.blob();
+  try {
+    return await response.blob();
+  } catch (cause) {
+    rethrowRequestFailure(cause);
+  }
 };
 export const downloadBusinessPackage = (systemId: string) =>
   downloadArchive(`/api/v1/business-systems/${encodeURIComponent(systemId)}/package`);
@@ -840,7 +872,7 @@ export function subscribeToWorkspaceEvents(
 
 export function subscribeToEvents(
   onEvent: (event: StreamEvent) => void,
-  onError?: (detail?: { fatal?: boolean; status?: number }) => void,
+  onError?: (detail?: { fatal?: boolean; offline?: boolean; status?: number }) => void,
   cursor?: string,
   scope?: WebScope,
   onOpen?: () => void,
@@ -886,7 +918,9 @@ export function subscribeToEvents(
           onError?.({ fatal: true, status: response.status });
           return;
         }
-        throw new Error(`event stream failed: ${response.status}`);
+        const error = new Error(`event stream failed: ${response.status}`) as Error & { status?: number };
+        error.status = response.status;
+        throw error;
       }
       if (closed || !/^text\/event-stream(?:\s*;|$)/i.test(response.headers.get("content-type") ?? "")) {
         await response.body.cancel();
@@ -912,9 +946,11 @@ export function subscribeToEvents(
         if (performance.now() - openedAt >= 10_000) retryDelayMs = 1_000;
         reader.releaseLock();
       }
-    }).catch(() => {
+    }).catch((cause: unknown) => {
       if (!closed) {
-        onError?.();
+        const status = cause && typeof cause === "object" && typeof (cause as { status?: unknown }).status === "number"
+          ? (cause as { status: number }).status : undefined;
+        onError?.({ offline: status === undefined || status >= 500, status });
         scheduleRetry();
       }
     });

@@ -1955,6 +1955,53 @@ export function createAsyncApp(options: AsyncBusinessAppOptions = {}): AsyncBusi
           foreman: { planMode: await business.getForemanPlanMode(), configured: Boolean(foremanProfile), setup_required: !foremanProfile, runtime: String(foremanProfile?.runtime ?? "") || null, model: String(foremanProfile?.model ?? "") || null, mode: String(foremanProfile?.mode ?? "") || null, runtime_provider: runtime.name, profile: foremanProfile ?? null }, secrets: webSecrets, platform_settings: platformSettings, trusted_foreman_image: trustedForemanImageProjection(), constitution, operator_signals: signals,
         };
       };
+      const activeOperatorPages = async () => {
+        const rows = await business.db.query<{
+          operator_id: string;
+          business_system_id: string;
+          project_id: string | null;
+          operator_name: string;
+          run_id: string;
+          unit_run_id: string;
+          harness_runtime: string | null;
+          model: string | null;
+          updated_at: string | null;
+        }>(`SELECT unit.id AS operator_id,unit.business_system_id,unit.project_id,unit.name AS operator_name,
+          run.id AS run_id,unit_run.id AS unit_run_id,unit.harness_runtime,unit.model,unit_run.updated_at
+          FROM business_units AS unit
+          JOIN unit_runs AS unit_run ON unit_run.unit_id=unit.id AND unit_run.status='running'
+          JOIN business_runs AS run ON run.id=unit_run.run_id AND run.status IN ('queued','running')
+          WHERE unit.kind='operator' AND unit.status='running'
+            AND NOT EXISTS (SELECT 1 FROM business_recycle_bin AS recycle WHERE recycle.business_system_id=unit.business_system_id)
+          ORDER BY unit_run.updated_at DESC,unit.id`).all();
+        const systems = new Map((await visibleAsyncSystems()).map((system) => [system.id, system]));
+        const projects = new Set((await webProjects()).map((project) => project.id));
+        const seenOperators = new Set<string>();
+        return rows.flatMap((row) => {
+          const system = systems.get(row.business_system_id);
+          if (!system || businessSystemHidden(system) || webSystemFilter && webSystemFilter !== row.business_system_id
+            || webProjectFilter && webProjectFilter !== row.project_id
+            || !hasWholeSystemScope(row.business_system_id) && (!row.project_id || !projects.has(row.project_id))) return [];
+          if (seenOperators.has(row.operator_id)) return [];
+          seenOperators.add(row.operator_id);
+          return [{
+            id: row.operator_id,
+            label: row.operator_name,
+            businessSystemId: row.business_system_id,
+            businessSystemName: system.name,
+            ...(row.project_id ? { projectId: row.project_id } : {}),
+            runId: row.run_id,
+            unitRunId: row.unit_run_id,
+            ...(row.harness_runtime ? { harness: row.harness_runtime } : {}),
+            ...(row.model ? { model: row.model } : {}),
+            status: "running" as const,
+            ...(row.updated_at ? { updatedAt: row.updated_at } : {}),
+          }];
+        });
+      };
+      if (url.pathname === "/api/web/operators/active" && method === "GET") {
+        return response(await activeOperatorPages());
+      }
       if (url.pathname === "/api/web/bootstrap" && method === "GET") {
         const limit = url.searchParams.get("assetLimit") ?? "50";
         if (!/^(?:[1-9][0-9]?|100)$/.test(limit)) return response({ error: "invalid asset page limit" }, 400);

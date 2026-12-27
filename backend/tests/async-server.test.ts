@@ -98,6 +98,27 @@ test("async web windows apply project visibility before counts and cursors", asy
   } finally { await app.shutdown(); rmSync(root, { recursive: true, force: true }); }
 });
 
+test("async web active Operator pages expose only running Operators", async () => {
+  const root = mkdtempSync(join(tmpdir(), "mao-async-active-operators-"));
+  const app = createAsyncApp({ root, env: { MAO_STORAGE_MODE: "local", FACTORY_ROOT: root, MAO_SQLITE_DSN: "sqlite://:memory:" } });
+  try {
+    const store = await app.store;
+    const system = await store.createBusinessSystem({ name: "Operator pages" });
+    const project = await store.createProject({ name: "Project", businessSystemId: system.id });
+    const running = await store.createBusinessUnit({ id: "operator-running", businessSystemId: system.id, projectId: project.id, kind: "operator", name: "Running Operator", status: "running", metadata: {} });
+    const idle = await store.createBusinessUnit({ id: "operator-idle", businessSystemId: system.id, projectId: project.id, kind: "operator", name: "Idle Operator", status: "ready", metadata: {} });
+    await store.db.query("INSERT INTO business_runs(id,business_system_id,status,trigger,created_at,updated_at) VALUES(?,?,?,'manual','t','t')").run("active-run", system.id, "running");
+    await store.db.query("INSERT INTO unit_runs(id,run_id,unit_id,status,created_at,updated_at) VALUES(?,?,?,'running','t','t')").run("active-unit-run", "active-run", running.id);
+    await store.db.query("INSERT INTO business_runs(id,business_system_id,status,trigger,created_at,updated_at) VALUES(?,?,?,'manual','t','t')").run("idle-run", system.id, "completed");
+    await store.db.query("INSERT INTO unit_runs(id,run_id,unit_id,status,created_at,updated_at) VALUES(?,?,?,'completed','t','t')").run("idle-unit-run", "idle-run", idle.id);
+    const response = await app.fetch(new Request("http://localhost/api/web/operators/active"));
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject([{
+      id: running.id, label: "Running Operator", businessSystemId: system.id, runId: "active-run", unitRunId: "active-unit-run", status: "running",
+    }]);
+  } finally { await app.shutdown(); rmSync(root, { recursive: true, force: true }); }
+});
+
 test("async readiness probes SQL every time and refreshes runtime health after five seconds", async () => {
   const root = mkdtempSync(join(tmpdir(), "mao-async-ready-"));
   const runtime = new PodmanProvider();

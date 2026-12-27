@@ -4321,6 +4321,54 @@ export function createApp(options: BackendAppOptions = {}): BackendApp {
         return (!scope.systemId || systemId === scope.systemId) && (!scope.projectId || projectId === scope.projectId);
       }));
     }
+    if (url.pathname === "/api/web/operators/active" && request.method === "GET") {
+      const filter = webReadScope(url, principal, store);
+      if (filter instanceof Response) return filter;
+      const visibleSystems = visibleBusinessSystemIds(principal, store);
+      const visibleProjects = webProjectIds(store, principal, visibleSystems, filter);
+      const systems = new Map(store.listBusinessSystems().map((system) => [system.id, system]));
+      const seenOperators = new Set<string>();
+      const rows = store.db.query<{
+        operator_id: string;
+        business_system_id: string;
+        project_id: string | null;
+        operator_name: string;
+        run_id: string;
+        unit_run_id: string;
+        harness_runtime: string | null;
+        model: string | null;
+        updated_at: string | null;
+      }>(`SELECT unit.id AS operator_id,unit.business_system_id,unit.project_id,unit.name AS operator_name,
+        run.id AS run_id,unit_run.id AS unit_run_id,unit.harness_runtime,unit.model,unit_run.updated_at
+        FROM business_units AS unit
+        JOIN unit_runs AS unit_run ON unit_run.unit_id=unit.id AND unit_run.status='running'
+        JOIN business_runs AS run ON run.id=unit_run.run_id AND run.status IN ('queued','running')
+        WHERE unit.kind='operator' AND unit.status='running'
+          AND NOT EXISTS (SELECT 1 FROM business_recycle_bin AS recycle WHERE recycle.business_system_id=unit.business_system_id)
+        ORDER BY unit_run.updated_at DESC,unit.id`).all();
+      return response(rows.flatMap((row) => {
+        const system = systems.get(row.business_system_id);
+        if (!system || businessSystemHidden(system) || visibleSystems && !visibleSystems.has(row.business_system_id)
+          || filter.systemId && filter.systemId !== row.business_system_id
+          || filter.projectId && filter.projectId !== row.project_id
+          || visibleProjects && row.project_id && !visibleProjects.has(row.project_id)) return [];
+        if (seenOperators.has(row.operator_id)) return [];
+        seenOperators.add(row.operator_id);
+        return [{
+          id: row.operator_id,
+          label: row.operator_name,
+          businessSystemId: row.business_system_id,
+          businessSystemName: system.name,
+          ...(row.project_id ? { projectId: row.project_id } : {}),
+          runId: row.run_id,
+          unitRunId: row.unit_run_id,
+          ...(row.harness_runtime ? { harness: row.harness_runtime } : {}),
+          ...(row.model ? { model: row.model } : {}),
+          status: "running" as const,
+          ...(row.updated_at ? { updatedAt: row.updated_at } : {}),
+        }];
+      }));
+    }
     if (url.pathname === "/api/web/talk" && request.method === "POST") {
       const talk = await readWebTalk(request);
       if (talk instanceof Response) return talk;

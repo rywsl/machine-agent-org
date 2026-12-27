@@ -1,7 +1,6 @@
 import { expect, test } from "bun:test";
 import { ApiError } from "../src/api";
 import { desktopFailure } from "../src/components/BrowserWorkbench";
-import { mergeOperatorTerminalActivity, operatorTerminalActivityItem } from "../src/components/OperatorTerminalActivity";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -33,20 +32,26 @@ test("Agent-created browser tabs keep the user close control disabled", () => {
   expect(source).toContain('disabled={!controlled || activePath!==path || t.createdBy === "agent"}');
 });
 
-test("Operator terminal activity keeps only projected tool and Machine events", () => {
-  const tool = operatorTerminalActivityItem({ id: "1", seq: 1, kind: "operator.machine.exec.finished", at: "2026-12-27T00:00:00Z", data: {
-    name: "build", status: "completed", output: "ok",
-  } });
-  const ignored = operatorTerminalActivityItem({ id: "2", seq: 2, kind: "operator.session.raw", at: "2026-12-27T00:00:01Z", data: { metadata: { private: true } } });
-  expect(tool?.kind).toBe("operator.machine.exec.finished");
-  expect(ignored).toBeUndefined();
-  expect(mergeOperatorTerminalActivity([], tool ? [tool] : [])).toEqual([tool]);
+test("Machine browse no longer embeds the global Operator activity panel", () => {
+  const source = readFileSync(join(import.meta.dir, "../src/components/BrowserWorkbench.tsx"), "utf8");
+  expect(source).not.toContain("OperatorTerminalActivity");
 });
 
-test("Machine browse exposes a page-level Foreman reference action", () => {
+test("Machine browse exposes a page-level Foreman reference before the page icon", () => {
   const source = readFileSync(join(import.meta.dir, "../src/components/BrowserWorkbench.tsx"), "utf8");
-  expect(source).toContain('kind: "browser_page"');
-  expect(source).toContain("<AskForemanButton compact reference={pageReference}");
+  const reference = source.indexOf("<AskForemanButton compact reference={pageReference}");
+  const icon = source.indexOf("<MonitorIcon/>", reference);
+  expect(source).toContain('kind: active.desktop ? "crossdesk" : "browser_page"');
+  expect(reference).toBeGreaterThan(-1);
+  expect(icon).toBeGreaterThan(reference);
   expect(source).toContain('tr(locale, "Machine浏览")');
   expect(source).toContain('"接管设备"');
+});
+
+test("Operator workbench uses terminal tabs and page-level Foreman reference", () => {
+  const source = readFileSync(join(import.meta.dir, "../src/components/OperatorWorkbench.tsx"), "utf8");
+  expect(source).toContain("operator-terminal-shell");
+  expect(source).toContain("operator-tabs");
+  expect(source).toContain("<AskForemanButton compact reference={selectedReference}");
+  expect(source).toContain("operator.status");
 });

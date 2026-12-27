@@ -177,6 +177,7 @@
 | `backend/tests/browser-login-observer.test.ts` | 显式隔离上下文中的登录绑定不启用 Runtime，过滤其他会话及旧文档事件。覆盖导航中的上下文销毁、重试、安装失败清理、共享调用方取消、挂起安装和 CDP 断开。无头验收自动验证真实 Chrome 在 Runtime 事件关闭时仍接收 DOM 通知，重定向、重载及延迟账号标志有效，页面主世界无新增监听变量，停止后不再通知或重新安装 |
 | `backend/tests/host-browser.test.ts` | 主机所有者与工位双向授权、专用登录与登记轮换、提交结果核对和阻止重放。配置 `MAO_TEST_CHROME` 后以本机合成页面验证精确地址、账号标志和原生表单。 |
 | `backend/tests/host-git.test.ts` | 已配对主机的单分支拉取、单仓库部署密钥、授权撤销、分块推送与断线后的远端引用核对。 |
+| `backend/tests/git-identities.test.ts` | GitHub/GitLab PAT 身份的保险箱引用、GitLab 自托管域名、空账号、远端匹配缓存、手动身份优先级、撤销和公开投影脱敏。 |
 | `backend/tests/capability-resolution.test.ts` | 同步和异步 SANDBOX_GRANT_UNSUPPORTED capability resolution 的结构化动作、运行恢复和无镜像权限边界 |
 | `backend/tests/constitution-action.test.ts` | 同步和异步 Constitution 修改申请卡片、结构化选项和治理边界，不直接写入 Registry |
 | `backend/tests/constitution-governance.test.ts` | 核对默认正文、修改方案与完整草案的厂长对话、发起人、原子签批、生效基线及历史记录迁移 |
@@ -401,7 +402,7 @@
 
 工具策略回归和 Web 测试由完整校验分开运行。真实 SQL 兼容性、官方 Harness 会话、浏览器、CrossDesk、容器、Lean 和数据库见证按所选环境单列结果。默认 `bun run verify:bun` 只运行自包含的单元和 Bun 验收。`bun run acceptance:external` 只运行带有 `@external-acceptance-file` 标记的主机集成测试文件，不负责下载或安装依赖。
 
-`backend/tests/web-runtime-settings.test.ts` 检查厂长时间线、事项回执、运行、业务包与交付状态的本地化。设置 `MAO_TEST_CHROME` 后还检查九语往返切换、提示词独立性、浏览器授权弹窗标题、用户名称、实时调用与历史记录的状态，以及暂停和恢复时的说明。`frontend/tests/foreman-draft.test.ts` 核对引用类型与用户原文的显示。`frontend/tests/i18n.test.ts` 验证九语目录、插值和复数、原始内容与诊断标识，并检查 JSX 正文、标题、占位和无障碍属性中直接写入的中文常量，`backend/tests/business-recycle.test.ts` 将 README 语言列表与删除确认契约对照。
+`backend/tests/web-runtime-settings.test.ts` 检查厂长时间线、事项回执、运行、业务包与交付状态的本地化，以及 Git 身份表单的创建、刷新和撤销。设置 `MAO_TEST_CHROME` 后还检查九语往返切换、提示词独立性、浏览器授权弹窗标题、用户名称、实时调用与历史记录的状态，以及暂停和恢复时的说明。`frontend/tests/foreman-draft.test.ts` 核对引用类型与用户原文的显示。`frontend/tests/i18n.test.ts` 验证九语目录、插值和复数、原始内容与诊断标识，并检查 JSX 正文、标题、占位和无障碍属性中直接写入的中文常量，`backend/tests/business-recycle.test.ts` 将 README 语言列表与删除确认契约对照。
 
 `frontend/tests/action-messages.test.tsx` 验证事项卡片仅本地化类型、参数与模板全部匹配的平台通知和上传回执，保留用户原文。`frontend/tests/project-upload.test.tsx` 检查只有待处理的厂长上传卡提供本地项目选择，以及浏览器端的私密文件过滤、相对路径和答复内容。
 
@@ -409,15 +410,15 @@
 
 `frontend/tests/browser-workbench.test.tsx` 检查桌面启用错误码映射为可执行的 Machine 生命周期、发行配置或设备登记处理说明，并保留安全服务端错误提示。
 
-该测试还检查 Machine浏览页面的页面级 `@` 入口和 Agent 创建页面的用户关闭按钮禁用语义。
+该测试还检查 Machine浏览页面的页面级 `@` 位于页面图标左侧、CrossDesk 页面引用类型、Operator 终端页面结构和 Agent 创建页面的用户关闭按钮禁用语义。`backend/tests/async-server.test.ts#async web active Operator pages expose only running Operators` 检查只投影当前运行中的 Operator。
 
-该测试还检查 Machine浏览只读 Operator 操作轨迹只接收工具、脚本和 Machine 事件，并忽略未投影的原始 ACP 事件。`backend/tests/foreman-plan-turn.test.ts` 检查网页日志投影会移除 Operator 原始 metadata、凭据和思考内容。
+`backend/tests/foreman-plan-turn.test.ts` 检查网页日志投影会移除 Operator 原始 metadata、凭据和思考内容。Operator 页面读取 `/api/v1/.../work-log` 的安全投影，不在 Machine浏览页下方附加全局轨迹面板。
 
 `frontend/tests/logs-mobile.test.ts` 检查移动端选中日志时上下文详情位于长列表之前，并释放桌面内部滚动限制。
 
 `frontend/tests/orchestration-detail.test.tsx` 检查工厂编排中的生产单元和节点详情提升到屏幕级层，避免被画布高度裁剪，并保留窄屏上下内边距。
 
-`frontend/tests/sidebar-hover.test.ts` 检查隐藏侧栏仅在鼠标悬停时临时展开，进入侧栏后保持展开，移出后折叠并恢复 MAO 按钮，触摸指针不会触发悬停，并且按钮不会遮挡展开的侧栏。
+`frontend/tests/sidebar-hover.test.ts` 检查隐藏侧栏仅在鼠标悬停短暂停留后临时展开，快速按下或拖动会取消尚未触发的展开，进入侧栏后保持展开，移出后折叠并恢复 MAO 按钮，悬浮展开时可固定侧栏，触摸指针不会触发悬停，并且按钮不会遮挡展开的侧栏。
 
 `frontend/tests/asset-preview.test.tsx` 覆盖按需读取单项产物正文、预览身份匹配、嵌套记录与来源展示、链接安全、表格和截断提示。
 

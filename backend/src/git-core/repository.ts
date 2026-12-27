@@ -134,13 +134,35 @@ export class GitRefStore {
   }
   async delete(ref: RefName, expected: ObjectId | null) {
     const path = this.refPath(ref);
-    const lock = path + ".lock";
-    await this.acquireLock(lock);
+    const packedPath = join(this.root, "packed-refs");
+    const locks = [path + ".lock", packedPath + ".lock"].sort();
+    const acquired: string[] = [];
     try {
+      await mkdir(dirname(path), { recursive: true });
+      for (const lock of locks) { await this.acquireLock(lock); acquired.push(lock); }
       const current = await this.read(ref);
       if (current !== expected) throw new GitCoreError("GIT_REF_MOVED", "ref changed while deleting");
       await rm(path, { force: true });
-    } finally { await rm(lock, { force: true }); }
+      const packed = await readFile(packedPath, "utf8").catch(() => null);
+      if (packed !== null && (await this.packedRefs()).has(ref)) {
+        const lines = packed.split(/\r?\n/);
+        const output: string[] = [];
+        let skipPeeled = false;
+        for (const line of lines) {
+          if (skipPeeled && line.startsWith("^")) { skipPeeled = false; continue; }
+          skipPeeled = false;
+          const match = /^([0-9a-f]+) (refs\/[A-Za-z0-9][A-Za-z0-9._\/-]{0,249})$/.exec(line);
+          if (match?.[2] === ref) { skipPeeled = true; continue; }
+          output.push(line);
+        }
+        const temporary = packedPath + ".delete-" + randomUUID();
+        await writeFile(temporary, output.join("\n"), { encoding: "utf8", mode: 0o600 });
+        try { await rename(temporary, packedPath); }
+        finally { await rm(temporary, { force: true }); }
+      }
+    } finally {
+      for (const lock of acquired.reverse()) await rm(lock, { force: true });
+    }
   }
   private async acquireLock(path: string): Promise<void> {
     await writeFile(path, "", { encoding: "utf8", flag: "wx", mode: 0o600 }).catch((error: unknown) => {

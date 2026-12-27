@@ -87,6 +87,28 @@ test("refs read packed-refs and let loose refs override packed values", async ()
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
+test("deleting a packed-only ref rewrites packed-refs and removes its peeled line", async () => {
+  const { root, repo } = await repository();
+  try {
+    const packed = "e".repeat(40);
+    const peeled = "f".repeat(40);
+    writeFileSync(join(repo.root, "packed-refs"), [
+      "# pack-refs with: peeled fully-peeled",
+      `${packed} refs/tags/release`,
+      `^${peeled}`,
+      `${"1".repeat(40)} refs/heads/keep`,
+      "",
+    ].join("\n"));
+    expect(await repo.refs.read("refs/tags/release")).toBe(packed);
+    await repo.refs.delete("refs/tags/release", packed);
+    expect(await repo.refs.read("refs/tags/release")).toBeNull();
+    expect(await repo.refs.read("refs/heads/keep")).toBe("1".repeat(40));
+    const packedText = await Bun.file(join(repo.root, "packed-refs")).text();
+    expect(packedText).not.toContain("refs/tags/release");
+    expect(packedText).not.toContain("^" + peeled);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
 test("repository computes ancestry, diff and deterministic archive", async () => {
   const { root, repo } = await repository();
   try {

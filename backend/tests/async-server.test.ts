@@ -786,6 +786,27 @@ test("createAsyncApp replays a BusinessRun by external and idempotency identity"
   } finally { await app.shutdown(); rmSync(root, { recursive: true, force: true }); }
 });
 
+test("createAsyncApp rejects conflicting external and idempotency identities", async () => {
+  const root = mkdtempSync(join(tmpdir(), "mao-async-run-identity-conflict-"));
+  const app = createAsyncApp({ root, env: { MAO_STORAGE_MODE: "local", FACTORY_ROOT: root, MAO_SQLITE_DSN: "sqlite://:memory:" } });
+  try {
+    const systemResponse = await app.fetch(new Request("http://localhost/api/async/business-systems", { method: "POST", body: JSON.stringify({ name: "Identity conflict" }) }));
+    const system = await systemResponse.json() as { id: string };
+    const store = await app.store;
+    await store.createBusinessRun({ businessSystemId: system.id, externalId: "event-a", dispatch: false });
+    await store.createBusinessRun({ businessSystemId: system.id, idempotencyKey: "request-b", dispatch: false });
+    const response = await app.fetch(new Request(`http://localhost/api/async/business-systems/${system.id}/runs`, {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ external_id: "event-a", idempotency_key: "request-b", dispatch: false }),
+    }));
+    expect(response.status).toBe(409);
+    expect(await response.json()).toMatchObject({ code: "BUSINESS_IDENTITY_CONFLICT" });
+  } finally {
+    await app.shutdown();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("createAsyncApp keeps an explicitly selected production provider bundle offline when using local overrides", async () => {
   const root = mkdtempSync(join(tmpdir(), "mao-async-production-"));
   const app = createAsyncApp({ root, env: { MAO_STORAGE_MODE: "production", MAO_STATE_PROVIDER: "sqlite", MAO_BLOB_PROVIDER: "local", MAO_SECRET_PROVIDER: "local", FACTORY_ROOT: root, MAO_SQLITE_DSN: "sqlite://:memory:" } });

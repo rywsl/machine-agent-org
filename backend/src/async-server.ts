@@ -3850,7 +3850,7 @@ export function createAsyncApp(options: AsyncBusinessAppOptions = {}): AsyncBusi
           if (error instanceof Error && error.message === "FACTORY_LINE_SCOPE_REQUIRED") return response({ code: "FORBIDDEN_SCOPE", message: "当前凭据需要产线上各生产单元的完整权限" }, 403);
           if (error instanceof FactoryError && error.code === "REGISTRY_ROUTE_CHANGED") return response({ code: error.code, message: error.message }, 409);
           if (error instanceof Error && error.message === "BUSINESS_ACCEPTANCE_REQUIRED") return response({ code: "BUSINESS_ACCEPTANCE_REQUIRED", message: "业务系统需要在当前环境通过买方验收" }, 409);
-          if (error instanceof Error && error.message.includes("address different business runs")) return response({ error: error.message }, 409);
+          if (error instanceof Error && error.message.includes("address different business runs")) return response({ code: "BUSINESS_IDENTITY_CONFLICT", message: error.message }, 409);
           throw error;
         }
          if (!result.duplicate && result.run.status === "queued" && input.dispatch !== false) {

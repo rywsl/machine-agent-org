@@ -1,5 +1,6 @@
 import { resourceTurnReply } from "./foreman-resource-reply";
 import { interactiveInterfaceSchema, createInteractiveInterfaceAsync, createInteractiveInterfaceReleaseAsync, bindInteractiveInterfaceAsync, setInteractiveInterfaceRuntimeAsync, getInteractiveInterfaceProjectionAsync, listInteractiveInterfaceRowsAsync, type CreateInteractiveInterfaceInput, type CreateInteractiveInterfaceReleaseInput, type BindInteractiveInterfaceInput, type SetInteractiveInterfaceRuntimeInput, type InteractiveInterface, type InteractiveInterfaceRelease, type InteractiveInterfaceBinding, type InteractiveInterfaceRuntime, type InteractiveInterfaceProjection } from "./interactive-interface";
+import { validateArtifactFileGrant } from "./artifact-file-grants";
 import type { PlatformLocale } from "./platform-settings";
 import { providerProfilesSchema, providerRunPlansSchema } from "./provider-business-schema";
 import { sqliteEventIndexes } from "./sqlite-event-log";
@@ -2291,7 +2292,11 @@ export class AsyncBusinessStore {
   }
 
   async registerArtifactFiles(artifactId: string, files: ReadonlyArray<{ position: number; digest: string; size: number }>): Promise<void> {
+    if (!files.length) return;
+    for (const file of files) validateArtifactFileGrant(file);
+    if (new Set(files.map(({ position }) => position)).size !== files.length) throw new Error("duplicate artifact file grant position");
     await this.atomic(async (transaction) => {
+      if (!await transaction.query("SELECT 1 FROM artifacts WHERE id=?").get(artifactId)) throw new Error("artifact file grant target does not exist");
       for (const file of files) {
         await transaction.query("DELETE FROM artifact_file_grants WHERE artifact_id=? AND position=?").run(artifactId, file.position);
         await transaction.query("INSERT INTO artifact_file_grants(artifact_id,position,digest,size) VALUES (?,?,?,?)").run(artifactId, file.position, file.digest, file.size);
@@ -2339,13 +2344,17 @@ export class AsyncBusinessStore {
   }
 
   async findBusinessRun(input: { businessSystemId: string; externalId?: string; idempotencyKey?: string }): Promise<BusinessRun | undefined> {
-    const row = input.idempotencyKey
-      ? await this.db.query(`SELECT * FROM business_runs WHERE business_system_id=? AND idempotency_key=? AND NOT EXISTS (
-          SELECT 1 FROM business_recycle_bin AS recycle WHERE recycle.business_system_id=business_runs.business_system_id)`).get(input.businessSystemId, input.idempotencyKey)
-      : input.externalId
-      ? await this.db.query(`SELECT * FROM business_runs WHERE business_system_id=? AND external_id=? AND NOT EXISTS (
-          SELECT 1 FROM business_recycle_bin AS recycle WHERE recycle.business_system_id=business_runs.business_system_id)`).get(input.businessSystemId, input.externalId)
-      : null;
+    const visible = `NOT EXISTS (SELECT 1 FROM business_recycle_bin AS recycle WHERE recycle.business_system_id=business_runs.business_system_id)`;
+    const byExternal = input.externalId
+      ? await this.db.query(`SELECT * FROM business_runs WHERE business_system_id=? AND external_id=? AND ${visible}`).get(input.businessSystemId, input.externalId)
+      : undefined;
+    const byKey = input.idempotencyKey
+      ? await this.db.query(`SELECT * FROM business_runs WHERE business_system_id=? AND idempotency_key=? AND ${visible}`).get(input.businessSystemId, input.idempotencyKey)
+      : undefined;
+    if (byExternal && byKey && byExternal.id !== byKey.id) {
+      throw new Error("external_id and idempotency_key address different business runs");
+    }
+    const row = byKey ?? byExternal;
     return row ? this.businessRunFromRow(row) : undefined;
   }
 

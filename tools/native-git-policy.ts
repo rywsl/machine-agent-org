@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { listFiles } from "../backend/mrl/factory/paths";
+import { nativeHelper, runtimeTools } from "../backend/src/release-runtime";
 import { API, ts } from "../frontend/typescript-api";
 
 // Scan the shipped sources and the inputs that build or launch them. Never scan
@@ -15,6 +16,7 @@ const messages = {
   "git-resolver": "生产代码禁止解析原生 Git 可执行文件",
   "git-spawn": "生产代码禁止启动 Git 子进程",
   "ssh-spawn": "生产代码禁止启动 SSH 子进程",
+  "git-helper": "生产代码禁止启动外部 Git 签名或凭据工具",
   "git-env": "生产代码禁止通过 Git 环境变量注入外部凭据或工具",
   "credential-manager": "生产代码禁止依赖 Git Credential Manager",
   "git-config-executable": "生产配置禁止保存 Git 可执行文件路径",
@@ -39,10 +41,12 @@ const moduleFixture = /(?:^|\/)(?:tests?|fixtures?|__tests__|__fixtures__|native
 const packageInstall = /(?:^|\s)(?:apt(?:-get)?|apk|dnf|yum|brew|choco)\s+(?:\S+\s+)*?(?:install|add)\b.*\b(?:git|openssh(?:-clients?)?)\b/i;
 
 function executable(name: string): Rule | undefined {
-  const binary = name.replaceAll("\\", "/").split("/").pop()!.replace(/\.(exe|cmd|bat)$/i, "");
+  const binary = name.replaceAll("\\", "/").split("/").pop()!.replace(/\.(exe|cmd|bat|com|ps1|sh)$/i, "");
+  if (!nativeHelper.test(binary)) return;
   if (/^git-credential(?:-[\w.-]+)?$/i.test(binary)) return "credential-manager";
-  if (/^(?:ssh(?:-agent|-add|-askpass|-keygen|-keyscan)?|scp|sftp|plink|tortoiseplink)$/i.test(binary)) return "ssh-spawn";
-  if (/^git(?:-[\w.-]+)?$/i.test(binary)) return "git-spawn";
+  if (/^git/i.test(binary)) return "git-spawn";
+  if (/^gpg/i.test(binary)) return "git-helper";
+  return "ssh-spawn";
 }
 
 // Match command positions, not arbitrary arguments, URLs or Git protocol names.
@@ -68,7 +72,7 @@ function checkInput(path: string, text: string, report: Report) {
     if (credential.test(line)) at("credential-manager");
     if (/\bexecutable\.git\b/i.test(line)) at("git-capability");
     if (/\b(?:gitExecutable(?:Path)?|gitBinary|sshExecutable)\b/i.test(line)
-      || config && /["']?\bgit["']?\s*[:=]\s*["']?(?:[^"'#\s]*[/\\])?git(?:\.exe)?(?:["'\s,]|$)/i.test(line)
+      || config && /["']?\bgit["']?\s*[:=]\s*["']?(?:[^"'#]*[/\\])?git(?:\.exe)?(?:["'\s,]|$)/i.test(line)
       || /release|maintenance/i.test(path) && /["']?\bgit["']?\s*:\s*\{/.test(line)) at("git-config-executable");
     if (container && /(?:^|[\s/"'=])(?:git(?:-core|-lfs|-credential[\w-]*)?|openssh(?:-clients?)?|ssh)(?:\.exe)?(?=$|[\s"'=,;:&\\])/i.test(line)) {
       at("git-package");
@@ -160,6 +164,10 @@ function checkScript(source: ts.SourceFile, report: Report) {
       if (target === "which") return read(node.arguments[0]);
       if (target === "import" || target === "require" || node.expression.kind === ts.SyntaxKind.ImportKeyword)
         return read(node.arguments[0]).filter(module => processModule.test(module));
+      if (target === "join" && ts.isPropertyAccessExpression(node.expression) && ts.isArrayLiteralExpression(node.expression.expression)) {
+        const parts = node.expression.expression.elements.map(element => read(element)[0]);
+        if (parts.every(part => part !== undefined)) return [parts.join(read(node.arguments[0])[0] ?? ",")];
+      }
       if (target === "join" || target === "resolve") return read(node.arguments.at(-1));
       if (ts.isIdentifier(node.expression)) {
         const fn = lookup(node.expression)?.value;
@@ -227,6 +235,10 @@ function checkScript(source: ts.SourceFile, report: Report) {
     }
     if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.EqualsToken && ts.isIdentifier(node.left))
       lookup(node.left)?.args?.push(node.right);
+    if (ts.isComputedPropertyName(node) || ts.isElementAccessExpression(node)) {
+      const key = ts.isComputedPropertyName(node) ? node.expression : node.argumentExpression;
+      if (values(key).some(value => envKey.test(value))) at(node, "git-env");
+    }
     if (ts.isIdentifier(node) || ts.isStringLiteralLikeNode(node) || ts.isTemplateLiteralToken(node)) {
       const text = node.text;
       if (resolver.test(text)) at(node, "git-resolver");
@@ -287,8 +299,8 @@ function checkScript(source: ts.SourceFile, report: Report) {
 
 function scanFiles(root: string): string[] {
   const files = roots.flatMap(directory => listFiles(join(root, directory)));
-  for (const file of ["package.json", "bun.lock", "frontend/package.json", "tools/start.ts", "tools/execution-node.ts",
-    "tools/execution-update.ts", "Dockerfile", "Containerfile"]) {
+  for (const file of ["package.json", "bun.lock", "frontend/package.json", "apps/interactive-interface/package.json", ...runtimeTools,
+    "tools/stage-control-plane.ts", "Dockerfile", "Containerfile"]) {
     if (existsSync(join(root, file))) files.push(join(root, file));
   }
   return files.filter(file => script.test(file) || input.test(file) || image.test(file.replaceAll("\\", "/"))).sort();

@@ -6,6 +6,9 @@ import { nativeGitPolicyProblems } from "./native-git-policy";
 import { testCompiler } from "../frontend/tests/compiler";
 
 const compiler = testCompiler();
+// Render module names into the inert fixture source. The test runner's
+// Windows process guard also checks literal imports in this test file.
+const processModule = "child_process";
 async function fixture(files: Record<string, string>, run: (problems: string[]) => void): Promise<void> {
   const root = mkdtempSync(join(tmpdir(), "mao-native-git-policy-"));
   try {
@@ -104,9 +107,9 @@ test("resolves multiline Bun calls, probes, argv objects and indirect local proc
 test("detects child_process aliases, shell commands and local helper programs", async () => {
   await fixture({
     "backend/src/runtime.mjs": [
-      'import { execFileSync as start, exec as shell } from "node:child_process";',
-      'import * as cp from "child_process";',
-      'const {spawn: child} = require("node:child_process");',
+      `import { execFileSync as start, exec as shell } from "node:${processModule}";`,
+      `import * as cp from "${processModule}";`,
+      `const {spawn: child} = require("node:${processModule}");`,
       'const helper = "/bin/git-credential-osxkeychain";',
       'start(helper, ["get"]);',
       'child("git-upload-pack", [remote]);',
@@ -116,10 +119,11 @@ test("detects child_process aliases, shell commands and local helper programs", 
       'Bun.spawn(["sh", "-c", "exec /bin/ssh host"]);',
       'const agent = "ssh-agent";',
       'await Bun.$`${agent} -s`;',
-      'const run = (await import("node:child_process")).execFile;',
+      `const run = (await import("node:${processModule}")).execFile;`,
       'run("Git.exe", ["config"]);',
       'cp.exec("/bin/ssh-keyscan host");',
-      'require("child_process").exec("/usr/bin/git-lfs env");',
+      `require("${processModule}").exec("/usr/bin/git-lfs env");`,
+      'cp.spawn("gpg2", ["--verify", path]);',
     ].join("\n"),
   }, problems => expect(ruleLocations(problems)).toEqual([
     "backend/src/runtime.mjs:5 credential-manager",
@@ -131,6 +135,7 @@ test("detects child_process aliases, shell commands and local helper programs", 
     "backend/src/runtime.mjs:14 git-spawn",
     "backend/src/runtime.mjs:15 ssh-spawn",
     "backend/src/runtime.mjs:16 git-spawn",
+    "backend/src/runtime.mjs:17 git-helper",
   ]));
 });
 
@@ -169,10 +174,14 @@ test("rejects release schema executable paths, environment injection, package an
     "deploy/bootstrap.sh": "git --version",
     "deploy/release.json": '{"release":{"git":"/usr/bin/git"}}',
     "package.json": '{\n"scripts": {\n  "postinstall": "git status"\n}\n}',
-    "release/worker.cjs": 'require("child_process").spawn("git.exe", ["log"]);',
+    "release/worker.cjs": `require("${processModule}").spawn("git.exe", ["log"]);`,
     "spec/schemas/release.schema.json": '{"properties":{"git":{"type":"string"}}}',
     "tools/execution-node.ts": 'Bun.which("ssh");',
+    "tools/management-retention.ts": 'Bun.which("git");',
+    "tools/stage-control-plane.ts": 'Bun.spawn(["ssh", host]);',
+    "apps/interactive-interface/package.json": '{"dependencies":{"checkout":"git+ssh://example.org/team/repo"}}',
   }, problems => expect(ruleLocations(problems)).toEqual([
+    "apps/interactive-interface/package.json:1 git-package",
     "backend/src/release.ts:1 git-config-executable",
     "backend/src/release.ts:2 git-config-executable",
     "backend/src/release.ts:3 git-capability",
@@ -186,6 +195,8 @@ test("rejects release schema executable paths, environment injection, package an
     "release/worker.cjs:1 git-spawn",
     "spec/schemas/release.schema.json:1 git-config-executable",
     "tools/execution-node.ts:1 git-probe",
+    "tools/management-retention.ts:1 git-probe",
+    "tools/stage-control-plane.ts:1 ssh-spawn",
   ]));
 });
 
@@ -227,6 +238,9 @@ test("follows assigned commands, member access, loops and packaged release scrip
       'const build = "apk add bash git-lfs";',
       'function cycle(arg) { cycle(arg); Bun.spawn(arg); }',
       'cycle(["bun", "run", "git"]);',
+      'Bun.spawn([["g", "it"].join("")]);',
+      'const envKey = "GIT_" + "SSH_COMMAND";',
+      'env[envKey] = "ssh -i key";',
     ].join("\n"),
     "frontend/package.json": '{"scripts":{"postinstall":"git -C src submodule update"}}',
   }, problems => expect(ruleLocations(problems)).toEqual([
@@ -235,6 +249,8 @@ test("follows assigned commands, member access, loops and packaged release scrip
     "backend/src/start.js:7 git-probe",
     "backend/src/start.js:9 ssh-spawn",
     "backend/src/start.js:10 git-package",
+    "backend/src/start.js:13 git-spawn",
+    "backend/src/start.js:15 git-env",
     "frontend/package.json:1 git-command-string",
   ]));
 });

@@ -6,6 +6,7 @@ import { hostRelease } from "./crossdesk-release";
 import { CrossDeskDeviceBootstrapLease, CrossDeskDeviceLease, crossDeskDeviceHeartbeat, type CrossDeskDeviceBootstrap, type CrossDeskDeviceRegistration } from "./crossdesk-device-lease";
 import { crossDeskProjectionSources, type CrossDeskProjectionPeer } from "./crossdesk-device-source";
 import type { ClusterCapabilityProjectionResolver, ClusterCapabilityTargetResolver } from "./capabilities/cluster";
+import type { ClusterCapabilityTargetDirectory } from "./capabilities/cluster-target-directory";
 import { A2ARegistry } from "./a2a-directory";
 import { a2aAdmin, a2aAdminRoute, a2aPublic, a2aPublicRoute } from "./a2a-http";
 import { recoverLocalRepairs } from "./machine-supervision";
@@ -485,6 +486,8 @@ interface BackendAppOptions {
   clusterCapabilityResolver?: ClusterCapabilityProjectionResolver;
   /** Host-owned resolver used when this MAO serves a projected capability relay. */
   clusterCapabilityTargetResolver?: ClusterCapabilityTargetResolver;
+  /** Optional Machine/provider directory used to build the target resolver. */
+  clusterCapabilityTargetDirectory?: ClusterCapabilityTargetDirectory;
   desktopPeers?: RemoteDesktopRegistration[];
   /** Optional cluster scope for bootstrapping protected CrossDesk desktop projections. */
   desktopProjectionClusterId?: string;
@@ -569,7 +572,8 @@ export function createApp(options: BackendAppOptions = {}): BackendApp {
   };
   const management = new ManagementPlane({releaseStore:async()=>store,root:storageRoot,blob:storage.blob,secret:storage.secret,env:process.env,
     ownsDatabase:true,database:async()=>managementDatabase(unfencedStore),notify:id=>dispatchForemanIfConfigured(id),
-    onMachineHostFailure, clusterCapabilityTargetResolver: options.clusterCapabilityTargetResolver,
+    onMachineHostFailure, clusterCapabilityTargetResolver: options.clusterCapabilityTargetResolver
+      ?? options.clusterCapabilityTargetDirectory?.asResolver(),
   });
   const clusterCapabilityResolver = options.clusterCapabilityResolver
     ?? ((projection: import("./capabilities/common").ClusterCapabilityProjectionRef) => management.resolveClusterCapabilityProjection(projection));
@@ -823,6 +827,7 @@ export function createApp(options: BackendAppOptions = {}): BackendApp {
       env: { ...process.env, FACTORY_DB_PATH: databasePath(store.dbPath), MAO_SQLITE_DSN: "sqlite://" + databasePath(store.dbPath) },
       blob: storage.blob, secret: storage.secret, kms: storage.kms, runtime: "buildRunArgv" in runtime ? runtime as ContainerProvider : undefined,
       clusterCapabilityResolver,
+      clusterCapabilityTargetResolver: options.clusterCapabilityTargetResolver ?? options.clusterCapabilityTargetDirectory?.asResolver(),
       cwd: options.operator?.cwd, spawn: options.operator?.spawn, acpSpawn: options.operator?.acpSpawn,
       archiveHarnessProfiles: async () => store.listHarnessProfiles().map(profile => ({
         id: profile.id, role: profile.role, runtime: profile.runtime, model: profile.model, mode: profile.mode,

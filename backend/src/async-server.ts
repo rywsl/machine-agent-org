@@ -6,6 +6,7 @@ import { hostRelease } from "./crossdesk-release";
 import { CrossDeskDeviceBootstrapLease, CrossDeskDeviceLease, crossDeskDeviceHeartbeat, type CrossDeskDeviceBootstrap, type CrossDeskDeviceRegistration } from "./crossdesk-device-lease";
 import { crossDeskProjectionSources, type CrossDeskProjectionPeer } from "./crossdesk-device-source";
 import type { ClusterCapabilityProjectionResolver, ClusterCapabilityTargetResolver } from "./capabilities/cluster";
+import type { ClusterCapabilityTargetDirectory } from "./capabilities/cluster-target-directory";
 import { A2ARegistry } from "./a2a-directory";
 import { a2aAdmin, a2aAdminRoute, a2aPublic, a2aPublicRoute } from "./a2a-http";
 import { readOperatorPrograms } from "./operator-program";
@@ -339,6 +340,8 @@ export type AsyncBusinessAppOptions = AsyncStorageFactoryOptions & Pick<ArchiveR
   clusterCapabilityResolver?: ClusterCapabilityProjectionResolver;
   /** Host-owned resolver used when this MAO serves a projected capability relay. */
   clusterCapabilityTargetResolver?: ClusterCapabilityTargetResolver;
+  /** Optional Machine/provider directory used to build the target resolver. */
+  clusterCapabilityTargetDirectory?: ClusterCapabilityTargetDirectory;
   desktopPeers?: RemoteDesktopRegistration[];
   /** Optional cluster scope for bootstrapping protected CrossDesk desktop projections. */
   desktopProjectionClusterId?: string;
@@ -553,7 +556,8 @@ export function createAsyncApp(options: AsyncBusinessAppOptions = {}): AsyncBusi
   const management:ManagementPlane = new ManagementPlane({releaseStore:async()=>storePromise,root:asyncRoot, blob:storage.blob,secret:storage.secret,env,
     database:async()=>{await legacyPromise;return authority.db;}, ledger:()=>authority,
     notify:id=>{void Promise.all([storePromise,dispatchersPromise]).then(([store,d])=>dispatch("foreman",id,store,d)).catch(()=>undefined);},
-    onMachineHostFailure, clusterCapabilityTargetResolver: options.clusterCapabilityTargetResolver,
+    onMachineHostFailure, clusterCapabilityTargetResolver: options.clusterCapabilityTargetResolver
+      ?? options.clusterCapabilityTargetDirectory?.asResolver(),
   });
   const clusterCapabilityResolver = options.clusterCapabilityResolver
     ?? ((projection: import("./capabilities/common").ClusterCapabilityProjectionRef) => management.resolveClusterCapabilityProjection(projection));

@@ -284,7 +284,7 @@ export async function applicationProvider(source:Source,context:Context):Promise
         await identity(selected);
         const decision=await decide("verified");
         check(decision.action==="operate" && await gate("operate")==="approved","APPLICATION_HELD");
-        return action(selected,name).invoke(input,permit);
+        return action(selected,name).invoke(input,permit,invocationContext);
       });
     };
     const execute=async()=>{

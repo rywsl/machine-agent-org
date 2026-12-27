@@ -292,6 +292,7 @@ export function interactiveInterfaceBridgeSnapshot(snapshot: InteractiveInterfac
     name: snapshot.name,
     status: snapshot.status,
     updatedAt: snapshot.updatedAt,
+    ...(snapshot.publicEndpoint && { publicEndpoint: snapshot.publicEndpoint }),
     state: snapshot.state,
     bindings: snapshot.bindings.map(binding => ({
       bindingId: binding.bindingId,

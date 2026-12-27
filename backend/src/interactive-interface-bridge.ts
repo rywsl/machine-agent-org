@@ -35,6 +35,7 @@ export type InteractiveInterfaceSnapshot = {
   name?: string;
   status: "draft" | "configuring" | "testing" | "approved" | "published" | "starting" | "ready" | "degraded" | "blocked" | "stopping" | "stopped" | "retired";
   updatedAt: string;
+  publicEndpoint?: string;
   bindings: InteractiveInterfaceBinding[];
   state?: Record<string, unknown>;
 };

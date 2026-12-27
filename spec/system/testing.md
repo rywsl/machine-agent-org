@@ -82,6 +82,7 @@
 - 验收：`backend/tests/mrl-responsibility-runtime.test.ts#production responsibility adapter reports a stable proof failure for incomplete recovery`
 - 验收：`backend/tests/mrl-responsibility-runtime.test.ts#stale lease and generation credentials remain fenced by the production proof`
 - 验收：`backend/tests/mrl-responsibility-runtime.test.ts#unknown script effects are assigned to the business Foreman`
+- 验收：`backend/tests/mrl-responsibility-runtime.test.ts#production adapter proves the complete lifecycle domain and closes each generation`
 - 验收：`backend/tests/inside-capabilities.test.ts#Inside capability sessions bind the shared Machine runtime lifecycle when configured`
 - 验收：`backend/tests/inside-capabilities.test.ts#resource-only and prompt-only MCP sources keep their independent surfaces`
 - 验收：`backend/tests/inside-capabilities.test.ts#Foreman MRL can independently route resource and prompt surfaces`

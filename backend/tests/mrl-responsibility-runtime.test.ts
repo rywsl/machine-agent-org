@@ -68,5 +68,25 @@ test("unknown script effects are assigned to the business Foreman", () => {
   expect(result.scriptDecision).toMatchObject({
     role: "foreman", actor: "foreman-1", context: "business-1", dispatch: "escalate",
   });
+  expect(result.receipt).toMatchObject({ schema: "mao.mrl.responsibility-closure/1", state: "starting", ok: true });
   expect(result.ok).toBe(true);
+});
+
+test("production adapter proves the complete lifecycle domain and closes each generation", () => {
+  const runtime = proveMachineResponsibilityClosure({
+    lifecycle: { status: "stopped", accountableOwner: owner, generation: 2, kind: "runtime" },
+    backup,
+  });
+  expect(runtime.ok).toBe(true);
+  expect(runtime.spec.states.find(item => item.name === "stopped")).toMatchObject({ terminal: true });
+  expect(runtime.spec.states.find(item => item.name === "retired")).toMatchObject({ terminal: true });
+  expect(runtime.spec.transitions.some(item => item.from === "starting" && item.event === "ready" && item.to === "ready")).toBe(true);
+  expect(runtime.spec.transitions.some(item => item.from === "stopped" && item.event === "start")).toBe(false);
+  const configuration = proveMachineResponsibilityClosure({
+    lifecycle: { status: "published", accountableOwner: owner, kind: "configuration" },
+    backup,
+  });
+  expect(configuration.ok).toBe(true);
+  expect(configuration.spec.states.find(item => item.name === "published")).toMatchObject({ terminal: true });
+  expect(configuration.spec.transitions.some(item => item.from === "published" && item.event === "retire")).toBe(true);
 });

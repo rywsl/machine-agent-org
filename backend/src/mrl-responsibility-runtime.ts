@@ -8,6 +8,7 @@ import {
   type ResponsibilityTransition,
 } from "../mrl/proof";
 import { FactoryError } from "./legacy/errors";
+import { canonicalBytes, digestBytes } from "./legacy/foundation";
 import { scriptResponsibility, type ResponsibilityFrame, type ResponsibilityDecision } from "./script-responsibility";
 
 /** A lifecycle view accepted by the production responsibility adapter.  Both
@@ -24,6 +25,7 @@ export type MachineResponsibilityLifecycle = {
   /** Optional compiled script frame that owns a script boundary inside this
    * lifecycle. */
   script?: ResponsibilityFrame;
+  evidence?: Record<string, unknown>[];
 };
 
 export type MachineResponsibilityClosureInput = {
@@ -41,15 +43,75 @@ export type MachineResponsibilityClosureInput = {
 export type MachineResponsibilityClosure = ResponsibilityClosureProof & {
   spec: ResponsibilityClosureSpec;
   scriptDecision?: ResponsibilityDecision;
+  receipt: ResponsibilityProofReceipt;
+};
+
+export type ResponsibilityProofReceipt = {
+  schema: "mao.mrl.responsibility-closure/1";
+  graphDigest: string;
+  state: string;
+  owner: ResponsibilityPrincipal;
+  backup: ResponsibilityPrincipal;
+  nextActions: Array<{ event: string; target: string; deadlineSeconds?: number }>;
+  obligationCodes: string[];
+  ok: boolean;
 };
 
 const recoveryEvents: Array<"failure" | "timeout" | "unknown_effect"> = ["failure", "timeout", "unknown_effect"];
 const defaultTerminalStatusesByKind: Record<NonNullable<MachineResponsibilityLifecycle["kind"]>, string[]> = {
-  configuration: ["retired"],
-  runtime: ["retired"],
-  local: ["removed"],
+  // A published/reconfigure-required task and a stopped/removed generation
+  // close the current responsibility case. A later publish, restart or
+  // reconfigure creates a new epoch and is proved as a new case.
+  configuration: ["published", "reconfigure_required", "retired"],
+  runtime: ["stopped", "retired"],
+  local: ["failed", "stopped", "removed"],
 };
 const defaultTerminalStatuses = ["retired", "removed"];
+type LifecycleKind = NonNullable<MachineResponsibilityLifecycle["kind"]>;
+type LifecycleDomain = {
+  statuses: string[];
+  transitions: Array<[string, string, string]>;
+};
+
+/** The runtime contract has one finite graph per lifecycle family. Keeping the
+ * graph here makes the production admission proof cover every declared state,
+ * instead of proving only the state that happened to be persisted. */
+const lifecycleDomains: Record<LifecycleKind, LifecycleDomain> = {
+  configuration: {
+    statuses: ["draft", "configuring", "testing", "approved", "published", "failed", "reconfigure_required", "retired"],
+    transitions: [
+      ["draft", "configuring", "start"], ["draft", "retired", "retire"],
+      ["configuring", "testing", "begin_testing"], ["configuring", "failed", "fail"], ["configuring", "reconfigure_required", "reconfigure"], ["configuring", "retired", "retire"],
+      ["testing", "approved", "approve"], ["testing", "failed", "fail"], ["testing", "reconfigure_required", "reconfigure"], ["testing", "retired", "retire"],
+      ["approved", "published", "publish"], ["approved", "reconfigure_required", "reconfigure"], ["approved", "retired", "retire"],
+      ["published", "retired", "retire"],
+      ["failed", "reconfigure_required", "reconfigure"], ["failed", "retired", "retire"],
+    ],
+  },
+  runtime: {
+    statuses: ["declared", "starting", "ready", "degraded", "blocked", "stopping", "stopped", "retired"],
+    transitions: [
+      ["declared", "starting", "start"], ["declared", "retired", "retire"],
+      ["starting", "ready", "ready"], ["starting", "degraded", "degrade"], ["starting", "blocked", "block"], ["starting", "stopping", "stop"], ["starting", "retired", "retire"],
+      ["ready", "degraded", "degrade"], ["ready", "blocked", "block"], ["ready", "stopping", "stop"], ["ready", "retired", "retire"],
+      ["degraded", "blocked", "block"], ["degraded", "stopping", "stop"], ["degraded", "retired", "retire"],
+      ["blocked", "stopping", "stop"], ["blocked", "retired", "retire"],
+      ["stopping", "stopped", "stopped"],
+      ["stopped", "retired", "retire"],
+    ],
+  },
+  local: {
+    statuses: ["created", "starting", "running", "stopping", "stopped", "failed", "removed"],
+    transitions: [
+      ["created", "starting", "start"], ["created", "removed", "remove"],
+      ["starting", "running", "started"], ["starting", "failed", "fail"], ["starting", "stopping", "stop"], ["starting", "removed", "remove"],
+      ["running", "stopping", "stop"], ["running", "failed", "fail"], ["running", "removed", "remove"],
+      ["stopping", "stopped", "stopped"], ["stopping", "failed", "fail"],
+      ["stopped", "removed", "remove"],
+      ["failed", "removed", "remove"],
+    ],
+  },
+};
 
 function principal(value: unknown): value is ResponsibilityPrincipal {
   return !!value && typeof value === "object" && !Array.isArray(value)
@@ -97,21 +159,38 @@ export function buildMachineResponsibilityClosureSpec(input: MachineResponsibili
     throw new FactoryError("MACHINE_RESPONSIBILITY_CLOSURE_INVALID", "Machine 生命周期没有当前责任人");
   }
   const backup = principal(input.backup) ? input.backup : { role: "foreman", actor: "machine-supervisor" };
+  const kind = lifecycle.kind;
   const terminal = new Set((input.terminalStatuses
     ?? (lifecycle.kind ? defaultTerminalStatusesByKind[lifecycle.kind] : defaultTerminalStatuses))
     .filter(status => typeof status === "string"));
   const currentTerminal = terminal.has(lifecycle.status);
-  const states: ResponsibilityState[] = [{
-    name: lifecycle.status,
-    ...(currentTerminal ? { terminal: true } : { owner: currentOwner, backup }),
-  }];
+  const explicitTransitions = input.transitions !== undefined;
+  const domain = kind ? lifecycleDomains[kind] : undefined;
+  const stateNames = domain && !explicitTransitions
+    ? [...new Set([...domain.statuses, lifecycle.status, "succeeded", "failed_terminal", "taken_over"])]
+    : [lifecycle.status];
+  const states: ResponsibilityState[] = stateNames.map(name => ({
+    name,
+    ...((terminal.has(name) || ["succeeded", "failed_terminal", "taken_over"].includes(name))
+      ? { terminal: true }
+      : { owner: currentOwner, backup }),
+  }));
   const transitions: ResponsibilityTransition[] = input.transitions ? [...input.transitions] : [];
-  if (!currentTerminal && !transitions.length) {
-    states.push({ name: "succeeded", terminal: true }, { name: "failed", terminal: true }, { name: "taken_over", terminal: true });
+  if (!explicitTransitions && domain) {
+    for (const [from, to, event] of domain.transitions) {
+      transitions.push({ from, to, event, ...(terminal.has(to) ? {} : { owner: currentOwner, handoffTo: currentOwner }), deadlineSeconds: terminal.has(to) ? 0 : 60 });
+    }
+    for (const status of domain.statuses.filter(name => !terminal.has(name))) {
+      transitions.push({ from: status, to: "failed_terminal", event: "failure", owner: currentOwner, handoffTo: backup, deadlineSeconds: 0 });
+      transitions.push({ from: status, to: "failed_terminal", event: "timeout", owner: currentOwner, handoffTo: backup, deadlineSeconds: 0 });
+      transitions.push({ from: status, to: "taken_over", event: "unknown_effect", owner: currentOwner, handoffTo: backup, deadlineSeconds: 0 });
+    }
+  } else if (!currentTerminal && !explicitTransitions) {
+    states.push({ name: "succeeded", terminal: true }, { name: "failed_terminal", terminal: true }, { name: "taken_over", terminal: true });
     transitions.push(
       { from: lifecycle.status, to: "succeeded", event: "complete", deadlineSeconds: 0 },
-      { from: lifecycle.status, to: "failed", event: "failure", handoffTo: backup, deadlineSeconds: 0 },
-      { from: lifecycle.status, to: "failed", event: "timeout", handoffTo: backup, deadlineSeconds: 0 },
+      { from: lifecycle.status, to: "failed_terminal", event: "failure", handoffTo: backup, deadlineSeconds: 0 },
+      { from: lifecycle.status, to: "failed_terminal", event: "timeout", handoffTo: backup, deadlineSeconds: 0 },
       { from: lifecycle.status, to: "taken_over", event: "unknown_effect", handoffTo: backup, deadlineSeconds: 0 },
     );
   }
@@ -128,7 +207,7 @@ export function buildMachineResponsibilityClosureSpec(input: MachineResponsibili
     spec: {
       states,
       transitions,
-      requiredRecoveryEvents: input.requiredRecoveryEvents ?? (currentTerminal ? [] : recoveryEvents),
+      requiredRecoveryEvents: input.requiredRecoveryEvents ?? recoveryEvents,
       invalidations,
     },
     ...(scriptDecision && { scriptDecision }),
@@ -140,7 +219,20 @@ export function buildMachineResponsibilityClosureSpec(input: MachineResponsibili
 export function proveMachineResponsibilityClosure(input: MachineResponsibilityClosureInput): MachineResponsibilityClosure {
   const built = buildMachineResponsibilityClosureSpec(input);
   const proof = proveResponsibilityClosure(built.spec);
-  return { ...proof, spec: built.spec, ...(built.scriptDecision && { scriptDecision: built.scriptDecision }) };
+  const owner = built.scriptDecision ? ownerFromScript(built.scriptDecision) : ownerOf(input.lifecycle)!;
+  const backup = principal(input.backup) ? input.backup : { role: "foreman", actor: "machine-supervisor" };
+  const receipt: ResponsibilityProofReceipt = {
+    schema: "mao.mrl.responsibility-closure/1",
+    graphDigest: digestBytes(canonicalBytes(["mao.mrl.responsibility-closure/1", built.spec])),
+    state: input.lifecycle.status,
+    owner,
+    backup,
+    nextActions: built.spec.transitions.filter(item => item.from === input.lifecycle.status)
+      .map(item => ({ event: item.event, target: item.to, ...(item.deadlineSeconds !== undefined && { deadlineSeconds: item.deadlineSeconds }) })),
+    obligationCodes: proof.obligations.map(item => item.code),
+    ok: proof.ok,
+  };
+  return { ...proof, spec: built.spec, receipt, ...(built.scriptDecision && { scriptDecision: built.scriptDecision }) };
 }
 
 /** Production fail-closed boundary. A failed proof is converted to one stable
@@ -151,6 +243,8 @@ export function assertMachineResponsibilityClosure(input: MachineResponsibilityC
   if (!result.ok) {
     throw new FactoryError("MACHINE_RESPONSIBILITY_CLOSURE_FAILED", "Machine 责任闭环证明失败", {
       obligations: result.obligations.filter(item => item.status === "failed"),
+      obligationCodes: result.obligations.filter(item => item.status === "failed").map(item => item.code),
+      proofReceipt: result.receipt,
     });
   }
   return result;

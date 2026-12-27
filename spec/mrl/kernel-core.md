@@ -302,4 +302,10 @@ the kernel implementation or selected theorems.
 
 ### Production admission adapter
 
-Production Machine lifecycle boundaries call `backend/src/mrl-responsibility-runtime.ts#assertMachineResponsibilityClosure` before accepting a lifecycle snapshot or transition. The adapter converts the snapshot to a finite responsibility graph, runs `proveResponsibilityClosure`, and fails closed with `MACHINE_RESPONSIBILITY_CLOSURE_FAILED` when an obligation is missing. Invalid input is reported as `MACHINE_RESPONSIBILITY_CLOSURE_INVALID`. The proof receipt includes failed `MRL-PROOF-*` obligations for audit. Script frames are evaluated by the compiled responsibility policy, so an unavailable or unknown script effect is assigned to the business Foreman. Generation invalidation adds a dispatch fence for the previous generation.
+Production Machine lifecycle boundaries call `backend/src/mrl-responsibility-runtime.ts#assertMachineResponsibilityClosure` before accepting a lifecycle snapshot or transition. The adapter converts the snapshot to a finite responsibility graph, runs `proveResponsibilityClosure`, and fails closed with `MACHINE_RESPONSIBILITY_CLOSURE_FAILED` when an obligation is missing. Invalid input is reported as `MACHINE_RESPONSIBILITY_CLOSURE_INVALID`. A deterministic `mao.mrl.responsibility-closure/1` receipt is appended to lifecycle evidence, while failed `MRL-PROOF-*` obligations are also returned for audit. Script frames are evaluated by the compiled responsibility policy, so an unavailable or unknown script effect is assigned to the business Foreman. Generation invalidation adds a dispatch fence for the previous generation.
+
+The lifecycle graph is proved per configuration or runtime generation. A
+published, stopped, failed, removed or reconfigure-required record closes that
+generation. A later restart or reconfiguration creates a new epoch and is
+proved as a new graph, so deliberate operational restart loops do not become
+unbounded responsibility paths.

@@ -83,18 +83,21 @@ export class MachineDevelopment {
       accountableOwner: state.configurationTask.accountableOwner,
       generation: state.configurationTask.epoch,
       kind: "configuration",
+      evidence: state.configurationTask.evidence,
     });
     if (state.runtimeLifecycle) lifecycles.push({
       status: state.runtimeLifecycle.status,
       accountableOwner: state.runtimeLifecycle.accountableOwner,
       generation: state.runtimeLifecycle.generation,
       kind: "runtime",
+      evidence: state.runtimeLifecycle.evidence,
     });
     if (state.localLifecycle) lifecycles.push({
       status: state.localLifecycle.status,
       owner: state.localLifecycle.owner,
       generation: state.localLifecycle.generation,
       kind: "local",
+      evidence: state.localLifecycle.evidence,
       ...(state.localLifecycle.script && {
         script: {
           release: state.localLifecycle.script.commandDigest,
@@ -108,7 +111,13 @@ export class MachineDevelopment {
         },
       }),
     });
-    for (const lifecycle of lifecycles) assertMachineResponsibilityClosure({ lifecycle });
+    for (const lifecycle of lifecycles) {
+      const proof = assertMachineResponsibilityClosure({ lifecycle });
+      if (!lifecycle.evidence) continue;
+      const last = lifecycle.evidence.at(-1);
+      if (last?.type === "mrl_responsibility_closure" && last.graphDigest === proof.receipt.graphDigest) continue;
+      lifecycle.evidence = [...lifecycle.evidence, { type: "mrl_responsibility_closure", ...proof.receipt }].slice(-128);
+    }
   }
 
   private row(id: string) { return this.store.db.query<Row>("SELECT * FROM machine_development WHERE machine_id=?").get(id); }

@@ -111,12 +111,13 @@ async function healthy(endpoint: string, healthPath: string, timeoutMs = 1500): 
   } catch { return false; }
 }
 
-async function waitForHealth(alive: () => boolean | Promise<boolean>, endpoint: string, healthPath: string, timeoutMs = 15_000): Promise<void> {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
+async function waitForHealth(clock: Clock, alive: () => boolean | Promise<boolean>, endpoint: string, healthPath: string, timeoutMs = 15_000): Promise<void> {
+  const elapsedMs = () => clock.monotonic() * 1000;
+  const deadline = elapsedMs() + timeoutMs;
+  while (elapsedMs() < deadline) {
     if (!await alive()) fail("INTERACTIVE_INTERFACE_RUNTIME_DIED", "交互界面进程在健康检查前退出");
-    if (await healthy(endpoint, healthPath, Math.min(1500, Math.max(100, deadline - Date.now())))) return;
-    await new Promise(resolvePromise => setTimeout(resolvePromise, 100));
+    if (await healthy(endpoint, healthPath, Math.min(1500, Math.max(100, deadline - elapsedMs())))) return;
+    await clock.sleep(Math.min(100, Math.max(0, deadline - elapsedMs())) / 1000);
   }
   fail("INTERACTIVE_INTERFACE_HEALTH_FAILED", "交互界面未通过健康检查", { endpoint, healthPath });
 }
@@ -177,9 +178,10 @@ async function startLocalBunInteractiveInterface(options: InteractiveInterfaceSu
     stdout: join(outputDirectory, "stdout.log"), stderr: join(outputDirectory, "stderr.log"), timeoutMs: 20_000,
   });
   const endpoint = `http://127.0.0.1:${port}`;
+  const clock = options.clock ?? new SystemClock();
   try {
     await child.ready();
-    await waitForHealth(() => child.alive(), endpoint, manifest.healthPath);
+    await waitForHealth(clock, () => child.alive(), endpoint, manifest.healthPath);
     return ownedProcessInstance(child, directory, endpoint, manifest.healthPath, port, localInstanceRef(input.interfaceId, input.release.id, input.generation), input.release.id, input.generation);
   } catch (error) {
     child.stop();
@@ -206,8 +208,9 @@ async function startContainerInteractiveInterface(options: InteractiveInterfaceS
   const port = sandbox.upstreamPort;
   if (!port) { await sandbox.close().catch(() => undefined); fail("INTERACTIVE_INTERFACE_RUNTIME_UNAVAILABLE", "容器运行时未提供交互界面端口"); }
   const endpoint = `http://127.0.0.1:${port}`;
+  const clock = options.clock ?? new SystemClock();
   try {
-    await waitForHealth(() => sandbox.alive ? sandbox.alive() : true, endpoint, manifest.healthPath);
+    await waitForHealth(clock, () => sandbox.alive ? sandbox.alive() : true, endpoint, manifest.healthPath);
     return { instanceRef: localInstanceRef(input.interfaceId, input.release.id, input.generation), releaseId: input.release.id, generation: input.generation, endpoint, port,
       alive: async () => Boolean((!sandbox.alive || await sandbox.alive()) && await healthy(endpoint, manifest.healthPath)), close: () => sandbox.close() };
   } catch (error) {

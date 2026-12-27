@@ -24,7 +24,9 @@ const options = { timeout: 90_000 };
 
 async function fixtureTree(repo: GitRepository, edits: Record<string, string> = {}, prefix = ""): Promise<string> {
   const entries: Buffer[] = [];
-  for (const entry of readdirSync(join(fixture, prefix), { withFileTypes: true })) {
+  const names = readdirSync(join(fixture, prefix), { withFileTypes: true });
+  const order = (entry: { name: string; isDirectory(): boolean }) => Buffer.from(entry.name + (entry.isDirectory() ? "/" : ""));
+  for (const entry of names.sort((a, b) => Buffer.compare(order(a), order(b)))) {
     const path = prefix + entry.name;
     const directory = entry.isDirectory();
     const oid = directory ? await fixtureTree(repo, edits, path + "/")

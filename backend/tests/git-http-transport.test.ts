@@ -99,6 +99,21 @@ test("HttpGitTransport pushes a TypeScript pack after expected-ref discovery and
       "GET https://fixture.invalid/team/repo.git/info/refs?service=git-upload-pack",
       "POST https://fixture.invalid/team/repo.git/git-upload-pack",
     ]);
+    const unpack = encodePktLine(Buffer.from("unpack ok\n"));
+    const ok = encodePktLine(Buffer.from("ok refs/heads/main\n"));
+    const ng = encodePktLine(Buffer.from("ng refs/heads/main stale info\n"));
+    for (const [bytes, error] of [
+      [Buffer.concat([unpack, ok]), "GIT_REMOTE_PUSH_UNCERTAIN"],
+      [Buffer.concat([ok, pktFlush()]), "GIT_REMOTE_PUSH_UNCERTAIN"],
+      [Buffer.concat([unpack, pktFlush()]), "GIT_REMOTE_PUSH_UNCERTAIN"],
+      [Buffer.concat([unpack, ng, ok, pktFlush()]), "GIT_REMOTE_PUSH_UNCERTAIN"],
+      [Buffer.concat([unpack, ng, pktFlush()]), "GIT_REMOTE_PUSH_REJECTED"],
+    ] as const) {
+      const client = new HttpGitTransport((url, init) => init.method === "POST"
+        ? Promise.resolve(gitHttpResponse(url, bytes)) : request(url, init));
+      await expect(client.push("https://fixture.invalid/team/repo.git", auth, source.repo, "refs/heads/main", source.commit, source.commit))
+        .rejects.toThrow(error);
+    }
   } finally {
     await rm(root, { recursive: true, force: true });
   }

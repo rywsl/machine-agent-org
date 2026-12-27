@@ -222,7 +222,7 @@ export class HttpGitTransport implements GitRemoteTransport {
     expected: string | null, signal?: AbortSignal): Promise<GitPushResult> {
     const remote = canonicalRemote(url);
     const format = repository.format().name;
-    if (!/^refs\/heads\/[A-Za-z0-9][A-Za-z0-9._/-]*$/.test(ref) || !oidPattern(format).test(commit)
+    if (!isValidRefName(ref) || !ref.startsWith("refs/heads/") || !oidPattern(format).test(commit)
       || expected !== null && !oidPattern(format).test(expected)) throw new Error("GIT_REF_INVALID");
     const discoveryResponse = await this.request(infoRefsUrl(remote.canonical, "git-receive-pack"), {
       method: "GET", headers: { accept: "application/x-git-receive-pack-advertisement", ...authHeaders(auth), "git-protocol": "version=1" }, redirect: "error", signal,
@@ -256,10 +256,14 @@ export class HttpGitTransport implements GitRemoteTransport {
       if (error instanceof Error && error.message === "GIT_REMOTE_PUSH_REJECTED") throw error;
       // receive-pack commonly returns unbanded report-status packets.
     }
-    const status = parseReportStatus(report);
-    if (status.unpack && status.unpack !== "ok") throw new Error("GIT_REMOTE_PUSH_REJECTED");
-    const refStatus = status.refs.get(ref);
-    if (refStatus !== "ok") throw new Error("GIT_REMOTE_PUSH_REJECTED");
+    // Once the POST is sent, a broken or incomplete report needs observation
+    // before retry. Only an explicit unpack or per-ref error proves rejection.
+    let status: ReturnType<typeof parseReportStatus>;
+    try { status = parseReportStatus(report); }
+    catch { throw new Error("GIT_REMOTE_PUSH_UNCERTAIN"); }
+    if (status.unpack !== "ok") throw new Error("GIT_REMOTE_PUSH_REJECTED");
+    if (!status.refs.has(ref)) throw new Error("GIT_REMOTE_PUSH_UNCERTAIN");
+    if (status.refs.get(ref) !== "ok") throw new Error("GIT_REMOTE_PUSH_REJECTED");
     return { remoteOid: commit, ref, status: "ok" };
   }
 }

@@ -285,13 +285,24 @@ export function parseUploadPackResponse(input: Uint8Array): { pack: Buffer; prog
 
 export function parseReportStatus(input: Uint8Array): { unpack?: string; refs: Map<string, string>; options: Map<string, string> } {
   const refs = new Map<string, string>(), options = new Map<string, string>();
-  for (const packet of decodePktLines(input)) {
-    if (packet.kind !== "data") continue;
+  const packets = decodePktLines(input);
+  if (packets.pop()?.kind !== "flush") protocolError("status-framing");
+  for (const packet of packets) {
+    if (packet.kind !== "data") protocolError("status-framing");
     const line = packet.payload.toString("utf8").replace(/\n$/, "");
-    if (line.startsWith("unpack ")) { options.set("unpack", line.slice(7)); continue; }
+    if (/[\r\n\0]/.test(line)) protocolError("status-framing");
+    if (!options.has("unpack")) {
+      if (!line.startsWith("unpack ") || line.length <= 7) protocolError("status-unpack");
+      options.set("unpack", line.slice(7));
+      continue;
+    }
     const [status, ref, ...rest] = line.split(" ");
-    if (status === "ok" || status === "ng") { if (!ref?.startsWith("refs/")) protocolError("status-ref"); refs.set(ref, status === "ok" ? "ok" : `ng ${rest.join(" ")}`); }
-    else if (line.startsWith("option ")) { const [key, ...value] = line.slice(7).split(" "); options.set(key, value.join(" ")); }
+    if (status === "ok" || status === "ng") {
+      if (!isValidRefName(ref) || refs.has(ref) || (status === "ok" && rest.length)) protocolError("status-ref");
+      refs.set(ref, status === "ok" ? "ok" : `ng ${rest.join(" ")}`);
+    } else if (status === "option" && refs.size && ref && ref !== "unpack") options.set(ref, rest.join(" "));
+    else protocolError("status-line");
   }
+  if (!options.has("unpack")) protocolError("status-unpack");
   return { unpack: options.get("unpack"), refs, options };
 }

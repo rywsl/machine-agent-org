@@ -1125,6 +1125,10 @@ body:has(.app-shell.sidebar-open.dock-right)::before {
   border-color: var(--blue);
   box-shadow: 0 12px 30px rgba(24, 43, 65, 0.28);
 }
+.mao-float.is-hover-open {
+  visibility: hidden;
+  pointer-events: none;
+}
 .mao-left {
   left: 14px;
 }

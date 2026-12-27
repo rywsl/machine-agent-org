@@ -401,7 +401,10 @@ function Sidebar({
 }): ReactElement {
   return (
     <aside id="main-navigation" className={`sidebar sidebar-${dock} ${open ? "is-open" : ""} ${docking ? "is-docking" : ""}`}
-      aria-label={tr(locale, "主导航")} inert={!open} onMouseEnter={onHoverEnter} onMouseLeave={onHoverLeave} onKeyDown={event => {
+      aria-label={tr(locale, "主导航")} inert={!open}
+      onPointerEnter={event => { if (event.pointerType === "mouse") onHoverEnter?.(); }}
+      onPointerLeave={event => { if (event.pointerType === "mouse") onHoverLeave?.(); }}
+      onKeyDown={event => {
         if (event.key === "Escape") {
           event.preventDefault();
           onClose();
@@ -557,7 +560,7 @@ function MaoButton({
       tabIndex={hoverOpen ? -1 : undefined}
       data-dock-preview={dragging ? previewDock : undefined}
       onContextMenu={(event) => event.preventDefault()}
-      onMouseEnter={hoverOpen ? undefined : onHoverOpen}
+      onPointerEnter={event => { if (!hoverOpen && event.pointerType === "mouse") onHoverOpen?.(); }}
       aria-label={tr(locale, "打开 MAO 侧边栏")}
       aria-controls="main-navigation"
       aria-expanded={false}

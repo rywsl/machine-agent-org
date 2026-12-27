@@ -402,6 +402,12 @@
 
 `frontend/tests/browser-workbench.test.tsx` 检查桌面启用错误码映射为可执行的 Machine 生命周期、发行配置或设备登记处理说明，并保留安全服务端错误提示。
 
+`frontend/tests/logs-mobile.test.ts` 检查移动端选中日志时上下文详情位于长列表之前，并释放桌面内部滚动限制。
+
+`frontend/tests/orchestration-detail.test.tsx` 检查工厂编排中的生产单元和节点详情提升到屏幕级层，避免被画布高度裁剪，并保留窄屏上下内边距。
+
+`frontend/tests/sidebar-hover.test.ts` 检查隐藏侧栏仅在鼠标悬停时临时展开，进入侧栏后保持展开，移出后折叠并恢复 MAO 按钮，触摸指针不会触发悬停，并且按钮不会遮挡展开的侧栏。
+
 `frontend/tests/asset-preview.test.tsx` 覆盖按需读取单项产物正文、预览身份匹配、嵌套记录与来源展示、链接安全、表格和截断提示。
 
 `frontend/tests/harness-credential.test.tsx` 检查凭据卡的目标、同 Harness 密钥复用、指定工位授权和选项请求。设置 `MAO_TEST_CHROME` 后，`backend/tests/web-runtime-settings.test.ts` 还验证真实弹窗提交及密钥隔离。

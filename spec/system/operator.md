@@ -216,6 +216,7 @@ Agent 在程序负责交付时直调主 Machine 返回 `OPERATOR_SCRIPT_REQUIRED
 - 验收：`backend/tests/inside-capabilities.test.ts#a restarted application-MCP supervisor reconciles a pending setting receipt without replay`
 - 验收：`backend/tests/inside-capabilities.test.ts#lost application replies can only read a receipt for the same key document and request`
 - 验收：`backend/tests/crossdesk-application-recovery.test.ts#CrossDesk application MCP failure returns through reviewed configuration and reconnects`
+- 验收：`backend/tests/crossdesk-application-recovery.test.ts#applicationProvider forwards CrossDesk generation context and fences stale calls`
 
 - 验收：`backend/tests/operator-program.test.ts#reused scripts rebuild the exact author context without consumer powers on both stores`
 - 验收：`backend/tests/operator-program.test.ts#a declined, expired or unprovable author escalates once and cannot publish a late repair`

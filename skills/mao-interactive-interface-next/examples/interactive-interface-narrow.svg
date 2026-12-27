@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="390" height="844" viewBox="0 0 390 844" role="img" aria-labelledby="title desc">
-  <title id="title">Interactive interface narrow reference</title>
-  <desc id="desc">A narrow dashboard with a compact header, binding cards and scoped controls.</desc>
+  <title id="title">Optional narrow dashboard profile for an interactive interface</title>
+  <desc id="desc">An optional narrow dashboard profile with a compact header, binding cards and scoped controls. It is a visual example, not a required shell.</desc>
   <rect width="390" height="844" fill="#f4f7f8"/>
   <g font-family="system-ui, sans-serif" fill="#13212a">
     <rect width="390" height="76" fill="#13242b"/>

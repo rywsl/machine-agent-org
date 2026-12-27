@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1440" height="900" viewBox="0 0 1440 900" role="img" aria-labelledby="title desc">
-  <title id="title">Interactive interface desktop reference</title>
-  <desc id="desc">A desktop dashboard with a dark navigation rail, ready status, summary metrics, production-unit bindings and scoped actions.</desc>
+  <title id="title">Optional dashboard profile for an interactive interface</title>
+  <desc id="desc">An optional desktop dashboard profile with a dark navigation rail, ready status, summary metrics, production-unit bindings and scoped actions. It is a visual example, not a required shell.</desc>
   <rect width="1440" height="900" fill="#f4f7f8"/>
   <rect width="248" height="900" fill="#13242b"/>
   <rect x="24" y="28" width="30" height="30" rx="9" fill="#a6e0dc"/>

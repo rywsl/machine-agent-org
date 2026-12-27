@@ -91,52 +91,65 @@ Every status uses text and a shape or icon in addition to color. Loading,
 empty, degraded, blocked, pending, failed and unknown states are represented
 as explicit card or status content. Focus remains visible for keyboard users.
 
+### Presentation profiles and context capabilities
+
+The interface selects a presentation profile from the user task. The supported
+profiles are assistant, voice, backoffice, dashboard and custom. These names
+describe interaction priorities rather than page templates. A profile can use
+conversation, voice confirmation, tables, canvases, timelines or cards in any
+combination.
+
+The platform contract is expressed as composable context capabilities. Every
+profile must provide an accessible place for lifecycle and serving state,
+freshness, binding/dependency health, control scope and operation outcome.
+Aggregate views must expose every included production unit or a direct
+drill-down path. A profile does not have to show a sidebar, summary metrics,
+production-unit list or operation panel. Those are optional compositions.
+
 ## 6. Wireframes
+
+The following wireframes are profile-neutral planning shapes. They show context
+capabilities and interaction boundaries without prescribing a shell.
 
 Desktop at wide viewport
 
 ```text
-+----------------+-----------------------------------------------+
-| 交互界面       | 订单控制台                         [就绪]      |
-|                | 聚合多个生产单元 · 最近更新 12:04              |
-| 总览           +------------+------------+------------+
-| 生产单元       | 关联单元 3  | 正常依赖 2  | 代次 12     |
-| 操作           +----------------------+------------+
-|                | 生产单元 / Machine / 状态 | 可用操作      |
-|                | Unit A · M-1 · ready     | 刷新状态      |
-|                | Unit B · M-2 · degraded  | 健康检查      |
-|                | Unit C · M-3 · pending   | 控制范围说明  |
-+----------------+-----------------------------------------------+
++-----------------------------------------------------+
+| 任务表面 / 对话 / 画布                       [就绪] |
+| 生命周期 · 最近更新 · 当前代次 · 数据新鲜度         |
+|                                                     |
+| 主内容由所选 profile 决定                            |
+|   assistant  对话上下文 + 可展开依赖证据             |
+|   voice      可确认的范围、状态和回执                 |
+|   backoffice 表格、筛选和审计                         |
+|   dashboard  图表、指标和关联视图                     |
+|   custom     经过评审的组合                           |
+|                                                     |
+| 绑定健康 / 生产单元明细 / 控制范围 / 回执可从上下文打开 |
++-----------------------------------------------------+
 ```
 
 Narrow viewport
 
 ```text
-+--------------------------------+
-| 交互界面              [就绪]    |
-| 订单控制台                      |
-| 最近更新 12:04                  |
-+--------------------------------+
-| 关联生产单元                    |
-| Unit A · M-1                    |
-| ready · api-v12                 |
-| [读取]                          |
-|--------------------------------|
-| Unit B · M-2                    |
-| degraded · 需要检查             |
-|--------------------------------|
-| 可用操作                        |
-| [刷新聚合状态]                  |
-| [请求健康检查]                  |
-+--------------------------------+
++------------------------------------+
+| 任务表面                     [就绪] |
+| 生命周期 · 新鲜度 · 最近更新       |
+|                                    |
+| profile 主内容                    |
+| 对话 / 语音确认 / 表格 / 画布       |
+|                                    |
+| [依赖健康] [范围说明] [回执]        |
+|                                    |
+| 每个聚合单元可展开查看 Machine、代次 |
++------------------------------------+
 ```
 
 ## 7. Deviations and rollback
 
 Rendered reference examples are tracked with this contract. They are deliberately
-low-fidelity planning artifacts that keep hierarchy, state visibility and
-responsive behavior reviewable without freezing the product into one component
-library.
+low-fidelity planning artifacts. The current pair demonstrates an optional
+dashboard profile. It is an example for review, not a required shell or layout.
 
 - [Desktop reference](examples/interactive-interface-desktop.svg)
 - [Narrow-screen reference](examples/interactive-interface-narrow.svg)

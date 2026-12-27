@@ -102,12 +102,22 @@ rollback path. Do not replace Next.js with another application framework.
 
 ## UI contract
 
-Every interactive interface must make the following visible without relying on
-color alone:
+The application chooses a presentation profile from the user task. Supported
+profiles include assistant, voice, backoffice, dashboard and custom. A profile
+may combine several surfaces, but this skill does not prescribe a sidebar,
+summary-card row, production-unit list, operation panel or any other fixed page
+layout. The tracked examples show one possible dashboard profile and are not a
+template for every interface.
+
+Every interactive interface must expose the following context capabilities
+without relying on color alone. They may be placed in a conversation, voice
+confirmation, table, canvas, dashboard, detail view or another accessible
+surface chosen by the profile:
 
 - interface lifecycle and serving state
 - last update time and data freshness
-- every production unit included in an aggregate view
+- every production unit included in an aggregate view, or an explicit drill-down
+  path to each included unit
 - dependency health for each binding
 - the scope and expected result of a control action
 - pending, succeeded, failed, cancelled and unknown outcomes
@@ -117,9 +127,10 @@ curves. These edges must carry `metadata.virtual = true`, must not participate
 in the production material DAG, and must not be editable as production
 connections.
 
-Keep visualization, inspection and control as distinct actions. A chart may
-summarize a state, but a control button must identify the affected production
-units and the current Machine generation.
+Keep visualization, inspection and control as distinct actions. A chart,
+assistant response, voice prompt or other surface may summarize a state, but a
+control affordance must identify the affected production units and the current
+Machine generation before execution.
 
 ## Design references
 
@@ -146,7 +157,8 @@ Before implementation, record:
 2. The interface lifecycle and dependency state matrix.
 3. The production-unit binding and Machine Bridge contract.
 4. The API, authorization and idempotency contract.
-5. Desktop and narrow-screen wireframes or rendered examples.
+5. The selected presentation profile, its desktop and narrow-screen wireframes
+   or rendered examples, and the context-capability placement decisions.
 6. The visual token set and component state examples.
 7. Any deviation from this skill and its expected rollback path.
 

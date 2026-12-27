@@ -4,6 +4,8 @@
 
 Interactive interface 是独立于生产单元、Operator 和 Machine 的用户前台对象。它由一个 Next.js App Router full-stack 应用提供页面、服务端 BFF、会话和交互界面域状态，并通过服务端 Bridge 汇总一个或多个生产单元。当前仓库的生产事实、交互界面身份、运行代次和 action ledger 仍由 MAO Bun 控制面持有。若后续增加界面自有草稿或偏好状态，使用独立 PostgreSQL schema。交互界面可以提供可视化和经过批准的控制操作，但不能取代 MAO Bun 控制面。
 
+交互界面按用户任务选择 presentation profile，可选 assistant、voice、backoffice、dashboard 或 custom。profile 是交互优先级，不是固定页面模板。实现不得把 sidebar、summary cards、生产单元列表或操作面板当作平台必需布局。平台只规定可插拔的 context capabilities，必须能表达生命周期与 serving state、数据新鲜度、绑定依赖健康、控制范围和操作结果。dashboard 仅是一个可选示例。
+
 本组件限定交互界面的身份、发布、生产单元绑定、运行代次、控制调用和编排投影。Next.js 应用使用 Bun 作为运行时，浏览器不能直接访问 Machine 或 MAO 控制面。
 
 ## 2. 依赖
@@ -55,7 +57,7 @@ Machine 暂不可用时，控制面可以把同一 `requestId` 写入 `action_re
 5. 交互界面域状态与生产事实分开建模。当前仓库将两者都由 MAO Bun 控制面按不同表和合同持有，应用自己的草稿或偏好状态若引入则存入独立 PostgreSQL schema。应用状态不能覆盖控制面的生产运行、Machine 状态和回执。
 6. 写操作使用 requestId 幂等。调用结果为 unknown 时保留原始请求和证据，必须先对账，不能自动重放外部效果。
 7. Next.js Server Component 负责首屏读取，Route Handler 负责 HTTP、SSE、上传和回调，Server Action 只用于短小 mutation。每个服务端入口独立复查身份和权限。
-8. 编排面板显示交互界面节点和虚拟曲线。虚拟曲线使用虚线、较低透明度和可读的状态文本，不改变生产图拓扑。
+8. 编排面板显示交互界面节点和虚拟曲线。虚拟曲线使用虚线、较低透明度和可读的状态文本，不改变生产图拓扑。交互界面内部的呈现由选定 profile 决定，允许 assistant、voice、backoffice、dashboard 和 custom 组合，不固定页面骨架。
 9. 交互界面发布为一个 Next.js full-stack 应用版本。UI、BFF、服务端 Bridge 和界面状态访问部署在一个 Bun 进程或一个固定摘要容器中。
 
 ## 6. 错误

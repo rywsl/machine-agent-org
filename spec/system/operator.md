@@ -90,6 +90,8 @@
 
 应用源可选 [受管 MCP](../mrl/machine/application.mrl)。宿主提供 desktopApplications 和独立审核的配置配方。只有 custom、crossdesk_app_mcp、recipeRef 与修订匹配的 MCP 源使用此路径。配置和运行共享本机桌面控制域。人工申请阻止后续操作，已发送的操作结束后才授予控制。交还后重新发现。应用绑定会校验桌面代次、工具合同和独立只读身份。两次连接失败才可检查设置，仅凭宿主认定的受管关闭证据允许一个已审核的配置输入。按业务、Machine、单元运行、源和配方记录两次变更上限，输入前保留槽位。缺少回执停止自动配置。关闭输入后重新读取设置并核对 MCP 身份和工具。重启后先用新桌面授权只读检查未确认的配置槽位。已开启才确认原槽位，关闭或无法判定时保留 pending 并升级，不再次发送配置输入。确认过程与桌面控制互斥。近期决策记录在 application.lifecycle 事件中。
 
+CrossDesk application MCP 的不可用、调用失败、provider 不可用和桌面代次变化都属于受管的可恢复故障。`applicationProvider` 必须把这些故障纳入同一 reviewed custom 阶段，先保留故障与责任边界，再执行一次受审核的配置修复或重新连接。修复完成后必须重新发现当前代次的 application catalog，核对应用身份、工具合同和回执，再恢复调用。代次变化不能复用旧 provider 或旧写回执，人工接管、缺少回执或第二次修复失败时保持 pending 并升级给责任人。
+
 [应用决策证明](../mrl/machine/Application.lean) 对 80 组合法帧证明配置条件、生产条件、未决效果禁重发和期限范围。决策时间为上限参数，外部程序实时时限、宿主证明来源、用户选择及实际业务回执仍须独立验证。带 lookup 配方的写入按业务、目标、动作和效果键原子保留，审批号单独防重。仅匹配原尝试、工具修订、输入摘要、目标身份及已生效回执的只读核对可结束 pending。无证据或明确未生效时保留待核对，当前不自动重试写入。
 
 Inside 能力独立于 MCU。宿主的 `capabilities/inside.json` 绑定业务、Operator、主 Machine 和源码修订，声明批准的工具及效果。MCP source 可以用 `surfaces.resources` 或 `surfaces.prompts` 独立授权，即使 `allow` 为空。surface 可以是字符串，也可以是带 `surface` 和 `allow` 列表的对象。资源 allow 项按 URI 或 resource name 匹配，提示词 allow 项按 prompt name 匹配。Operator 元数据 `capabilityPlan` 可按名称分配 native 或 cli，或提供只产生 `proposal(provider,tool,route)` 的 MRL 规则。MRL 中 `resource:<uri-or-name>` 和 `prompt:<name>` proposal 分别投影到 source 的资源和提示词 surface，同一 source 的多条 proposal 会聚合为显式 allow 列表。未列出的工具、资源 source、资源 URI、提示词 source 或提示词 name 不可用。外部接口不能声明系统命名空间。服务启动参数和地址留在宿主。缺少已要求的原生入口时拒绝派发，受限远端 Harness 暂不装配。
@@ -213,6 +215,7 @@ Agent 在程序负责交付时直调主 Machine 返回 `OPERATOR_SCRIPT_REQUIRED
 - 验收：`backend/tests/inside-capabilities.test.ts#external application loop records CrossDesk configuration, MCP production, repair fallback and MCP resume`
 - 验收：`backend/tests/inside-capabilities.test.ts#a restarted application-MCP supervisor reconciles a pending setting receipt without replay`
 - 验收：`backend/tests/inside-capabilities.test.ts#lost application replies can only read a receipt for the same key document and request`
+- 验收：`backend/tests/crossdesk-application-recovery.test.ts#CrossDesk application MCP failure returns through reviewed configuration and reconnects`
 
 - 验收：`backend/tests/operator-program.test.ts#reused scripts rebuild the exact author context without consumer powers on both stores`
 - 验收：`backend/tests/operator-program.test.ts#a declined, expired or unprovable author escalates once and cannot publish a late repair`

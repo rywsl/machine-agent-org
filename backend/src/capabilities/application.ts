@@ -1,6 +1,7 @@
 import { checkboxState,type CheckboxEnable,type DesktopApplicationBinding,type LocalDesktop } from "../crossdesk-local";
 import type { BrowserInput } from "../managed-browser";
 import { canonicalBytes, digestBytes } from "../legacy/foundation";
+import { FactoryError } from "../legacy/errors";
 import { check, Fault, obj, own, safeName, timed, validate, type Action, type Obj, type Provider, type Source } from "./common";
 import { applicationPolicy, type AppGate, type AppSignal } from "./application-policy";
 import { mcp } from "./mcp";
@@ -29,8 +30,17 @@ type Context={remaining:number;pendingChanges:string[];confirmPending:(ids:strin
   reserve:(remaining:number)=>Promise<()=>Promise<void>>;host:ApplicationHost;scope:Scope;active:()=>Promise<void>;record:(data:Obj)=>Promise<void>;
   execution?:{bridge:Mcp2CliCatalogBridge;owner:string}};
 const hash=(v:unknown)=>digestBytes(canonicalBytes(v));
-const offline=(cause:unknown)=>cause instanceof Fault &&
-  (["MCP_EOF","TIMEOUT","TRANSPORT_ERROR"].includes(cause.code) || cause.code==="HTTP_ERROR" && ["502","503","504"].includes(cause.detail??""));
+const offline=(cause:unknown)=>{
+  const code = cause instanceof Fault || cause instanceof FactoryError
+    ? cause.code
+    : cause && typeof cause === "object" && "code" in cause && typeof cause.code === "string" ? cause.code : undefined;
+  const detail = cause instanceof Fault ? cause.detail
+    : cause instanceof FactoryError ? (typeof cause.detail === "string" ? cause.detail : undefined) : undefined;
+  return !!code && (["MCP_EOF","TIMEOUT","TRANSPORT_ERROR","CROSSDESK_APPLICATION_UNAVAILABLE",
+    "CROSSDESK_APPLICATION_CALL_FAILED","CROSSDESK_APPLICATION_PROVIDER_UNAVAILABLE",
+    "CROSSDESK_APPLICATION_GENERATION_CHANGED"].includes(code)
+    || code === "HTTP_ERROR" && ["502","503","504"].includes(detail ?? ""));
+};
 
 export function applicationContract(actions:Action[]) {
   return hash(actions.map(a=>[a.name,a.input,JSON.parse(JSON.stringify(a.binding??null))])

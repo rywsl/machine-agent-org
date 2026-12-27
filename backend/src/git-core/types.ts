@@ -64,9 +64,12 @@ export function isObjectId(value: unknown, format: GitObjectFormat = SHA1_FORMAT
 
 export function isValidRefName(value: unknown): value is RefName {
   if (typeof value !== "string" || !/^refs\/[A-Za-z0-9][A-Za-z0-9._\/-]{0,249}$/.test(value)) return false;
-  if (value.includes("//") || value.endsWith("/") || value.includes("@{")) return false;
-  return value.split("/").every(part => part !== "." && part !== ".." && !part.endsWith(".") && !part.endsWith(".lock"));
+  if (value.includes("//") || value.endsWith("/") || value.includes("..")) return false;
+  return value.split("/").every(part => !part.startsWith(".") && !part.endsWith(".")
+    && !part.endsWith(".lock") && !isReservedGitPathPart(part));
 }
+
+export const isReservedGitPathPart = (part: string) => /^(?:con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])(?:\.|$)/i.test(part);
 
 export function assertObjectId(value: unknown, format: GitObjectFormat = SHA1_FORMAT): ObjectId {
   if (!isObjectId(value, format)) throw new GitCoreError("GIT_OBJECT_INVALID", `invalid ${format.name} Git object id`);

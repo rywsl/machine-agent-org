@@ -124,3 +124,55 @@ test("repository computes ancestry, diff and deterministic archive", async () =>
     expect(archive.subarray(0, 512).toString("utf8")).toContain("source/file.txt");
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
+
+test("symbolic refs compare their raw target without changing the target branch", async () => {
+  const { root, repo } = await repository();
+  try {
+    const alias = "refs/factory/current";
+    const original = "1".repeat(40), next = "2".repeat(40);
+    await repo.refs.update("refs/heads/main", original, null);
+    await repo.refs.update("refs/heads/other", original, null);
+    mkdirSync(join(repo.root, "refs/factory"));
+    writeFileSync(join(repo.root, alias), "ref: refs/heads/main\n");
+    expect(await repo.refs.read(alias)).toBe(original);
+    expect((await repo.refs.list()).get(alias)).toBe(original);
+    const expected = await repo.refs.readDirect(alias);
+    expect(expected).toBe("ref: refs/heads/main");
+    writeFileSync(join(repo.root, alias), "ref: refs/heads/other\n");
+    await expect(repo.refs.transact([{ ref: alias, expected, next }])).rejects.toMatchObject({ code: "GIT_REF_MOVED" });
+    await repo.refs.transact([{ ref: alias, expected: "ref: refs/heads/other", next }]);
+    expect(await repo.refs.readDirect(alias)).toBe(next);
+    expect(await repo.refs.read("refs/heads/other")).toBe(original);
+    writeFileSync(join(repo.root, alias), "ref: " + alias + "\n");
+    await expect(repo.refs.read(alias)).rejects.toMatchObject({ code: "GIT_REF_INVALID" });
+    await repo.refs.delete(alias, "ref: " + alias);
+    expect(await repo.refs.read(alias)).toBeNull();
+    for (const name of ["CON", "Aux.txt", ".hidden", "a..b", "LPT1"]) {
+      await expect(repo.refs.update("refs/heads/" + name, original, null)).rejects.toMatchObject({ code: "GIT_REF_INVALID" });
+    }
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test("merge bases follow both parents and tag and abbreviated revisions resolve to the requested type", async () => {
+  const { root, repo } = await repository();
+  try {
+    const tree = await repo.objects.write({ kind: "tree", body: Buffer.alloc(0) });
+    const commit = (message: string, ...parents: string[]) => repo.commit({ tree, parents, message, author: "Alice <alice@example.test> 123 +0000" });
+    const rootId = await commit("root");
+    const branch = await commit("shared", rootId);
+    const left = await commit("left", branch), right = await commit("right", branch);
+    const merged = await commit("merged", left, right);
+    expect(await repo.mergeBase(left, right)).toBe(branch);
+    expect(await repo.mergeBase(merged, right)).toBe(right);
+    expect(await repo.mergeBase(merged, await commit("orphan"))).toBeNull();
+    expect((await repo.ancestry(merged, { limit: 1 })).map(item => item.id)).toEqual([merged]);
+    const tag = await repo.objects.write({ kind: "tag", body: Buffer.from("object " + merged + "\ntype commit\ntag v1\n\nrelease\n") });
+    await repo.refs.update("refs/tags/v1", tag, null);
+    expect(await repo.resolve("v1")).toBe(tag);
+    expect(await repo.resolve("v1^{commit}")).toBe(merged);
+    expect(await repo.resolve("v1^{tree}")).toBe(tree);
+    expect(await repo.resolve(merged.slice(0, 9), "commit")).toBe(merged);
+    await repo.refs.setHead({ kind: "detached", oid: tree });
+    await expect(repo.resolve("HEAD", "commit")).rejects.toMatchObject({ code: "GIT_OBJECT_INVALID" });
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});

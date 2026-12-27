@@ -1,8 +1,8 @@
 import { existsSync } from "node:fs";
-import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { inflateSync } from "node:zlib";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { deflate, loose, unpackGit, type GitObject, type GitObjects } from "../machine-git-pack";
 import { assertObjectId, GitCoreError, SHA1_FORMAT, type GitObjectFormat, type GitObjectKind, type ObjectId } from "./types";
 
@@ -34,7 +34,7 @@ export interface GitObjectStore {
 }
 
 export class LooseObjectStore implements GitObjectStore {
-  private packObjects?: GitObjects;
+  private packObjects?: { files: string; objects: Promise<GitObjects> };
   constructor(readonly root: string, readonly format: GitObjectFormat = SHA1_FORMAT) {}
 
   private path(id: ObjectId) {
@@ -45,7 +45,21 @@ export class LooseObjectStore implements GitObjectStore {
   async has(id: ObjectId) {
     if (!/^[0-9a-f]+$/.test(id) || id.length !== this.format.oidHexLength) return false;
     if (existsSync(this.path(id))) return true;
-    return Boolean((await this.loadPacks()).get(id));
+    return Boolean(await this.packed(id));
+  }
+
+  async expandPrefix(prefix: string): Promise<ObjectId | undefined> {
+    if (!/^[0-9a-f]{7,}$/.test(prefix) || prefix.length >= this.format.oidHexLength) return;
+    const directory = join(this.root, "objects", prefix.slice(0, 2));
+    let found: string | undefined;
+    const consider = (id: string) => {
+      if (!id.startsWith(prefix) || id.length !== this.format.oidHexLength || !/^[0-9a-f]+$/.test(id)) return;
+      if (found && found !== id) throw new GitCoreError("GIT_REF_AMBIGUOUS", "abbreviated Git object id is ambiguous");
+      found = id;
+    };
+    if (existsSync(directory)) for (const file of await readdir(directory)) consider(prefix.slice(0, 2) + file);
+    for (const id of (await this.loadPacks()).keys()) consider(id);
+    return found;
   }
 
   async read(id: ObjectId, expected?: GitObjectKind): Promise<GitObject> {
@@ -55,7 +69,7 @@ export class LooseObjectStore implements GitObjectStore {
       const raw = inflateSync(compressed, { maxOutputLength: MAX_OBJECT_BYTES });
       return parseLoose(raw, id, expected, this.format);
     }
-    const object = (await this.loadPacks()).get(id);
+    const object = await this.packed(id);
     if (!object || expected && object.kind !== expected) throw new GitCoreError("GIT_OBJECT_MISSING", "Git object is missing");
     return object;
   }
@@ -67,9 +81,11 @@ export class LooseObjectStore implements GitObjectStore {
     const path = this.path(id);
     if (!existsSync(path)) {
       await mkdir(dirname(path), { recursive: true });
-      const temporary = path + ".tmp";
-      await writeFile(temporary, deflate(raw), { mode: 0o600 });
-      try { await rename(temporary, path); } finally { await rm(temporary, { force: true }); }
+      const temporary = path + ".tmp-" + randomUUID();
+      try {
+        await writeFile(temporary, deflate(raw), { mode: 0o600, flag: "wx" });
+        await rename(temporary, path);
+      } finally { await rm(temporary, { force: true }); }
     }
     return id;
   }
@@ -101,18 +117,32 @@ export class LooseObjectStore implements GitObjectStore {
     return result;
   }
 
-  private async loadPacks() {
-    if (this.packObjects) return this.packObjects;
-    this.packObjects = new Map();
+  private async packed(id: ObjectId) {
+    const cached = (await this.packObjects?.objects)?.get(id);
+    return cached ?? (await this.loadPacks()).get(id);
+  }
+  private async loadPacks(): Promise<GitObjects> {
     const directory = join(this.root, "objects", "pack");
-    if (!existsSync(directory)) return this.packObjects;
-    const { readdir } = await import("node:fs/promises");
-    for (const file of await readdir(directory)) {
-      const pattern = this.format.name === "sha256" ? /^pack-[0-9a-f]{64}\.pack$/ : /^pack-[0-9a-f]{40}\.pack$/;
-      if (!pattern.test(file)) continue;
-      for (const [id, object] of unpackGit(await readFile(join(directory, file)), true, undefined, this.format)) this.packObjects.set(id, object);
+    if (!existsSync(directory)) return new Map();
+    const pattern = this.format.name === "sha256" ? /^pack-[0-9a-f]{64}\.pack$/ : /^pack-[0-9a-f]{40}\.pack$/;
+    const files = (await readdir(directory)).filter((file: string) => pattern.test(file)).sort();
+    const key = files.join("\n");
+    if (this.packObjects?.files === key) return this.packObjects.objects;
+    // Never expose an empty or partially populated cache to concurrent readers.
+    const objects = (async () => {
+      const loaded: GitObjects = new Map();
+      for (const file of files) {
+        const bytes = await readFile(join(directory, file));
+        for (const [id, object] of unpackGit(bytes, true, undefined, this.format)) loaded.set(id, object);
+      }
+      return loaded;
+    })();
+    this.packObjects = { files: key, objects };
+    try { return await objects; }
+    catch (error) {
+      if (this.packObjects?.objects === objects) this.packObjects = undefined;
+      throw error;
     }
-    return this.packObjects;
   }
 }
 
@@ -160,7 +190,14 @@ export class QuarantineObjectStore implements GitObjectStore {
   async discard() { this.staged.clear(); this.closed = true; }
 }
 
+export function parseTagBody(body: Buffer, format: GitObjectFormat = SHA1_FORMAT) {
+  const match = /^object ([0-9a-f]+)\ntype (commit|tree|blob|tag)\ntag ([^\0\r\n]+)\n/.exec(body.toString("utf8"));
+  if (!match) throw new GitCoreError("GIT_OBJECT_INVALID", "annotated tag target is invalid");
+  return { oid: assertObjectId(match[1], format), kind: match[2] as GitObjectKind, name: match[3] };
+}
+
 export function parseCommitBody(body: Buffer, format: GitObjectFormat = SHA1_FORMAT) {
+  if (body.length > 8 * 1024 * 1024) throw new GitCoreError("GIT_OBJECT_LIMIT", "commit exceeds the configured limit");
   const boundary = body.indexOf(Buffer.from("\n\n"));
   if (boundary < 0) throw new GitCoreError("GIT_OBJECT_INVALID", "commit message boundary is missing");
   const lines = body.subarray(0, boundary).toString("utf8").split("\n");

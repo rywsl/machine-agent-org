@@ -143,10 +143,13 @@ test("SHA-256 pack files load from the object pack directory", async () => {
     const pack = await source.exportPack([blob]);
     const packRoot = join(root, "objects", "pack");
     await mkdir(packRoot, { recursive: true });
+    const reopened = new GitRepository(root, SHA256_FORMAT);
+    expect(await reopened.objects.has("f".repeat(64))).toBe(false);
     const packId = pack.subarray(-32).toString("hex");
     await writeFile(join(packRoot, `pack-${packId}.pack`), pack);
     await rm(join(root, "objects", blob.slice(0, 2), blob.slice(2)), { force: true });
-    const reopened = new GitRepository(root, SHA256_FORMAT);
+    const resolved = await Promise.all(Array.from({ length: 8 }, () => reopened.resolve(blob.slice(0, 10), "blob")));
+    expect(resolved).toEqual(Array(8).fill(blob));
     expect(await reopened.objects.read(blob, "blob")).toEqual({ kind: "blob", body: Buffer.from("packed\n") });
     expect(await readFile(join(packRoot, `pack-${packId}.pack`))).toEqual(pack);
   } finally {

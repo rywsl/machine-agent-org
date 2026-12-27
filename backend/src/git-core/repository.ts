@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { lstat, mkdir, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { gitBundle, readGitBundle, SHA256_PACK_FORMAT, SHA1_PACK_FORMAT, type GitObject, type GitObjects } from "../machine-git-pack";
-import { LooseObjectStore, parseCommitBody, parseTreeBody } from "./object-store";
+import { LooseObjectStore, parseCommitBody, parseTagBody, parseTreeBody } from "./object-store";
 import { assertObjectId, assertRefName, GitCoreError, isObjectId, isValidRefName, SHA1_FORMAT, type ArchiveOptions, type BundleOptions, type BundleReceipt, type CommitInput, type CommitNode, type FileEntry, type GitObjectFormat, type HeadState, type ObjectId, type RefChange, type RefName, type TreeChange } from "./types";
 
 const text = new TextDecoder();
@@ -86,10 +86,10 @@ export class GitRefStore {
     return result;
   }
   async list(namespace?: string) {
+    if (namespace && namespace !== "refs") assertRefName(namespace);
     const result = await this.packedRefs();
     const inNamespace = (ref: string) => !namespace || ref === namespace || ref.startsWith(namespace + "/");
     for (const ref of [...result.keys()]) if (!inNamespace(ref)) result.delete(ref);
-    const base = join(this.root, "refs");
     const visit = async (directory: string) => {
       if (!existsSync(directory)) return;
       for (const item of await readdir(directory, { withFileTypes: true })) {
@@ -98,71 +98,50 @@ export class GitRefStore {
         else {
           const ref = path.slice(this.root.length + 1).replaceAll("\\", "/");
           if (this.validator(ref) && inNamespace(ref)) {
-            const oid = (await readFile(path, "utf8")).trim();
-            if (!isObjectId(oid, this.format)) throw new GitCoreError("GIT_REF_INVALID", "ref object id is invalid");
-            result.set(ref, oid);
+            const oid = await this.read(ref);
+            if (oid) result.set(ref, oid);
+            else result.delete(ref);
           }
         }
       }
     };
-    await visit(namespace ? join(this.root, namespace) : base);
+    await visit(join(this.root, "refs"));
     return result;
   }
-  async read(ref: RefName) {
+
+  /** A symbolic ref is an independent slot. CAS must compare its raw target,
+   * not the object the target happens to resolve to at the time of a read. */
+  async readDirect(ref: RefName): Promise<string | null> {
     const path = this.refPath(ref);
-    const loose = await readFile(path, "utf8").catch(() => null);
-    if (loose !== null) {
-      const oid = loose.trim();
-      if (!oid) return null;
-      if (!isObjectId(oid, this.format)) throw new GitCoreError("GIT_REF_INVALID", "ref object id is invalid");
-      return oid;
+    const loose = await readFile(path, "utf8").catch((error: unknown) => {
+      if (error && typeof error === "object" && "code" in error && error.code === "ENOENT") return null;
+      throw error;
+    });
+    if (loose === null) return (await this.packedRefs()).get(ref) ?? null;
+    const value = loose.trim();
+    if (value.startsWith("ref: ")) {
+      this.refPath(value.slice(5));
+      return value;
     }
-    return (await this.packedRefs()).get(ref) ?? null;
+    if (!isObjectId(value, this.format)) throw new GitCoreError("GIT_REF_INVALID", "ref object id is invalid");
+    return value;
+  }
+
+  async read(ref: RefName): Promise<ObjectId | null> {
+    const seen = new Set<string>();
+    for (;;) {
+      if (seen.size >= 16 || seen.has(ref)) throw new GitCoreError("GIT_REF_INVALID", "invalid symbolic ref chain");
+      seen.add(ref);
+      const value = await this.readDirect(ref);
+      if (!value?.startsWith("ref: ")) return value;
+      ref = value.slice(5);
+    }
   }
   async update(ref: RefName, next: ObjectId, expected: ObjectId | null) {
-    assertRefName(ref); assertObjectId(next, this.format);
-    await mkdir(dirname(this.refPath(ref)), { recursive: true });
-    const lock = this.refPath(ref) + ".lock";
-    await this.acquireLock(lock);
-    try {
-      const current = await this.read(ref);
-      if (current !== expected) throw new GitCoreError("GIT_REF_MOVED", "ref changed while updating");
-      await writeFile(lock, next + "\n", { encoding: "utf8", mode: 0o600 });
-      await rename(lock, this.refPath(ref));
-    }
-    finally { await rm(lock, { force: true }); }
+    await this.transact([{ ref, next, expected }]);
   }
   async delete(ref: RefName, expected: ObjectId | null) {
-    const path = this.refPath(ref);
-    const packedPath = join(this.root, "packed-refs");
-    const locks = [path + ".lock", packedPath + ".lock"].sort();
-    const acquired: string[] = [];
-    try {
-      await mkdir(dirname(path), { recursive: true });
-      for (const lock of locks) { await this.acquireLock(lock); acquired.push(lock); }
-      const current = await this.read(ref);
-      if (current !== expected) throw new GitCoreError("GIT_REF_MOVED", "ref changed while deleting");
-      await rm(path, { force: true });
-      const packed = await readFile(packedPath, "utf8").catch(() => null);
-      if (packed !== null && (await this.packedRefs()).has(ref)) {
-        const lines = packed.split(/\r?\n/);
-        const output: string[] = [];
-        let skipPeeled = false;
-        for (const line of lines) {
-          if (skipPeeled && line.startsWith("^")) { skipPeeled = false; continue; }
-          skipPeeled = false;
-          const match = /^([0-9a-f]+) (refs\/[A-Za-z0-9][A-Za-z0-9._\/-]{0,249})$/.exec(line);
-          if (match?.[2] === ref) { skipPeeled = true; continue; }
-          output.push(line);
-        }
-        const temporary = packedPath + ".delete-" + randomUUID();
-        await writeFile(temporary, output.join("\n"), { encoding: "utf8", mode: 0o600 });
-        try { await rename(temporary, packedPath); }
-        finally { await rm(temporary, { force: true }); }
-      }
-    } finally {
-      for (const lock of acquired.reverse()) await rm(lock, { force: true });
-    }
+    await this.transact([{ ref, next: null, expected }]);
   }
   private async acquireLock(path: string): Promise<void> {
     await writeFile(path, "", { encoding: "utf8", flag: "wx", mode: 0o600 }).catch((error: unknown) => {
@@ -227,9 +206,8 @@ export class GitRefStore {
       packedBefore = await readFile(packedPath).catch(() => null);
       for (const path of refPaths) before.set(path, await readFile(path).catch(() => null));
 
-      const current = await this.list();
       for (const change of changes) {
-        if ((current.get(change.ref) ?? null) !== change.expected) {
+        if ((await this.readDirect(change.ref)) !== change.expected) {
           throw new GitCoreError("GIT_REF_MOVED", "ref transaction precondition failed");
         }
       }
@@ -238,9 +216,12 @@ export class GitRefStore {
       let stagedPacked: string | null = null;
       if (removeFromPacked.size) {
         stagedPacked = packedPath + ".transaction-" + randomUUID();
-        const lines = ["# pack-refs with: peeled fully-peeled", ...[...packed]
-          .filter(([ref]) => !removeFromPacked.has(ref))
-          .map(([ref, oid]) => `${oid} ${ref}`), ""];
+        let dropped = false;
+        const lines = packedBefore!.toString("utf8").split(/\r?\n/).filter((line: string) => {
+          if (line.startsWith("^")) return !dropped;
+          dropped = removeFromPacked.has(line.trim().split(" ")[1]);
+          return !dropped;
+        });
         await writeFile(stagedPacked, lines.join("\n"), { encoding: "utf8", mode: 0o600 });
         staged.push(stagedPacked);
       }
@@ -250,7 +231,7 @@ export class GitRefStore {
         const path = this.refPath(change.ref);
         if (change.next === null) continue;
         await mkdir(dirname(path), { recursive: true });
-        const temporary = path + ".transaction-" + randomUUID();
+        const temporary = path + ".transaction-" + randomUUID() + ".lock";
         await writeFile(temporary, change.next + "\n", { encoding: "utf8", mode: 0o600 });
         staged.push(temporary);
         stagedByPath.set(path, temporary);
@@ -294,7 +275,16 @@ export class GitRefStore {
   }
   async setHead(next: HeadState) {
     const value = next.kind === "detached" ? assertObjectId(next.oid, this.format) + "\n" : "ref: " + assertRefName(next.ref) + "\n";
-    await writeFile(join(this.root, "HEAD"), value, { encoding: "utf8", mode: 0o600 });
+    const path = join(this.root, "HEAD");
+    const lock = path + ".lock";
+    await this.acquireLock(lock);
+    try {
+      await writeFile(lock, value, { encoding: "utf8", mode: 0o600 });
+      await rename(lock, path);
+    } catch (error) {
+      await rm(lock, { force: true });
+      throw error;
+    }
   }
 }
 
@@ -309,26 +299,48 @@ export class GitRepository {
   }
   static async init(root: string, format: GitObjectFormat = SHA1_FORMAT) {
     await mkdir(join(root, "objects"), { recursive: true }); await mkdir(join(root, "refs"), { recursive: true });
-    if (format.name === "sha256") await writeFile(join(root, "config"), "[extensions]\n\tobjectFormat = sha256\n", { encoding: "utf8", mode: 0o600 });
+    if (format.name === "sha256") await writeFile(join(root, "config"), "[core]\n\trepositoryFormatVersion = 1\n[extensions]\n\tobjectFormat = sha256\n", { encoding: "utf8", mode: 0o600 });
     const repo = new GitRepository(root, format); await repo.refs.setHead({ kind: "unborn", ref: "refs/heads/main" }); return repo;
   }
   format(): GitObjectFormat { return this.objectFormat; }
-  async resolve(spec: string, expected?: "commit" | "tree" | "blob" | "tag"): Promise<ObjectId> {
-    if (isObjectId(spec, this.objectFormat)) { if (expected) await this.objects.read(spec, expected); return spec; }
-    const direct = await this.refs.read(spec).catch(() => null);
-    if (direct) { if (expected) await this.objects.read(direct, expected); return direct; }
-    if (/^[A-Za-z0-9][A-Za-z0-9._/-]*$/.test(spec) && !String(spec).startsWith("refs/")) {
-      const branch = await this.refs.read("refs/heads/" + spec).catch(() => null);
-      if (branch) { if (expected) await this.objects.read(branch, expected); return branch; }
+  async resolve(spec: string, expected?: GitObject["kind"]): Promise<ObjectId> {
+    const peel = /^(.*)\^\{(commit|tree|blob|tag)\}$/.exec(spec);
+    if (peel) {
+      if (expected && expected !== peel[2]) throw new GitCoreError("GIT_OBJECT_INVALID", "conflicting revision types");
+      expected = peel[2] as GitObject["kind"];
+      spec = peel[1];
     }
+    let oid: string | null | undefined;
     if (spec === "HEAD") {
       const head = await this.refs.head();
       if (head.kind === "unborn") throw new GitCoreError("GIT_REF_UNSET", "HEAD is unborn");
-      return head.kind === "detached" ? head.oid : this.resolve(head.ref, expected);
+      oid = head.kind === "detached" ? head.oid : await this.refs.read(head.ref);
+    } else if (isObjectId(spec, this.objectFormat)) {
+      oid = spec;
+    } else if (String(spec).startsWith("refs/")) {
+      oid = await this.refs.read(spec);
+    } else {
+      for (const ref of ["refs/heads/" + spec, "refs/tags/" + spec]) {
+        if (isValidRefName(ref)) oid = await this.refs.read(ref);
+        if (oid) break;
+      }
+      if (!oid && String(spec).length !== 40) oid = await this.objects.expandPrefix(spec);
     }
-    const peel = /^(.*)\^\{(commit|tree|blob|tag)\}$/.exec(spec);
-    if (peel) return this.resolve(peel[1], peel[2] as typeof expected);
-    throw new GitCoreError("GIT_REF_UNKNOWN", "revision is unknown");
+    if (!oid) throw new GitCoreError("GIT_REF_UNKNOWN", "revision is unknown");
+    if (!expected) return oid;
+    let object = await this.objects.read(oid);
+    for (let depth = 0; object.kind === "tag" && expected !== "tag"; depth++) {
+      if (depth >= 32) throw new GitCoreError("GIT_OBJECT_LIMIT", "annotated tag chain exceeds the configured limit");
+      const tag = parseTagBody(object.body, this.objectFormat);
+      oid = tag.oid;
+      object = await this.objects.read(oid, tag.kind);
+    }
+    if (object.kind === "commit" && expected === "tree") {
+      oid = parseCommitBody(object.body, this.objectFormat).tree;
+      object = await this.objects.read(oid, "tree");
+    }
+    if (object.kind !== expected) throw new GitCoreError("GIT_OBJECT_INVALID", "revision has an unexpected object kind");
+    return oid;
   }
   async readCommit(id: ObjectId) { const resolved = await this.resolve(id, "commit"); const body = await this.objects.read(resolved, "commit"); const parsed = parseCommitBody(body.body, this.objectFormat); return { id: resolved, ...parsed, body: body.body };
   }
@@ -349,7 +361,8 @@ export class GitRepository {
   async ancestry(commit: ObjectId, options: { limit?: number; firstParent?: boolean } = {}) {
     const result: CommitNode[] = []; const seen = new Set<string>(); const visiting = new Set<string>();
     const visit = async (id: ObjectId): Promise<void> => {
-      if (seen.has(id) || result.length >= (options.limit ?? 100_000)) return;
+      if (seen.has(id)) return;
+      if (seen.size + visiting.size >= 100_000) throw new GitCoreError("GIT_HISTORY_LIMIT", "history exceeds the configured limit");
       if (visiting.has(id)) throw new GitCoreError("GIT_HISTORY_INVALID", "commit history contains a cycle");
       visiting.add(id);
       const item = await this.readCommit(id);
@@ -358,7 +371,15 @@ export class GitRepository {
       result.push({ id, tree: item.tree, parents: item.parents, author: item.author, message: item.message });
     };
     await visit(await this.resolve(commit, "commit"));
-    return result;
+    return options.limit === undefined ? result : result.slice(Math.max(0, result.length - options.limit));
+  }
+  async mergeBase(left: ObjectId, right: ObjectId): Promise<ObjectId | null> {
+    const [a, b] = await Promise.all([this.ancestry(left), this.ancestry(right)]);
+    const reachable = new Set(b.map(commit => commit.id));
+    // Traversal is parents first. In a criss-cross merge the first common
+    // commit in reverse order is one of the best common ancestors.
+    for (let i = a.length - 1; i >= 0; i--) if (reachable.has(a[i].id)) return a[i].id;
+    return null;
   }
   async isAncestor(ancestor: ObjectId, descendant: ObjectId) { return (await this.ancestry(descendant)).some(item => item.id === ancestor); }
   async diffTree(before: ObjectId | null, after: ObjectId) {

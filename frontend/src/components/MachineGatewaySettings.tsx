@@ -4,6 +4,7 @@ import { useEffect, useId, useState, type FormEvent } from "react";
 import type { MachineDevelopmentState, MachineScope } from "../../../backend/src/machine-development-types";
 import { api } from "../api";
 import { t, type Locale } from "../i18n";
+import { safeHttpUrl } from "../interactive-interface-link";
 
 const settingsPath = "/api/v1/machine-web/settings";
 type MachineGatewayItem = {
@@ -194,8 +195,10 @@ function MachineGatewayRow({ item, mode, locale, refresh, expanded }: {
   }
 
   const failure = item.runtimeError ?? state.error?.message;
-  const addresses = item.mappingAddresses?.[mode] ?? item.addresses.filter(address =>
-    (new URL(address).pathname === "/") === (mode === "port"));
+  const addresses = (item.mappingAddresses?.[mode] ?? item.addresses.filter(address => {
+    const url = safeHttpUrl(address);
+    return url ? (url.pathname === "/") === (mode === "port") : false;
+  })).filter(address => safeHttpUrl(address));
   const running = item.serving ?? Boolean(state.active && item.addresses.length);
   const configured = state.approval?.scope ?? state.active?.scope ?? state.pending?.scope ?? state.restored?.scope;
   const mapping = mode === "port" ? configured?.port
@@ -210,7 +213,10 @@ function MachineGatewayRow({ item, mode, locale, refresh, expanded }: {
           {state.pending && <span className="status-badge warn">{tr(locale, "待审批")}</span>}
         </div>
         <div className="machine-gateway-addresses">
-          {addresses.length > 0 ? addresses.map(address => <a key={address} target="_blank" rel="noreferrer" href={address}>{address}</a>)
+          {addresses.length > 0 ? addresses.map(address => {
+            const url = safeHttpUrl(address);
+            return url ? <a key={address} target="_blank" rel="noreferrer" href={url.href}>{address}</a> : null;
+          })
             : mapping ? <span>{mapping}</span> : <span className="field-hint">{t(locale, "gatewayMappingUnset")}</span>}
         </div>
       </div>

@@ -4,6 +4,7 @@ import { api, ApiError } from "../api";
 import { t, type Locale } from "../i18n";
 import { useLocale } from "../locale";
 import { tr } from "../translations";
+import { safeHttpUrl } from "../interactive-interface-link";
 import "./a2a-connections.css";
 
 const directoryPath = "/api/v1/a2a/connections";
@@ -93,9 +94,10 @@ export function A2AProvider({ enabled, blocked, children }: { enabled: boolean; 
 
 function AgentDetails({ card, item }: { card: A2ACard; item?: A2AConnection }) {
   const locale = useLocale();
+  const endpoint = safeHttpUrl(card.endpoint);
   return <div className="a2a-details">
     <div className="a2a-row">
-      <strong><bdi>{card.name}</bdi> · <bdi dir="ltr">{new URL(card.endpoint).host}</bdi></strong>
+      <strong><bdi>{card.name}</bdi>{endpoint && <> · <bdi dir="ltr">{endpoint.host}</bdi></>}</strong>
       {item?.status === "pending" && <span className="status-badge warn">{tr(locale, "身份待核验")}</span>}
     </div>
     <div><small>{tr(locale, "对方自述")}</small><p dir="auto">{card.description}</p></div>

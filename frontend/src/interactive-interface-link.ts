@@ -15,6 +15,23 @@ export function safeInteractiveInterfaceUrl(value: unknown): string | undefined 
   }
 }
 
+/** Return a browser-safe HTTP(S) URL for runtime-provided links.
+ *
+ * Gateway and Agent Card projections are persisted/runtime data. Keep malformed
+ * or credential-bearing values as text instead of allowing them to become a
+ * navigation target or crash a render path.
+ */
+export function safeHttpUrl(value: unknown): URL | undefined {
+  if (typeof value !== "string" || !value.trim()) return undefined;
+  try {
+    const url = new URL(value.trim());
+    if (!["http:", "https:"].includes(url.protocol) || !url.hostname || url.username || url.password) return undefined;
+    return url;
+  } catch {
+    return undefined;
+  }
+}
+
 export function interactiveInterfaceUrlLabel(value: string): string {
   try {
     const url = new URL(value);

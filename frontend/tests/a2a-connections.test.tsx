@@ -95,3 +95,8 @@ test("A2A invitations and review labels follow the interface locale while extern
     expect(html).toContain("Check the totals");
   }
 });
+
+test("malformed Agent Card endpoints remain visible as data without crashing the invite", () => {
+  const malformed = { ...pending, card: { ...pending.card, endpoint: "javascript:alert(1)" } };
+  expect(() => markup(<A2AInvite {...props} item={malformed} later={() => {}} />)).not.toThrow();
+});

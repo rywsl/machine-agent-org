@@ -30,6 +30,7 @@
 3. 一个投影同一时间只有一个活动写租约。旧 epoch、错误 holder 或错误 token 均被拒绝。
 4. 撤销和心跳过期会清理租约并写入事件。事件可按集群或投影游标读取。
 5. Relay 在每次目录、调用、资源或提示词请求前复核 projection、source revision、source generation、catalog digest、lifecycleRef 和 connection epoch。写调用必须持有当前能力租约。
+   写调用获得的租约由 HTTP 和进程内 relay client 在长调用期间自动续期。续期失败会停止自动提交并把外部效果标为待核对，禁止盲目重放。
 6. 写调用按 `projectionId + requestId` 保存目标节点回执。已完成请求只返回原结果，未确定请求返回 reconciliation-required，禁止自动重放。
 7. 本阶段提供 AsyncStateDatabase 本地实现和双节点进程内 fixture。真实 MAO 多进程网络部署仍是独立外部验收，不由本组件伪造。
 

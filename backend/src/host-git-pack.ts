@@ -12,6 +12,7 @@ import { LocalBlobProvider } from "./providers";
 
 export type GitNetwork=(git:GitProjection,args:string[],env:GitEnv,signal:AbortSignal)=>Promise<Buffer>;
 type Input=Record<string,unknown>;
+const unsupportedNetwork:GitNetwork=async()=>{throw new Error("GIT_TRANSPORT_UNSUPPORTED");};
 
 async function write(path:string,bytes:Buffer) {
   const tmp=path+"."+randomUuid();
@@ -51,7 +52,7 @@ async function prune(dir:string) {
 }
 
 export async function hostTransfer(directory:string,binding:ReturnType<typeof approvedGit>,input:Input,
-  signal:AbortSignal,context:HostServiceContext,network:GitNetwork=(git,args,env,signal)=>git.run(args,{env,signal})) {
+  signal:AbortSignal,context:HostServiceContext,network:GitNetwork=unsupportedNetwork) {
   const {action,account,login,url,ref,repoId}=binding;
   const {gitStep:step,connectionId,authorize}=context;
   requireExecution(action!=="git.read"&&action===context.gitAction&&repoId&&context.repoId===repoId&&connectionId&&authorize&&step);

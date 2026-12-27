@@ -1,10 +1,8 @@
 import { lstat, readFile, realpath } from "node:fs/promises";
-import { join } from "node:path";
-import { hostGitEnv, parseRemote } from "./git-connections";
-import { branchName, gitOid, GitProjection } from "./git-projection";
+import { parseRemote } from "./git-connections";
+import { branchName, gitOid } from "./git-projection";
 import { record, requireExecution } from "./execution-model";
 import type { HostServiceContext } from "./host-service";
-import { LocalBlobProvider } from "./providers";
 import { deployIdentity } from "./host-git-deploy";
 import { gitDestination,gitTarget } from "./host-git-protocol";
 
@@ -50,11 +48,7 @@ export async function executeHostGit(input:unknown,signal:AbortSignal,context:Ho
   requireExecution(!context.gitStep&&Object.keys(input).length===1&&input.operation==="git.read");
   requireExecution(binding.login!=="deploy-key");
   const {url,ref}=binding;
-  const run:Lookup=lookup??(async (args,login,account)=>{
-    const env=hostGitEnv(login,account);
-    const blob=new LocalBlobProvider(join(directory,"git-cache"));
-    return GitProjection.with(blob,{bundleRef:null,refs:{}},async git=>(await git.run(args,{env,signal})).toString("utf8"));
-  });
+  const run:Lookup=lookup??(async ()=>{throw new Error("GIT_TRANSPORT_UNSUPPORTED");});
   signal.throwIfAborted();
   const result=(await run(["ls-remote","--refs",url,ref],binding.login,binding.account)).trim();
   signal.throwIfAborted();

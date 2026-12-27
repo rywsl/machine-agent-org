@@ -11,12 +11,27 @@ import { completeBrowserResource, getPendingBusinessResourceSignal } from "./bus
 import { webBusinessOrigin } from "./browser-verification";
 import { browserHealthOperation, browserHealthTurns, listBrowserHealthTargets } from "./browser-session-health";
 import { resourceArgumentError } from "./resource-arguments";
+import { FactoryError } from "./legacy/errors";
 
 type Store = SqliteStore | AsyncBusinessStore;
 type Access = { transaction?: AsyncBusinessStore; afterCommit?: (wake: () => void) => void; admin: boolean; mailbox: boolean; inboxId?: string; canProject: (id: string) => Promise<boolean> | boolean };
 const json = (data: unknown, status = 200) => Response.json(data,{status, headers:{"cache-control":"no-store","x-content-type-options":"nosniff"}});
 const denied = () => json({error:"没有此浏览器资源的操作权限"},403);
 const workbenchHidden = () => json({code:"BROWSER_WORKBENCH_HIDDEN",error:"浏览器工作台已关闭"},403);
+const desktopEnableMessages: Record<string,string> = {
+  MACHINE_RUNTIME_LIFECYCLE_REQUIRED: "本机桌面尚未绑定可用的 desktop Machine 运行生命周期，请先登记并启用该 Machine 后重试",
+  CROSSDESK_RELEASE_INVALID: "桌面组件发行清单或签名校验失败，请检查受信发行配置后重试",
+  CROSSDESK_DEVICE_INVALID: "桌面设备配置无效，请检查设备登记信息后重试",
+  CROSSDESK_DEVICE_REGISTRATION_FAILED: "桌面设备登记失败，请检查引导地址和一次性凭据后重试",
+  CROSSDESK_DEVICE_NOT_FOUND: "桌面设备已撤销或不存在，请重新登记设备后重试",
+  CROSSDESK_DEVICE_HEARTBEAT_FAILED: "桌面设备心跳失败，请确认本机与 MAO 服务可达后重试",
+  CROSSDESK_MACHINE_BINDING_CONFLICT: "桌面设备与当前 Machine 不匹配，请检查 Machine 绑定后重试",
+  CROSSDESK_UNAVAILABLE: "桌面组件无法启动，请检查本机授权、组件来源和运行日志后重试",
+};
+const desktopEnableError = (error: unknown) => {
+  const code = error instanceof FactoryError && /^[A-Z0-9_]{1,96}$/.test(error.code) ? error.code : "CROSSDESK_UNAVAILABLE";
+  return {code, error: desktopEnableMessages[code] ?? desktopEnableMessages.CROSSDESK_UNAVAILABLE};
+};
 export const browserCallbackPath = "/api/v1/browser/oauth/callback";
 export const browserStreamPath = /^\/api\/(?:v1|async)\/browser\/accounts\/[^/]+\/tabs\/[^/]+\/stream$/;
 export async function signedInBrowserAccounts(store: Store, chrome: ManagedBrowser, projectId?: string) {
@@ -382,9 +397,16 @@ export class BrowserWorkbench {
         if (!this.options.desktop || !browserOrigin || this.stopped) return denied();
         const payload = await body();
         if (typeof payload.enabled !== "boolean" || Object.keys(payload).length !== 1) return denied();
-        if (!payload.enabled) await this.options.desktop.disable();
-        else void this.options.desktop.enable().catch(() => undefined);
-        return json({ desktop:this.options.desktop.status() });
+        if (!payload.enabled) {
+          await this.options.desktop.disable();
+          return json({ desktop:this.options.desktop.status() });
+        }
+        try {
+          await this.options.desktop.enable();
+          return json({ desktop:this.options.desktop.status() });
+        } catch (error) {
+          return json({ ...desktopEnableError(error), desktop:this.options.desktop.status() }, 409);
+        }
       }
       if (op === "status" && method === "GET") return json(this.status());
       if (op === "settings" && method === "POST") {

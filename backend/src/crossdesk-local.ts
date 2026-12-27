@@ -455,9 +455,12 @@ export class LocalDesktop {
     this.mode = "connecting";
     this.authority++;
     this.changed();
-    const work = this.start(generation).catch(async () => {
+    const work = this.start(generation).catch(async (error) => {
       if (this.generation === generation) await this.disable(true);
-      throw unavailable();
+      // Keep the controlled FactoryError code so the workbench can explain
+      // the actionable setup failure without exposing release or transport
+      // diagnostics. Unknown failures remain the generic unavailable error.
+      throw error instanceof FactoryError ? error : unavailable();
     }).finally(() => { if (this.connecting === work) this.connecting = undefined; });
     return this.connecting = work;
   }

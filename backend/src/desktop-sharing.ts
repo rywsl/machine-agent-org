@@ -424,9 +424,21 @@ export class DesktopSharingHub implements DesktopControl {
     return this.select(account,tab).input(account,tab,token,value,current);
   }
   // A disconnected peer must not prevent the local desktop or healthy peers
-  // from becoming available in a clustered MAO workbench.
+  // from becoming available in a clustered MAO workbench. The local target is
+  // still surfaced to the caller so its setup failure can be explained and
+  // retried from the web UI.
   async enable() {
-    await Promise.allSettled(this.list().map(({desktop}) => desktop.enable()));
+    const entries = this.list();
+    const settled = await Promise.all(entries.map(async entry => {
+      try {
+        await entry.desktop.enable();
+        return {entry, error: undefined};
+      } catch (error) {
+        return {entry, error};
+      }
+    }));
+    const local = settled.find(item => item.entry.id === "local");
+    if (local?.error) throw local.error;
   }
   async disable(failed?:boolean) {
     await Promise.allSettled(this.list().map(({desktop}) => desktop.disable(failed)));

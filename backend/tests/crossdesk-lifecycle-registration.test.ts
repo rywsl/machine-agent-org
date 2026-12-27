@@ -14,7 +14,7 @@ test("sync LocalDesktop fails closed when MAO_DESKTOP_MACHINE_ID is absent", asy
   const app = createApp({ storageRoot, dbPath: ":memory:", legacyPath: ":memory:", dispatchWork: false });
   try {
     const local = app.desktop.list().find(item => item.id === "local")!.desktop;
-    await expect(local.enable()).rejects.toMatchObject({ code: "CROSSDESK_UNAVAILABLE" });
+    await expect(local.enable()).rejects.toMatchObject({ code: "MACHINE_RUNTIME_LIFECYCLE_REQUIRED" });
     expect(local.status()).toBe("failed");
   } finally {
     if (old === undefined) delete process.env.MAO_DESKTOP_MACHINE_ID;
@@ -31,7 +31,7 @@ test("async LocalDesktop fails closed when MAO_DESKTOP_MACHINE_ID is absent", as
   const app = createAsyncApp({ root: storageRoot, env: { MAO_STORAGE_MODE: "local", FACTORY_ROOT: storageRoot, MAO_SQLITE_DSN: "sqlite://:memory:" } });
   try {
     const local = app.desktop.list().find(item => item.id === "local")!.desktop;
-    await expect(local.enable()).rejects.toMatchObject({ code: "CROSSDESK_UNAVAILABLE" });
+    await expect(local.enable()).rejects.toMatchObject({ code: "MACHINE_RUNTIME_LIFECYCLE_REQUIRED" });
     expect(local.status()).toBe("failed");
   } finally {
     if (old === undefined) delete process.env.MAO_DESKTOP_MACHINE_ID;

@@ -27,7 +27,7 @@ test("desktop cannot enable without a Machine lifecycle supervisor", async () =>
     exited: new Promise(() => {}),
     close: async () => {},
   }));
-  await expect(desktop.enable()).rejects.toMatchObject({ code: "CROSSDESK_UNAVAILABLE" });
+  await expect(desktop.enable()).rejects.toMatchObject({ code: "MACHINE_RUNTIME_LIFECYCLE_REQUIRED" });
   expect(enabled).toBe(false);
   expect(desktop.status()).toBe("failed");
   await desktop.disable();

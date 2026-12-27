@@ -23,6 +23,8 @@ import { BrowserMachineRuntime } from "../src/browser-machine";
 import { openOperatorMailbox } from "../src/platform-contract";
 import { browserMailboxInbox, openForemanMailbox } from "../src/foreman-mailbox";
 import { request as mailboxRequest } from "../src/legacy/factoryctl";
+import { FactoryError } from "../src/legacy/errors";
+import type { DesktopControl } from "../src/crossdesk-local";
 
 const origin = "http://127.0.0.1:36170";
 const callback = origin + "/api/v1/browser/oauth/callback";
@@ -141,6 +143,41 @@ function fixture(send?: typeof fetch) {
   const base = { projectId: project.id, accountId: account, signalId: "operator-signal", name: "WAREHOUSE_TOKEN" };
   return { store, vault, tabs, dialogs, create, applied, base, native, chrome, closedTabs };
 }
+
+test("desktop enable returns a safe setup code and current failed status", async () => {
+  const f = fixture();
+  const desktop = {
+    onChange() {},
+    status: () => "failed",
+    tab: () => undefined,
+    matches: () => false,
+    controlStatus: () => "free",
+    frame: async () => { throw new Error("unavailable"); },
+    checkHumanControl() {},
+    claim: async () => ({ token: "unused" }),
+    renew() {},
+    finishControl: async () => {},
+    input: async () => undefined,
+    enable: async () => { throw new FactoryError("MACHINE_RUNTIME_LIFECYCLE_REQUIRED", "secret lifecycle detail"); },
+    disable: async () => {},
+  } as unknown as DesktopControl;
+  const workbench = new BrowserWorkbench(f.chrome, f.store, f.vault, () => {}, { localTest: true, desktop });
+  const access: Parameters<BrowserWorkbench["handle"]>[1] = { admin: true, mailbox: false, canProject: () => true };
+  try {
+    const response = await workbench.handle(new Request(origin + "/api/v1/browser/desktop", {
+      method: "POST", headers: { origin, "content-type": "application/json" }, body: JSON.stringify({ enabled: true }),
+    }), access);
+    expect(response.status).toBe(409);
+    expect(await response.json()).toEqual({
+      code: "MACHINE_RUNTIME_LIFECYCLE_REQUIRED",
+      error: "本机桌面尚未绑定可用的 desktop Machine 运行生命周期，请先登记并启用该 Machine 后重试",
+      desktop: "failed",
+    });
+  } finally {
+    await workbench.close();
+    f.store.close();
+  }
+});
 
 async function until(service: BrowserAuthorizations, id: string, status: string) {
   for (let attempt = 0; attempt < 100; attempt++) {

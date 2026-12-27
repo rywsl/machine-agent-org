@@ -9,6 +9,7 @@ import type { BrowserAuthorizations } from "../src/browser-authorization";
 import { CrossDeskDeviceRegistry } from "../src/crossdesk-device-registry";
 import { FakeClock } from "../src/legacy/foundation";
 import { CrossDeskApplicationCatalog } from "../src/crossdesk-application-catalog";
+import { FactoryError } from "../src/legacy/errors";
 
 function fake(id:string):DesktopControl {
   let mode="watch", token:string|undefined, frame=0, listener=()=>{};
@@ -43,6 +44,19 @@ test("desktop sharing hub exposes every registered desktop and routes explicit t
   expect(hub.matches("::mao-desktop","win")).toBe(true);
   await hub.disable();
   expect(hub.tabs()).toEqual([]);
+});
+
+test("desktop sharing hub preserves remote partial success and surfaces local enable failure", async () => {
+  const hub = new DesktopSharingHub();
+  let remoteAttempted = false;
+  const local = fake("local");
+  local.enable = async () => { throw new FactoryError("MACHINE_RUNTIME_LIFECYCLE_REQUIRED", "missing lifecycle"); };
+  const remote = fake("remote");
+  remote.enable = async () => { remoteAttempted = true; throw new Error("remote unavailable"); };
+  hub.add({ id: "local", machineId: "machine.local", desktop: local });
+  hub.add({ id: "remote", endpoint: "https://node.example.invalid/relay", token: "secret", machineId: "machine.remote", desktop: remote });
+  await expect(hub.enable()).rejects.toMatchObject({ code: "MACHINE_RUNTIME_LIFECYCLE_REQUIRED" });
+  expect(remoteAttempted).toBe(true);
 });
 
 test("a stale clustered desktop target cannot fall back to another selected desktop", async () => {

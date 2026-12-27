@@ -3,11 +3,24 @@ import { t } from "../i18n";
 import { documentLocale, useLocale } from "../locale";
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
 import { WorkbenchConnection, browserTabTitle, verificationLabel, type ControlOffer, type BrowserDialog, type Snapshot, type Tab, type Status } from "./workbench-connection";
-import { api } from "../api";
+import { api, ApiError } from "../api";
 import { chromeFramePoint, displayChromeFrame, fitChromeFrame } from "./chrome-projection";
 import "./browser-workbench.css";
 
 const message = (reason: unknown) => reason instanceof Error ? reason.message : tr(documentLocale(), "操作未完成");
+export type DesktopFailure = {code?: string; message: string};
+export function desktopFailure(reason: unknown, locale: ReturnType<typeof useLocale>): DesktopFailure {
+  const payload = reason instanceof ApiError && reason.payload && typeof reason.payload === "object" && !Array.isArray(reason.payload)
+    ? reason.payload as Record<string, unknown> : undefined;
+  const code = typeof payload?.code === "string" ? payload.code : undefined;
+  if (code === "MACHINE_RUNTIME_LIFECYCLE_REQUIRED") return {code, message: tr(locale, "桌面 Machine 生命周期未就绪，请先登记并启用 desktop Machine 后重试")};
+  if (code === "CROSSDESK_RELEASE_INVALID") return {code, message: tr(locale, "桌面组件发行清单或签名无效，请检查受信发行配置后重试")};
+  if (code === "CROSSDESK_DEVICE_INVALID" || code === "CROSSDESK_DEVICE_REGISTRATION_FAILED" || code === "CROSSDESK_DEVICE_NOT_FOUND"
+    || code === "CROSSDESK_DEVICE_HEARTBEAT_FAILED" || code === "CROSSDESK_MACHINE_BINDING_CONFLICT") {
+    return {code, message: tr(locale, "桌面设备登记或 Machine 绑定失败，请检查设备配置后重试")};
+  }
+  return {code, message: payload && typeof payload.error === "string" ? payload.error : message(reason)};
+}
 export const BrowserNavigation = createContext<(authorizationId?: string) => void>(() => {});
 export function MonitorIcon() { return <span aria-hidden="true" className="browser-monitor-icon" />; }
 export function BrowserActionIcon({kind}: {kind: "open" | "confirm"}) {
@@ -34,26 +47,28 @@ export function BrowserSettings() {
 function DesktopSetting({connection}:{connection:ReturnType<typeof useWorkbench>}) {
   const locale = useLocale();
   const [busy,setBusy] = useState(false);
-  const [failed,setFailed] = useState(false);
+  const [failure,setFailure] = useState<DesktopFailure>();
   const state = connection.status?.desktop;
   const enabled = state === "watch" || state === "paused" || state === "connecting";
-  const toggle = async () => {
+  const toggle = async (next = !enabled) => {
     setBusy(true);
-    setFailed(false);
+    setFailure(undefined);
     try {
       await api("/api/v1/browser/desktop",{method:"POST", headers:{"Content-Type":"application/json"},
-        body: JSON.stringify({enabled:!enabled})});
-    } catch { setFailed(true); }
+        body: JSON.stringify({enabled:next})});
+    } catch (error) { setFailure(desktopFailure(error,locale)); }
     finally { setBusy(false); }
   };
   if (!state) return null;
+  const currentFailure = failure || (state === "failed" ? {message:tr(locale,"桌面连接未完成，请检查本机授权和组件来源")} : undefined);
   return <div className="browser-setting desktop-setting">
     <span className="browser-setting-icon"><MonitorIcon/></span>
     <div><strong>{tr(locale,"本机桌面控制")}</strong><small role="status">
-      {failed || state === "failed" ? tr(locale,"桌面连接未完成，请检查本机授权和组件来源")
+      {currentFailure ? currentFailure.message
         : state === "connecting" ? tr(locale,"正在连接，请在本机确认共享窗口")
         : enabled ? tr(locale,"正在共享本机窗口") : tr(locale,"开启后选择要共享的本机窗口")}
     </small></div>
+    {currentFailure && <button className="secondary-button" type="button" disabled={busy} onClick={()=>void toggle(true)}>{t(locale,"recycleRetry")}</button>}
     <button className="browser-switch" type="button" role="switch" disabled={busy} aria-checked={enabled}
       aria-label={tr(locale,"开启桌面控制")} onClick={()=>void toggle()}><span/></button>
   </div>;

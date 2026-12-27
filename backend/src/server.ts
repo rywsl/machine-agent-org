@@ -1542,14 +1542,14 @@ export function createApp(options: BackendAppOptions = {}): BackendApp {
                   args: input.args,
                   actor: { id: input.actor.id, role: input.actor.role },
                 });
-                if (result.state === "returned") await recordInteractiveInterfaceActionReceipt(store.db, input.requestId, "returned", { result: result.result }, undefined, store.timestamp());
+                if (result.state === "returned") await recordInteractiveInterfaceActionReceipt(store.db, input.requestId, "returned", { result: result.result }, store.timestamp(), undefined);
                 return result;
               } catch (error) {
                 const code = error instanceof FactoryError ? error.code : "MACHINE_OPERATION_UNKNOWN";
                 if (code === "MACHINE_UNAVAILABLE" || code === "MACHINE_INSTANCE_STALE") {
                   return await enqueueInteractiveInterfaceAction(store.db, input, store.timestamp());
                 }
-                await recordInteractiveInterfaceActionReceipt(store.db, input.requestId, code === "MACHINE_OPERATION_UNKNOWN" || code === "MACHINE_TIMEOUT" ? "unknown" : "failed", {}, code, store.timestamp());
+                await recordInteractiveInterfaceActionReceipt(store.db, input.requestId, code === "MACHINE_OPERATION_UNKNOWN" || code === "MACHINE_TIMEOUT" ? "unknown" : "failed", {}, store.timestamp(), code);
                 throw error;
               }
             },

@@ -1149,14 +1149,14 @@ export function createAsyncApp(options: AsyncBusinessAppOptions = {}): AsyncBusi
                       args: input.args,
                       actor: { id: input.actor.id, role: input.actor.role },
                     });
-                    if (result.state === "returned") await recordInteractiveInterfaceActionReceipt(business.db, input.requestId, "returned", { result: result.result }, undefined, business.timestamp());
+                    if (result.state === "returned") await recordInteractiveInterfaceActionReceipt(business.db, input.requestId, "returned", { result: result.result }, business.timestamp(), undefined);
                     return result;
                   } catch (error) {
                     const code = error instanceof FactoryError ? error.code : "MACHINE_OPERATION_UNKNOWN";
                     if (code === "MACHINE_UNAVAILABLE" || code === "MACHINE_INSTANCE_STALE") {
                       return await enqueueInteractiveInterfaceAction(business.db, input, business.timestamp());
                     }
-                    await recordInteractiveInterfaceActionReceipt(business.db, input.requestId, code === "MACHINE_OPERATION_UNKNOWN" || code === "MACHINE_TIMEOUT" ? "unknown" : "failed", {}, code, business.timestamp());
+                    await recordInteractiveInterfaceActionReceipt(business.db, input.requestId, code === "MACHINE_OPERATION_UNKNOWN" || code === "MACHINE_TIMEOUT" ? "unknown" : "failed", {}, business.timestamp(), code);
                     throw error;
                   }
                 },

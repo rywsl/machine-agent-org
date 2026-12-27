@@ -62,6 +62,15 @@ declare module "node:zlib" {
     buffer: Buffer<ArrayBuffer>; engine: { bytesWritten: number };
   };
   export function inflateSync(bytes: Uint8Array, options?: { info?: false; maxOutputLength?: number }): Buffer<ArrayBuffer>;
+  export interface InflateStream {
+    readonly bytesWritten: number;
+    readonly readableEnded: boolean;
+    on(event: "error", listener: (error: Error) => void): this;
+    on(event: "data", listener: (chunk: Buffer) => void): this;
+    write(bytes: Uint8Array, callback: (error?: Error | null) => void): boolean;
+    destroy(error?: Error): this;
+  }
+  export function createInflate(): InflateStream;
 }
 
 declare module "node:crypto" {

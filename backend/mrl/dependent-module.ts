@@ -38,8 +38,10 @@ const namePattern = /^[A-Za-z_][A-Za-z0-9_.]*$/;
 function declaration(line: string, kind: "def" | "theorem") {
   const prefix = kind === "def" ? "def" : "theorem";
   const match = new RegExp(`^${prefix}\\s+([A-Za-z_][A-Za-z0-9_.]*)\\s*:\\s*(.+?)\\s*:=\\s*(.+)$`).exec(line);
-  if (!match || !namePattern.test(match[1])) fail("MRL-DEP-MODULE-SYNTAX", `invalid ${kind} declaration`);
-  return { name: match[1], type: match[2].trim(), body: match[3].trim() };
+  if (!match) fail("MRL-DEP-MODULE-SYNTAX", `invalid ${kind} declaration`);
+  const checked = match!;
+  if (!namePattern.test(checked[1])) fail("MRL-DEP-MODULE-SYNTAX", `invalid ${kind} declaration`);
+  return { name: checked[1], type: checked[2].trim(), body: checked[3].trim() };
 }
 
 /** Parse the bounded dependent module surface. One declaration occupies a line. */
@@ -47,13 +49,14 @@ export function parseDependentModule(source: string): DependentModule {
   const lines = source.replace(/--.*$/gm, "").split(/\r?\n/).map(line => line.trim()).filter(Boolean);
   const moduleLine = lines.find(line => line.startsWith("module "));
   if (!moduleLine) fail("MRL-DEP-MODULE-SYNTAX", "module declaration is required");
-  const moduleName = moduleLine.slice("module ".length).replace(/\.$/, "").trim();
+  const checkedModuleLine = moduleLine!;
+  const moduleName = checkedModuleLine.slice("module ".length).replace(/\.$/, "").trim();
   if (!namePattern.test(moduleName)) fail("MRL-DEP-MODULE-SYNTAX", "invalid module name");
   const imports: string[] = [];
   const definitions: DependentDefinition[] = [];
   const theorems: DependentTheorem[] = [];
   for (const line of lines) {
-    if (line === moduleLine) continue;
+    if (line === checkedModuleLine) continue;
     if (line.startsWith("import ")) {
       const imported = line.slice("import ".length).replace(/\.$/, "").trim();
       if (!namePattern.test(imported)) fail("MRL-DEP-MODULE-SYNTAX", "invalid import name");

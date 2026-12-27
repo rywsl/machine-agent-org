@@ -192,6 +192,7 @@ export class GitRefStore {
     try {
       // Acquire every touched ref lock before re-checking the CAS values. The
       // ordinary single-ref writer uses the same lock, preventing interleaving.
+      for (const path of refPaths) await mkdir(dirname(path), { recursive: true });
       for (const lock of locks) { await this.acquireLock(lock); acquired.push(lock); }
       packedBefore = await readFile(packedPath).catch(() => null);
       for (const path of refPaths) before.set(path, await readFile(path).catch(() => null));

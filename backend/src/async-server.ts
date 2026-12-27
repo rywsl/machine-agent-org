@@ -40,6 +40,7 @@ import { configurationTaskAllowsProfile } from "./operator-binding";
 import { webStaticResponse } from "./web-static";
 import { allowsManagementWrite } from "./management-origin";
 import { MachineWebPlatform } from "./machine-web-platform";
+import { InteractiveInterfaceSupervisor } from "./interactive-interface-supervisor";
 import { handleMachineWebApi, machineWebApiPath, managementActor } from "./machine-web-http";
 import { existsSync, lstatSync } from "node:fs";
 import { readGovernedRegistry } from "./legacy/registry-config";
@@ -64,7 +65,7 @@ import { architectureGraphConflict, staleGraphConflict } from "./business-graph-
 import { executeOfflineGraphPlan, readGraphShadowCases, readGraphShadowProviderApproval } from "./business-graph-harness-shadow";
 import { createAsyncStorageProviders, closeAsyncStorage, type AsyncStorageFactoryOptions } from "./storage-factory";
 import type { AsyncStorageProviders } from "./storage-factory";
-import { enqueueInteractiveInterfaceAction, executeInteractiveInterfaceOperation, interactiveInterfaceErrorStatus, interactiveInterfaceSnapshot, recordInteractiveInterfaceActionReceipt, type InteractiveInterfaceHttpBinding } from "./interactive-interface-http";
+import { enqueueInteractiveInterfaceAction, executeInteractiveInterfaceOperation, getInteractiveInterfaceActionRecord, interactiveInterfaceErrorStatus, interactiveInterfaceSnapshot, persistInteractiveInterfaceAction, recoverInteractiveInterfaceActions, recordInteractiveInterfaceActionReceipt, requeueInteractiveInterfaceAction, type InteractiveInterfaceHttpBinding } from "./interactive-interface-http";
 import { businessSystemDisabled, businessSystemHidden, type Artifact, type BusinessConversion, type Event, type ForemanEnvelope, type HarnessProfile, type TalkMessage } from "./models";
 import { isMachineProducerProof } from "./machine-provenance";
 import { configurationTaskRef } from "./machine-lifecycle-contract";
@@ -307,6 +308,7 @@ function publicAsyncProjectSource(source: any) {
 export interface AsyncBusinessApp {
   readonly management: ManagementPlane;
   readonly machineWeb: Promise<MachineWebPlatform>;
+  readonly interactiveInterfaceSupervisor: Promise<InteractiveInterfaceSupervisor>;
   readonly browserWorkbench: Promise<BrowserWorkbench>;
   readonly desktop: DesktopSharingHub;
   readonly crossdeskDevices: CrossDeskDeviceRegistry;
@@ -568,6 +570,9 @@ export function createAsyncApp(options: AsyncBusinessAppOptions = {}): AsyncBusi
     ?? ((projection: import("./capabilities/common").ClusterCapabilityProjectionRef) => management.resolveClusterCapabilityProjection(projection));
   machineWeb = storePromise.then(store => new MachineWebPlatform({authority:async()=> (await management.start()).ledger,root:asyncRoot,store,blob:storage.blob,
     env:options.env,provider:() => runtime}));
+  const interactiveInterfaceSupervisor = storePromise.then(store => new InteractiveInterfaceSupervisor({
+    store, root: asyncRoot, blob: storage.blob, env: options.env, provider: () => runtime,
+  }));
   desktop.setRuntimeLifecycleHook(async (type, details) => {
     const web = await machineWeb;
     const machineId = (options.env ?? process.env).MAO_DESKTOP_MACHINE_ID;
@@ -915,6 +920,7 @@ export function createAsyncApp(options: AsyncBusinessAppOptions = {}): AsyncBusi
     if (stopped) return;
     const [business, dispatchers] = await Promise.all([storePromise, dispatchersPromise]);
     if(!(await authority.status()).writer)return;
+    await (await interactiveInterfaceSupervisor).reconcile();
     await recoverRecycleStops(business, cancelRun);
     void recoverArchiveStops().catch(() => {
       if (!stopped) console.error("Pending bundle worker stops will be retried");
@@ -1073,7 +1079,7 @@ export function createAsyncApp(options: AsyncBusinessAppOptions = {}): AsyncBusi
           return response(health, health.ok ? 200 : 503);
         }
         const interactiveInterfaceReceiptPath = url.pathname.match(/^\/api\/async\/interactive-interfaces\/([^/]+)\/receipts$/);
-        const machineCallbackToken = process.env.MAO_MACHINE_CALLBACK_TOKEN?.trim();
+        const machineCallbackToken = env.MAO_MACHINE_CALLBACK_TOKEN?.trim();
         const machineCallback = Boolean(interactiveInterfaceReceiptPath && machineCallbackToken && request.headers.get("x-mao-machine-callback-token") === machineCallbackToken);
         if (url.pathname.startsWith("/api/") && !publicIngress && !crossdeskRegistration && !mailboxRequest && !machineCallback && (!principal || !authorizedRequest(request))) {
           return response({ code: "AUTH_REQUIRED", message: "需要本地身份或 Bearer token" }, 401);
@@ -4438,7 +4444,7 @@ export function createAsyncApp(options: AsyncBusinessAppOptions = {}): AsyncBusi
   };
 
   let closing: Promise<void> | undefined;
-  return { management, machineWeb, browserWorkbench, desktop:desktopHub, storage, store: storePromise, legacy: legacyPromise, fetch, recoverQueuedWork, recoverArchiveStops, recoverPackageAcceptances, shutdown: () => closing ??= (async () => {
+  return { management, machineWeb, interactiveInterfaceSupervisor, browserWorkbench, desktop:desktopHub, storage, store: storePromise, legacy: legacyPromise, fetch, recoverQueuedWork, recoverArchiveStops, recoverPackageAcceptances, shutdown: () => closing ??= (async () => {
     stopped = true;
     // Invalidate an in-flight projection read before closing the hub. Without
     // this fence, a slow peer can resolve after shutdown and re-register a
@@ -4459,7 +4465,7 @@ export function createAsyncApp(options: AsyncBusinessAppOptions = {}): AsyncBusi
     if (!options.browserOwner?.researchBrowser) await researchBrowser.closeAll();
     if (!options.browserOwner) await browserWorkbench.then(value => value.close());
     await deliveryPromise.then((value) => value.close());
-    await machineWeb.then(value => value.close());
+    await Promise.all([machineWeb.then(value => value.close()), interactiveInterfaceSupervisor.then(value => value.close())]);
     await management.close();
     await options.clusterCapabilityTargetDirectory?.close();
     await storePromise.then((value) => value.close());

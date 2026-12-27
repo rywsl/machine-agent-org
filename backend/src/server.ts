@@ -90,7 +90,8 @@ import { cancelForemanPatrolPath, experienceReviewNotSkippable, invalidExperienc
 import { businessResourceRoutes, recoverBusinessResourceWaits } from "./business-resource-grants";
 import { continuationChanged, continuationSource, factoryAdmissionFailure, factoryJoin, invalidContinuation, invalidFactoryJoin, isFactoryJoin } from "./factory-run";
 import type { InteractiveInterfaceProjection } from "./interactive-interface";
-import { enqueueInteractiveInterfaceAction, executeInteractiveInterfaceOperation, interactiveInterfaceErrorStatus, interactiveInterfaceSnapshot, recordInteractiveInterfaceActionReceipt, type InteractiveInterfaceHttpBinding } from "./interactive-interface-http";
+import { InteractiveInterfaceSupervisor } from "./interactive-interface-supervisor";
+import { enqueueInteractiveInterfaceAction, executeInteractiveInterfaceOperation, getInteractiveInterfaceActionRecord, interactiveInterfaceErrorStatus, interactiveInterfaceSnapshot, persistInteractiveInterfaceAction, recoverInteractiveInterfaceActions, recordInteractiveInterfaceActionReceipt, requeueInteractiveInterfaceAction, type InteractiveInterfaceHttpBinding } from "./interactive-interface-http";
 import { factoryTargetUnavailable, type FactoryRunContinuation } from "./factory-run";
 import { prepareProjectSources, type PrepareProjectSources } from "./project-source-mounts";
 import { repositoryReference } from "./project-sources";
@@ -439,6 +440,7 @@ function authorizedRequest(request: Request): boolean {
 export interface BackendApp {
   readonly management: ManagementPlane;
   readonly machineWeb: MachineWebPlatform;
+  readonly interactiveInterfaceSupervisor: InteractiveInterfaceSupervisor;
   readonly browserWorkbench: BrowserWorkbench;
   readonly desktop: DesktopSharingHub;
   readonly crossdeskDevices: CrossDeskDeviceRegistry;
@@ -672,6 +674,12 @@ export function createApp(options: BackendAppOptions = {}): BackendApp {
     if (!("open" in runtime)) throw new FactoryError("MACHINE_RUNTIME_UNAVAILABLE","当前环境缺少 Machine 容器运行时");
     return runtime as ContainerProvider;
   }});
+  const interactiveInterfaceSupervisor = new InteractiveInterfaceSupervisor({
+    store, root: storageRoot, blob: storage.blob, provider: () => {
+      if (!("open" in runtime)) throw new FactoryError("INTERACTIVE_INTERFACE_RUNTIME_UNAVAILABLE", "当前环境缺少交互界面容器运行时");
+      return runtime as ContainerProvider;
+    },
+  });
   desktop.setRuntimeLifecycleHook(async (type, details) => {
     const machineId = process.env.MAO_DESKTOP_MACHINE_ID;
     // A LocalDesktop must never run outside the durable Machine supervisor.
@@ -1406,7 +1414,9 @@ export function createApp(options: BackendAppOptions = {}): BackendApp {
     stopRun: async id => { await Promise.all([operator.cancelRun(id), machineExecutor.cancelRun(id), stopKernelRun(id)]); },
   });
   const recoverQueuedWork = () => {
-    if (stopped || options.dispatchWork === false || !writable()) return;
+    if (stopped || !writable()) return;
+    runInBackground(interactiveInterfaceSupervisor.reconcile());
+    if (options.dispatchWork === false) return;
     if (archiveRoutesAvailable && store.db.query("SELECT 1 FROM archive_bundle_stops LIMIT 1").get()) {
       runInBackground(archiveService().then(app => app.recoverArchiveStops()));
     }
@@ -4467,6 +4477,7 @@ export function createApp(options: BackendAppOptions = {}): BackendApp {
     operator.stop();
     machineExecutor.stop();
     void machineWeb.close().catch(() => {});
+    void interactiveInterfaceSupervisor.close().catch(() => {});
     deliveries.close();
     void management.close().catch(()=>undefined);
     void options.clusterCapabilityTargetDirectory?.close().catch(()=>undefined);
@@ -4477,7 +4488,7 @@ export function createApp(options: BackendAppOptions = {}): BackendApp {
     beginStop();
     await management.close();
     await options.clusterCapabilityTargetDirectory?.close();
-    await Promise.allSettled([machineWeb.close(), browserWorkbench.close(), researchBrowser.closeAll(), foreman.close(), operator.close(), machineExecutor.close(), archiveApp?.then((app) => app.shutdown()), ...activeKernelMachines.values(), ...activeFactoryContinuations.values()]);
+    await Promise.allSettled([machineWeb.close(), interactiveInterfaceSupervisor.close(), browserWorkbench.close(), researchBrowser.closeAll(), foreman.close(), operator.close(), machineExecutor.close(), archiveApp?.then((app) => app.shutdown()), ...activeKernelMachines.values(), ...activeFactoryContinuations.values()]);
     for (const context of activeKernelContexts.values()) context.close();
     activeKernelContexts.clear();
     storage.state.close();
@@ -4488,13 +4499,14 @@ export function createApp(options: BackendAppOptions = {}): BackendApp {
     beginStop();
     void options.clusterCapabilityTargetDirectory?.close().catch(()=>undefined);
     void archiveApp?.then((app) => app.shutdown()).catch(() => undefined);
+    void interactiveInterfaceSupervisor.close().catch(() => undefined);
     for (const context of activeKernelContexts.values()) context.close();
     activeKernelContexts.clear();
     storage.state.close();
     store.close();
     if (ownsCrossdeskDevices) crossdeskDevices.close();
   };
-  return { management, machineWeb, browserWorkbench, desktop:desktopHub, crossdeskDevices, store, events, vault, storage, foreman, operator, runtimeRevisions, deliveries, ingress, registerRepository, fetch, recoverQueuedWork, stop, shutdown };
+  return { management, machineWeb, interactiveInterfaceSupervisor, browserWorkbench, desktop:desktopHub, crossdeskDevices, store, events, vault, storage, foreman, operator, runtimeRevisions, deliveries, ingress, registerRepository, fetch, recoverQueuedWork, stop, shutdown };
 }
 
 function isArchiveRoute(path: string): boolean {

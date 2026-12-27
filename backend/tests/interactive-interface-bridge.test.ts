@@ -4,7 +4,7 @@ import { InteractiveInterfaceBridge, type InteractiveInterfaceSnapshot } from ".
 
 const snapshot: InteractiveInterfaceSnapshot = {
   interfaceId: "ui-orders", name: "Orders UI", status: "ready", updatedAt: "2026-12-27T12:00:00.000Z",
-  bindings: [{ bindingId: "bind-orders", productionUnitId: "unit-orders", machineId: "machine-orders", status: "ready", instanceRef: "instance-v1", apiRevision: "api-v1" }],
+  bindings: [{ bindingId: "bind-orders", productionUnitId: "unit-orders", machineId: "machine-orders", status: "ready", access: "control", instanceRef: "instance-v1", apiRevision: "api-v1" }],
 };
 
 test("interactive interface bridge fences stale binding and instance generations", async () => {

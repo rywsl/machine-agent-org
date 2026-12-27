@@ -8,6 +8,11 @@ test("async interactive interface routes expose scoped snapshot, accepted contro
   const root = mkdtempSync(join(tmpdir(), "mao-interactive-interface-async-"));
   const app = createAsyncApp({ root, env: { MAO_STORAGE_MODE: "local", FACTORY_ROOT: root, MAO_SQLITE_DSN: "sqlite://:memory:" } });
   try {
+    const machineWeb = await app.machineWeb;
+    machineWeb.invokeInteractiveInterface = async input => ({
+      state: "accepted",
+      result: { queued: true, machineId: input.machineId, operation: input.operation },
+    });
     const store = await app.store;
     const system = await store.createBusinessSystem({ name: "Async Orders" });
     const unit = await store.createBusinessUnit({ id: "unit-async-orders", businessSystemId: system.id, kind: "operator", name: "Async Orders unit", status: "ready", metadata: {} });
@@ -27,6 +32,9 @@ test("async interactive interface routes expose scoped snapshot, accepted contro
     const write = await app.fetch(new Request(`${base}/operations`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ operation: "orders.write", requestId: "async-write-1", bindingId: "bind-async-orders", productionUnitId: unit.id, machineId: unit.id, apiRevision: "current" }) }));
     expect(write.status).toBe(202);
     expect(await write.json()).toMatchObject({ state: "accepted", receiptId: "async-write-1", result: { queued: true } });
+    expect(await store.getActionRequest("interactive-interface:async-write-1")).toMatchObject({
+      status: "open", source: "interactive_interface", kind: "orders.write",
+    });
 
     const events = await app.fetch(new Request(`${base}/events`, { headers: { accept: "text/event-stream" } }));
     expect(events.status).toBe(200);

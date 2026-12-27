@@ -62,6 +62,13 @@ rollback path. Do not replace Next.js with another application framework.
   effects as explicit states.
 - Route all writes through the existing MAO authorization, approval,
   idempotency and receipt boundaries.
+- The Bun control plane's Machine adapter invokes the fixed Machine endpoint
+  `POST /api/interactive-interface/operations`. The adapter must pass the
+  binding identity and request ID, attach the private instance proof, and
+  accept only an explicit `accepted` or `returned` response. A missing
+  adapter, stale instance, non-2xx response or transport timeout must remain a
+  visible failure or unknown effect. A synthetic `queued` result is not a
+  Machine effect.
 - Do not replay an operation with an unknown effect. Reconcile it through the
   original request and evidence contract.
 - Store interface-owned state separately from production facts. Production

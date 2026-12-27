@@ -141,6 +141,7 @@
 | `backend/tests/interactive-interface-bridge.test.ts` | 交互界面 Bridge 的绑定、Machine、API revision 与 instanceRef fencing，角色授权，mcp2cli 写入幂等和未知效果回执 |
 | `backend/tests/interactive-interface-routes.test.ts` | 同步交互界面快照、聚合读取和控制调用权限边界 |
 | `backend/tests/interactive-interface-async-routes.test.ts` | 异步交互界面快照、聚合读取、持久控制操作接受回执、SSE 首帧与交互界面事件投影 |
+| `apps/interactive-interface/tests/routes.test.ts` | Next.js BFF 的 no-store 快照、坏请求拒绝、Bridge 回执映射和服务端会话边界 |
 | `backend/tests/mcp2cli-ledger.test.ts` | mcp2cli 持久台账的 requestId 与 surface 幂等、并发 claim、跨节点仲裁 token/epoch fencing、late-claim 过期租约回收、server clock skew 拒绝、事务状态转换、事件 counter、schema version、provisional recovery、对账证据身份、独立 machine/operator/foreman 授权回调、MCP/OpenAPI/GraphQL 统一 Catalog bridge、真实 Catalog 写 action 的台账接线与回放，以及 reviewed CrossDesk application 写调用的 requestId 回放和 unknown/reconcile fencing |
 | `backend/tests/mcp2cli-cli.test.ts` | mcp2cli CLI 的持久台账 begin/claim/return/get/events 命令、unknown effect 与 reconcile 回执，以及参数冲突和租约校验 |
 | `backend/mrl/kernel.test.ts` | MRL Kernel Stage 1 的模块/import、inductive、typed definition、归约、结构递归边界、函数签名应用类型检查、theorem equality 类型检查、`by decide` Bool 边界、dependent proof bridge 和文本 proof-term bridge 验证 |

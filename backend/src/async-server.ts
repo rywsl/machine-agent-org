@@ -64,7 +64,7 @@ import { architectureGraphConflict, staleGraphConflict } from "./business-graph-
 import { executeOfflineGraphPlan, readGraphShadowCases, readGraphShadowProviderApproval } from "./business-graph-harness-shadow";
 import { createAsyncStorageProviders, closeAsyncStorage, type AsyncStorageFactoryOptions } from "./storage-factory";
 import type { AsyncStorageProviders } from "./storage-factory";
-import { enqueueInteractiveInterfaceAction, executeInteractiveInterfaceOperation, interactiveInterfaceErrorStatus, interactiveInterfaceSnapshot, type InteractiveInterfaceHttpBinding } from "./interactive-interface-http";
+import { enqueueInteractiveInterfaceAction, executeInteractiveInterfaceOperation, interactiveInterfaceErrorStatus, interactiveInterfaceSnapshot, recordInteractiveInterfaceActionReceipt, type InteractiveInterfaceHttpBinding } from "./interactive-interface-http";
 import { businessSystemDisabled, businessSystemHidden, type Artifact, type BusinessConversion, type Event, type ForemanEnvelope, type HarnessProfile, type TalkMessage } from "./models";
 import { isMachineProducerProof } from "./machine-provenance";
 import { configurationTaskRef } from "./machine-lifecycle-contract";
@@ -1089,10 +1089,12 @@ export function createAsyncApp(options: AsyncBusinessAppOptions = {}): AsyncBusi
             const contract = architecture?.units.find(item => item.unitId === binding.productionUnitId);
             const machineId = contract?.primaryMachineId ?? (unit?.machineRef?.startsWith("machine:") ? unit.machineRef.slice("machine:".length) : unit?.id ?? binding.productionUnitId);
             const machine = await business.getBusinessUnit(machineId);
-            const health = machine?.status === "ready" ? (projection.runtime?.observedStatus === "blocked" ? "blocked" : projection.runtime?.observedStatus === "degraded" ? "degraded" : "ready") : "blocked";
+            const machineState = await (await machineWeb).interactiveInterfaceState(machineId);
+            const health = machine?.status === "ready" && (!machineState || machineState.observed === "ready")
+              ? (projection.runtime?.observedStatus === "blocked" ? "blocked" : projection.runtime?.observedStatus === "degraded" ? "degraded" : "ready") : "blocked";
             return { bindingId: binding.id, productionUnitId: binding.productionUnitId, productionUnitName: contract?.name ?? unit?.name ?? binding.productionUnitId,
               businessSystemId: binding.businessSystemId, machineId, machineName: machine?.name ?? machineId, required: binding.role === "required", access: binding.access, health,
-              ...(projection.runtime?.instanceRef && { instanceRef: projection.runtime.instanceRef }), apiRevision: machine?.machineRef ?? "current", lastUpdatedAt: projection.runtime?.updatedAt ?? projection.updatedAt };
+              ...((machineState?.instanceRef ?? projection.runtime?.instanceRef) && { instanceRef: machineState?.instanceRef ?? projection.runtime?.instanceRef }), apiRevision: machineState?.releaseId ?? machine?.machineRef ?? "current", lastUpdatedAt: projection.runtime?.updatedAt ?? projection.updatedAt };
           }));
           const snapshot = interactiveInterfaceSnapshot(projection, bindings);
           if (interactiveInterfacePath[2] === "snapshot" && (method === "POST" || method === "GET")) return response(snapshot);
@@ -1132,7 +1134,32 @@ export function createAsyncApp(options: AsyncBusinessAppOptions = {}): AsyncBusi
                 ledger: new Mcp2CliLedger(business.db, () => business.timestamp()),
                 now: () => business.timestamp(),
                 publish: (type, data) => business.appendEvent(type, data).then(() => undefined),
-                enqueue: input => enqueueInteractiveInterfaceAction(business.db, input, business.timestamp()),
+                dispatch: async input => {
+                  await enqueueInteractiveInterfaceAction(business.db, input, business.timestamp());
+                  try {
+                    const result = await (await machineWeb).invokeInteractiveInterface({
+                      machineId: input.machineId,
+                      interfaceId: input.interfaceId,
+                      bindingId: input.bindingId,
+                      productionUnitId: input.productionUnitId,
+                      ...(input.instanceRef && { instanceRef: input.instanceRef }),
+                      apiRevision: input.apiRevision,
+                      requestId: input.requestId,
+                      operation: input.operation,
+                      args: input.args,
+                      actor: { id: input.actor.id, role: input.actor.role },
+                    });
+                    if (result.state === "returned") await recordInteractiveInterfaceActionReceipt(business.db, input.requestId, "returned", { result: result.result }, undefined, business.timestamp());
+                    return result;
+                  } catch (error) {
+                    const code = error instanceof FactoryError ? error.code : "MACHINE_OPERATION_UNKNOWN";
+                    if (code === "MACHINE_UNAVAILABLE" || code === "MACHINE_INSTANCE_STALE") {
+                      return await enqueueInteractiveInterfaceAction(business.db, input, business.timestamp());
+                    }
+                    await recordInteractiveInterfaceActionReceipt(business.db, input.requestId, "failed", {}, code, business.timestamp());
+                    throw error;
+                  }
+                },
               });
               return response(result, result.state === "accepted" ? 202 : result.state === "unknown" ? 202 : result.state === "failed" ? 409 : 200);
             } catch (error) {

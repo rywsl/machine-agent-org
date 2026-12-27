@@ -90,7 +90,7 @@ import { cancelForemanPatrolPath, experienceReviewNotSkippable, invalidExperienc
 import { businessResourceRoutes, recoverBusinessResourceWaits } from "./business-resource-grants";
 import { continuationChanged, continuationSource, factoryAdmissionFailure, factoryJoin, invalidContinuation, invalidFactoryJoin, isFactoryJoin } from "./factory-run";
 import type { InteractiveInterfaceProjection } from "./interactive-interface";
-import { enqueueInteractiveInterfaceAction, executeInteractiveInterfaceOperation, interactiveInterfaceErrorStatus, interactiveInterfaceSnapshot, type InteractiveInterfaceHttpBinding } from "./interactive-interface-http";
+import { enqueueInteractiveInterfaceAction, executeInteractiveInterfaceOperation, interactiveInterfaceErrorStatus, interactiveInterfaceSnapshot, recordInteractiveInterfaceActionReceipt, type InteractiveInterfaceHttpBinding } from "./interactive-interface-http";
 import { factoryTargetUnavailable, type FactoryRunContinuation } from "./factory-run";
 import { prepareProjectSources, type PrepareProjectSources } from "./project-source-mounts";
 import { repositoryReference } from "./project-sources";
@@ -1475,18 +1475,20 @@ export function createApp(options: BackendAppOptions = {}): BackendApp {
       if (!projection) return response({ code: "INTERACTIVE_INTERFACE_NOT_FOUND" }, 404);
       const systems = new Set(projection.bindings.map(binding => binding.businessSystemId));
       if ([...systems].some(systemId => !canAccessSystem(principal, systemId))) return response({ code: "FORBIDDEN_SCOPE", message: "当前凭据没有交互界面关联生产单元权限" }, 403);
-      const bindings: InteractiveInterfaceHttpBinding[] = projection.bindings.map(binding => {
+      const bindings: InteractiveInterfaceHttpBinding[] = await Promise.all(projection.bindings.map(async binding => {
         const unit = store.getBusinessUnit(binding.productionUnitId);
         const system = store.getBusinessSystem(binding.businessSystemId);
         const architecture = system ? readBusinessArchitecture(system) : undefined;
         const contract = architecture?.units.find(item => item.unitId === binding.productionUnitId);
         const machineId = contract?.primaryMachineId ?? (unit?.machineRef?.startsWith("machine:") ? unit.machineRef.slice("machine:".length) : unit?.id ?? binding.productionUnitId);
         const machine = store.getBusinessUnit(machineId);
-        const health = machine?.status === "ready" ? (projection.runtime?.observedStatus === "blocked" ? "blocked" : projection.runtime?.observedStatus === "degraded" ? "degraded" : "ready") : "blocked";
+        const machineState = await machineWeb.interactiveInterfaceState(machineId);
+        const health = machine?.status === "ready" && (!machineState || machineState.observed === "ready")
+          ? (projection.runtime?.observedStatus === "blocked" ? "blocked" : projection.runtime?.observedStatus === "degraded" ? "degraded" : "ready") : "blocked";
         return { bindingId: binding.id, productionUnitId: binding.productionUnitId, productionUnitName: contract?.name ?? unit?.name ?? binding.productionUnitId,
           businessSystemId: binding.businessSystemId, machineId, machineName: machine?.name ?? machineId, required: binding.role === "required", access: binding.access, health,
-          ...(projection.runtime?.instanceRef && { instanceRef: projection.runtime.instanceRef }), apiRevision: machine?.machineRef ?? "current", lastUpdatedAt: projection.runtime?.updatedAt ?? projection.updatedAt };
-      });
+          ...((machineState?.instanceRef ?? projection.runtime?.instanceRef) && { instanceRef: machineState?.instanceRef ?? projection.runtime?.instanceRef }), apiRevision: machineState?.releaseId ?? machine?.machineRef ?? "current", lastUpdatedAt: projection.runtime?.updatedAt ?? projection.updatedAt };
+      }));
       const snapshot = interactiveInterfaceSnapshot(projection, bindings);
       if (interactiveInterfacePath[2] === "snapshot" && (request.method === "POST" || request.method === "GET")) return response(snapshot);
       if (interactiveInterfacePath[2] === "events" && request.method === "GET") {
@@ -1525,7 +1527,32 @@ export function createApp(options: BackendAppOptions = {}): BackendApp {
             ledger: interactiveInterfaceLedger,
             now: () => store.timestamp(),
             publish: (type, data) => { events.publish(type, data); },
-            enqueue: input => enqueueInteractiveInterfaceAction(store.db, input, store.timestamp()),
+            dispatch: async input => {
+              await enqueueInteractiveInterfaceAction(store.db, input, store.timestamp());
+              try {
+                const result = await machineWeb.invokeInteractiveInterface({
+                  machineId: input.machineId,
+                  interfaceId: input.interfaceId,
+                  bindingId: input.bindingId,
+                  productionUnitId: input.productionUnitId,
+                  ...(input.instanceRef && { instanceRef: input.instanceRef }),
+                  apiRevision: input.apiRevision,
+                  requestId: input.requestId,
+                  operation: input.operation,
+                  args: input.args,
+                  actor: { id: input.actor.id, role: input.actor.role },
+                });
+                if (result.state === "returned") await recordInteractiveInterfaceActionReceipt(store.db, input.requestId, "returned", { result: result.result }, undefined, store.timestamp());
+                return result;
+              } catch (error) {
+                const code = error instanceof FactoryError ? error.code : "MACHINE_OPERATION_UNKNOWN";
+                if (code === "MACHINE_UNAVAILABLE" || code === "MACHINE_INSTANCE_STALE") {
+                  return await enqueueInteractiveInterfaceAction(store.db, input, store.timestamp());
+                }
+                await recordInteractiveInterfaceActionReceipt(store.db, input.requestId, "failed", {}, code, store.timestamp());
+                throw error;
+              }
+            },
           });
           return response(result, result.state === "accepted" ? 202 : result.state === "unknown" ? 202 : result.state === "failed" ? 409 : 200);
         } catch (error) {

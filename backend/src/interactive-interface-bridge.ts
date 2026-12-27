@@ -22,6 +22,7 @@ export type InteractiveInterfaceBinding = {
   machineId: string;
   machineName?: string;
   status: InteractiveInterfaceBindingStatus;
+  access?: "read" | "control";
   required?: boolean;
   instanceRef?: string;
   apiRevision: string;
@@ -69,7 +70,12 @@ export type InteractiveInterfaceExecuteResult = {
 
 export type InteractiveInterfaceTransport = {
   snapshot(input: InteractiveInterfaceSnapshotRequest): Promise<InteractiveInterfaceSnapshot>;
-  invoke(input: InteractiveInterfaceInvokeContext): Promise<unknown>;
+  invoke(input: InteractiveInterfaceInvokeContext): Promise<unknown | InteractiveInterfaceInvocationResult>;
+};
+
+export type InteractiveInterfaceInvocationResult = {
+  state: "accepted" | "returned";
+  result?: unknown;
 };
 
 export type InteractiveInterfaceAuthorization = (input: {
@@ -90,6 +96,8 @@ export type InteractiveInterfaceBridgeOptions = {
 
 const principalRole = (role: InteractiveInterfaceActor["role"]): Mcp2CliPrincipalRole => role === "foreman" || role === "admin" ? "foreman" : "operator";
 const operationId = (interfaceId: string, operation: string) => `${interfaceId}.${operation}`;
+const readOperation = (operation: string) => /^(?:read|get|list|status|inspect|refresh|health(?:[.:_-]check)?)$/i.test(operation)
+  || /(?:^|[.:_-])(?:read|get|list|status|inspect|refresh|health(?:[.:_-]check)?)(?:$|[.:_-])/i.test(operation);
 
 /** Server-only boundary used by a Next.js interactive interface. It validates
  * a frozen interface binding before delegating to MAO and fences calls by the
@@ -137,6 +145,12 @@ export class InteractiveInterfaceBridge {
     if (input.instanceRef !== undefined && binding.instanceRef !== input.instanceRef) throw new FactoryError("INTERACTIVE_INTERFACE_INSTANCE_STALE", "交互界面 Machine 实例已变更", { bindingId, expected: binding.instanceRef, received: input.instanceRef });
     if (["blocked", "stale", "rebind_required"].includes(binding.status)) throw new FactoryError("INTERACTIVE_INTERFACE_BINDING_BLOCKED", "交互界面绑定当前不可用", { bindingId, status: binding.status });
     if (snapshot.status === "retired" || snapshot.status === "stopped" || snapshot.status === "blocked") throw new FactoryError("INTERACTIVE_INTERFACE_UNAVAILABLE", "交互界面当前不可用", { interfaceId, status: snapshot.status });
+    if (!readOperation(operation) && binding.access !== "control") {
+      throw new FactoryError("INTERACTIVE_INTERFACE_CONTROL_FORBIDDEN", "该交互界面绑定只允许读取", { interfaceId, bindingId, operation });
+    }
+    if (!readOperation(operation) && actor.role === "viewer") {
+      throw new FactoryError("INTERACTIVE_INTERFACE_FORBIDDEN", "查看者不能执行交互界面控制操作", { interfaceId, bindingId, operation });
+    }
     if (this.options.authorize && !(await this.options.authorize({ interfaceId, binding, operation, args: input.args, actor }))) {
       throw new FactoryError("INTERACTIVE_INTERFACE_FORBIDDEN", "当前调用人无权执行此交互界面操作", { interfaceId, bindingId, operation });
     }
@@ -147,7 +161,7 @@ export class InteractiveInterfaceBridge {
     if (!this.catalog) {
       try {
         const result = await this.options.transport.invoke(context);
-        return { state: "returned", receiptId: requestId, result };
+        return invocationResult(requestId, result);
       } catch (error) {
         return { state: "unknown", receiptId: requestId, errorCode: error instanceof FactoryError ? error.code : "INTERACTIVE_INTERFACE_TRANSPORT_UNKNOWN" };
       }
@@ -158,17 +172,28 @@ export class InteractiveInterfaceBridge {
       role: principalRole(actor.role), owner: this.options.owner instanceof Function ? this.options.owner(actor) : this.options.owner ?? actor.id };
     try {
       const response = await this.catalog.call(ledgerInput, () => this.options.transport.invoke(context));
-      return { state: response.receipt.state === "returned" ? "returned" : "accepted", receiptId: requestId, result: response.value };
+      const outcome = invocationResult(requestId, response.value);
+      return { ...outcome, state: outcome.state === "returned" && response.receipt.state === "returned" ? "returned" : "accepted" };
     } catch (error) {
       if (error instanceof FactoryError) {
-        const unknown = new Set(["MCP2CLI_RECONCILIATION_REQUIRED", "MCP2CLI_COMMIT_FAILED", "MCP2CLI_LEASE_HEARTBEAT_FAILED", "MCP2CLI_LEASE_EXPIRED", "MCP2CLI_TRANSPORT_UNKNOWN"]);
+        const unknown = new Set(["MCP2CLI_RECONCILIATION_REQUIRED", "MCP2CLI_COMMIT_FAILED", "MCP2CLI_LEASE_HEARTBEAT_FAILED", "MCP2CLI_LEASE_EXPIRED", "MCP2CLI_TRANSPORT_UNKNOWN", "MACHINE_OPERATION_UNKNOWN"]);
         if (unknown.has(error.code)) return { state: "unknown", receiptId: requestId, errorCode: error.code };
-        if (error.code === "MCP2CLI_OPERATION_FAILED") return { state: "failed", receiptId: requestId, errorCode: error.code };
+        if (error.code === "MCP2CLI_OPERATION_FAILED" || error.code === "MACHINE_OPERATION_FAILED") return { state: "failed", receiptId: requestId, errorCode: error.code };
         throw error;
       }
       return { state: "unknown", receiptId: requestId, errorCode: "INTERACTIVE_INTERFACE_TRANSPORT_UNKNOWN" };
     }
   }
+}
+
+function invocationResult(requestId: string, value: unknown): InteractiveInterfaceExecuteResult {
+  if (value && typeof value === "object" && !Array.isArray(value)
+    && ((value as Record<string, unknown>).state === "accepted" || (value as Record<string, unknown>).state === "returned")
+    && Object.hasOwn(value as Record<string, unknown>, "result")) {
+    const result = value as InteractiveInterfaceInvocationResult;
+    return { state: result.state, receiptId: requestId, result: result.result };
+  }
+  return { state: "returned", receiptId: requestId, result: value };
 }
 
 function normalizeSnapshot(snapshot: InteractiveInterfaceSnapshot): InteractiveInterfaceSnapshot {
@@ -181,6 +206,7 @@ function normalizeSnapshot(snapshot: InteractiveInterfaceSnapshot): InteractiveI
     if (!binding || typeof binding !== "object") throw new FactoryError("INTERACTIVE_INTERFACE_SNAPSHOT_INVALID", "交互界面绑定快照无效");
     const normalized: InteractiveInterfaceBinding = { ...binding, bindingId: textIdentifier(binding.bindingId, "bindingId"), productionUnitId: textIdentifier(binding.productionUnitId, "productionUnitId"), machineId: textIdentifier(binding.machineId, "machineId"), status: binding.status, apiRevision: textIdentifier(binding.apiRevision, "apiRevision") };
     if (!["ready", "degraded", "blocked", "stale", "rebind_required"].includes(normalized.status)) throw new FactoryError("INTERACTIVE_INTERFACE_SNAPSHOT_INVALID", "交互界面绑定状态无效");
+    if (normalized.access !== undefined && normalized.access !== "read" && normalized.access !== "control") throw new FactoryError("INTERACTIVE_INTERFACE_SNAPSHOT_INVALID", "交互界面绑定权限无效");
     if (normalized.instanceRef !== undefined) textIdentifier(normalized.instanceRef, "instanceRef");
     return normalized;
   });

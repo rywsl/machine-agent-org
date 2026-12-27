@@ -59,7 +59,11 @@ export async function enqueueInteractiveInterfaceAction(
     ...(input.instanceRef && { instanceRef: input.instanceRef }), apiRevision: input.apiRevision,
     requestId: input.requestId, operation: input.operation, args: input.args, actor: input.actor,
   };
-  const sql = "INSERT INTO action_requests(id,correlation_id,source,source_id,kind,summary,payload,status,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)";
+  const sql = db.dialect === "mysql"
+    ? "INSERT IGNORE INTO action_requests(id,correlation_id,source,source_id,kind,summary,payload,status,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)"
+    : db.dialect === "postgres"
+      ? "INSERT INTO action_requests(id,correlation_id,source,source_id,kind,summary,payload,status,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO NOTHING"
+      : "INSERT OR IGNORE INTO action_requests(id,correlation_id,source,source_id,kind,summary,payload,status,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)";
   const run = db.query(sql).run(actionId, `corr:${input.requestId}`, "interactive_interface", input.requestId,
     input.operation, `交互界面控制 ${input.operation}`, actionJson(payload), "open", now, now);
   if (actionPromise(run)) await run;
@@ -81,7 +85,12 @@ export async function recordInteractiveInterfaceActionReceipt(
   if (actionPromise(row)) {
     const resolved = await row;
     if (!resolved) return undefined;
-    const receipt = db.query("INSERT OR REPLACE INTO action_receipts(id,correlation_id,action_id,outcome,result,reason,created_at) VALUES (?,?,?,?,?,?,?)").run(
+    const receiptSql = db.dialect === "mysql"
+      ? "INSERT INTO action_receipts(id,correlation_id,action_id,outcome,result,reason,created_at) VALUES (?,?,?,?,?,?,?) ON DUPLICATE KEY UPDATE correlation_id=VALUES(correlation_id),outcome=VALUES(outcome),result=VALUES(result),reason=VALUES(reason),created_at=VALUES(created_at)"
+      : db.dialect === "postgres"
+        ? "INSERT INTO action_receipts(id,correlation_id,action_id,outcome,result,reason,created_at) VALUES (?,?,?,?,?,?,?) ON CONFLICT(action_id) DO UPDATE SET correlation_id=EXCLUDED.correlation_id,outcome=EXCLUDED.outcome,result=EXCLUDED.result,reason=EXCLUDED.reason,created_at=EXCLUDED.created_at"
+        : "INSERT OR REPLACE INTO action_receipts(id,correlation_id,action_id,outcome,result,reason,created_at) VALUES (?,?,?,?,?,?,?)";
+    const receipt = db.query(receiptSql).run(
       `receipt:${actionId}`, resolved.correlation_id ?? `corr:${requestId}`, actionId, outcome, actionJson(result), reason ?? null, now);
     if (actionPromise(receipt)) await receipt;
     const status = outcome === "applied" ? "applied" : outcome === "returned" ? "resolved" : outcome === "no_change" ? "waiting_human" : "failed";
@@ -90,7 +99,12 @@ export async function recordInteractiveInterfaceActionReceipt(
     return { actionId, outcome, status };
   }
   if (!row) return undefined;
-  const receipt = db.query("INSERT OR REPLACE INTO action_receipts(id,correlation_id,action_id,outcome,result,reason,created_at) VALUES (?,?,?,?,?,?,?)").run(
+  const receiptSql = db.dialect === "mysql"
+    ? "INSERT INTO action_receipts(id,correlation_id,action_id,outcome,result,reason,created_at) VALUES (?,?,?,?,?,?,?) ON DUPLICATE KEY UPDATE correlation_id=VALUES(correlation_id),outcome=VALUES(outcome),result=VALUES(result),reason=VALUES(reason),created_at=VALUES(created_at)"
+    : db.dialect === "postgres"
+      ? "INSERT INTO action_receipts(id,correlation_id,action_id,outcome,result,reason,created_at) VALUES (?,?,?,?,?,?,?) ON CONFLICT(action_id) DO UPDATE SET correlation_id=EXCLUDED.correlation_id,outcome=EXCLUDED.outcome,result=EXCLUDED.result,reason=EXCLUDED.reason,created_at=EXCLUDED.created_at"
+      : "INSERT OR REPLACE INTO action_receipts(id,correlation_id,action_id,outcome,result,reason,created_at) VALUES (?,?,?,?,?,?,?)";
+  const receipt = db.query(receiptSql).run(
     `receipt:${actionId}`, row.correlation_id ?? `corr:${requestId}`, actionId, outcome, actionJson(result), reason ?? null, now);
   if (actionPromise(receipt)) await receipt;
   const status = outcome === "applied" ? "applied" : outcome === "returned" ? "resolved" : outcome === "no_change" ? "waiting_human" : "failed";

@@ -18,6 +18,22 @@ import { compileResidentPolicy } from "./machine-lifecycle";
 type Store = AsyncBusinessStore | SqliteStore;
 type Deployment = { key: string; instance: WebInstance; intent?:string };
 type Retry = { at: number; delay: number };
+export type MachineInteractiveInterfaceInvocation = {
+  machineId: string;
+  interfaceId: string;
+  bindingId: string;
+  productionUnitId: string;
+  instanceRef?: string;
+  apiRevision: string;
+  requestId: string;
+  operation: string;
+  args: Record<string, unknown>;
+  actor: { id: string; role: string };
+};
+export type MachineInteractiveInterfaceInvocationResult = {
+  state: "accepted" | "returned";
+  result?: unknown;
+};
 type Options = {
   authority?:()=>Promise<CommandLedger>;
   store: Store; root: string; blob: BlobProvider; provider: () => ContainerProvider;
@@ -519,6 +535,82 @@ export class MachineWebPlatform {
     };
     return {sharedPort:this.configuredSharedPort ?? null, sharedPortError:this.sharedPortError,
       items:(await this.development.list()).filter(r => visible(r.businessSystemId) && (!projectId || r.projectId === projectId)).map(result)};
+  }
+
+  /** Invoke the private API of a running Machine from the control plane.
+   * The browser and Next.js application never receive the upstream port or
+   * instance proof. The Machine adapter owns the stable endpoint and returns
+   * an explicit accepted or returned effect state. */
+  async invokeInteractiveInterface(input: MachineInteractiveInterfaceInvocation): Promise<MachineInteractiveInterfaceInvocationResult> {
+    const record = await this.development.get(input.machineId);
+    if (!record) throw new FactoryError("MACHINE_UNAVAILABLE", "找不到交互界面绑定的 Machine");
+    const current = await this.instance(record, false);
+    if (input.instanceRef !== undefined && current.instanceRef !== input.instanceRef) {
+      throw new FactoryError("MACHINE_INSTANCE_STALE", "交互界面绑定的 Machine 实例已变更", {
+        machineId: input.machineId, expected: current.instanceRef, received: input.instanceRef,
+      });
+    }
+    if (current.observed !== "ready" || !current.instanceRef) {
+      throw new FactoryError("MACHINE_UNAVAILABLE", "交互界面绑定的 Machine 当前不可用", {
+        machineId: input.machineId, observed: current.observed,
+      });
+    }
+    const deployment = this.running.get(input.machineId);
+    if (!deployment || !await deployment.instance.alive()) {
+      throw new FactoryError("MACHINE_UNAVAILABLE", "交互界面绑定的 Machine 实例未运行", { machineId: input.machineId });
+    }
+    const headers = new Headers({ "content-type": "application/json", accept: "application/json" });
+    if (deployment.instance.authorizeUpstream && !deployment.instance.authorizeUpstream(headers)) {
+      throw new FactoryError("MACHINE_OPERATION_UNKNOWN", "无法建立 Machine 内部调用凭据", { machineId: input.machineId });
+    }
+    const target = `http://127.0.0.1:${deployment.instance.upstreamPort}/api/interactive-interface/operations`;
+    let response: Response;
+    try {
+      response = await fetch(target, {
+        method: "POST", headers,
+        body: JSON.stringify({
+          interfaceId: input.interfaceId,
+          bindingId: input.bindingId,
+          productionUnitId: input.productionUnitId,
+          machineId: input.machineId,
+          ...(input.instanceRef && { instanceRef: input.instanceRef }),
+          apiRevision: input.apiRevision,
+          requestId: input.requestId,
+          operation: input.operation,
+          args: input.args,
+          actor: input.actor,
+        }),
+        redirect: "manual",
+        signal: AbortSignal.timeout(30_000),
+        proxy: "",
+      } as RequestInit);
+    } catch (error) {
+      throw new FactoryError("MACHINE_OPERATION_UNKNOWN", "Machine 交互操作调用结果未知", {
+        machineId: input.machineId, cause: error instanceof Error ? error.message : String(error),
+      });
+    }
+    const text = await response.text();
+    let body: unknown = undefined;
+    if (text.trim()) {
+      try { body = JSON.parse(text); } catch { body = { detail: text.slice(0, 2048) }; }
+    }
+    if (!response.ok) {
+      throw new FactoryError(response.status >= 500 ? "MACHINE_OPERATION_UNKNOWN" : "MACHINE_OPERATION_FAILED",
+        "Machine 交互操作未成功", { machineId: input.machineId, status: response.status, body });
+    }
+    if (body && typeof body === "object" && !Array.isArray(body)
+      && ((body as Record<string, unknown>).state === "accepted" || (body as Record<string, unknown>).state === "returned")) {
+      return body as MachineInteractiveInterfaceInvocationResult;
+    }
+    return { state: response.status === 202 ? "accepted" : "returned", result: body };
+  }
+
+  /** Read the current Machine release and concrete runtime instance for a
+   * control-plane projection. The returned proof is intentionally server-only
+   * and is used to fence stale interactive-interface calls. */
+  async interactiveInterfaceState(machineId: string) {
+    const record = await this.development.get(machineId);
+    return record ? this.instance(record, false) : undefined;
   }
 
   close(): Promise<void> {

@@ -7,6 +7,9 @@
     "start": "bun --no-install tools/start.ts",
     "build:web": "bun --bun run --cwd frontend build",
     "check:web": "bun --bun run --cwd frontend check",
+    "interactive-interface:check": "bun --bun run --cwd apps/interactive-interface check",
+    "interactive-interface:build": "bun --bun run --cwd apps/interactive-interface build",
+    "interactive-interface:test": "bun --bun run --cwd apps/interactive-interface test",
     "backend:dev": "bun run backend/src/index.ts",
     "factory": "bun run backend/src/cli.ts",
     "factory:bun": "bun run backend/src/cli.ts",
@@ -33,7 +36,8 @@
     "verify:bun": "bun run tools/harness.ts verify"
   },
   "workspaces": [
-    "frontend"
+    "frontend",
+    "apps/interactive-interface"
   ],
   "dependencies": {
     "rebrowser-puppeteer-core": "25.16.0"

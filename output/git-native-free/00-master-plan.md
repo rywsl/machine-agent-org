@@ -25,7 +25,7 @@
 - 已完成并推送 Phase 1 的 SHA-1 repository core、refs CAS、bundle、pack 导入、archive、Machine Git 和 linked archive 迁移。
 - 已完成并推送 Phase 2 的 Smart HTTP v0/v1 基础、HTTPS PAT、GitHub/GitLab 来源获取、内部 Git gateway clone/fetch/push 互操作和身份缓存。
 - 已完成并推送 Phase 3 的 Registry snapshot、backup/restore、candidate workspace、release archive、SHA-256 loose object 和 SSHSIG 基础验证。
-- Phase 4 当前已提供 deploy-key signer、host-key policy、SSH agent framing 和稳定错误码。完整 SSH KEX、加密 session channel、Unix socket 和 Windows named pipe 的生产传输仍需独立实现后才能宣布完成。
+- Phase 4 已提供 deploy-key signer、host-key policy、SSH agent framing、TCP SSH KEX/加密 session、Unix socket fixture 和稳定错误码。直接 SSH Git 的 duplex upload-pack/receive-pack 适配、GitConnections 接线以及 Windows named-pipe 实机证据仍需独立关闭后才能宣布完成。
 - Phase 5 的生产源码静态门禁、Containerfile 清理、内置 Git capability 和空 PATH smoke 已接入。测试 fixture 可以显式使用系统 Git，生产运行时禁止探测或启动它。
 
 ## 1. 实施前基线

@@ -24,9 +24,9 @@ test("MRL responsibility closure proves owners, backups, handoffs, fencing and t
     ],
     transitions: [
       { from: "running", to: "succeeded", event: "complete", owner: { role: "operator", actor: "op-1" }, deadlineSeconds: 0 },
-      { from: "running", to: "repair", event: "failure", handoffTo: { role: "foreman", actor: "fm-1" }, deadlineSeconds: 60 },
-      { from: "running", to: "repair", event: "timeout", handoffTo: { role: "foreman", actor: "fm-1" }, deadlineSeconds: 60 },
-      { from: "running", to: "repair", event: "unknown_effect", handoffTo: { role: "foreman", actor: "fm-1" }, deadlineSeconds: 60 },
+      { from: "running", to: "repair", event: "failure", owner: { role: "operator", actor: "op-1" }, handoffTo: { role: "foreman", actor: "fm-1" }, deadlineSeconds: 60 },
+      { from: "running", to: "repair", event: "timeout", owner: { role: "operator", actor: "op-1" }, handoffTo: { role: "foreman", actor: "fm-1" }, deadlineSeconds: 60 },
+      { from: "running", to: "repair", event: "unknown_effect", owner: { role: "operator", actor: "op-1" }, handoffTo: { role: "foreman", actor: "fm-1" }, deadlineSeconds: 60 },
       { from: "repair", to: "failed", event: "failure", owner: { role: "foreman", actor: "fm-1" }, deadlineSeconds: 0 },
       { from: "repair", to: "failed", event: "timeout", owner: { role: "foreman", actor: "fm-1" }, deadlineSeconds: 0 },
       { from: "repair", to: "failed", event: "unknown_effect", owner: { role: "foreman", actor: "fm-1" }, deadlineSeconds: 0 },
@@ -99,6 +99,21 @@ test("MRL responsibility closure requires handoff to match the recoverable targe
   expect(result.obligations.map(item => item.code)).toContain("MRL-PROOF-RESPONSIBILITY-HANDOFF-MISMATCH");
 });
 
+test("MRL responsibility closure matches principal context and dispatch", () => {
+  const result = proveResponsibilityClosure({
+    states: [
+      { name: "running", owner: { role: "operator", actor: "op-1", context: "ctx-1", dispatch: "runtime" }, backup: { role: "foreman", actor: "fm-1", context: "biz-1", dispatch: "foreman" } },
+      { name: "done", terminal: true },
+    ],
+    transitions: [
+      { from: "running", to: "done", event: "complete", owner: { role: "operator", actor: "op-1", context: "ctx-2", dispatch: "runtime" }, deadlineSeconds: 0 },
+    ],
+    requiredRecoveryEvents: ["failure", "timeout", "unknown_effect"],
+  });
+  expect(result.ok).toBe(false);
+  expect(result.obligations.map(item => item.code)).toContain("MRL-PROOF-RESPONSIBILITY-OWNER-MISMATCH");
+});
+
 test("MRL responsibility closure rejects active writes under invalidated fences", () => {
   const result = proveResponsibilityClosure({
     states: [
@@ -114,6 +129,26 @@ test("MRL responsibility closure rejects active writes under invalidated fences"
   });
   expect(result.ok).toBe(false);
   expect(result.obligations.filter(item => item.code === "MRL-PROOF-RESPONSIBILITY-FENCE-ALLOWANCE")).toHaveLength(3);
+});
+
+test("MRL responsibility closure cannot disable recovery coverage or omit a live transition owner", () => {
+  const owner = { role: "operator", actor: "op-1" };
+  const backup = { role: "foreman", actor: "fm-1" };
+  const emptyRecovery = proveResponsibilityClosure({
+    states: [{ name: "running", owner, backup }, { name: "done", terminal: true }],
+    transitions: [{ from: "running", to: "done", event: "complete", owner, deadlineSeconds: 0 }],
+    requiredRecoveryEvents: [],
+  });
+  expect(emptyRecovery.ok).toBe(false);
+  expect(emptyRecovery.obligations.map(item => item.code)).toContain("MRL-PROOF-RESPONSIBILITY-RECOVERY-CONFIG");
+
+  const missingOwner = proveResponsibilityClosure({
+    states: [{ name: "running", owner, backup }, { name: "done", terminal: true }],
+    transitions: [{ from: "running", to: "done", event: "complete", deadlineSeconds: 0 }],
+    requiredRecoveryEvents: ["failure", "timeout", "unknown_effect"],
+  });
+  expect(missingOwner.ok).toBe(false);
+  expect(missingOwner.obligations.map(item => item.code)).toContain("MRL-PROOF-RESPONSIBILITY-OWNER-MISSING");
 });
 
 test("MRL closed-loop proof rejects missing responsibility and non-positive deadlines", () => {

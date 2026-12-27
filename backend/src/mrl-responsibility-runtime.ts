@@ -145,7 +145,12 @@ function ownerOf(lifecycle: MachineResponsibilityLifecycle): ResponsibilityPrinc
 }
 
 function ownerFromScript(decision: ResponsibilityDecision): ResponsibilityPrincipal {
-  return { role: decision.role, actor: decision.actor };
+  return {
+    role: decision.role,
+    actor: decision.actor,
+    context: decision.context,
+    dispatch: decision.dispatch,
+  };
 }
 
 function evidenceReferences(evidence: Record<string, unknown>[] | undefined): string[] {
@@ -210,7 +215,14 @@ export function buildMachineResponsibilityClosureSpec(input: MachineResponsibili
   const transitions: ResponsibilityTransition[] = input.transitions ? [...input.transitions] : [];
   if (!explicitTransitions && domain) {
     for (const [from, to, event] of domain.transitions) {
-      transitions.push({ from, to, event, ...(terminal.has(to) ? {} : { owner: currentOwner, handoffTo: currentOwner }), deadlineSeconds: terminal.has(to) ? 0 : 60 });
+      transitions.push({
+        from,
+        to,
+        event,
+        ...(terminal.has(from) ? {} : { owner: currentOwner }),
+        ...(terminal.has(to) ? {} : { handoffTo: currentOwner }),
+        deadlineSeconds: terminal.has(to) ? 0 : 60,
+      });
     }
     for (const status of domain.statuses.filter(name => !terminal.has(name))) {
       transitions.push({ from: status, to: "failed_terminal", event: "failure", owner: currentOwner, handoffTo: backup, deadlineSeconds: 0 });
@@ -220,10 +232,10 @@ export function buildMachineResponsibilityClosureSpec(input: MachineResponsibili
   } else if (!currentTerminal && !explicitTransitions) {
     states.push({ name: "succeeded", terminal: true }, { name: "failed_terminal", terminal: true }, { name: "taken_over", terminal: true });
     transitions.push(
-      { from: lifecycle.status, to: "succeeded", event: "complete", deadlineSeconds: 0 },
-      { from: lifecycle.status, to: "failed_terminal", event: "failure", handoffTo: backup, deadlineSeconds: 0 },
-      { from: lifecycle.status, to: "failed_terminal", event: "timeout", handoffTo: backup, deadlineSeconds: 0 },
-      { from: lifecycle.status, to: "taken_over", event: "unknown_effect", handoffTo: backup, deadlineSeconds: 0 },
+      { from: lifecycle.status, to: "succeeded", event: "complete", owner: currentOwner, deadlineSeconds: 0 },
+      { from: lifecycle.status, to: "failed_terminal", event: "failure", owner: currentOwner, handoffTo: backup, deadlineSeconds: 0 },
+      { from: lifecycle.status, to: "failed_terminal", event: "timeout", owner: currentOwner, handoffTo: backup, deadlineSeconds: 0 },
+      { from: lifecycle.status, to: "taken_over", event: "unknown_effect", owner: currentOwner, handoffTo: backup, deadlineSeconds: 0 },
     );
   }
   const invalidations = [...(input.invalidations ?? [])];

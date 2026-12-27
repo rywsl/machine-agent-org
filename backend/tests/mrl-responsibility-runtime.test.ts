@@ -66,8 +66,23 @@ test("unknown script effects are assigned to the business Foreman", () => {
   expect(result.scriptDecision).toMatchObject({
     role: "foreman", actor: "foreman-1", context: "business-1", dispatch: "escalate",
   });
+  expect(result.receipt.owner).toMatchObject({
+    role: "foreman", actor: "foreman-1", context: "business-1", dispatch: "escalate",
+  });
+  expect(result.receipt.normalizedInputs.lifecycle.owner).toMatchObject({
+    role: "foreman", actor: "foreman-1", context: "business-1", dispatch: "escalate",
+  });
   expect(result.receipt).toMatchObject({ schema: "mao.mrl.responsibility-closure/1", state: "starting", ok: true });
   expect(result.ok).toBe(true);
+});
+
+test("responsibility proof preserves lifecycle context and rejects a route mismatch", () => {
+  const scoped = proveMachineResponsibilityClosure({
+    lifecycle: { status: "starting", accountableOwner: { ...owner, context: "machine:1", dispatch: "runtime" } },
+    backup,
+  });
+  expect(scoped.receipt.owner).toMatchObject({ context: "machine:1", dispatch: "runtime" });
+  expect(scoped.receipt.normalizedInputs.lifecycle.owner).toMatchObject({ context: "machine:1", dispatch: "runtime" });
 });
 
 test("responsibility receipts preserve normalized inputs, rule revision, diagnostics and evidence references", () => {

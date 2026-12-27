@@ -1640,7 +1640,7 @@ bun run verify:bun
 
 ### Production responsibility closure
 
-`backend/src/mrl-responsibility-runtime.ts` is the production adapter for the Stage 12 proof. It is a bounded domain check over the current Machine lifecycle and does not claim a general Lean4 implementation. Admission and lifecycle transitions must fail closed on `MACHINE_RESPONSIBILITY_CLOSURE_FAILED` and preserve the failed `MRL-PROOF-*` obligations in the error detail. Successful checks append a deterministic responsibility proof receipt to lifecycle evidence.
+`backend/src/mrl-responsibility-runtime.ts` is the production adapter for the Stage 12 proof. It is a bounded domain check over the current Machine lifecycle and does not claim a general Lean4 implementation. Admission and lifecycle transitions must fail closed on `MACHINE_RESPONSIBILITY_CLOSURE_FAILED` and preserve the failed `MRL-PROOF-*` obligations in the error detail. Successful checks append a deterministic responsibility proof receipt to lifecycle evidence. The receipt preserves optional principal context and dispatch route fields, and proof matching includes those fields whenever either side supplies them.
 
 The adapter proves one responsibility graph per lifecycle generation. Terminal
 states such as published, stopped, failed, removed and reconfigure-required

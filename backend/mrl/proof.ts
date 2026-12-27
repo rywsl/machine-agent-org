@@ -53,6 +53,10 @@ export type ClosedLoopProof = {
 export type ResponsibilityPrincipal = {
   role: string;
   actor: string;
+  /** Optional scoped execution context for this principal. */
+  context?: string;
+  /** Optional dispatch route selected by the responsibility policy. */
+  dispatch?: string;
 };
 
 export type ResponsibilityState = {
@@ -104,8 +108,20 @@ export function proveResponsibilityClosure(spec: ResponsibilityClosureSpec): Res
     obligations.push({ code, status, message, relation });
   };
   const validPrincipal = (principal: ResponsibilityPrincipal | undefined) => Boolean(
-    principal && text(principal.role) && text(principal.actor),
+    principal && text(principal.role) && text(principal.actor)
+      && (principal.context === undefined || text(principal.context))
+      && (principal.dispatch === undefined || text(principal.dispatch)),
   );
+  const samePrincipal = (left: ResponsibilityPrincipal | undefined, right: ResponsibilityPrincipal | undefined) => {
+    if (!left || !right || left.role !== right.role || left.actor !== right.actor) return false;
+    if (left.context !== undefined || right.context !== undefined) {
+      if (!text(left.context) || left.context !== right.context) return false;
+    }
+    if (left.dispatch !== undefined || right.dispatch !== undefined) {
+      if (!text(left.dispatch) || left.dispatch !== right.dispatch) return false;
+    }
+    return true;
+  };
   const stateNames = new Set<string>();
   const states = new Map<string, ResponsibilityState>();
   for (const state of spec.states) {
@@ -127,7 +143,19 @@ export function proveResponsibilityClosure(spec: ResponsibilityClosureSpec): Res
   }
   if (!states.size) add("MRL-PROOF-RESPONSIBILITY-STATE-EMPTY", "failed", "at least one responsibility state is required");
   const edges = new Map<string, ResponsibilityTransition[]>();
-  const recoveryEvents = new Set(spec.requiredRecoveryEvents ?? []);
+  const supportedRecoveryEvents: Array<NonNullable<ResponsibilityClosureSpec["requiredRecoveryEvents"]>[number]> = ["failure", "timeout", "unknown_effect"];
+  const configuredRecoveryEvents = spec.requiredRecoveryEvents;
+  if (configuredRecoveryEvents && configuredRecoveryEvents.length === 0) {
+    add("MRL-PROOF-RESPONSIBILITY-RECOVERY-CONFIG", "failed", "requiredRecoveryEvents cannot be empty because it would disable recovery coverage");
+  }
+  const recoveryEvents = new Set(configuredRecoveryEvents ?? supportedRecoveryEvents);
+  if (configuredRecoveryEvents) {
+    for (const event of configuredRecoveryEvents) {
+      if (!supportedRecoveryEvents.includes(event)) {
+        add("MRL-PROOF-RESPONSIBILITY-RECOVERY-CONFIG", "failed", `unsupported recovery event ${String(event)}`);
+      }
+    }
+  }
   for (const transition of spec.transitions) {
     if (!text(transition.from) || !text(transition.to) || !text(transition.event)) {
       add("MRL-PROOF-RESPONSIBILITY-TRANSITION-INVALID", "failed", "transitions need source, target and event");
@@ -155,14 +183,15 @@ export function proveResponsibilityClosure(spec: ResponsibilityClosureSpec): Res
     if (transition.handoffTo && !validPrincipal(transition.handoffTo)) {
       add("MRL-PROOF-RESPONSIBILITY-HANDOFF-INVALID", "failed", `handoff ${transition.event} has an invalid target owner`);
     } else if (transition.handoffTo && !to.terminal && validPrincipal(to.owner)
-      && (transition.handoffTo.role !== to.owner!.role || transition.handoffTo.actor !== to.owner!.actor)) {
+      && !samePrincipal(transition.handoffTo, to.owner)) {
       add("MRL-PROOF-RESPONSIBILITY-HANDOFF-MISMATCH", "failed", `handoff ${transition.event} does not match target owner ${to.name}`);
     }
-    if (transition.owner && !validPrincipal(transition.owner)) {
+    if (!from.terminal && !transition.owner) {
+      add("MRL-PROOF-RESPONSIBILITY-OWNER-MISSING", "failed", `transition ${transition.event} has no current owner`);
+    } else if (transition.owner && !validPrincipal(transition.owner)) {
       add("MRL-PROOF-RESPONSIBILITY-OWNER-INVALID", "failed", `transition ${transition.event} has an invalid current owner`);
     } else if (transition.owner) {
-      if (!validPrincipal(from.owner)
-        || transition.owner.role !== from.owner!.role || transition.owner.actor !== from.owner!.actor) {
+      if (!validPrincipal(from.owner) || !samePrincipal(transition.owner, from.owner)) {
         add("MRL-PROOF-RESPONSIBILITY-OWNER-MISMATCH", "failed", `transition ${transition.event} does not match source owner ${from.name}`);
       }
     }

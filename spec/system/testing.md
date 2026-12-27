@@ -130,7 +130,7 @@
 | `backend/tests/storage-bun-sql.test.ts` | Bun 原生 SQLite/PostgreSQL/MySQL 连接池、Promise-only 异步数据库边界、异步事务、占位符转换、MySQL 保留标识符转义、迁移、provider fail-closed，以及异步工厂不构造同步 CLI SQL provider 的静态门禁 |
 | `backend/tests/async-db.test.ts` | Promise-only AsyncBusinessStore 的业务系统、项目、业务单元、物料、Run、密钥申请、对话、Foreman 队列和事件事务。覆盖厂长开单的可信来源、终态事件绑定和两个连接恢复同一封结果 |
 | `backend/tests/secret-validator.test.ts` | 两个入口按领取与失败代次重试厂长消息，项目密钥首次提交的多入口竞争、撤销、回滚、Vault 回读、验证摘要、失败重开与成功后请求可用 |
-| `backend/tests/crossdesk-local.test.ts` | 桌面组件按需获取、签名和缓存、工作台交接、旧代次拒绝。Windows 可选 MAO_CROSSDESK_TEST_HOST 和 MAO_CROSSDESK_TEST_WINDOW 运行 fork 实际 IPC 验收。再指定 MAO_MCU_TEST_MODULE、MAO_MCU_TEST_LIBRARY 和 MAO_MCU_TEST_ORT 验证模型、控件和单次获准输入。MAO_CROSSDESK_PREFLIGHT_HOST 指向发行构建，验证离线体检。设置 MAO_CROSSDESK_CANDIDATE_MANIFEST 后用临时测试签名验证本地候选的完整安装 |
+| `backend/tests/crossdesk-local.test.ts` | 桌面组件按需获取、签名和缓存、工作台交接、旧代次拒绝、Windows selection_pending 到父端确认后的 ready 转换。Windows 可选 MAO_CROSSDESK_TEST_HOST 和 MAO_CROSSDESK_TEST_WINDOW 运行 fork 实际 IPC 验收。再指定 MAO_MCU_TEST_MODULE、MAO_MCU_TEST_LIBRARY 和 MAO_MCU_TEST_ORT 验证模型、控件和单次获准输入。MAO_CROSSDESK_PREFLIGHT_HOST 指向发行构建，验证离线体检。设置 MAO_CROSSDESK_CANDIDATE_MANIFEST 后用临时测试签名验证本地候选的完整安装 |
 | `backend/tests/capability-registry.test.ts` | reviewed cluster projection 的 Machine capability registry 校验，拒绝把 relay、应用或生命周期令牌混入 source manifest |
 | `backend/tests/cluster-capability.test.ts` | 集群能力投影的本地 AsyncStateDatabase 注册、心跳、租约 fencing、撤销事件与受保护目录 API |
 | `backend/tests/cluster-capability-resolver.test.ts` | registry-backed resolver 的本地双节点 relay、工具/资源/提示词目录、写租约、Machine metadata mismatch、撤销和生命周期 guard |
@@ -168,6 +168,7 @@
 | `backend/tests/crossdesk-device-source.test.ts` | MAO 节点间受管理员 Bearer 保护的 relay-projections 读取、集群筛选、地址校验、恶意投影回执拒绝，多 peer 相同回执合并和冲突拒绝，以及单 peer 暂时失联时保留最近成功投影、全 peer 失联时失败关闭 |
 | `backend/tests/crossdesk-device-route.test.ts` | 同步和异步 MAO HTTP 路由允许设备令牌完成注册、自身桌面投影和 lease acquire/renew/release，不把设备请求误判为缺少 MAO Bearer；同步 relay-projections 与 browser desktop relay 验证管理员 Bearer、投影脱敏和目标中继行为；事件查询验证管理员 Bearer、游标分页与凭据不泄漏，同时拒绝伪造凭据 |
 | `backend/tests/crossdesk-device-lease.test.ts` | 宿主持有注册回执的内存心跳客户端、首个心跳失败阻止 LocalDesktop ready、撤销停止续租、传输重试、可选 projection/self 自注册、桌面 Machine 绑定 fencing 和桌面停用清理 |
+| `backend/tests/crossdesk-dev-release.test.ts` | 本地开发发行配置只在启用时生成，使用真实 Host 文件摘要和 Ed25519 签名，重复启动复用稳定清单，并允许显式受信的本地 file URL 发行包完成校验与暂存 |
 | `backend/tests/crossdesk-application-catalog.test.ts` | 受控主机通过 CrossDesk pipe 发现受限 application MCP tools/resources/prompts，校验应用身份、代次、目录边界并通过同一传输调用 |
 | `backend/tests/desktop-sharing.test.ts` | 多桌面目录登记与按目标路由、远端桌面只读观看、显式接管、输入和交还、工作台三平台 desktop tab 投影、投影 reconcile、重复标识与同一 Machine surface 冲突拒绝（含本机/静态桌面冲突）、relay 凭据轮换时连接代次推进并撤销旧写租约、旧帧回放退休和坏节点隔离、按 Machine 解析本机或集群应用 MCP catalog/provider、拒绝歧义 Machine 路由、按 requestId 区分远端写者、节点心跳失效时撤销桌面投影并验证恢复后的旧租约围栏、远端失败部分成功且本机启用失败可见，并验证远端 application observe/dispatch 修复代次及 resources/prompts 读取 |
 | `backend/tests/machine-lifecycle-contract.test.ts` | 配置任务的 default/custom 生命周期、运行能力生命周期、责任交接、配置摘要一致性、代次和截止期限、可执行 recovery 事件，以及逾期监管判定 |
@@ -178,6 +179,9 @@
 | `backend/tests/host-browser.test.ts` | 主机所有者与工位双向授权、专用登录与登记轮换、提交结果核对和阻止重放。配置 `MAO_TEST_CHROME` 后以本机合成页面验证精确地址、账号标志和原生表单。 |
 | `backend/tests/host-git.test.ts` | 已配对主机的单分支拉取、单仓库部署密钥、授权撤销、分块推送与断线后的远端引用核对。 |
 | `backend/tests/git-identities.test.ts` | GitHub/GitLab PAT 身份的保险箱引用、GitLab 自托管域名、空账号、远端匹配缓存、手动身份优先级、撤销和公开投影脱敏。 |
+| `backend/tests/git-core.test.ts` | 纯 TypeScript Git 仓库对象、提交、HEAD、refs CAS、祖先判断、树差异、归档和 fsck。 |
+| `backend/tests/git-protocol.test.ts` | Git pkt-line、side-band、advertisement、upload-pack、receive-pack 和 report-status 协议编码、解码及错误边界。 |
+| `backend/tests/git-ssh.test.ts` | SSH 数据包往返、主机密钥固定、注入式 SSH agent 身份签名，以及 Git SSH 命令和不支持传输的稳定错误。 |
 | `backend/tests/capability-resolution.test.ts` | 同步和异步 SANDBOX_GRANT_UNSUPPORTED capability resolution 的结构化动作、运行恢复和无镜像权限边界 |
 | `backend/tests/constitution-action.test.ts` | 同步和异步 Constitution 修改申请卡片、结构化选项和治理边界，不直接写入 Registry |
 | `backend/tests/constitution-governance.test.ts` | 核对默认正文、修改方案与完整草案的厂长对话、发起人、原子签批、生效基线及历史记录迁移 |

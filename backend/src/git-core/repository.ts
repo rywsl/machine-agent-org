@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { lstat, mkdir, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
+import { restrictedPath } from "../git-content-policy";
 import { gitBundle, gitPack, maxGitPackBytes, readGitBundleHeader, unpackGit, type GitObject, type GitObjects } from "../machine-git-pack";
 import { LooseObjectStore, parseCommitBody, parseTagBody, parseTreeBody, QuarantineObjectStore } from "./object-store";
 import { assertObjectId, assertRefName, GitCoreError, isObjectId, isReservedGitPathPart, isValidRefName, SHA1_FORMAT, type ArchiveOptions, type BundleImportOptions, type BundleOptions, type BundleReceipt, type CommitInput, type CommitNode, type FileEntry, type GitObjectFormat, type HeadState, type ObjectId, type PackOptions, type RefChange, type RefName, type TreeChange } from "./types";
@@ -63,7 +64,7 @@ function unsafePath(): never {
 function validatePath(path: string) {
   for (const part of path.split("/")) {
     if (!part || /[. ]$|[\\\x00-\x1f<>:"|?*]/.test(part) || isReservedGitPathPart(part)
-      || /^(?:\.git|git~1|\.ssh|\.env(?:\..*)?|\.npmrc|credentials(?:\.json)?|cookies?(?:\.json)?|.+\.(?:pem|key|pfx))$/i.test(part)) {
+      || /^git~1$/i.test(part) || restrictedPath.test(part)) {
       unsafePath();
     }
   }

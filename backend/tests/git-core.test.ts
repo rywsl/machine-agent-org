@@ -217,5 +217,8 @@ test("checkout validates names and targets before archive materialization and en
     for (const name of [".Git", ".ssh", "CON.txt", "a:b", "FiLe", ".mao-source.json"]) {
       await expect(repo.checkoutFiles(await make(name, "file"))).rejects.toMatchObject({ code: "GIT_ARCHIVE_PATH_INVALID" });
     }
+    for (const name of [".gitignore", ".gitattributes", ".gitmodules", ".github", ".editorconfig"]) {
+      expect((await repo.checkoutFiles(await make(name, "file"))).has(name)).toBe(true);
+    }
   } finally { rmSync(root, { recursive: true, force: true }); }
 });

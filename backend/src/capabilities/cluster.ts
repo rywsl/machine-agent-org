@@ -377,8 +377,9 @@ export class ClusterCapabilityRegistry {
       || request.sourceGeneration !== row.source_generation || request.catalogDigest !== row.catalog_digest || request.lifecycleRef !== row.lifecycle_ref
       || request.connectionEpoch !== Number(row.connection_epoch)) fail("CLUSTER_CAPABILITY_PROJECTION_STALE", "能力投影已变更或连接世代不一致");
     const resolver = required<ClusterCapabilityTargetResolver>(this.targetResolver, "CLUSTER_CAPABILITY_RELAY_UNAVAILABLE", "目标节点未配置能力中继");
-    const provider = required<Provider>(await resolver(this.project(row), request.operation), "CLUSTER_CAPABILITY_LIFECYCLE_UNAVAILABLE", "目标 Machine 生命周期不可用");
+    const resolveProvider = async () => required<Provider>(await resolver(this.project(row), request.operation), "CLUSTER_CAPABILITY_LIFECYCLE_UNAVAILABLE", "目标 Machine 生命周期不可用");
     if (request.operation === "catalog") {
+      const provider = await resolveProvider();
       const exposed = JSON.parse(row.surfaces_json) as ClusterCapabilitySurfaces;
       return { catalogDigest: row.catalog_digest, actions: provider.actions.map(action => ({ name: action.name, description: action.description.slice(0, 500), input: action.input,
         effect: (action.binding as { effect?: "read" | "write" } | undefined)?.effect,
@@ -388,6 +389,20 @@ export class ClusterCapabilityRegistry {
       } satisfies ClusterCapabilityRelayCatalog;
     }
     if (request.operation === "call") {
+      if (request.requestId && request.actionId) {
+        const earlyActionId = id(request.actionId, "actionId");
+        const earlyInputDigest = `sha256:${digest(JSON.stringify({ actionId: earlyActionId, input: request.input ?? {} }))}`;
+        const early = await this.db.query<{ action_id:string; input_digest:string; status:string; result_json:string|null; error_code:string|null }>(
+          "SELECT action_id,input_digest,status,result_json,error_code FROM cluster_capability_relay_calls WHERE projection_id=? AND request_id=?"
+        ).get(row.projection_id, id(request.requestId, "requestId"));
+        if (early) {
+          if (early.action_id !== earlyActionId || early.input_digest !== earlyInputDigest) fail("CLUSTER_CAPABILITY_REQUEST_CONFLICT", "请求 ID 已绑定其他参数");
+          if (early.status === "completed") return early.result_json === null ? null : JSON.parse(early.result_json);
+          if (early.status === "failed") fail("CLUSTER_CAPABILITY_OPERATION_FAILED", "集群能力写入已确认失败");
+          fail("CLUSTER_CAPABILITY_RECONCILIATION_REQUIRED", "写入请求已有未确定结果");
+        }
+      }
+      const provider = await resolveProvider();
       const action = required(provider.actions.find(item => item.name === request.actionId), "CLUSTER_CAPABILITY_ACTION_NOT_FOUND", "目标能力不存在");
       const surface = required(request.surface, "CLUSTER_CAPABILITY_ACTION_NOT_FOUND", "目标能力不存在");
       const revision = required(request.revision, "CLUSTER_CAPABILITY_ACTION_NOT_FOUND", "目标能力不存在");
@@ -438,6 +453,7 @@ export class ClusterCapabilityRegistry {
       }
     }
     if (request.operation === "resource.read" || request.operation === "resource.subscribe" || request.operation === "resource.unsubscribe") {
+      const provider = await resolveProvider();
       if (!JSON.parse(row.surfaces_json).resources) fail("CLUSTER_CAPABILITY_SURFACE_FORBIDDEN", "资源表面未获授权");
       const uri = required(request.uri, "CLUSTER_CAPABILITY_RESOURCE_INVALID", "资源地址缺失");
       const resource = provider.resources?.find(item => item.uri === uri);
@@ -446,6 +462,7 @@ export class ClusterCapabilityRegistry {
       if (request.operation === "resource.subscribe") { const subscribe = required<NonNullable<Provider["subscribeResource"]>>(provider.subscribeResource, "RESOURCE_SUBSCRIBE_UNAVAILABLE", "资源订阅不可用"); return subscribe(uri); }
       const unsubscribe = required<NonNullable<Provider["unsubscribeResource"]>>(provider.unsubscribeResource, "RESOURCE_UNSUBSCRIBE_UNAVAILABLE", "资源取消订阅不可用"); return unsubscribe(uri);
     }
+    const provider = await resolveProvider();
     if (!JSON.parse(row.surfaces_json).prompts) fail("CLUSTER_CAPABILITY_SURFACE_FORBIDDEN", "提示词表面未获授权");
     const name = required(request.promptName, "CLUSTER_CAPABILITY_PROMPT_INVALID", "提示词名称缺失");
     if (!provider.prompts?.some(item => item.name === name)) fail("CLUSTER_CAPABILITY_PROMPT_NOT_FOUND", "目标提示词不存在");

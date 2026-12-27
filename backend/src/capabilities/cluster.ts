@@ -256,6 +256,7 @@ export class ClusterCapabilityRegistry {
     // upsert allowed two concurrent holders to both observe an empty slot and
     // let the later write silently replace the first holder.
     let epoch = 0;
+    let currentRow = row;
     await this.db.transaction(async tx => {
       // Re-read the projection inside the same transaction as the lease write.
       // A revoke or expiry may have committed after the optimistic `active`
@@ -265,10 +266,11 @@ export class ClusterCapabilityRegistry {
         || current.lease_expires_at && Date.parse(current.lease_expires_at) <= now.getTime()) {
         throw new FactoryError("CLUSTER_CAPABILITY_NOT_FOUND", "能力投影不存在或已撤销");
       }
+      currentRow = current;
       const existing = await tx.query<LeaseRow>("SELECT * FROM cluster_capability_leases WHERE projection_id=?").get(projectionId);
       if (existing && Date.parse(existing.expires_at) <= now.getTime()) {
         await tx.query("DELETE FROM cluster_capability_leases WHERE projection_id=?").run(projectionId);
-        await this.event({ kind: "lease_expired", projectionId, clusterId: row.cluster_id, machineId: row.machine_id, runtimeId: row.runtime_id, epoch: existing.epoch, at }, tx);
+        await this.event({ kind: "lease_expired", projectionId, clusterId: current.cluster_id, machineId: current.machine_id, runtimeId: current.runtime_id, epoch: existing.epoch, at }, tx);
       } else if (existing && existing.holder_id !== holderId) {
         throw new FactoryError("CLUSTER_CAPABILITY_LEASE_HELD", "能力投影已被其他控制者占用");
       }
@@ -278,7 +280,7 @@ export class ClusterCapabilityRegistry {
           projectionId, current.cluster_id, current.machine_id, current.runtime_id, holderId, kind, epoch, digest(token), expiresAt, at, at);
       await this.event({ kind: "lease_acquired", projectionId, clusterId: current.cluster_id, machineId: current.machine_id, runtimeId: current.runtime_id, epoch, at }, tx);
     });
-    return { lease: { projectionId, clusterId: row.cluster_id, machineId: row.machine_id, runtimeId: row.runtime_id, holderId, kind, epoch, expiresAt }, token };
+    return { lease: { projectionId, clusterId: currentRow.cluster_id, machineId: currentRow.machine_id, runtimeId: currentRow.runtime_id, holderId, kind, epoch, expiresAt }, token };
   }
   async renewLease(projectionId: string, input: { holderId: string; epoch: number; token: string; ttlMs?: number }) {
     const row = await this.active(projectionId), lease = required(await this.db.query<LeaseRow>("SELECT * FROM cluster_capability_leases WHERE projection_id=?").get(projectionId), "CLUSTER_CAPABILITY_LEASE_STALE", "能力租约已失效"), ttl = Math.trunc(input.ttlMs ?? 30_000);

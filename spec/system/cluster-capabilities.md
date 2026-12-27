@@ -54,6 +54,7 @@
 - 验收：`backend/tests/cluster-capability-relay.test.ts#cluster projection relays openapi through the unified Catalog`
 - 验收：`backend/tests/cluster-capability-relay.test.ts#cluster projection relays graphql through the unified Catalog`
 - 验收：`backend/tests/cluster-capability-relay.test.ts#cluster relay fences catalog digest, connection epoch and write lease`
+- 验收：`backend/tests/cluster-capability-relay.test.ts#HTTP cluster relay covers catalog, lease lifecycle and stale or revoked fencing`
 - 验收：`backend/tests/cluster-capability-resolver.test.ts#registry-backed resolver traverses a local two-node relay for tools, resources and prompts`
 - 验收：`backend/tests/cluster-capability-resolver.test.ts#registry-backed resolver fails closed on stale and revoked projections`
 - 验收：`backend/tests/cluster-capability-target-directory.test.ts#target directory fails closed for an unregistered projection`

@@ -113,7 +113,7 @@
 | `backend/tests/capability-registry.test.ts` | reviewed cluster projection 的 Machine capability registry 校验，拒绝把 relay、应用或生命周期令牌混入 source manifest |
 | `backend/tests/cluster-capability.test.ts` | 集群能力投影的本地 AsyncStateDatabase 注册、心跳、租约 fencing、撤销事件与受保护目录 API |
 | `backend/tests/cluster-capability-resolver.test.ts` | registry-backed resolver 的本地双节点 relay、工具/资源/提示词目录、写租约、Machine metadata mismatch、撤销和生命周期 guard |
-| `backend/tests/cluster-capability-relay.test.ts` | 不依赖外部软件的双节点进程内 relay，覆盖 MCP/OpenAPI/GraphQL 统一 Catalog、资源、提示词、写租约、requestId 幂等和 catalog/connection epoch fencing |
+| `backend/tests/cluster-capability-relay.test.ts` | 不依赖外部软件的双节点进程内和 Bun 本地 HTTP relay，覆盖 MCP/OpenAPI/GraphQL 统一 Catalog、资源、提示词、写租约、requestId 幂等和 catalog/connection epoch fencing |
 | `backend/tests/cluster-capability-target-directory.test.ts` | 本地 active Machine/runtime/source provider 目录注册、撤销/过期投影拒绝、完整投影身份围栏、ready fail-closed、代际替换、撤销、shutdown 和 provider 清理 |
 | `backend/tests/crossdesk-lifecycle-registration.test.ts` | 同步与异步服务在缺少 `MAO_DESKTOP_MACHINE_ID` 时拒绝启用本机 CrossDesk，验证桌面不会绕过统一 Machine 生命周期监管器 |
 | `backend/tests/external-app-process.test.ts` | 独立外部应用进程的 CrossDesk 配置、应用故障、CrossDesk 修复、MCP 恢复、丢失客户端回执后的 effect evidence/reconcile，以及进程重启后 generation 变化、旧回执阻断和新实例空状态对账 |

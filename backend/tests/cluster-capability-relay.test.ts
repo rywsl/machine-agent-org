@@ -6,6 +6,8 @@ import { Catalog } from "../src/capabilities/catalog";
 import {
   ClusterCapabilityRegistry,
   clusterCapabilityProvider,
+  handleClusterCapabilityApi,
+  httpClusterCapabilityRelayClient,
   type ClusterCapabilityProjection,
   type ClusterCapabilityRelayClient,
   type ClusterCapabilityRelayRegistration,
@@ -141,4 +143,57 @@ test("cluster relay renews a short write lease during a long target call", async
     expect(renewals).toBeGreaterThan(0);
     await catalog.close();
   } finally { await f.db.close(); }
+});
+
+test("HTTP cluster relay covers catalog, lease lifecycle and stale or revoked fencing", async () => {
+  const clock = new FakeClock(new Date("2026-12-27T00:00:00Z"));
+  const db = AsyncProviderStateDatabase.from(new BunSqliteStateProvider({ dsn: "sqlite://:memory:" }));
+  const calls = { inspect: 0, update: 0 };
+  const provider = targetProvider(calls);
+  const registry = await new ClusterCapabilityRegistry(db, clock, async () => provider).open();
+  const server = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch: request => handleClusterCapabilityApi(request, registry, false),
+  });
+  try {
+    const endpoint = `http://127.0.0.1:${server.port}/api/v1/capabilities/relay`;
+    const created = await registry.register({
+      projectionId: "capability:http",
+      clusterId: "cluster-a", nodeId: "node-b", machineId: "machine.remote", runtimeId: "inside-1",
+      sourceId: "remote", protocol: "mcp", sourceRevision: "sha256:source-v1", sourceGeneration: "generation-1",
+      catalogDigest, lifecycleRef, endpoint, surfaces: { actions: ["native", "cli"], resources: true, prompts: true },
+    });
+    const client = httpClusterCapabilityRelayClient({ ...created.projection, endpoint, token: created.authToken });
+    const catalog = await client.relay({
+      operation: "catalog", projectionId: created.projection.projectionId, clusterId: created.projection.clusterId,
+      nodeId: created.projection.nodeId, machineId: created.projection.machineId, runtimeId: created.projection.runtimeId,
+      sourceId: created.projection.sourceId, sourceRevision: created.projection.sourceRevision,
+      sourceGeneration: created.projection.sourceGeneration, catalogDigest: created.projection.catalogDigest,
+      lifecycleRef: created.projection.lifecycleRef, connectionEpoch: created.projection.connectionEpoch,
+    }) as { actions: Array<{ name: string; revision?: string }> };
+    expect(catalog.actions.map(action => action.name)).toEqual(["inspect", "update"]);
+
+    const lease = await client.acquireLease!({ holderId: "http-agent", ttlMs: 5_000 });
+    expect(lease).toMatchObject({ holderId: "http-agent", epoch: 1 });
+    const renewed = await client.renewLease!(lease, 5_000);
+    expect(renewed).toMatchObject({ holderId: "http-agent", epoch: lease.epoch });
+    await client.releaseLease!(renewed);
+    await expect(client.renewLease!(renewed, 5_000)).rejects.toMatchObject({ code: "CLUSTER_CAPABILITY_LEASE_STALE" });
+
+    await registry.heartbeat(created.projection.projectionId, created.authToken, { sourceGeneration: "generation-2" });
+    await expect(client.relay({
+      operation: "catalog", projectionId: created.projection.projectionId, clusterId: created.projection.clusterId,
+      nodeId: created.projection.nodeId, machineId: created.projection.machineId, runtimeId: created.projection.runtimeId,
+      sourceId: created.projection.sourceId, sourceRevision: created.projection.sourceRevision,
+      sourceGeneration: created.projection.sourceGeneration, catalogDigest: created.projection.catalogDigest,
+      lifecycleRef: created.projection.lifecycleRef, connectionEpoch: created.projection.connectionEpoch,
+    })).rejects.toMatchObject({ code: "CLUSTER_CAPABILITY_PROJECTION_STALE" });
+
+    await registry.revoke(created.projection.projectionId);
+    await expect(client.acquireLease!({ holderId: "http-agent" })).rejects.toMatchObject({ code: "CLUSTER_CAPABILITY_NOT_FOUND" });
+  } finally {
+    server.stop(true);
+    await db.close();
+  }
 });

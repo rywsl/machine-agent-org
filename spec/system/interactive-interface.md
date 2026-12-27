@@ -31,7 +31,7 @@ Interactive interface 是独立于生产单元、Operator 和 Machine 的用户�
 Next.js 应用只通过服务端 Bridge 读取交互界面快照和提交操作。快照至少包含交互界面标识、生命周期、观测状态、代次、更新时间、绑定列表和交互界面状态。控制操作必须携带 `interfaceId`、`bindingId`、`productionUnitId`、`machineId`、`instanceRef`、`apiRevision` 和 `requestId`。写操作还要通过 MAO 现有授权、审批、幂等和回执边界。
 
 Bridge 的 Machine 适配器由 Bun 控制面服务端调用已运行实例的固定端点
-`POST /api/interactive-interface/operations`。请求体保留上述绑定身份、操作名、参数和调用人。Machine 必须返回 `state: "accepted" | "returned"` 及可选 `result`。控制面只向浏览器返回 Machine 的明确回执，连接失败、实例代次变化或非 2xx 响应分别保留为 unknown、stale 或 failed，不能以 `queued` 代替真实 Machine 回执。Machine 实例凭据和环回端口只存在于控制面服务端。
+`POST /api/interactive-interface/operations`。请求体保留上述绑定身份、操作名、参数和调用人。Machine 必须返回 `state: "accepted" | "returned"` 及可选 `result`。控制面只向浏览器返回 Machine 的明确回执。Machine 不可用或实例代次失配时，控制面可以创建持久 action request 并返回明确标记为 pending 的 `queued` 结果，但这不是 Machine effect，必须继续显示待处理状态。连接超时或非 2xx 响应分别保留为 unknown 或 failed，不能伪造成功。Machine 实例凭据和环回端口只存在于控制面服务端。
 
 Machine 暂不可用时，控制面可以把同一 `requestId` 写入 `action_requests` 并返回 `accepted`，这表示请求已进入受管队列，不能表示 Machine 已产生业务效果。受信任的 Machine/Operator 派发器完成后必须使用原 `requestId` 写入 `action_receipts`。已经进入 unknown 或 failed 的请求不得换用新的 requestId 重放。
 

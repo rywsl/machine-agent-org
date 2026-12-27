@@ -1549,7 +1549,7 @@ export function createApp(options: BackendAppOptions = {}): BackendApp {
                 if (code === "MACHINE_UNAVAILABLE" || code === "MACHINE_INSTANCE_STALE") {
                   return await enqueueInteractiveInterfaceAction(store.db, input, store.timestamp());
                 }
-                await recordInteractiveInterfaceActionReceipt(store.db, input.requestId, "failed", {}, code, store.timestamp());
+                await recordInteractiveInterfaceActionReceipt(store.db, input.requestId, code === "MACHINE_OPERATION_UNKNOWN" || code === "MACHINE_TIMEOUT" ? "unknown" : "failed", {}, code, store.timestamp());
                 throw error;
               }
             },

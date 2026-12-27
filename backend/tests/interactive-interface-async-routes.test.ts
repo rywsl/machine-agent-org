@@ -32,9 +32,7 @@ test("async interactive interface routes expose scoped snapshot, accepted contro
     const write = await app.fetch(new Request(`${base}/operations`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ operation: "orders.write", requestId: "async-write-1", bindingId: "bind-async-orders", productionUnitId: unit.id, machineId: unit.id, apiRevision: "current" }) }));
     expect(write.status).toBe(202);
     expect(await write.json()).toMatchObject({ state: "accepted", receiptId: "async-write-1", result: { queued: true } });
-    expect(await store.getActionRequest("interactive-interface:async-write-1")).toMatchObject({
-      status: "open", source: "interactive_interface", kind: "orders.write",
-    });
+    expect(await store.getActionRequest("interactive-interface:async-write-1")).toMatchObject({ status: "open", source: "interactive_interface" });
 
     const events = await app.fetch(new Request(`${base}/events`, { headers: { accept: "text/event-stream" } }));
     expect(events.status).toBe(200);

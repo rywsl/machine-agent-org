@@ -1,5 +1,7 @@
 import { expect, test } from "bun:test";
 import { createApp } from "../src/server";
+import { FactoryError } from "../src/legacy/errors";
+import { FactoryError } from "../src/legacy/errors";
 
 test("interactive interface snapshot and operation routes expose scoped state", async () => {
   const previous = process.env.MAO_AUTH_TOKEN; const previousCsrf = process.env.MAO_CSRF_TOKEN;
@@ -27,12 +29,16 @@ test("interactive interface snapshot and operation routes expose scoped state", 
     const write = await app.fetch(new Request(`http://localhost/api/v1/interactive-interfaces/${ui.id}/operations`, { method: "POST", headers, body: JSON.stringify(operation) }));
     expect(write.status).toBe(202);
     expect(await write.json()).toMatchObject({ state: "accepted", receiptId: "request-write" });
-    expect(appStore.db.query<{ status: string }>("SELECT status FROM action_requests WHERE id=?").get("interactive-interface:request-write"))
-      .toEqual({ status: "open" });
-    expect(appStore.getActionRequest("interactive-interface:request-write")).toBeUndefined();
+    expect(appStore.getActionRequest("interactive-interface:request-write")).toMatchObject({ status: "open", source: "interactive_interface" });
     const replay = await app.fetch(new Request(`http://localhost/api/v1/interactive-interfaces/${ui.id}/operations`, { method: "POST", headers, body: JSON.stringify(operation) }));
     expect(replay.status).toBe(202);
     expect(await replay.json()).toMatchObject({ state: "accepted", receiptId: "request-write" });
+    app.machineWeb.invokeInteractiveInterface = async () => { throw new FactoryError("MACHINE_UNAVAILABLE", "fixture unavailable"); };
+    const fallback = { ...operation, requestId: "request-fallback" };
+    const queued = await app.fetch(new Request(`http://localhost/api/v1/interactive-interfaces/${ui.id}/operations`, { method: "POST", headers, body: JSON.stringify(fallback) }));
+    expect(queued.status).toBe(202);
+    expect(await queued.json()).toMatchObject({ state: "accepted", receiptId: "request-fallback", result: { queued: true } });
+    expect(appStore.getActionRequest("interactive-interface:request-fallback")).toMatchObject({ status: "open", source: "interactive_interface" });
   } finally {
     if (previous === undefined) delete process.env.MAO_AUTH_TOKEN; else process.env.MAO_AUTH_TOKEN = previous;
     if (previousCsrf === undefined) delete process.env.MAO_CSRF_TOKEN; else process.env.MAO_CSRF_TOKEN = previousCsrf;
@@ -57,6 +63,29 @@ test("interactive interface control ignores forged browser actor headers", async
   } finally {
     if (previousToken === undefined) delete process.env.MAO_AUTH_TOKEN; else process.env.MAO_AUTH_TOKEN = previousToken;
     if (previousScopes === undefined) delete process.env.MAO_AUTH_SCOPES_JSON; else process.env.MAO_AUTH_SCOPES_JSON = previousScopes;
+    if (previousCsrf === undefined) delete process.env.MAO_CSRF_TOKEN; else process.env.MAO_CSRF_TOKEN = previousCsrf;
+    app.store.close();
+  }
+});
+
+test("interactive interface preserves unknown Machine effects for reconciliation", async () => {
+  const previous = process.env.MAO_AUTH_TOKEN; const previousCsrf = process.env.MAO_CSRF_TOKEN;
+  process.env.MAO_AUTH_TOKEN = "test-token"; process.env.MAO_CSRF_TOKEN = "test-csrf";
+  const app = createApp({ dbPath: ":memory:", dispatchWork: false });
+  try {
+    app.machineWeb.invokeInteractiveInterface = async () => { throw new FactoryError("MACHINE_OPERATION_UNKNOWN", "transport lost"); };
+    const system = app.store.createBusinessSystem({ name: "Unknown effect" });
+    const unit = app.store.createBusinessUnit({ id: "unit-unknown", businessSystemId: system.id, kind: "operator", name: "Unknown unit", status: "ready", metadata: {} });
+    const ui = app.store.createInteractiveInterface({ id: "ui-unknown", name: "Unknown UI", status: "published", desiredStatus: "running", metadata: {} });
+    app.store.bindInteractiveInterface({ id: "bind-unknown", interfaceId: ui.id, businessSystemId: system.id, productionUnitId: unit.id, role: "required", access: "control", metadata: {} });
+    app.store.setInteractiveInterfaceRuntime({ interfaceId: ui.id, generation: 1, observedStatus: "ready", instanceRef: "instance-unknown" });
+    const response = await app.fetch(new Request(`http://localhost/api/v1/interactive-interfaces/${ui.id}/operations`, { method: "POST", headers: { authorization: "Bearer test-token", "x-mao-csrf": "test-csrf", "content-type": "application/json" }, body: JSON.stringify({ requestId: "unknown-write", operation: "orders.write", bindingId: "bind-unknown", productionUnitId: unit.id, machineId: unit.id, instanceRef: "instance-unknown", apiRevision: "current", args: {} }) }));
+    expect(response.status).toBe(202);
+    expect(await response.json()).toMatchObject({ state: "unknown", receiptId: "unknown-write", errorCode: "MACHINE_OPERATION_UNKNOWN" });
+    expect(app.store.db.query<{ status: string; outcome: string }>("SELECT action.status,receipt.outcome FROM action_requests action JOIN action_receipts receipt ON receipt.action_id=action.id WHERE action.id=?").get("interactive-interface:unknown-write"))
+      .toEqual({ status: "unknown", outcome: "unknown" });
+  } finally {
+    if (previous === undefined) delete process.env.MAO_AUTH_TOKEN; else process.env.MAO_AUTH_TOKEN = previous;
     if (previousCsrf === undefined) delete process.env.MAO_CSRF_TOKEN; else process.env.MAO_CSRF_TOKEN = previousCsrf;
     app.store.close();
   }

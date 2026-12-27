@@ -1156,7 +1156,7 @@ export function createAsyncApp(options: AsyncBusinessAppOptions = {}): AsyncBusi
                     if (code === "MACHINE_UNAVAILABLE" || code === "MACHINE_INSTANCE_STALE") {
                       return await enqueueInteractiveInterfaceAction(business.db, input, business.timestamp());
                     }
-                    await recordInteractiveInterfaceActionReceipt(business.db, input.requestId, "failed", {}, code, business.timestamp());
+                    await recordInteractiveInterfaceActionReceipt(business.db, input.requestId, code === "MACHINE_OPERATION_UNKNOWN" || code === "MACHINE_TIMEOUT" ? "unknown" : "failed", {}, code, business.timestamp());
                     throw error;
                   }
                 },

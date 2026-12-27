@@ -67,8 +67,11 @@ rollback path. Do not replace Next.js with another application framework.
   binding identity and request ID, attach the private instance proof, and
   accept only an explicit `accepted` or `returned` response. A missing
   adapter, stale instance, non-2xx response or transport timeout must remain a
-  visible failure or unknown effect. A synthetic `queued` result is not a
-  Machine effect.
+  visible failure or unknown effect. When the Machine is unavailable or its
+  instance generation is stale, the control plane may create a durable pending
+  action request and return `queued`, but the UI must label it pending and it
+  must never be presented as a Machine effect. A synthetic `queued` result is
+  not a Machine effect.
 - Do not replay an operation with an unknown effect. Reconcile it through the
   original request and evidence contract.
 - Store interface-owned state separately from production facts. Production

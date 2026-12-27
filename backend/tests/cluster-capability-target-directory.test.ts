@@ -46,6 +46,16 @@ test("target directory requires an exact machine/runtime/source identity", async
   }
 });
 
+test("target directory snapshots projection metadata until an explicit replace", async () => {
+  const directory = new ClusterCapabilityTargetDirectory();
+  const registered = projection();
+  await directory.register({ projection: registered, provider: provider() });
+  registered.sourceGeneration = "mutated-outside-directory";
+  await expect(directory.resolve(projection({ sourceGeneration: "mutated-outside-directory" }), "catalog"))
+    .rejects.toMatchObject({ code: "CLUSTER_CAPABILITY_TARGET_STALE" });
+  await expect(directory.resolve(projection(), "catalog")).resolves.toBeDefined();
+});
+
 test("target directory fails closed when the runtime is not ready", async () => {
   const directory = new ClusterCapabilityTargetDirectory();
   await directory.register({ projection: projection(), provider: provider(), isReady: () => false });

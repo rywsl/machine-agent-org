@@ -47,6 +47,13 @@ function assertRegistration(input: ClusterCapabilityTargetDirectoryRegistration)
   }
 }
 
+function snapshotProjection(projection: ClusterCapabilityProjection): ClusterCapabilityProjection {
+  return {
+    ...projection,
+    surfaces: { ...projection.surfaces, actions: [...projection.surfaces.actions] },
+  };
+}
+
 /** In-memory Machine/provider directory used by the target MAO node. It is
  * deliberately independent from the persistence registry so hosts can bind
  * actual runtime providers without putting process objects in AsyncStateDatabase. */
@@ -57,7 +64,7 @@ export class ClusterCapabilityTargetDirectory {
     assertRegistration(input);
     const id = input.projection.projectionId;
     if (this.entries.has(id)) throw new FactoryError("CLUSTER_CAPABILITY_TARGET_ALREADY_REGISTERED", "集群能力目标已注册", { projectionId: id });
-    this.entries.set(id, input);
+    this.entries.set(id, { ...input, projection: snapshotProjection(input.projection) });
   }
 
   /** Atomically installs a new binding before cleaning up the old provider.
@@ -67,7 +74,7 @@ export class ClusterCapabilityTargetDirectory {
     const id = input.projection.projectionId;
     const previous = this.entries.get(id);
     if (!previous) throw unavailable("集群能力目标不存在", { projectionId: id });
-    this.entries.set(id, input);
+    this.entries.set(id, { ...input, projection: snapshotProjection(input.projection) });
     await this.close(previous);
   }
 

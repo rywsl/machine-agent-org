@@ -14,12 +14,15 @@
 - 实现：`backend/src/capabilities/cluster-resolver.ts#guardedClusterCapabilityTargetResolver`
 - 实现：`backend/src/capabilities/cluster-resolver.ts#inProcessClusterCapabilityRelayClient`
 - 实现：`backend/src/capabilities/cluster-target-directory.ts#ClusterCapabilityTargetDirectory`
+- 实现：`backend/src/capabilities/cluster-target-directory.ts#ClusterCapabilityTargetDirectory`
 - 实现：`backend/src/capabilities/cluster-target-directory.ts#matchesClusterCapabilityTargetIdentity`
 - 接线类型：`backend/src/capabilities/common.ts#ClusterCapabilityProjectionRef`
 
 ## 3. 接口
 
 `register` 建立或更新投影并返回一次性认证凭据，`heartbeat` 校验凭据并推进来源代次，`revoke` 撤销投影。`list` 返回脱敏目录，`listRelayRegistrations` 仅供受保护的 MAO 节点中继读取。租约接口提供单一 holder、epoch、期限和 token fencing。事件接口支持集群或投影筛选及游标读取。`clusterCapabilityProvider` 将 MCP、OpenAPI 和 GraphQL 投影接入统一 `Catalog`，使用受保护 resolver 获取完整投影元数据，不把 relay 凭据写入 `Source`。
+
+同步和异步 `createApp` / `createAsyncApp` 都接受 `clusterCapabilityTargetDirectory`。目录中的注册绑定 Machine、runtime、source、修订、代次、生命周期和目录摘要，`ready` 回调在每次 relay 操作前执行。显式 `clusterCapabilityTargetResolver` 优先级更高，便于已有宿主逐步迁移。替换和撤销会先切断旧绑定，再关闭旧 Provider。
 
 ## 4. 数据格式
 
@@ -55,6 +58,7 @@
 - 验收：`backend/tests/cluster-capability-resolver.test.ts#registry-backed resolver fails closed on stale and revoked projections`
 - 验收：`backend/tests/cluster-capability-target-directory.test.ts#target directory fails closed for an unregistered projection`
 - 验收：`backend/tests/cluster-capability-target-directory.test.ts#target directory requires an exact machine/runtime/source identity`
+- 验收：`backend/tests/cluster-capability-target-directory.test.ts#target directory snapshots projection metadata until an explicit replace`
 - 验收：`backend/tests/cluster-capability-target-directory.test.ts#target directory fails closed when the runtime is not ready`
 - 验收：`backend/tests/cluster-capability-target-directory.test.ts#replace fences the old projection before closing its provider`
 - 验收：`backend/tests/cluster-capability-target-directory.test.ts#an in-flight readiness probe cannot return a revoked or replaced provider`

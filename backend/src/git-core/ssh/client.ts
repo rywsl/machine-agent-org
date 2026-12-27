@@ -4,6 +4,7 @@ import {
   createHmac,
   createPublicKey,
   diffieHellman,
+  getDiffieHellman,
   generateKeyPairSync,
   randomBytes,
   timingSafeEqual,
@@ -358,17 +359,35 @@ export class SshClientSession {
     await connection.writePacket(clientKex);
     const serverKex = await nextMessage(connection, MSG.kexInit, signal);
     const selected = selectAlgorithms(serverKex);
-    if (selected.kex !== "curve25519-sha256") {
-      throw new SshTransportError(sshErrorCodes.unsupported, "SSH server does not support curve25519-sha256");
+    if (selected.kex !== "curve25519-sha256" && selected.kex !== "diffie-hellman-group14-sha256") {
+      throw new SshTransportError(sshErrorCodes.unsupported, "SSH server does not support curve25519-sha256 or diffie-hellman-group14-sha256");
     }
     if (!selected.host) throw new SshTransportError(sshErrorCodes.unsupported, "SSH server has no supported host key");
     if (selected.cipher !== "aes128-ctr" || selected.mac !== "hmac-sha2-256") {
       throw new SshTransportError(sshErrorCodes.unsupported, "SSH server does not support the required cipher or MAC");
     }
 
-    const ecdh = generateKeyPairSync("x25519");
-    const qC = (ecdh.publicKey.export({ format: "der", type: "spki" }) as Buffer).subarray(-32);
-    await connection.writePacket(Buffer.concat([Buffer.from([MSG.kexEcdhInit]), sshString(qC)]));
+    let qCField: Buffer;
+    let kexInitMessage: Buffer;
+    let computeShared: (serverValue: Buffer) => Buffer;
+    if (selected.kex === "curve25519-sha256") {
+      const ecdh = generateKeyPairSync("x25519");
+      const qC = (ecdh.publicKey.export({ format: "der", type: "spki" }) as Buffer).subarray(-32);
+      qCField = sshString(qC);
+      kexInitMessage = Buffer.concat([Buffer.from([MSG.kexEcdhInit]), qCField]);
+      computeShared = serverValue => diffieHellman({
+        privateKey: ecdh.privateKey,
+        publicKey: createPublicKey({ key: x25519Spki(serverValue), format: "der", type: "spki" }),
+      });
+    } else {
+      const dh = getDiffieHellman("modp14");
+      dh.generateKeys();
+      const e = dh.getPublicKey();
+      qCField = sshMpint(e);
+      kexInitMessage = Buffer.concat([Buffer.from([MSG.kexEcdhInit]), qCField]);
+      computeShared = serverValue => dh.computeSecret(serverValue);
+    }
+    await connection.writePacket(kexInitMessage);
     const reply = await nextMessage(connection, MSG.kexEcdhReply, signal);
     const hostKey = readSshString(reply, 1);
     let offset = hostKey.next;
@@ -382,12 +401,20 @@ export class SshClientSession {
       algorithm: host.algorithm,
       blob: hostKey.value,
     });
-    if (qS.value.length !== 32) throw new SshTransportError(sshErrorCodes.protocol, "invalid SSH server X25519 key");
-    const shared = diffieHellman({
-      privateKey: ecdh.privateKey,
-      publicKey: createPublicKey({ key: x25519Spki(qS.value), format: "der", type: "spki" }),
-    });
-    const exchangeHash = computeExchangeHash(clientVersion, serverVersion, clientKex, serverKex, hostKey.value, qC, qS.value, shared);
+    if (selected.kex === "curve25519-sha256" && qS.value.length !== 32) {
+      throw new SshTransportError(sshErrorCodes.protocol, "invalid SSH server X25519 key");
+    }
+    const shared = computeShared(qS.value);
+    const exchangeHash = computeExchangeHash(
+      clientVersion,
+      serverVersion,
+      clientKex,
+      serverKex,
+      hostKey.value,
+      qCField,
+      selected.kex === "curve25519-sha256" ? sshString(qS.value) : sshMpint(qS.value),
+      shared,
+    );
     const parsedSignature = parseSignature(exchangeHashSignature.value);
     validateHostSignatureAlgorithm(host.algorithm, parsedSignature.algorithm);
     if (!verifyHostSignature(host.publicKey, parsedSignature.algorithm, exchangeHash, parsedSignature.signature)) {
@@ -662,7 +689,7 @@ function parseKexLists(packet: Buffer): string[][] {
 function selectAlgorithms(packet: Buffer): { kex: string; host: string; cipher: string; mac: string } {
   const lists = parseKexLists(packet);
   return {
-    kex: lists[0]?.find(item => item === "curve25519-sha256") ?? "",
+    kex: lists[0]?.find(item => item === "curve25519-sha256" || item === "diffie-hellman-group14-sha256") ?? "",
     host: lists[1]?.find(item => ["ssh-ed25519", "rsa-sha2-512", "rsa-sha2-256", "ssh-rsa"].includes(item)) ?? "",
     cipher: lists[2]?.find(item => item === "aes128-ctr") ?? "",
     mac: lists[4]?.find(item => item === "hmac-sha2-256") ?? "",
@@ -685,8 +712,8 @@ function computeExchangeHash(
     sshString(clientKex),
     sshString(serverKex),
     sshString(hostKey),
-    sshString(qC),
-    sshString(qS),
+    qC,
+    qS,
     sshMpint(shared),
   );
 }

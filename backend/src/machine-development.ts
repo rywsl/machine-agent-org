@@ -598,7 +598,7 @@ export class MachineDevelopment {
     const git = new MachineGit(this.options.root, machineId, this.options.blob, false);
     const backupOwner = actor.role === "foreman" && actor.id !== "machine-supervisor"
       ? lifecycleContext(actor, `business:${systemId}`, machineId)
-      : actor.id === "machine-supervisor" ? canonicalBusinessForeman(systemId) : undefined;
+      : actor.id === "machine-supervisor" && existing ? canonicalBusinessForeman(systemId) : undefined;
     const state: MachineDevelopmentState = { editors: actor.role === "operator" ? [actor.id] : [], releases: [], decisions: [],
       ...(backupOwner && { backupOwner }) };
     await git.openVersions(state,true);

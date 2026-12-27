@@ -18,6 +18,12 @@ export type MachineResponsibilityLifecycle = {
   accountableOwner?: ResponsibilityPrincipal;
   owner?: ResponsibilityPrincipal;
   generation?: number;
+  /** Identifies the MAO lifecycle family so stopped/published states remain
+   * recoverable unless the caller explicitly declares another terminal set. */
+  kind?: "configuration" | "runtime" | "local";
+  /** Optional compiled script frame that owns a script boundary inside this
+   * lifecycle. */
+  script?: ResponsibilityFrame;
 };
 
 export type MachineResponsibilityClosureInput = {
@@ -38,7 +44,12 @@ export type MachineResponsibilityClosure = ResponsibilityClosureProof & {
 };
 
 const recoveryEvents: Array<"failure" | "timeout" | "unknown_effect"> = ["failure", "timeout", "unknown_effect"];
-const defaultTerminalStatuses = new Set(["retired", "stopped", "removed", "published"]);
+const defaultTerminalStatusesByKind: Record<NonNullable<MachineResponsibilityLifecycle["kind"]>, string[]> = {
+  configuration: ["retired"],
+  runtime: ["retired"],
+  local: ["removed"],
+};
+const defaultTerminalStatuses = ["retired", "removed"];
 
 function principal(value: unknown): value is ResponsibilityPrincipal {
   return !!value && typeof value === "object" && !Array.isArray(value)
@@ -71,9 +82,10 @@ export function buildMachineResponsibilityClosureSpec(input: MachineResponsibili
   }
   let currentOwner = ownerOf(lifecycle);
   let scriptDecision: ResponsibilityDecision | undefined;
-  if (input.script) {
+  const script = input.script ?? lifecycle.script;
+  if (script) {
     try {
-      scriptDecision = scriptResponsibility.decide(input.script);
+      scriptDecision = scriptResponsibility.decide(script);
       currentOwner = ownerFromScript(scriptDecision);
     } catch (error) {
       throw new FactoryError("MACHINE_RESPONSIBILITY_CLOSURE_INVALID", "脚本责任 MRL 无法求值", {
@@ -85,7 +97,9 @@ export function buildMachineResponsibilityClosureSpec(input: MachineResponsibili
     throw new FactoryError("MACHINE_RESPONSIBILITY_CLOSURE_INVALID", "Machine 生命周期没有当前责任人");
   }
   const backup = principal(input.backup) ? input.backup : { role: "foreman", actor: "machine-supervisor" };
-  const terminal = new Set((input.terminalStatuses ?? [...defaultTerminalStatuses]).filter(status => typeof status === "string"));
+  const terminal = new Set((input.terminalStatuses
+    ?? (lifecycle.kind ? defaultTerminalStatusesByKind[lifecycle.kind] : defaultTerminalStatuses))
+    .filter(status => typeof status === "string"));
   const currentTerminal = terminal.has(lifecycle.status);
   const states: ResponsibilityState[] = [{
     name: lifecycle.status,

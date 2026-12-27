@@ -82,16 +82,31 @@ export class MachineDevelopment {
       status: state.configurationTask.status,
       accountableOwner: state.configurationTask.accountableOwner,
       generation: state.configurationTask.epoch,
+      kind: "configuration",
     });
     if (state.runtimeLifecycle) lifecycles.push({
       status: state.runtimeLifecycle.status,
       accountableOwner: state.runtimeLifecycle.accountableOwner,
       generation: state.runtimeLifecycle.generation,
+      kind: "runtime",
     });
     if (state.localLifecycle) lifecycles.push({
       status: state.localLifecycle.status,
       owner: state.localLifecycle.owner,
       generation: state.localLifecycle.generation,
+      kind: "local",
+      ...(state.localLifecycle.script && {
+        script: {
+          release: state.localLifecycle.script.commandDigest,
+          entry: state.localLifecycle.script.id,
+          origin: state.localLifecycle.script.id,
+          authored: { ...state.localLifecycle.script.author },
+          contextState: "resume",
+          businessForeman: { actor: "machine-supervisor", context: state.localLifecycle.owner.context },
+          phase: "initial",
+          assessed: "retry_script",
+        },
+      }),
     });
     for (const lifecycle of lifecycles) assertMachineResponsibilityClosure({ lifecycle });
   }

@@ -1,4 +1,4 @@
-import { InteractiveInterfaceDashboard } from "../../../components/interactive-interface-dashboard";
+import { InteractiveInterfaceDashboard } from "../../../components/interactive-interface-surface";
 import { getInteractiveInterfaceBridge } from "../../../lib/bridge";
 import { actorFromRequest, forwardedAuthorization } from "../../../lib/session";
 import type { InteractiveInterfaceSnapshot } from "../../../types/contracts";
@@ -27,3 +27,4 @@ export default async function InteractiveInterfacePage({ params }: { params: Pro
   }
   return <InteractiveInterfaceDashboard initialSnapshot={snapshot} loadError={loadError} />;
 }
+

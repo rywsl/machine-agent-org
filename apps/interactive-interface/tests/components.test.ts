@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
-import { dependencyHealthText, operationFeedback, operationStateText, statusText } from "../components/interactive-interface-dashboard";
-import { readInterfaceUiManifest } from "../components/interactive-interface-dashboard";
+import { dependencyHealthText, operationFeedback, operationStateText, statusText } from "../components/interactive-interface-surface";
+import { readInterfaceUiManifest } from "../components/interactive-interface-surface";
 
 test("interactive interface dashboard localizes lifecycle and dependency states", () => {
   expect(statusText("ready")).toBe("就绪");
@@ -18,7 +18,7 @@ test("interactive interface dashboard exposes receipt and uncertainty feedback",
 
 test("generic surface renders only published manifest slots by default", () => {
   const manifest = readInterfaceUiManifest({});
-  expect(manifest.profile).toBe("custom");
+  expect(manifest.profile).toBeUndefined();
   expect(manifest.sections).toHaveLength(0);
   expect(manifest.actions).toHaveLength(0);
   expect(manifest.context).toEqual({});
@@ -31,3 +31,4 @@ test("generic surface renders only published manifest slots by default", () => {
   expect(published.sections[0]?.id).toBe("welcome");
   expect(published.actions[0]?.operation).toBe("refresh");
 });
+

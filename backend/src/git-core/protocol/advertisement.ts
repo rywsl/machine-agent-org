@@ -24,6 +24,7 @@ export function parseAdvertisement(input: Uint8Array, expectedService?: GitAdver
   let service: GitAdvertisement["service"];
   let protocol: 0 | 1 | 2 = 0;
   let objectFormat: GitObjectFormatName | undefined = requestedFormat;
+  let explicitObjectFormat = Boolean(requestedFormat);
   const addCapability = (capability: string) => {
     if (!capability) return;
     const separator = capability.indexOf("=");
@@ -33,6 +34,7 @@ export function parseAdvertisement(input: Uint8Array, expectedService?: GitAdver
       const value = capability.slice(separator + 1);
       if (value !== "sha1" && value !== "sha256" || objectFormat && objectFormat !== value) error("object-format");
       objectFormat = value;
+      explicitObjectFormat = true;
     }
   };
   for (const packet of packets) {
@@ -79,7 +81,8 @@ export function parseAdvertisement(input: Uint8Array, expectedService?: GitAdver
     refs.push({ oid: id.toLowerCase(), name });
   }
   if (!refs.length && protocol !== 2) error("empty");
-  return { ...(service ? { service } : {}), protocol, refs, capabilities, symrefs, shallow, ...(objectFormat ? { objectFormat } : {}) };
+  return { ...(service ? { service } : {}), protocol, refs, capabilities, symrefs, shallow,
+    ...(objectFormat && (explicitObjectFormat || objectFormat === "sha256") ? { objectFormat } : {}) };
 }
 
 export function encodeAdvertisement(advertisement: GitAdvertisement): Buffer {

@@ -76,3 +76,16 @@ test("GitLab identities accept a self-hosted host and an empty account", async (
     expect(attempt.env.GIT_CONFIG_VALUE_0).toContain("Basic b2F1dGgyOmdscGF0LXRlc3Q=");
   } finally { await f.close(); }
 });
+
+test("structured Git auth materials expose HTTP credentials without environment variables", async () => {
+  const f = await fixture();
+  try {
+    const created = await post(f.gateway, "identities", { requestId: "structured-auth", provider: "gitlab", host: "gitlab.corp.example", account: "", token: "glpat-structured" });
+    const materials = await f.gateway.identities.authMaterials("https://gitlab.corp.example/team/project.git");
+    expect(materials).toHaveLength(1);
+    expect(materials[0]).toMatchObject({ kind: "http-basic", identityId: created.body.result.identityId,
+      credential: { kind: "basic", username: "oauth2", secret: "glpat-structured" } });
+    expect(JSON.stringify(materials)).not.toContain("GIT_CONFIG");
+    expect(JSON.stringify(materials)).not.toContain("GIT_SSH_COMMAND");
+  } finally { await f.close(); }
+});

@@ -41,3 +41,4 @@ if (import.meta.main) {
   console.log(`backend listening on ${app.server.url}`);
 }
 
+export * from "./cluster-node-registry";

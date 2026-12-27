@@ -30,6 +30,7 @@ import {
 } from "./machine-lifecycle-contract";
 import { localMachineLifecycleRef, type LocalMachineLifecycle } from "./machine-local-lifecycle";
 import { assertMachineResponsibilityClosure, type MachineResponsibilityLifecycle } from "./mrl-responsibility-runtime";
+import type { ResponsibilityFrame } from "./script-responsibility";
 import type { CommandLedger } from "./management-command";
 import type { AsyncStateDatabase } from "./state-database";
 import { readResourceTree, resourceTreeIndex, writeResourceTree } from "./resource-tree";
@@ -1402,7 +1403,7 @@ function localRuntimeMetadata(local: LocalMachineLifecycle): Record<string, unkn
  * non-sensitive local runtime metadata.  This keeps the script author and
  * dispatch route in the unified runtime receipt after legacy migration. */
 function localRuntimeScriptFrame(runtime: import("./machine-lifecycle-contract").MachineRuntimeLifecycle,
-  backup?: import("./machine-lifecycle-contract").LifecycleOwner): Record<string, unknown> | undefined {
+  backup?: import("./machine-lifecycle-contract").LifecycleOwner): ResponsibilityFrame | undefined {
   const metadata = [...runtime.evidence].reverse().find(item => item.type === "local_metadata");
   const script = metadata?.script;
   if (!script || typeof script !== "object" || Array.isArray(script)) return;

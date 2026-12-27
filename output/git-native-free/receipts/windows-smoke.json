@@ -1,0 +1,415 @@
+{
+  "startedAt": "2026-12-27T21:14:54.903Z",
+  "completedAt": "2026-12-27T21:15:51.628Z",
+  "platform": "win32",
+  "arch": "x64",
+  "bun": "1.5.0",
+  "command": "bun run tools/verify-native-git-free.ts",
+  "ok": true,
+  "exitCode": 0,
+  "guardedProcesses": 5,
+  "blocked": [],
+  "missing": [],
+  "cases": [
+    {
+      "file": "backend/tests/git-native-free-smoke.test.ts",
+      "name": "control planes serve healthz and readyz over loopback",
+      "passed": true
+    },
+    {
+      "file": "backend/tests/git-native-free-smoke.test.ts",
+      "name": "SourceFetcher checks out GitHub and GitLab PAT sources through Smart HTTP",
+      "passed": true
+    },
+    {
+      "file": "backend/tests/source-fetcher.test.ts",
+      "name": "source fetcher keeps explicit GitHub archives separate from Git checkouts",
+      "passed": true
+    },
+    {
+      "file": "backend/tests/source-fetcher.test.ts",
+      "name": "source fetcher rejects unsafe archive paths and unsupported repositories without Git",
+      "passed": true
+    },
+    {
+      "file": "backend/tests/source-fetcher.test.ts",
+      "name": "GitHub ZIP rejects links, reserved paths and oversized downloads or expansions before publishing",
+      "passed": true
+    },
+    {
+      "file": "backend/tests/source-fetcher.test.ts",
+      "name": "only native Foreman execution fetches a declared GitHub archive and exposes the cached checkout",
+      "passed": true
+    },
+    {
+      "file": "backend/tests/source-fetcher.test.ts",
+      "name": "source fetcher exposes a canonical GitHub metadata endpoint",
+      "passed": true
+    },
+    {
+      "file": "backend/tests/source-fetcher.test.ts",
+      "name": "source fetcher tries registered Git identities and records the successful match",
+      "passed": true
+    },
+    {
+      "file": "backend/tests/source-fetcher.test.ts",
+      "name": "source fetcher falls back to anonymous access only after registered identities",
+      "passed": true
+    },
+    {
+      "file": "backend/tests/source-fetcher.test.ts",
+      "name": "project source preparation forwards a manually selected Git identity",
+      "passed": true
+    },
+    {
+      "file": "backend/tests/source-fetcher.test.ts",
+      "name": "manual source identities cannot fall back to another identity or an anonymous cache",
+      "passed": true
+    },
+    {
+      "file": "backend/tests/source-fetcher.test.ts",
+      "name": "source pack failure stops retries without caching or exposing another credential",
+      "passed": true
+    },
+    {
+      "file": "backend/tests/source-fetcher.test.ts",
+      "name": "source fetcher adopts a checkout prepared by the trusted Foreman",
+      "passed": true
+    },
+    {
+      "file": "backend/tests/source-fetcher.test.ts",
+      "name": "source checkout materializes safe symlinks and rejects links escaping the checkout",
+      "passed": true
+    },
+    {
+      "file": "backend/tests/source-fetcher.test.ts",
+      "name": "project source preparation mounts a Foreman-adopted checkout without fetching again",
+      "passed": true
+    },
+    {
+      "file": "backend/tests/git-http-transport.test.ts",
+      "name": "HttpGitTransport pushes a TypeScript pack after expected-ref discovery and reconciles by observe",
+      "passed": true
+    },
+    {
+      "file": "backend/tests/git-http-transport-v2.test.ts",
+      "name": "HttpGitTransport uses protocol v2 discovery, ls-refs and fetch",
+      "passed": true
+    },
+    {
+      "file": "backend/tests/git-http-transport-v2.test.ts",
+      "name": "protocol v2 fetch request still validates its object format",
+      "passed": true
+    },
+    {
+      "file": "backend/tests/git-http-transport-v2.test.ts",
+      "name": "HTTP discovery never retries authentication, missing repositories, malformed data or throttling as v1",
+      "passed": true
+    },
+    {
+      "file": "backend/tests/git-http-transport-v2.test.ts",
+      "name": "HTTP fetch falls back for missing v2 commands, selects only the authorized ref and validates all requested commits",
+      "passed": true
+    },
+    {
+      "file": "backend/tests/git-http-transport-v2.test.ts",
+      "name": "HttpGitTransport downgrades only the current fetch when v2 discovery is rejected",
+      "passed": true
+    },
+    {
+      "file": "backend/tests/git-sha256-http.test.ts",
+      "name": "Smart HTTP protocol negotiates SHA-256 object ids",
+      "passed": true
+    },
+    {
+      "file": "backend/tests/git-sha256-http.test.ts",
+      "name": "HttpGitTransport fetches a SHA-256 remote into a SHA-256 repository",
+      "passed": true
+    },
+    {
+      "file": "backend/tests/git-sha256-http.test.ts",
+      "name": "HttpGitTransport pushes a SHA-256 pack with 64-byte ref commands",
+      "passed": true
+    },
+    {
+      "file": "backend/tests/git-sha256-http.test.ts",
+      "name": "internal GitProjection advertises and serves SHA-256 refs",
+      "passed": true
+    },
+    {
+      "file": "backend/tests/git-gateway-v2.test.ts",
+      "name": "Git gateway serves v2 discovery, scoped fetch and revocation over real loopback HTTP",
+      "passed": true
+    },
+    {
+      "file": "backend/tests/git-gateway-v2.test.ts",
+      "name": "Git gateway rejects malformed commands and unadvertised object access without mutation",
+      "passed": true
+    },
+    {
+      "file": "backend/tests/git-gateway-v2.test.ts",
+      "name": "Git gateway supports initial push, atomic failure, partial success and deletion without a pack",
+      "passed": true
+    },
+    {
+      "file": "backend/tests/git-gateway-v2.test.ts",
+      "name": "Deleting the final branch preserves the gateway object format for the next push",
+      "passed": true
+    },
+    {
+      "file": "backend/tests/git-gateway-format.test.ts",
+      "name": "Git gateway persists SHA-256 history and verifies its recovery closure",
+      "passed": true
+    },
+    {
+      "file": "backend/tests/git-gateway-format.test.ts",
+      "name": "Git schema upgrade widens only narrow provider columns and preserves nullability",
+      "passed": true
+    },
+    {
+      "file": "backend/tests/git-manager-migration.test.ts",
+      "name": "legacy manager connections require explicit same-origin migration and honor identity revocation",
+      "passed": true
+    },
+    {
+      "file": "backend/tests/git-manager-migration.test.ts",
+      "name": "paired manager migration rejects local credentials and stale disconnects",
+      "passed": true
+    },
+    {
+      "file": "backend/tests/host-git.test.ts",
+      "name": "Deploy Key registration stays local and rotation or cross-repository reuse revokes the approval",
+      "passed": true
+    },
+    {
+      "file": "backend/tests/host-git.test.ts",
+      "name": "paired Git host transfers only the approved branch and reconciles a lost push reply after reconnect",
+      "passed": true
+    },
+    {
+      "file": "backend/tests/host-git.test.ts",
+      "name": "paired Deploy Key fetch and push use owner targets and reconcile without transmitting private identity",
+      "passed": true
+    },
+    {
+      "file": "backend/tests/host-git.test.ts",
+      "name": "paired node uses its local Vault for native-free HTTPS fetch, push and reconciliation",
+      "passed": true
+    },
+    {
+      "file": "backend/tests/host-git-network.test.ts",
+      "name": "paired Git Vault binds the precise HTTPS target, fences rotation and rejects legacy manager",
+      "passed": true
+    },
+    {
+      "file": "backend/tests/host-git-network.test.ts",
+      "name": "paired SSH validates host pins and local identities for encrypted deploy-key and agent SHA-256 transfers",
+      "passed": true
+    },
+    {
+      "file": "backend/tests/git-ssh.test.ts",
+      "name": "Git remote parsing preserves SSH user and separates host from port",
+      "passed": true
+    },
+    {
+      "file": "backend/tests/git-ssh.test.ts",
+      "name": "SSH packets round-trip and streaming decoder handles partial frames",
+      "passed": true
+    },
+    {
+      "file": "backend/tests/git-ssh.test.ts",
+      "name": "pinned SSH host key rejects unknown and changed keys",
+      "passed": true
+    },
+    {
+      "file": "backend/tests/git-ssh.test.ts",
+      "name": "SSH agent client parses identities and signs through an injected channel",
+      "passed": true
+    },
+    {
+      "file": "backend/tests/git-ssh.test.ts",
+      "name": "SSH agent client uses a native-free Windows named-pipe channel",
+      "passed": true
+    },
+    {
+      "file": "backend/tests/git-ssh.test.ts",
+      "name": "SSH Git command and unsupported transport have stable errors",
+      "passed": true
+    },
+    {
+      "file": "backend/tests/git-ssh-tcp.test.ts",
+      "name": "native-free SSH TCP transport completes KEX, encryption, publickey auth, channel and exec",
+      "passed": true
+    },
+    {
+      "file": "backend/tests/git-ssh-git-transport.test.ts",
+      "name": "SSH Git transport performs upload-pack fetch over one duplex session",
+      "passed": true
+    },
+    {
+      "file": "backend/tests/git-ssh-git-transport.test.ts",
+      "name": "SSH Git transport observes receive-pack refs and validates push status",
+      "passed": true
+    },
+    {
+      "file": "backend/tests/git-ssh-git-transport.test.ts",
+      "name": "SSH rejects a nonzero exit even after a valid advertisement, pack or report",
+      "passed": true
+    },
+    {
+      "file": "backend/tests/git-ssh-git-transport.test.ts",
+      "name": "SSH requires an explicitly requested ref and rechecks authorization before transmitting a pack",
+      "passed": true
+    },
+    {
+      "file": "backend/tests/git-ssh-policy.test.ts",
+      "name": "default application persists deploy key passphrases in Vault and verifies SSH fetch and push after restart",
+      "passed": true
+    },
+    {
+      "file": "backend/tests/git-ssh-policy.test.ts",
+      "name": "async application restricts the local SSH agent to live grants and caches only verified identities",
+      "passed": true
+    },
+    {
+      "file": "backend/tests/git-ssh-policy.test.ts",
+      "name": "SSH remote validation rejects ambiguous paths before URL normalization",
+      "passed": true
+    },
+    {
+      "file": "backend/tests/git-ssh-policy.test.ts",
+      "name": "SSH agent policy accepts only explicit local endpoints and reports unavailability",
+      "passed": true
+    },
+    {
+      "file": "backend/tests/git-ssh-policy.test.ts",
+      "name": "RSA SHA-2 and P-256 deploy keys sign once per pinned host verification",
+      "passed": true
+    },
+    {
+      "file": "backend/tests/git-connections-ssh.test.ts",
+      "name": "createApp keeps direct SSH fail-closed when no resolver is configured",
+      "passed": true
+    },
+    {
+      "file": "backend/tests/git-connections-ssh.test.ts",
+      "name": "createApp passes explicit GitConnectionsOptions to the direct SSH gateway",
+      "passed": true
+    },
+    {
+      "file": "backend/tests/git-connections-ssh.test.ts",
+      "name": "createAsyncApp passes explicit GitConnectionsOptions to the direct SSH gateway",
+      "passed": true
+    },
+    {
+      "file": "backend/tests/git-connections-ssh.test.ts",
+      "name": "GitConnections dispatches direct deploy-key SSH fetch through the TypeScript transport",
+      "passed": true
+    },
+    {
+      "file": "backend/tests/git-connections-ssh.test.ts",
+      "name": "GitConnections direct deploy-key push uses remote URL destination and reconcile semantics",
+      "passed": true
+    },
+    {
+      "file": "backend/tests/registry-native-free.test.ts",
+      "name": "freezes concurrent SHA-1 and SHA-256 Registry commits and restores their CAS bytes without Git",
+      "passed": true
+    },
+    {
+      "file": "backend/tests/registry-native-free.test.ts",
+      "name": "pins protected async snapshots to the source commit and rejects a corrupted digest mapping",
+      "passed": true
+    },
+    {
+      "file": "backend/tests/registry-native-free.test.ts",
+      "name": "repairs symbolic epoch refs atomically and preserves their branch when a ref lock conflicts",
+      "passed": true
+    },
+    {
+      "file": "backend/tests/registry-native-free.test.ts",
+      "name": "writes SHA-256 ChangeSet commits and rolls back Registry pointers without Git",
+      "passed": true
+    },
+    {
+      "file": "backend/tests/registry-native-free.test.ts",
+      "name": "adopts only a verified Registry commit and records host trust evidence without signature material",
+      "passed": true
+    },
+    {
+      "file": "backend/tests/backup-native-free.test.ts",
+      "name": "Registry backup round-trips SHA-1 and SHA-256 packed objects, refs and symbolic HEAD",
+      "passed": true
+    },
+    {
+      "file": "backend/tests/backup-native-free.test.ts",
+      "name": "Registry backup preserves a detached HEAD with no refs and an internal relative link",
+      "passed": true
+    },
+    {
+      "file": "backend/tests/backup-native-free.test.ts",
+      "name": "Registry backup detects a moving HEAD, a late ref and outstanding ref locks before publication",
+      "passed": true
+    },
+    {
+      "file": "backend/tests/backup-native-free.test.ts",
+      "name": "Registry verification rejects unsafe refs, missing blobs and extra objects even with matching checksums",
+      "passed": true
+    },
+    {
+      "file": "backend/tests/backup-native-free.test.ts",
+      "name": "Registry restore rejects indirect links and backup rejects unsafe paths and secret material",
+      "passed": true
+    },
+    {
+      "file": "backend/tests/backup-native-free.test.ts",
+      "name": "Registry restore discards a failed checkout before publishing the target",
+      "passed": true
+    },
+    {
+      "file": "backend/tests/backup-native-free.test.ts",
+      "name": "Machine backup checks late ref changes and restores committed and unborn repositories with CAS",
+      "passed": true
+    },
+    {
+      "file": "backend/tests/backup-native-free.test.ts",
+      "name": "Machine backup preserves SHA-256 and SHA-1 formats for packed and unborn repositories",
+      "passed": true
+    },
+    {
+      "file": "backend/tests/backup-native-free.test.ts",
+      "name": "Backup rejects an unknown object format instead of defaulting to SHA-1",
+      "passed": true
+    },
+    {
+      "file": "backend/tests/factory-release-native-free.test.ts",
+      "name": "candidate sha1 preserves modes and gitlinks, guards edits and reconciles its receipt",
+      "passed": true
+    },
+    {
+      "file": "backend/tests/factory-release-native-free.test.ts",
+      "name": "candidate sha256 preserves modes and gitlinks, guards edits and reconciles its receipt",
+      "passed": true
+    },
+    {
+      "file": "backend/tests/factory-release-native-free.test.ts",
+      "name": "source release builds a packed ref and candidate, checks the sealed slot and rehearses rollback",
+      "passed": true
+    },
+    {
+      "file": "backend/tests/git-runtime-native-free.test.ts",
+      "name": "advertises installed Git features only on local capacity and preserves remote reports",
+      "passed": true
+    },
+    {
+      "file": "backend/tests/git-runtime-native-free.test.ts",
+      "name": "release staging excludes test code and rejects Git and SSH helper executables",
+      "passed": true
+    },
+    {
+      "file": "backend/tests/git-runtime-native-free.test.ts",
+      "name": "runs the staged control plane doctor and execution node with no native tools",
+      "passed": true
+    }
+  ]
+}

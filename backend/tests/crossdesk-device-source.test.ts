@@ -105,6 +105,33 @@ test("CrossDesk projection sources retain the last receipt from a temporarily un
   await expect(source()).resolves.toEqual([first, second]);
 });
 
+test("CrossDesk projection sources drop fallback receipts after the stale window", async () => {
+  const first = {
+    id: "desktop:first", deviceId: "desktop:first", clusterId: "cluster-a", nodeId: "node-a",
+    machineId: "machine-a", surfaceId: "surface-a", title: "Windows", platform: "win32",
+    endpoint: "https://node-a.example.invalid/relay", token: "relay-a", status: "active" as const, connectionEpoch: 1,
+  };
+  const second = {
+    id: "desktop:second", deviceId: "desktop:second", clusterId: "cluster-a", nodeId: "node-b",
+    machineId: "machine-b", surfaceId: "surface-b", title: "Linux", platform: "linux",
+    endpoint: "https://node-b.example.invalid/relay", token: "relay-b", status: "active" as const, connectionEpoch: 1,
+  };
+  let clock = 0;
+  let secondAvailable = true;
+  const source = crossDeskProjectionSources([
+    { endpoint: "https://mao-a.example.invalid/api/v1/crossdesk/devices/relay-projections", token: "admin-token-a-123456", clusterId: "cluster-a" },
+    { endpoint: "https://mao-b.example.invalid/api/v1/crossdesk/devices/relay-projections", token: "admin-token-b-123456", clusterId: "cluster-a" },
+  ], async input => {
+    const host = new URL(String(input)).hostname;
+    if (host === "mao-b.example.invalid" && !secondAvailable) throw new Error("peer unavailable");
+    return Response.json({ projections: [host === "mao-a.example.invalid" ? first : second] });
+  }, { staleAfterMs: 1_000, now: () => clock });
+  await expect(source()).resolves.toEqual([first, second]);
+  secondAvailable = false;
+  clock = 1_001;
+  await expect(source()).resolves.toEqual([first]);
+});
+
 test("CrossDesk projection sources do not mask invalid or unauthorized peer receipts", async () => {
   const registration = {
     id: "desktop:healthy", deviceId: "desktop:healthy", clusterId: "cluster-a", nodeId: "node-a",

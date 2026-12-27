@@ -77,7 +77,8 @@ export class BrowserWorkbench {
     }
   }
   private status() {
-    return { ...this.chrome.status(), showWorkbench: this.showWorkbench };
+    return { ...this.chrome.status(), showWorkbench: this.showWorkbench,
+      ...(this.options.desktop && { desktop: this.options.desktop.status() }) };
   }
   private saveSettings(patch: {enabled?: boolean; showWorkbench?: boolean}, origin: string) {
     const update = this.settingsWrites.then(async () => {
@@ -399,10 +400,15 @@ export class BrowserWorkbench {
       }
       if (op === "retry" && method === "POST") { await body(); this.chrome.retry(); return json(this.status()); }
       if (op === "workspace" && method === "GET") {
-        if (!this.showWorkbench) return workbenchHidden();
+        // A local CrossDesk surface is an explicit workbench target. It stays
+        // visible when the browser workspace is hidden so enabling desktop
+        // control remains sufficient to open and watch that surface.
+        if (!this.showWorkbench && !this.options.desktop?.tab()) return workbenchHidden();
         const projection = this.workbenchProjection.signal;
         const tabs = await this.chrome.workspaceTabs();
-        return projection.aborted ? workbenchHidden() : json(tabs);
+        if (projection.aborted && !this.options.desktop?.tab()) return workbenchHidden();
+        const desktopTabs = this.options.desktop?.tabs?.() ?? (this.options.desktop?.tab() ? [this.options.desktop.tab()!] : []);
+        return json({tabs:[...tabs.tabs,...desktopTabs],defaultAccountId:tabs.defaultAccountId});
       }
       if (op === "accounts" && !id) {
         if (method === "GET") return json(await signedInBrowserAccounts(this.store,this.chrome));

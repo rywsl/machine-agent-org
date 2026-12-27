@@ -563,18 +563,45 @@ test("remote desktop retires a watched tab when a later frame is stale or oversi
   expect(oversized.tab()).toBeUndefined();
 });
 
-test("workbench state publishes all shared desktop tabs while keeping the viewer read-only",async()=>{
+test("workbench state publishes every platform desktop and keeps the viewer read-only until takeover",async()=>{
   const hub=new DesktopSharingHub();
-  hub.add({id:"win",desktop:fake("win")});
-  hub.add({id:"mac",desktop:fake("mac")});
+  hub.add({id:"win",desktop:fake("Windows")});
+  hub.add({id:"mac",desktop:fake("macOS")});
+  hub.add({id:"linux",desktop:fake("Linux")});
   const states:any[]=[];
+  const frames:Uint8Array[]=[];
   const chrome={status:()=>({enabled:false,state:"disabled"})} as ManagedBrowser;
   const viewer=new WorkbenchViewer(chrome,{} as BrowserAuthorizations,async()=>new Response(null,{status:404}),()=>{},
     {now:()=>new Date(),monotonic:()=>Date.now()/1000} as any,()=>true,undefined,hub);
-  viewer.open({data:{viewer},send(data){if(typeof data==="string")states.push(JSON.parse(data));return 1;},close(){},getBufferedAmount:()=>0});
+  viewer.open({data:{viewer},send(data){if(typeof data==="string")states.push(JSON.parse(data));else frames.push(data);return 1;},close(){},getBufferedAmount:()=>0});
   viewer.receive(JSON.stringify({type:"watch",workspace:true}));
   await new Promise(resolve=>setTimeout(resolve,10));
   const tabs=states.find(item=>item.type==="state")?.workspace?.tabs;
-  expect(tabs.map((item:any)=>item.id)).toEqual(["win","mac"]);
+  expect(tabs.map((item:any)=>item.id)).toEqual(["Windows","macOS","Linux"]);
+  expect(tabs.map((item:any)=>item.title)).toEqual(["Windows","macOS","Linux"]);
+  const desktop=tabs[0];
+  viewer.receive(JSON.stringify({type:"view",account:desktop.accountId,tab:desktop.id,width:640,height:480,scale:1,generation:1}));
+  await new Promise(resolve=>setTimeout(resolve,10));
+  expect(frames.length).toBeGreaterThan(0);
+  viewer.receive(JSON.stringify({type:"ack",generation:1}));
+  await new Promise(resolve=>setTimeout(resolve,5));
+  const offer=states.find(item=>item.type==="control" && item.path?.endsWith("/tabs/Windows"));
+  expect(offer).toMatchObject({owner:"free"});
+  viewer.receive(JSON.stringify({type:"command",id:1,generation:1,path:offer.path+"/input",body:{token:"missing",input:{type:"text",text:"blocked"}}}));
+  await new Promise(resolve=>setTimeout(resolve,5));
+  expect(states.find(item=>item.type==="result"&&item.id===1)?.ok).toBe(false);
+  viewer.receive(JSON.stringify({type:"command",id:2,generation:1,path:offer.path+"/takeover",body:{challenge:offer.challenge}}));
+  await new Promise(resolve=>setTimeout(resolve,10));
+  const lease=states.find(item=>item.type==="result"&&item.id===2)?.result;
+  expect(lease?.token).toBeString();
+  viewer.receive(JSON.stringify({type:"command",id:3,generation:1,path:offer.path+"/input",body:{token:lease.token,input:{type:"text",text:"allowed"}}}));
+  await new Promise(resolve=>setTimeout(resolve,5));
+  expect(states.find(item=>item.type==="result"&&item.id===3)?.ok).toBe(true);
+  viewer.receive(JSON.stringify({type:"command",id:4,generation:1,path:offer.path+"/handback",body:{token:lease.token}}));
+  await new Promise(resolve=>setTimeout(resolve,10));
+  expect(states.find(item=>item.type==="result"&&item.id===4)?.ok).toBe(true);
+  viewer.receive(JSON.stringify({type:"command",id:5,generation:1,path:offer.path+"/input",body:{token:lease.token,input:{type:"text",text:"blocked-after-handback"}}}));
+  await new Promise(resolve=>setTimeout(resolve,5));
+  expect(states.find(item=>item.type==="result"&&item.id===5)?.ok).toBe(false);
   viewer.close();
 });

@@ -41,6 +41,7 @@
 6. 写调用按 `projectionId + requestId` 保存目标节点回执。已完成请求只返回原结果，未确定请求返回 reconciliation-required，禁止自动重放。
 7. 本阶段提供 AsyncStateDatabase 本地实现、双节点进程内 fixture 和两个真实 Bun 子进程的本机回环 HTTP harness。进程级 harness 使用独立 SQLite 根目录、独立 HTTP 端口，并验证 CrossDesk 桌面投影、默认观看、显式接管/交还、MCP 写租约、调用回执和旧来源代次 fencing。它是自包含的网络进程验收，不等同于公网或多主机部署。
 8. 目标节点使用 `ClusterCapabilityTargetDirectory` 维护 Machine、runtime 和 source 的进程内 provider 绑定。`register`、`replace` 和 `revoke` 均按完整投影身份围栏。替换会先安装新绑定，再关闭旧 provider，因此旧代次立即失败关闭。每次 `resolve` 都执行 ready callback，回调返回 false 或抛错时均失败关闭。
+9. Workbench 将本机和集群 CrossDesk surface 合并为同一组 desktop tabs。浏览器工作台默认只读，只有收到当前 generation 的显式 takeover challenge 才能写入，handback 后旧 token 立即失效。Windows、macOS 和 Linux 使用各自平台标题，桌面控制启用后即使浏览器工作台开关关闭也可通过 `/workspace` 读取桌面 tab。
 
 ## 6. 错误
 

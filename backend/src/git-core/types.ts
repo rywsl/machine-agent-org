@@ -2,12 +2,14 @@ import type { GitObject, GitObjects } from "../machine-git-pack";
 
 export type ObjectId = string;
 export type GitObjectKind = GitObject["kind"];
-export type GitObjectFormatName = "sha1";
+export type GitObjectFormatName = "sha1" | "sha256";
 
 export type GitObjectFormat = {
   name: GitObjectFormatName;
-  oidBytes: 20;
-  oidHexLength: 40;
+  oidBytes: 20 | 32;
+  oidHexLength: 40 | 64;
+  hashAlgorithm: "sha1" | "sha256";
+  packChecksumBytes: 20 | 32;
 };
 
 export type RefName = string;
@@ -53,10 +55,11 @@ export type FsckReceipt = { objects: number; refs: number };
 export type BundleReceipt = { refs: Map<RefName, ObjectId>; objects: GitObjects };
 export type PackReceipt = { objects: GitObjects; bytes: number };
 
-export const SHA1_FORMAT: GitObjectFormat = { name: "sha1", oidBytes: 20, oidHexLength: 40 };
+export const SHA1_FORMAT: GitObjectFormat = { name: "sha1", oidBytes: 20, oidHexLength: 40, hashAlgorithm: "sha1", packChecksumBytes: 20 };
+export const SHA256_FORMAT: GitObjectFormat = { name: "sha256", oidBytes: 32, oidHexLength: 64, hashAlgorithm: "sha256", packChecksumBytes: 32 };
 
-export function isObjectId(value: unknown): value is ObjectId {
-  return typeof value === "string" && /^[0-9a-f]{40}$/.test(value);
+export function isObjectId(value: unknown, format: GitObjectFormat = SHA1_FORMAT): value is ObjectId {
+  return typeof value === "string" && new RegExp(`^[0-9a-f]{${format.oidHexLength}}$`).test(value);
 }
 
 export function isValidRefName(value: unknown): value is RefName {
@@ -65,8 +68,8 @@ export function isValidRefName(value: unknown): value is RefName {
   return value.split("/").every(part => part !== "." && part !== ".." && !part.endsWith(".") && !part.endsWith(".lock"));
 }
 
-export function assertObjectId(value: unknown): ObjectId {
-  if (!isObjectId(value)) throw new GitCoreError("GIT_OBJECT_INVALID", "invalid Git object id");
+export function assertObjectId(value: unknown, format: GitObjectFormat = SHA1_FORMAT): ObjectId {
+  if (!isObjectId(value, format)) throw new GitCoreError("GIT_OBJECT_INVALID", `invalid ${format.name} Git object id`);
   return value;
 }
 

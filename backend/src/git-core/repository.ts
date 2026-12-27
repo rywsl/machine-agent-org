@@ -9,7 +9,7 @@ const text = new TextDecoder();
 const utf8 = new TextEncoder();
 const maxArchiveFiles = 100_000;
 
-function detectObjectFormat(root: string): GitObjectFormat {
+export function detectGitObjectFormat(root: string): GitObjectFormat {
   try {
     const config = readFileSync(join(root, "config"), "utf8");
     if (/^\s*objectFormat\s*=\s*sha256\s*$/im.test(config)) return { name: "sha256", oidBytes: 32, oidHexLength: 64, hashAlgorithm: "sha256", packChecksumBytes: 32 };
@@ -126,7 +126,7 @@ export class GitRepository {
   readonly refs: GitRefStore;
   readonly objectFormat: GitObjectFormat;
   constructor(readonly root: string, format?: GitObjectFormat) {
-    this.objectFormat = format ?? detectObjectFormat(root);
+    this.objectFormat = format ?? detectGitObjectFormat(root);
     this.objects = new LooseObjectStore(root, this.objectFormat);
     this.refs = new GitRefStore(root, isValidRefName, this.objectFormat);
   }

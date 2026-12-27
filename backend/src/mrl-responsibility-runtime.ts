@@ -303,6 +303,11 @@ export function buildMachineResponsibilityClosureSpec(input: MachineResponsibili
       transitions.push({ from: status, to: "failed_terminal", event: "failure", owner: currentOwner, handoffTo: backup, deadlineSeconds: 0 });
       transitions.push({ from: status, to: "failed_terminal", event: "timeout", owner: currentOwner, handoffTo: backup, deadlineSeconds: 0 });
       transitions.push({ from: status, to: "taken_over", event: "unknown_effect", owner: currentOwner, handoffTo: backup, deadlineSeconds: 0 });
+      // A concrete lifecycle handoff keeps the same operational status but
+      // starts a new authority generation. Close the current proof case at
+      // the takeover terminal so the receipt records the owner change and
+      // never treats the old owner as responsible for the next generation.
+      transitions.push({ from: status, to: "taken_over", event: "handoff", owner: currentOwner, handoffTo: backup, deadlineSeconds: 0 });
     }
   } else if (!currentTerminal && !explicitTransitions) {
     states.push({ name: "succeeded", terminal: true }, { name: "failed_terminal", terminal: true }, { name: "taken_over", terminal: true });

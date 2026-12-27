@@ -141,6 +141,8 @@ test("production adapter proves the complete lifecycle domain and closes each ge
   expect(runtime.spec.states.find(item => item.name === "retired")).toMatchObject({ terminal: true });
   expect(runtime.spec.transitions.some(item => item.from === "starting" && item.event === "ready" && item.to === "ready")).toBe(true);
   expect(runtime.spec.transitions.some(item => item.from === "stopped" && item.event === "start" && item.to === "starting")).toBe(true);
+  expect(runtime.spec.transitions.some(item => item.from === "ready" && item.event === "handoff"
+    && item.to === "taken_over" && item.handoffTo === backup)).toBe(true);
   const configuration = proveMachineResponsibilityClosure({
     lifecycle: { status: "published", accountableOwner: owner, kind: "configuration" },
     backup,

@@ -1,0 +1,60 @@
+:root {
+  color-scheme: light;
+  --page: #f4f7f8;
+  --surface: #ffffff;
+  --surface-muted: #eef3f4;
+  --line: #d5e0e3;
+  --ink: #13212a;
+  --muted: #5c6d76;
+  --accent: #176b75;
+  --accent-soft: #dceff0;
+  --good: #19744c;
+  --warning: #a36516;
+  --danger: #b83343;
+  --shadow: 0 16px 40px rgba(30, 52, 61, .08);
+}
+
+* { box-sizing: border-box; }
+html, body { min-height: 100%; }
+body { margin: 0; background: var(--page); color: var(--ink); font: 15px/1.5 system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+a { color: inherit; text-decoration: none; }
+button { font: inherit; }
+.shell { min-height: 100vh; display: grid; grid-template-columns: 248px minmax(0, 1fr); }
+.sidebar { padding: 24px 18px; background: #13242b; color: #e9f2f3; }
+.brand { display: flex; gap: 10px; align-items: center; font-weight: 700; letter-spacing: .02em; }
+.brand-mark { width: 30px; height: 30px; display: grid; place-items: center; border-radius: 9px; color: #12353a; background: #a6e0dc; font-weight: 800; }
+.nav { display: grid; gap: 8px; margin-top: 42px; }
+.nav a { padding: 10px 12px; border-radius: 9px; color: #b8c9cc; }
+.nav a[aria-current="page"], .nav a:hover { background: rgba(166, 224, 220, .14); color: #fff; }
+.main { min-width: 0; padding: 28px clamp(18px, 4vw, 56px); }
+.topbar { display: flex; justify-content: space-between; align-items: flex-start; gap: 20px; margin-bottom: 26px; }
+.eyebrow { color: var(--muted); font-size: 12px; letter-spacing: .09em; text-transform: uppercase; }
+h1 { margin: 4px 0; font-size: clamp(25px, 3vw, 36px); line-height: 1.15; }
+h2 { margin: 0; font-size: 20px; }
+.muted { color: var(--muted); }
+.status { display: inline-flex; align-items: center; gap: 7px; padding: 7px 10px; border: 1px solid var(--line); border-radius: 999px; background: var(--surface); font-weight: 650; }
+.status-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
+.status-ready .status-dot { background: var(--good); }
+.status-degraded .status-dot { background: var(--warning); }
+.status-blocked .status-dot { background: var(--danger); }
+.grid { display: grid; gap: 16px; }
+.summary-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.card { background: var(--surface); border: 1px solid var(--line); border-radius: 16px; box-shadow: var(--shadow); padding: 20px; }
+.metric { min-height: 118px; }
+.metric strong { display: block; margin-top: 14px; font-size: 28px; }
+.content-grid { grid-template-columns: minmax(0, 1.35fr) minmax(300px, .65fr); margin-top: 16px; }
+.card-heading { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 18px; }
+.binding-list { display: grid; gap: 10px; }
+.binding { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 12px; align-items: center; padding: 13px 0; border-top: 1px solid var(--line); }
+.binding:first-child { border-top: 0; padding-top: 0; }
+.binding-name { font-weight: 700; }
+.binding-meta { color: var(--muted); font-size: 13px; }
+.pill { display: inline-flex; padding: 4px 8px; border-radius: 7px; background: var(--surface-muted); color: var(--muted); font-size: 12px; font-weight: 700; }
+.action-list { display: grid; gap: 10px; }
+.action { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 12px; border: 1px solid var(--line); border-radius: 10px; background: #fbfcfc; }
+.action button { border: 0; border-radius: 8px; padding: 8px 12px; background: var(--accent); color: #fff; cursor: pointer; }
+.action button:disabled { opacity: .55; cursor: wait; }
+.empty { padding: 22px 0; color: var(--muted); }
+.error { padding: 14px; border-radius: 10px; background: #fff0f1; color: var(--danger); }
+@media (max-width: 900px) { .shell { grid-template-columns: 1fr; } .sidebar { padding: 14px 18px; } .nav { display: flex; overflow-x: auto; margin-top: 16px; } .nav a { white-space: nowrap; } .summary-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } .content-grid { grid-template-columns: 1fr; } }
+@media (max-width: 520px) { .main { padding: 22px 14px; } .topbar { display: grid; } .summary-grid { grid-template-columns: 1fr; } .card { padding: 16px; } }

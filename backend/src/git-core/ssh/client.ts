@@ -400,7 +400,7 @@ export class SshClientSession {
   async exec(command: string, signal?: AbortSignal): Promise<Uint8Array> {
     const request = Buffer.concat([
       Buffer.from([MSG.channelRequest]),
-      sshU32(this.channelId),
+      sshU32(this.remoteChannel),
       sshString("exec"),
       bool(true),
       sshString(command),
@@ -422,7 +422,7 @@ export class SshClientSession {
           const adjustment = 2 ** 20 - this.window;
           await this.connection.writePacket(Buffer.concat([
             Buffer.from([MSG.channelWindowAdjust]),
-            sshU32(this.channelId),
+            sshU32(this.remoteChannel),
             sshU32(adjustment),
           ]));
           this.window = 2 ** 20;
@@ -451,7 +451,7 @@ export class SshClientSession {
       }
     }
     if (requestResult === "failure") throw new SshTransportError(sshErrorCodes.protocol, "SSH exec request failed");
-    await this.connection.writePacket(Buffer.concat([Buffer.from([MSG.channelClose]), sshU32(this.channelId)]));
+    await this.connection.writePacket(Buffer.concat([Buffer.from([MSG.channelClose]), sshU32(this.remoteChannel)]));
     return Buffer.concat(output);
   }
 
@@ -468,6 +468,12 @@ export class SshClientSession {
     const keyAlgorithm = readSshString(publicKey, 0).value.toString("ascii");
     if (algorithm.startsWith("rsa-sha2-") && keyAlgorithm !== "ssh-rsa") {
       throw new SshTransportError(sshErrorCodes.protocol, "SSH RSA public key blob has an invalid algorithm");
+    }
+    if (algorithm === "ssh-ed25519" && keyAlgorithm !== "ssh-ed25519") {
+      throw new SshTransportError(sshErrorCodes.protocol, "SSH Ed25519 public key blob has an invalid algorithm");
+    }
+    if (algorithm === "ecdsa-sha2-nistp256" && keyAlgorithm !== algorithm) {
+      throw new SshTransportError(sshErrorCodes.protocol, "SSH ECDSA public key blob has an invalid algorithm");
     }
     const requestWithoutSignature = Buffer.concat([
       Buffer.from([MSG.userauthRequest]),

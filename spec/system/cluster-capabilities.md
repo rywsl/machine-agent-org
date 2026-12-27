@@ -13,6 +13,8 @@
 - 实现：`backend/src/capabilities/cluster-resolver.ts#registryBackedClusterCapabilityResolver`
 - 实现：`backend/src/capabilities/cluster-resolver.ts#guardedClusterCapabilityTargetResolver`
 - 实现：`backend/src/capabilities/cluster-resolver.ts#inProcessClusterCapabilityRelayClient`
+- 实现：`backend/src/capabilities/cluster-target-directory.ts#ClusterCapabilityTargetDirectory`
+- 实现：`backend/src/capabilities/cluster-target-directory.ts#matchesClusterCapabilityTargetIdentity`
 - 接线类型：`backend/src/capabilities/common.ts#ClusterCapabilityProjectionRef`
 
 ## 3. 接口
@@ -33,10 +35,11 @@
    写调用获得的租约由 HTTP 和进程内 relay client 在长调用期间自动续期。续期失败会停止自动提交并把外部效果标为待核对，禁止盲目重放。
 6. 写调用按 `projectionId + requestId` 保存目标节点回执。已完成请求只返回原结果，未确定请求返回 reconciliation-required，禁止自动重放。
 7. 本阶段提供 AsyncStateDatabase 本地实现和双节点进程内 fixture。真实 MAO 多进程网络部署仍是独立外部验收，不由本组件伪造。
+8. 目标节点使用 `ClusterCapabilityTargetDirectory` 维护 Machine、runtime 和 source 的进程内 provider 绑定。`register`、`replace` 和 `revoke` 均按完整投影身份围栏。替换会先安装新绑定，再关闭旧 provider，因此旧代次立即失败关闭。每次 `resolve` 都执行 ready callback，回调返回 false 或抛错时均失败关闭。
 
 ## 6. 错误
 
-常见错误包括 `CLUSTER_CAPABILITY_INVALID`、`CLUSTER_CAPABILITY_FORBIDDEN`、`CLUSTER_CAPABILITY_NOT_FOUND`、`CLUSTER_CAPABILITY_LEASE_HELD`、`CLUSTER_CAPABILITY_LEASE_INVALID`、`CLUSTER_CAPABILITY_LEASE_STALE` 和 `CLUSTER_CAPABILITY_EVENT_INVALID`。
+常见错误包括 `CLUSTER_CAPABILITY_INVALID`、`CLUSTER_CAPABILITY_FORBIDDEN`、`CLUSTER_CAPABILITY_NOT_FOUND`、`CLUSTER_CAPABILITY_LEASE_HELD`、`CLUSTER_CAPABILITY_LEASE_INVALID`、`CLUSTER_CAPABILITY_LEASE_STALE`、`CLUSTER_CAPABILITY_EVENT_INVALID`、`CLUSTER_CAPABILITY_TARGET_UNAVAILABLE`、`CLUSTER_CAPABILITY_TARGET_STALE`、`CLUSTER_CAPABILITY_TARGET_ALREADY_REGISTERED`、`CLUSTER_CAPABILITY_TARGET_INVALID`、`CLUSTER_CAPABILITY_LIFECYCLE_UNAVAILABLE` 和 `CLUSTER_CAPABILITY_TARGET_CLOSE_FAILED`。
 
 ## 7. 验收测试
 
@@ -50,6 +53,11 @@
 - 验收：`backend/tests/cluster-capability-relay.test.ts#cluster relay fences catalog digest, connection epoch and write lease`
 - 验收：`backend/tests/cluster-capability-resolver.test.ts#registry-backed resolver traverses a local two-node relay for tools, resources and prompts`
 - 验收：`backend/tests/cluster-capability-resolver.test.ts#registry-backed resolver fails closed on stale and revoked projections`
+- 验收：`backend/tests/cluster-capability-target-directory.test.ts#target directory fails closed for an unregistered projection`
+- 验收：`backend/tests/cluster-capability-target-directory.test.ts#target directory requires an exact machine/runtime/source identity`
+- 验收：`backend/tests/cluster-capability-target-directory.test.ts#target directory fails closed when the runtime is not ready`
+- 验收：`backend/tests/cluster-capability-target-directory.test.ts#replace fences the old projection before closing its provider`
+- 验收：`backend/tests/cluster-capability-target-directory.test.ts#revoke removes the target and closes its provider`
 
 ## 8. 错误示范与正确示范
 
@@ -57,4 +65,4 @@
 
 ## 9. 风险与注意事项
 
-目标 resolver 由宿主通过 `guardedClusterCapabilityTargetResolver` 绑定 Machine runtime `ready`、应用生命周期和协议 Provider 的实际可用性。`registryBackedClusterCapabilityResolver` 每次打开 Catalog 都重新读取本机受保护 registry，撤销、过期、代次变化或元数据冲突都会失败关闭。registry 会在 relay 调用前复核 lifecycleRef、runtime 身份、sourceRevision、sourceGeneration、catalogDigest 和 connectionEpoch，不会替目标 resolver 猜测 Machine 状态。
+目标 resolver 可由宿主通过 `ClusterCapabilityTargetDirectory.asResolver()` 绑定 Machine runtime `ready`、应用生命周期和协议 Provider 的实际可用性。目录在每次 resolve 时复核 projection 的 Machine、runtime、source、revision、generation、lifecycle、catalog digest 和 connection epoch，旧代次不会继续访问 provider。`registryBackedClusterCapabilityResolver` 每次打开 Catalog 都重新读取本机受保护 registry，撤销、过期、代次变化或元数据冲突都会失败关闭。registry 会在 relay 调用前复核 lifecycleRef、runtime 身份、sourceRevision、sourceGeneration、catalogDigest 和 connectionEpoch，不会替目标 resolver 猜测 Machine 状态。

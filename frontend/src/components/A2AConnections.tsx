@@ -17,7 +17,7 @@ function errorLabel(error: unknown, locale: Locale) {
   const code = error instanceof ApiError ? (error.payload as {code?: string} | null)?.code : undefined;
   const labels = {
     A2A_CARD_INVALID: "无法读取兼容的 Agent Card",
-    A2A_URL_INVALID: "请填写公开的 HTTPS 地址",
+    A2A_URL_INVALID: "请填写公开的 HTTP(S) 地址",
     A2A_TOKEN_INVALID: "请检查 Bearer 凭据",
     A2A_IDENTITY_CONFLICT: "身份或凭据与现有连接冲突",
     A2A_GRANT_INVALID: "请检查授权范围",
@@ -228,7 +228,7 @@ function Pairing(props: SettingsProps) {
     <summary>{tr(locale, "添加连接")}</summary>
     {!card ? <form className="a2a-row" onSubmit={event => { event.preventDefault(); void preview(); }}>
       <label className="config-field"><span>{tr(locale, "对方的 Agent Card 地址")}</span>
-        <input type="url" required pattern="https://.+" placeholder="https://agent.example/.well-known/agent-card.json"
+        <input type="url" required pattern="https?://.+" placeholder="http://agent.example/.well-known/agent-card.json"
           value={url} disabled={checking} onChange={event => setUrl(event.target.value)} />
       </label>
       <button className="secondary-button" type="submit" disabled={props.busy || checking}>
@@ -255,9 +255,9 @@ function Listener({ data, save, busy }: SettingsProps) {
     <label className="a2a-check"><input type="checkbox" checked={enabled} disabled={busy}
       onChange={event => setEnabled(event.target.checked)} />{tr(locale, "接收外部 Agent 的连接申请")}</label>
     <div className="a2a-row">
-      <label className="config-field"><span>{tr(locale, "本机公开 HTTPS 根地址")}</span>
+      <label className="config-field"><span>{tr(locale, "本机公开 HTTP(S) 根地址")}</span>
         <input type="url" required={enabled} disabled={busy} value={url} onChange={event => setUrl(event.target.value)}
-          placeholder="https://factory.example" pattern="https://.+" />
+          placeholder="http://factory.example" pattern="https?://.+" />
       </label>
       <button type="submit" className="secondary-button" disabled={busy || (enabled === data.enabled && url === data.publicUrl)}>
         {tr(locale, "保存")}

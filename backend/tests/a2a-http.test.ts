@@ -22,7 +22,7 @@ const card = {
 const { supportedInterfaces: [binding], ...summary } = card;
 const add = { action: "add", card: { ...summary, ...binding, endpoint: binding.url },
   receiveToken: known, sendToken: "outbound".repeat(6), foreman: true, operatorIds: [] };
-const configure = { action: "configure", enabled: true, publicUrl: "https://factory.example" };
+const configure = { action: "configure", enabled: true, publicUrl: "http://factory.example:8787" };
 const intro = { metadata: { agentCard: card } };
 const message = { messageId: "m-1", role: "ROLE_USER", parts: [{ text: "First request" }] };
 const configuration = { returnImmediately: true };
@@ -127,6 +127,7 @@ test("both servers restrict A2A administration and publish only the Foreman with
     }
     expect((await request(admin, known)).status).toBe(401);
     expect((await settings()).items).toHaveLength(0);
+    expect((await settings()).publicUrl).toBe("https://factory.example");
     await settings(configure);
     const published = await (await request(discovery)).json();
     expect(published.supportedInterfaces).toEqual([{ protocolBinding: "JSONRPC", protocolVersion: "1.0", url: configure.publicUrl + target }]);

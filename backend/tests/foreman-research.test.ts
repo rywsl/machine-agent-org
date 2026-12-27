@@ -16,6 +16,25 @@ test("research fetch validates public HTTPS URLs and blocks SSRF addresses", asy
   })).rejects.toMatchObject({ code: "RESEARCH_PRIVATE_ADDRESS" });
 });
 
+test("research HTTP remains opt-in and still requires a public destination", async () => {
+  const calls: string[] = [];
+  const document = await fetchResearchUrl("http://example.com:8080/card", {
+    allowHttp: true,
+    lookup: publicLookup,
+    fetcher: async input => {
+      calls.push(String(input));
+      return new Response("ok", { status: 200 });
+    },
+  });
+  expect(document.status).toBe(200);
+  expect(calls).toEqual(["http://example.com:8080/card"]);
+  await expect(fetchResearchUrl("http://example.com", {
+    allowHttp: true,
+    lookup: async () => [{ address: "192.168.1.20", family: 4 }],
+    fetcher: async () => new Response("should not be called"),
+  })).rejects.toMatchObject({ code: "RESEARCH_PRIVATE_ADDRESS" });
+});
+
 test("research normalizes a single Markdown link before fetching", async () => {
   const calls: string[] = [];
   await fetchResearchUrl("[Example](https://example.com/page)", {

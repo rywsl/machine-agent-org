@@ -11,6 +11,7 @@ export type ResearchLookup = (hostname: string, signal?: AbortSignal) => Promise
 export type ForemanResearchOptions = {
   fetcher?: typeof fetch;
   lookup?: ResearchLookup;
+  allowHttp?: boolean;
   maxBytes?: number;
   maxBodyBytes?: number;
   maxRedirects?: number;
@@ -239,11 +240,14 @@ export async function defaultResearchLookup(hostname: string, signal?: AbortSign
   return addresses;
 }
 
-function validateUrl(value: string): URL {
+function validateUrl(value: string, allowHttp = false): URL {
   let url: URL;
-  try { url = new URL(value); } catch { throw error("RESEARCH_URL_INVALID", "研究地址必须是合法 HTTPS URL", value); }
-  if (url.protocol !== "https:" || url.username || url.password || (url.port && url.port !== "443") || !url.hostname) {
-    throw error("RESEARCH_URL_INVALID", "研究地址必须使用公开 HTTPS 且不能包含凭据或非标准端口", value);
+  try { url = new URL(value); } catch { throw error("RESEARCH_URL_INVALID", "研究地址必须是合法 HTTP(S) URL", value); }
+  if ((url.protocol !== "https:" && !(allowHttp && url.protocol === "http:"))
+    || url.username || url.password || (!allowHttp && url.port && url.port !== "443") || !url.hostname) {
+    throw error("RESEARCH_URL_INVALID", allowHttp
+      ? "研究地址必须使用 HTTP(S) 且不能包含凭据"
+      : "研究地址必须使用公开 HTTPS 且不能包含凭据或非标准端口", value);
   }
   const hostname = hostnameOf(url);
   if (localHostnames.has(hostname) || hostname.endsWith(".localhost") || hostname.endsWith(".local")
@@ -261,8 +265,8 @@ export function normalizeResearchUrl(value: string): string {
   return markdown?.[1] ?? trimmed;
 }
 
-export async function resolvePublicResearchUrl(value: string, lookup: ResearchLookup, signal?: AbortSignal): Promise<URL> {
-  const url = validateUrl(normalizeResearchUrl(value));
+export async function resolvePublicResearchUrl(value: string, lookup: ResearchLookup, signal?: AbortSignal, allowHttp = false): Promise<URL> {
+  const url = validateUrl(normalizeResearchUrl(value), allowHttp);
   const hostname = hostnameOf(url);
   if (!isIP(hostname)) {
     let addresses: readonly ResearchAddress[];
@@ -403,7 +407,7 @@ export async function fetchResearchUrl(input: string | ResearchRequest, options:
   const body = request.body === undefined ? undefined : typeof request.body === "string" ? new TextEncoder().encode(request.body) : request.body;
   if (body && body.byteLength > maxBodyBytes) throw error("RESEARCH_REQUEST_TOO_LARGE", "研究请求体超过大小上限", request.url);
   if (body && (method === "GET" || method === "HEAD")) throw error("RESEARCH_REQUEST_INVALID", "GET 和 HEAD 研究请求不能携带请求体", request.url);
-  let url = await resolvePublicResearchUrl(request.url, lookup, signal);
+  let url = await resolvePublicResearchUrl(request.url, lookup, signal, options.allowHttp);
   const requestedUrl = url.href;
   let currentMethod = method;
   let currentBody = body;
@@ -426,7 +430,7 @@ export async function fetchResearchUrl(input: string | ResearchRequest, options:
       const location = response.headers.get("location");
       if (!location) throw error("RESEARCH_REDIRECT_INVALID", "研究响应缺少有效重定向地址", url.href);
       const previousUrl = url;
-      try { url = await resolvePublicResearchUrl(new URL(location, url).href, lookup, timeout.signal); }
+      try { url = await resolvePublicResearchUrl(new URL(location, url).href, lookup, timeout.signal, options.allowHttp); }
       catch (cause) { if (cause instanceof ForemanResearchError) throw error("RESEARCH_REDIRECT_INVALID", cause.message, url.href); throw cause; }
       if (response.status === 303 && currentMethod !== "HEAD" || (response.status === 301 || response.status === 302) && currentMethod === "POST") {
         currentMethod = "GET";

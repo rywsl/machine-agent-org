@@ -117,15 +117,15 @@ export class A2ARegistry {
     });
   }
 
-  async settings(): Promise<A2ADirectory> {
+  async settings(publicUrlFallback?: string): Promise<A2ADirectory> {
     const db = (await this.ledger()).db;
     const {enabled,publicUrl,items} = await load(db);
-    return {enabled, publicUrl, items:items.map(visible), ...await choices(db)};
+    return {enabled, publicUrl: publicUrl || publicUrlFallback || "", items:items.map(visible), ...await choices(db)};
   }
 
-  async publicCard() {
+  async publicCard(publicUrlFallback?: string) {
     const directory = await load((await this.ledger()).db);
-    return directory.enabled ? foremanCard(directory.publicUrl) : undefined;
+    return directory.enabled ? foremanCard(directory.publicUrl || publicUrlFallback || "") : undefined;
   }
 
   private async review(actor: Actor, args: Fields, active: ()=>boolean|Promise<boolean>) {
@@ -148,7 +148,7 @@ export class A2ARegistry {
     });
   }
 
-  async administer(input: unknown) {
+  async administer(input: unknown, publicUrlFallback?: string) {
     if (!object(input)) reject("A2A_ARGUMENTS_INVALID");
     let fresh: string | undefined;
     let retire: string | undefined;
@@ -157,7 +157,10 @@ export class A2ARegistry {
       await this.change(async (directory,db,ledger) => {
         if (input.action === "configure") {
           if (typeof input.enabled !== "boolean") reject("A2A_ARGUMENTS_INVALID");
-          directory.publicUrl = !input.publicUrl && !input.enabled ? "" : https(input.publicUrl,true);
+          const publicUrl = typeof input.publicUrl === "string" && input.publicUrl.trim()
+            ? input.publicUrl : input.enabled ? publicUrlFallback : "";
+          directory.publicUrl = publicUrl ? https(publicUrl,true) : "";
+          if (input.enabled && !directory.publicUrl) reject("A2A_URL_INVALID");
           directory.enabled = input.enabled;
           return;
         }

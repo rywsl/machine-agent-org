@@ -10,9 +10,9 @@ export function object(value: unknown): value is Fields {
 }
 export function reject(code: string): never { throw new Error(code); }
 export function https(value: unknown, originOnly = false): string {
-  if (typeof value !== "string" || value.length > 1024 || !/^https:\/\//i.test(value)) reject("A2A_URL_INVALID");
+  if (typeof value !== "string" || value.length > 1024 || !/^https?:\/\//i.test(value)) reject("A2A_URL_INVALID");
   const url = URL.parse(value);
-  if (!url || url.username || url.password || url.port || url.search || url.hash || originOnly && url.pathname !== "/")
+  if (!url || url.username || url.password || url.search || url.hash || originOnly && url.pathname !== "/")
     reject("A2A_URL_INVALID");
   return originOnly ? url.origin : url.href;
 }
@@ -54,11 +54,11 @@ export function agentCard(value: unknown, projected = false): A2ACard {
   };
 }
 
-export async function previewCard(input: unknown, options: Pick<ForemanResearchOptions,"lookup"|"fetcher"> = {}) {
+export async function previewCard(input: unknown, options: Pick<ForemanResearchOptions,"lookup"|"fetcher"|"allowHttp"> = {}) {
   const url = https(input);
   try {
     const result = await fetchResearchUrl({url, headers: {accept: "application/json"}},
-      {...options, maxRedirects: 0, maxBytes: 128 * 1024, timeoutMs: 10000}, AbortSignal.timeout(10000));
+      {...options, allowHttp: true, maxRedirects: 0, maxBytes: 128 * 1024, timeoutMs: 10000}, AbortSignal.timeout(10000));
     return agentCard(JSON.parse(new TextDecoder().decode(result.bytes)));
   } catch { return reject("A2A_CARD_INVALID"); }
 }

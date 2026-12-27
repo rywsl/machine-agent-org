@@ -48,8 +48,8 @@ async function factory(origin: string, transport: ReturnType<typeof offlineTrans
 
 test("two offline A2A directories authenticate introductions and isolate Operator and Foreman grants", async () => {
   const transport = offlineTransport();
-  const a = await factory("https://sender.example.com", transport);
-  const b = await factory("https://receiver.example.com", transport);
+  const a = await factory("http://sender.example.com:8787", transport);
+  const b = await factory("http://receiver.example.com:8788", transport);
   try {
     const system = await a.store.createBusinessSystem({ name: "Packaging" });
     const station = await a.store.createBusinessUnit({ id: "station-1", kind: "operator", name: "Packaging worker",

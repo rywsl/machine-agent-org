@@ -7,24 +7,24 @@
 | Goal | Action in **Settings → A2A connections** |
 | --- | --- |
 | Contact a peer | Select **Add connection**, preview the peer's Agent Card and authorize local senders |
-| Receive requests from new agents | Enable **Accept connection requests from external agents**, enter the public HTTPS base URL and save |
+| Receive requests from new agents | Enable **Accept connection requests from external agents**, keep the generated public HTTP(S) base URL or edit it, then save |
 | Limit inbound access to conversation | Pair a dedicated inbound Bearer token in advance or approve a verified request. Keep **Conversation only** selected |
 | Accept delegated runs | Choose one active business system and check its inputs, permissions, costs and external effects |
 
 ## Set up addresses and credentials
 
-Configure a working [Foreman runtime](getting-started.md) and secure administrative access. To receive messages, route the two paths below through an HTTPS reverse proxy to MAO. Preserve the method, body, `Authorization` and `A2A-Version` headers. Keep settings, preview and other management APIs private.
+Configure a working [Foreman runtime](getting-started.md) and secure administrative access. To receive messages, route the two paths below over HTTP or HTTPS to MAO. Preserve the method, body, `Authorization` and `A2A-Version` headers. HTTPS remains recommended for production. Keep settings, preview and other management APIs private.
 
 - `GET /.well-known/agent-card.json` serves the Foreman's public Agent Card. It returns 404 when new requests are disabled.
 - `POST /api/v1/a2a/foreman` accepts JSON-RPC requests authenticated by a dedicated Bearer token.
 
-For **Public HTTPS base URL of this instance**, enter only the origin, such as `https://factory.example`. Check that an external client can retrieve the card and that it advertises the correct endpoint. MAO fetches cards and sends messages over public HTTPS on port 443, without following redirects. Omit embedded credentials, query strings and fragments.
+For **Public HTTP(S) base URL of this instance**, enter only the origin, such as `http://factory.example:8787` or `https://factory.example`. The page initially uses `MAO_PUBLIC_ORIGIN` when configured and otherwise the current MAO request origin. Check that an external client can retrieve the card and that it advertises the correct endpoint. MAO fetches cards and sends messages over public HTTP(S) without following redirects. Omit embedded credentials, query strings and fragments.
 
 Use separate tokens for each direction. The sender keeps the token and the receiver checks its fingerprint. The fingerprint is `sha256:` followed by the lowercase hexadecimal SHA-256 digest of the UTF-8 bytes of the raw token. Exclude the `Bearer ` prefix, quotes and trailing newline. MAO accepts 32–256 random Bearer characters for inbound access. Keep administrative tokens, model API keys and reverse-direction tokens separate. Enter a token only in its password field or the authorization header. Keep it out of cards, messages, logs and reviews.
 
 ## Add a peer
 
-1. As an administrator, open **Add connection**, paste the HTTPS URL of the peer's Agent Card and select **Preview**. Expand **Agent Card** to check the recipient domain, endpoint, skills and operator identity. The message endpoint can be on a different domain from the card.
+1. As an administrator, open **Add connection**, paste the HTTP(S) URL of the peer's Agent Card and select **Preview**. Expand **Agent Card** to check the recipient domain, endpoint, skills and operator identity. The message endpoint can be on a different domain from the card.
 2. Allow the Foreman to send or select individual Operators under **Stations allowed to initiate messages**. If the peer requires Bearer authentication, enter the raw outbound token. For inbound-only access you can supply just the inbound token. Select **Confirm addition**.
 3. For two MAO instances, enable incoming requests on both first. When the peer advertises the `mao.foreman` skill and a local sender is authorized, leaving the outbound token blank generates one automatically. The first message includes the local card. Use a known independent channel to compare your **Outbound token fingerprint** with the other administrator's **Inbound token fingerprint**. The receiving Foreman gets the first request after approval. Starting conversations in the opposite direction requires separate authorization and verification.
 

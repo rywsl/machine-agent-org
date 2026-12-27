@@ -1,4 +1,4 @@
-import { cardPath, foremanPath, object, previewCard, reject, type Fields } from "./a2a-card";
+import { cardPath, foremanPath, https, object, previewCard, reject, type Fields } from "./a2a-card";
 import { receiveFingerprint, type A2ARegistry } from "./a2a-directory";
 import { safeHarnessText } from "./remote-harness";
 
@@ -11,6 +11,13 @@ const fail = (id:unknown, code:number, message:string) => json({jsonrpc:"2.0",id
 const unauthorized = () => new Response(null, {status:401,headers:{"WWW-Authenticate":'Bearer realm="A2A Foreman"'}});
 const validId = (value:unknown):value is string => typeof value === "string" && value.length <= 512 && !!value.trim();
 const only = (value:Fields, keys:string[]) => Object.keys(value).every(key => keys.includes(key));
+function publicOrigin(request: Request): string {
+  const configured = process.env.MAO_PUBLIC_ORIGIN?.trim();
+  if (configured) {
+    try { return https(configured, true); } catch { /* Fall back to the request origin when the optional setting is invalid. */ }
+  }
+  return new URL(request.url).origin;
+}
 
 async function payload(request:Request): Promise<unknown> {
   if (!request.body || request.headers.get("content-type")?.split(";")[0].trim().toLowerCase() !== "application/json")
@@ -35,7 +42,7 @@ async function payload(request:Request): Promise<unknown> {
 
 const errors:Record<string,string> = {
   A2A_CARD_INVALID:"请提供支持 A2A 1.0 JSON-RPC 的 Agent Card",
-  A2A_URL_INVALID:"请填写不含凭据和查询参数的 HTTPS 地址",
+  A2A_URL_INVALID:"请填写不含凭据和查询参数的 HTTP(S) 地址",
   A2A_TOKEN_INVALID:"请检查独立的收发凭据，接收凭据需要 32 至 256 个字符",
   A2A_IDENTITY_CONFLICT:"请为收发双方分别使用独立凭据",
   A2A_GRANT_INVALID:"请检查业务系统和工位的授权范围",
@@ -48,11 +55,12 @@ export async function a2aAdmin(request:Request, registry:A2ARegistry, allowed:bo
   if (!allowed) return json({code:"FORBIDDEN_ROLE"},403);
   try {
     const path = new URL(request.url).pathname;
-    if (request.method === "GET" && path === connections) return json(await registry.settings());
+    const origin = publicOrigin(request);
+    if (request.method === "GET" && path === connections) return json(await registry.settings(origin));
     if (request.method !== "POST") return new Response(null,{status:405});
     const input = await payload(request);
     if (path === preview) return json(await previewCard(object(input) && input.url));
-    return json(await registry.administer(input));
+    return json(await registry.administer(input, origin));
   } catch (error) {
     const code = error instanceof Error ? error.message : "";
     if (code === "A2A_TOO_LARGE") return json({code},413);
@@ -67,7 +75,7 @@ export async function a2aPublic(request:Request, registry:A2ARegistry) {
     const url = new URL(request.url);
     if (url.pathname === cardPath) {
       if (request.method !== "GET") return new Response(null,{status:405});
-      const card = await registry.publicCard();
+      const card = await registry.publicCard(publicOrigin(request));
       return card ? json(card) : new Response(null,{status:404});
     }
     if (url.pathname !== foremanPath || [...url.searchParams.keys()].some(key => key !== "A2A-Version"))

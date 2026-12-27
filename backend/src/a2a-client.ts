@@ -140,7 +140,7 @@ export function createA2AClient(
         url: target.endpoint, method: "POST", headers,
         body: JSON.stringify({ jsonrpc: "2.0", id, method: send ? "SendMessage" : "GetTask", params }),
       }, {
-        lookup: options.lookup, maxRedirects: 0, timeoutMs: 30_000, maxBytes: 256 * 1024, maxBodyBytes: 128 * 1024,
+        lookup: options.lookup, allowHttp: true, maxRedirects: 0, timeoutMs: 30_000, maxBytes: 256 * 1024, maxBodyBytes: 128 * 1024,
         fetcher: async (url, init) => {
           // DNS resolution and secret retrieval may outlive a run claim.
           if (!await authorized()) throw new Error("A2A_INACTIVE");

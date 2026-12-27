@@ -6,8 +6,6 @@
 
 ## 2. 依赖
 
-- 实现：`backend/src/factory-source-candidates.ts#candidatePath`
-- 实现：`backend/src/factory-source-candidates.ts#FactorySourceCandidates`
 - 实现：`tools/verify-local.ts#startup`
 
 - 实现：`backend/src/factory-maintenance.ts#maintenanceRegistration`

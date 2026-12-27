@@ -611,8 +611,8 @@ async function restoreRegistryBundle(stage: string, registry: RegistryBundle): P
   mkdirSync(join(directory, ".git", "refs", "heads"), { recursive: true });
   mkdirSync(join(directory, ".git", "refs", "tags"), { recursive: true });
   const gitDirectory = join(directory, ".git");
-  writeFileSync(join(gitDirectory, "HEAD"), registry.head ? `ref: ${registry.head}\n` : `${registry.head_oid}\n`);
-  writeFileSync(join(gitDirectory, "config"), "[core]\n\trepositoryformatversion = 0\n\tbare = false\n");
+  writeFileSync(join(gitDirectory, "HEAD"), registry.head ? `ref: ${registry.head}\n` : `${registry.head_oid}\n`, "utf8");
+  writeFileSync(join(gitDirectory, "config"), "[core]\n\trepositoryformatversion = 0\n\tbare = false\n", "utf8");
   for (const [id, object] of objects) {
     const objectPath = join(gitDirectory, "objects", id.slice(0, 2), id.slice(2));
     mkdirSync(dirname(objectPath), { recursive: true });
@@ -621,7 +621,7 @@ async function restoreRegistryBundle(stage: string, registry: RegistryBundle): P
   for (const [ref, id] of Object.entries(registry.refs)) {
     const refPath = join(gitDirectory, ref);
     mkdirSync(dirname(refPath), { recursive: true });
-    writeFileSync(refPath, `${id}\n`);
+    writeFileSync(refPath, `${id}\n`, "utf8");
   }
   const materialize = (tree: string, root: string): void => {
     const object = registryObject(objects, tree);

@@ -96,6 +96,20 @@
 
 使用托管 Registry 和签名宪法时，同一份 Git 配方可能应用不同版本的规则。Git 提交号标识来源，快照 epoch 标识结合规则后实际生效的内容。灰度比例或指针在开单前发生变化时，需要按新配置重新发起运行。
 
+托管 Registry 可以直接读取 SHA-1 和 SHA-256 仓库的已提交文件，不需要安装 Git。提交前的工作区修改不会进入快照。请将 Registry 所需文件作为普通文件提交，快照不展开符号链接和子模块。
+
+### 如何用签名提交更新 Registry 宪法
+
+启用宿主宪法账本时，请继续通过账本签批。使用 Git 提交采纳宪法的管理员可以按以下步骤配置。
+
+1. 在 Registry 仓库外的工厂根目录打开 `factory.json`。确认 `governance.registry` 指向该仓库，在 `governance.git_signature_public_keys` 数组中填写受信签名人的 SPKI PEM 公钥。每项为完整的 `-----BEGIN PUBLIC KEY-----` 至 `-----END PUBLIC KEY-----` 文本，JSON 字符串中的换行写作 `\n`。不要写入私钥或访问令牌。恢复备份后重新核实并登记公钥。
+2. 如只接受特定签名算法，可设置 `"git_signature_algorithms": ["ssh-ed25519"]`。省略该字段时允许支持的 SSH 和 OpenPGP 签名，空数组拒绝全部签名。
+3. 从当前 active 版本创建单父提交，只修改 `constitution/` 下的文件并签署该提交。执行 `factory epoch adopt COMMIT --by human:NAME`。成功后可从 `epoch.signature` 事件核对算法和公钥指纹。
+
+若返回 `EPOCH_ADOPT_INVALID`，先查看 `detail.reason`。`unsigned` 表示缺少签名，`invalid` 表示签名无效或公钥不匹配，`unsupported` 时请核对签名格式、算法范围和宿主公钥设置。验签失败时保留原来的 active 版本。
+
+### 如何核对运行版本
+
 从产品的上游血缘查看运行发布记录，可以区分实际执行的 Registry 和仅用于校验的 Registry。运行清单保存当时的配方、快照编号和摘要。托管路由还会记录选中的 Git 提交及其正式或灰度状态。后续版本切换不改写已开单的记录。旧运行没有确切依据时，不会按今天的配置补填。
 
 宪法的 `station_budget_usd` 和 `line_budget_usd` 分别约束 Registry 中已声明的工位和产线预算。即使没有手写诊断，超额快照也会被拒绝，等于上限仍可通过。每个键只能有一个无条件数值。升级前如有条件上限，请先改为独立关系和诊断。实际支出需另查预算台账。

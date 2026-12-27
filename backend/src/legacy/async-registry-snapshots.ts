@@ -1,5 +1,4 @@
-import { mkdtempSync } from "node:fs";
-import { existsSync } from "node:fs";
+import { existsSync, mkdtempSync } from "node:fs";
 import { mkdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -11,6 +10,18 @@ import { FactoryError } from "./errors";
 import { canonicalBytes, canonicalJson, digestBytes } from "./foundation";
 import { applyConstitutionAuthority, freezeRegistrySnapshot, loadRegistryTree, readRegistryTree, restoreRegistrySnapshot, Snapshot, type FrozenRegistryRow } from "./snapshot";
 import { GitRepository } from "../git-core/repository";
+import { isObjectId } from "../git-core/types";
+import { extractRegistryCommit, registryTarget } from "./registry-files";
+
+function readManifest(epoch: string, manifest: string, treeDigest: string): Record<string, string> {
+  try {
+    const files = JSON.parse(manifest);
+    if (files && typeof files === "object" && !Array.isArray(files)
+      && Object.values(files).every(digest => typeof digest === "string" && /^sha256:[0-9a-f]{64}$/.test(digest))
+      && digestBytes(canonicalBytes(files)) === treeDigest) return files;
+  } catch { /* Report malformed entries and integrity failures uniformly. */ }
+  throw new FactoryError("EPOCH_CORRUPT", "Registry 文件清单摘要不匹配", { epoch });
+}
 
 export class AsyncRegistrySnapshots {
   constructor(private readonly db: AsyncStateDatabase, private readonly blob: BlobProvider) {}
@@ -34,29 +45,22 @@ export class AsyncRegistrySnapshots {
 
   async readFrozen(epoch: string): Promise<Snapshot | undefined> {
     const row = await this.find(epoch);
-    if (!row || !await this.db.query("SELECT epoch FROM async_registry_files WHERE epoch=?").get(epoch)) return undefined;
+    if (!row) return undefined;
+    const manifest = await this.db.query<{ files: string }>("SELECT files FROM async_registry_files WHERE epoch=?").get(epoch);
+    if (!manifest) return undefined;
+    readManifest(epoch, manifest.files, row.tree_digest);
     return restoreRegistrySnapshot(epoch, row);
   }
 
   async capture(registry: string, commit?: string, authority?: ReturnType<typeof readConfiguredConstitutionAuthority>): Promise<Snapshot> {
-    if (!commit) return this.captureTree(registry, undefined, authority);
-    if (!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(commit)) throw new FactoryError("EPOCH_CORRUPT", "Registry commit 无效", { commit });
+    if (commit === undefined) return this.captureTree(registry, undefined, authority);
+    const repository = new GitRepository(existsSync(join(registry, ".git")) ? join(registry, ".git") : registry);
+    if (!isObjectId(commit, repository.format())) throw new FactoryError("EPOCH_CORRUPT", "Registry commit 无效", { commit });
+    const resolved = await repository.resolve(commit, "commit").catch(() => null);
+    if (resolved !== commit) throw new FactoryError("EPOCH_NOT_FOUND", "无法读取已激活的 Registry commit", { commit });
     const stage = mkdtempSync(join(tmpdir(), "mao-registry-"));
     try {
-      const repository = new GitRepository(existsSync(join(registry, ".git")) ? join(registry, ".git") : registry);
-      const resolved = await repository.resolve(`${commit}^{commit}`).catch(() => null);
-      if (!resolved) throw new FactoryError("EPOCH_NOT_FOUND", "无法读取已激活的 Registry commit", { commit });
-      const archive = await repository.archive(resolved);
-      const Archive = (Bun as unknown as { Archive: new (blob: Blob) => { files(): Promise<Map<string, Blob>> } }).Archive;
-      for (const [path, file] of await new Archive(new Blob([archive])).files()) {
-        const segments = path.split("/");
-        if (segments.some((part) => !part || part === "." || part === ".." || /[\\:\0]/.test(part))) {
-          throw new FactoryError("EPOCH_CORRUPT", "Registry 归档包含无效路径", { commit });
-        }
-        const destination = join(stage, ...segments);
-        await mkdir(dirname(destination), { recursive: true });
-        await Bun.write(destination, file);
-      }
+      await extractRegistryCommit(repository, resolved, stage);
       return await this.captureTree(stage, commit, authority);
     } finally { await rm(stage, { recursive: true, force: true, maxRetries: 4, retryDelay: 80 }); }
   }
@@ -81,11 +85,19 @@ export class AsyncRegistrySnapshots {
       const stored = await db.query<FrozenRegistryRow>("SELECT tree_digest,payload,payload_digest FROM registry_snapshots WHERE epoch=?").get(snapshot.epoch);
       if (!stored) throw new FactoryError("EPOCH_NOT_FOUND", "无法登记 Registry 快照", { epoch: snapshot.epoch });
       restoreRegistrySnapshot(snapshot.epoch, stored, tree.digest);
-      if(commit&&authority)await db.query(insertIgnore(db.dialect??"sqlite","async_registry_sources",
-        ["source_oid","epoch","tree_digest","payload_digest"],["source_oid","epoch"]))
-        .run(commit,snapshot.epoch,stored.tree_digest,stored.payload_digest);
+      if (commit && authority) {
+        await db.query(insertIgnore(db.dialect ?? "sqlite", "async_registry_sources",
+          ["source_oid", "epoch", "tree_digest", "payload_digest"], ["source_oid", "epoch"]))
+          .run(commit, snapshot.epoch, stored.tree_digest, stored.payload_digest);
+        const mapping = await db.query("SELECT epoch FROM async_registry_sources WHERE source_oid=? AND epoch=? AND tree_digest=? AND payload_digest=?")
+          .get(commit, snapshot.epoch, stored.tree_digest, stored.payload_digest);
+        if (!mapping) throw new FactoryError("EPOCH_MISMATCH", "Registry 来源映射与快照不符", { epoch: snapshot.epoch, commit });
+      }
       await db.query(insertIgnore(db.dialect ?? "sqlite", "async_registry_files", ["epoch", "files"], ["epoch"]))
         .run(snapshot.epoch, canonicalJson(tree.entries));
+      const manifest = await db.query<{ files: string }>("SELECT files FROM async_registry_files WHERE epoch=?").get(snapshot.epoch);
+      if (!manifest) throw new FactoryError("EPOCH_NOT_FOUND", "无法登记 Registry 文件清单", { epoch: snapshot.epoch });
+      readManifest(snapshot.epoch, manifest.files, stored.tree_digest);
     });
     return snapshot;
   }
@@ -95,14 +107,12 @@ export class AsyncRegistrySnapshots {
     if (!row) throw new FactoryError("EPOCH_NOT_FOUND", "找不到已冻结的 Registry 快照", { epoch });
     const manifest = await this.db.query<{ files: string }>("SELECT files FROM async_registry_files WHERE epoch=?").get(epoch);
     if (!manifest) return work(restoreRegistrySnapshot(epoch, row));
-    const files = JSON.parse(manifest.files) as Record<string, string>;
-    if (digestBytes(canonicalBytes(files)) !== row.tree_digest) throw new FactoryError("EPOCH_CORRUPT", "Registry 文件清单摘要不匹配", { epoch });
+    const files = readManifest(epoch, manifest.files, row.tree_digest);
+    const seen = new Set<string>();
     const stage = mkdtempSync(join(tmpdir(), "mao-registry-"));
     try {
       for (const [path, digest] of Object.entries(files)) {
-        const segments = path.split("/");
-        if (segments.some((part) => !part || part === "." || part === ".." || /[\\:\0]/.test(part))) throw new FactoryError("EPOCH_CORRUPT", "Registry 文件清单路径无效", { epoch });
-        const destination = join(stage, ...segments);
+        const destination = registryTarget(stage, path, seen);
         await mkdir(dirname(destination), { recursive: true });
         await this.blob.getFile(digest, destination);
       }

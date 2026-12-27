@@ -1,25 +1,22 @@
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { join, resolve } from "node:path";
 import type { Context } from "./context";
 import { FactoryError } from "./errors";
 import { seedLegacyEventSequence, writeGovernanceEvent } from "./event-sequence";
 import { canonicalJson, utcIso } from "./foundation";
-import { readGovernedRegistry } from "./registry-config";
+import { readGovernedRegistry, readRegistrySignaturePolicy } from "./registry-config";
+import { extractRegistryCommit } from "./registry-files";
 import { readConfiguredConstitutionAuthority } from "../constitution-authority";
 import { loadSnapshot, RegistrySnapshotStore, Snapshot } from "./snapshot";
 import { hasTable } from "./schema";
-import { GitRepository } from "../git-core";
+import { GitRepository } from "../git-core/repository";
+import { createGitSignatureVerifier, type GitSignatureResult } from "../git-core/signature";
+import { GitCoreError, isObjectId } from "../git-core/types";
 
 const pointerNames = ["active", "candidate", "previous"] as const;
 type Pointer = typeof pointerNames[number];
 type Pointers = Record<Pointer, string | null>;
 type EpochRow = { commit: string; tree: string; built_at: string };
-const gitObjectId = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
-
-function validArchivePart(part: string): boolean {
-  if (!part || part === "." || part === ".." || /[\\:\0]/.test(part)) return false;
-  return process.platform !== "win32" || !/[<>"|?*\x00-\x1f]|[. ]$|^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\.|$)/i.test(part);
-}
 
 function publishDirectory(source: string, target: string): void {
   try {
@@ -78,25 +75,8 @@ export class EpochStore {
 
   private async verify(commit: string): Promise<string> {
     try {
-      const id = await this.repository().resolve(commit, "commit");
-      if (gitObjectId.test(id)) return id;
+      return await this.repository().resolve(commit, "commit");
     } catch { /* Give all unresolved commit references the same public error. */ }
-    if (/^[0-9a-f]{7,39}$/i.test(commit)) {
-      const prefix = commit.toLowerCase();
-      const objects = join(this.registry, ".git", "objects");
-      const matches: string[] = [];
-      for (const directory of readdirSync(objects, { withFileTypes: true })) {
-        if (!directory.isDirectory() || !/^[0-9a-f]{2}$/.test(directory.name)) continue;
-        const suffix = prefix.length > 2 ? prefix.slice(2) : "";
-        if (prefix.length >= 2 && directory.name !== prefix.slice(0, 2)) continue;
-        for (const item of readdirSync(join(objects, directory.name))) {
-          const oid = directory.name + item;
-          if (oid.startsWith(prefix) && oid.length === 40 && /^[0-9a-f]{40}$/.test(oid)) matches.push(oid);
-        }
-        void suffix;
-      }
-      if (matches.length === 1) return matches[0]!;
-    }
     throw new FactoryError("COMMIT_NOT_FOUND", "找不到提交", { commit });
   }
 
@@ -111,18 +91,7 @@ export class EpochStore {
   private async expand(commit: string, stage: string): Promise<Snapshot> {
     const registry = join(stage, "registry");
     mkdirSync(registry);
-    const archive = new Bun.Archive(new Blob([await this.repository().archive(commit)]));
-    const files = await archive.files();
-    const seen = new Set<string>();
-    for (const [path, file] of files) {
-      const parts = path.split("/");
-      const identity = process.platform === "win32" ? path.toLowerCase() : path;
-      if (!parts.every(validArchivePart) || seen.has(identity)) throw new FactoryError("GIT_FAILED", "Registry 归档包含不安全的路径", { path });
-      seen.add(identity);
-      const target = join(registry, ...parts);
-      mkdirSync(dirname(target), { recursive: true });
-      await Bun.write(target, file);
-    }
+    await extractRegistryCommit(this.repository(), commit, registry);
     const checked = await loadSnapshot(registry);
     writeFileSync(join(stage, "resolutions.json"), canonicalJson(checked.result.resolutions.map((item) => ({ ...item, origin: "precomputed" }))), "utf8");
     const root = join(this.context.root, "epochs", commit, "registry");
@@ -279,22 +248,30 @@ export class EpochStore {
   }
 
   async syncRefs(): Promise<void> {
-    // SQLite is authoritative. Re-read after publishing to converge with concurrent updates.
+    // The database is authoritative. Replace symbolic refs themselves, never their targets.
+    const repository = this.repository();
+    const deadline = this.context.clock.monotonic() + this.timeoutMs / 1_000;
     for (let attempt = 0; attempt < 5; attempt++) {
       const pointers = this.pointers();
-      if (pointerNames.some((name) => pointers[name] !== null && !gitObjectId.test(pointers[name]!))) {
+      if (pointerNames.some((name) => pointers[name] !== null && !isObjectId(pointers[name], repository.format()))) {
         throw new FactoryError("EPOCH_CORRUPT", "数据库的 epoch 指针格式异常");
       }
-      const repository = this.repository();
-      for (const name of pointerNames) {
+      const changes = await Promise.all(pointerNames.map(async name => {
         const ref = `refs/factory/${name}`;
-        const current = await repository.refs.read(ref);
-        const target = pointers[name];
-        if (target && current !== target) await repository.refs.update(ref, target, current);
-        if (!target && current !== null) await repository.refs.delete(ref, current);
+        return { ref, expected: await repository.refs.readDirect(ref), next: pointers[name] };
+      }));
+      if (this.context.clock.monotonic() > deadline) throw new FactoryError("GIT_FAILED", "同步 Git 引用超时");
+      try {
+        await repository.refs.transact(changes.filter(change => change.expected !== change.next));
+      } catch (error) {
+        if (!(error instanceof GitCoreError) || !["GIT_REF_MOVED", "GIT_REF_LOCKED"].includes(error.code)) throw error;
+        if (attempt === 4) throw error;
+        if (error.code === "GIT_REF_LOCKED") await this.context.clock.sleep(0.01 * (attempt + 1));
+        continue;
       }
+      const published = await Promise.all(changes.map(change => repository.refs.readDirect(change.ref)));
       const current = this.pointers();
-      if (pointerNames.every((name) => current[name] === pointers[name])) return;
+      if (pointerNames.every((name, index) => current[name] === pointers[name] && published[index] === pointers[name])) return;
     }
     throw new FactoryError("GIT_FAILED", "同步 Git 引用期间 epoch 指针持续变化");
   }
@@ -325,14 +302,34 @@ export class EpochStore {
     const commit = await this.verify(reference);
     const active = this.current();
     const reject = (reason: string, detail: object = {}) => new FactoryError("EPOCH_ADOPT_INVALID", "不满足宪法采纳条件", { reason, ...detail });
-    const commitObject = await this.repository().readCommit(commit);
-    if (commitObject.parents[0] !== active) throw reject("parent");
-    const paths = (await this.repository().diffTree(active, commit)).map(item => item.path);
+    const repository = this.repository();
+    const commitObject = await repository.readCommit(commit);
+    if (commitObject.parents.length !== 1 || commitObject.parents[0] !== active) throw reject("parent");
+    const paths = (await repository.diffTree(active, commit)).map(item => item.path);
     if (!paths.length || paths.some((path) => !path.startsWith("constitution/"))) throw reject("paths", { paths });
-    if (!commitObject.headers.some(([key]) => key === "gpgsig" || key === "sshsig")) throw reject("unsigned");
+    const policy = readRegistrySignaturePolicy(this.context.root, this.registry);
+    const result = await createGitSignatureVerifier().verify(commitObject, policy)
+      .catch((): GitSignatureResult => ({ status: "invalid" }));
+    const algorithm = result.algorithm && policy.allowedAlgorithms?.includes(result.algorithm) ? result.algorithm : undefined;
+    let status = result.reason === "GIT_SIGNATURE_REQUIRED" ? "unsigned" : result.status;
+    if (status === "valid" && (!algorithm || !result.format || !result.keyFingerprint)) status = "invalid";
+    const signature = {
+      status,
+      ...(result.format && { format: result.format }),
+      ...(algorithm && { algorithm }),
+      ...(status === "valid" && { keyFingerprint: result.keyFingerprint }),
+    };
+    const record = () => this.event("epoch.signature", { commit, by, signature });
+    if (signature.status !== "valid") {
+      this.context.db.transaction(record).immediate();
+      throw reject(signature.status, { signature, ...(signature.status === "unsupported" && { code: "GIT_SIGNATURE_UNSUPPORTED" }) });
+    }
     await this.buildVerified(commit);
     this.context.db.transaction(() => {
       if (this.current() !== active) throw reject("parent");
+      if (readConfiguredConstitutionAuthority()) throw new FactoryError("CONSTITUTION_HOST_SIGNATURE_REQUIRED", "由宿主宪法账本签批生效");
+      if (canonicalJson(readRegistrySignaturePolicy(this.context.root, this.registry)) !== canonicalJson(policy)) throw reject("policy_changed");
+      record();
       const change = { by, reason: "adopt" };
       this.writePointer("previous", active, change);
       this.writePointer("active", commit, change);

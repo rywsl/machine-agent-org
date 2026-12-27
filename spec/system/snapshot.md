@@ -14,6 +14,7 @@
 - 实现：`backend/src/legacy/snapshot.ts#restoreRegistrySnapshot`
 - 实现：`backend/src/legacy/snapshot.ts#RegistrySnapshotStore`
 - 实现：`backend/src/legacy/async-registry-snapshots.ts#AsyncRegistrySnapshots`
+- 实现：`backend/src/legacy/registry-files.ts#extractRegistryCommit`
 
 ## 3. 接口
 
@@ -23,6 +24,7 @@
 
 - 将相对路径统一为 `/`，以每个文件的原始字节摘要构成清单，计算规范清单的 SHA-256。epoch 为 `e-` 加该摘要前 16 位十六进制字符。非 Spec 文件也参与。
 - 冻结行含 `tree_digest、payload、payload_digest`。版本 1 的载荷保留解析后的 Registry 和校验结果，移除机器上的根路径与编译对象。完整性摘要覆盖树摘要、换行和载荷。
+- 直接冻结 Git 提交时，epoch 为该仓库的完整提交号。覆盖宿主宪法后，epoch 使用生效内容的摘要，`async_registry_sources` 单独保存来源提交号、epoch、树和载荷的摘要。
 
 ## 5. 行为
 
@@ -31,6 +33,7 @@
 3. 只有找不到冻结记录且提供了候选目录时，同步存储才尝试从目录恢复。候选 epoch 必须匹配。已有 Run 不能交给绑定其他 epoch 的 LineRunner 推进。
 
 4. 宪法的工位和产线声明预算上限从已解析规则提取。即使没有附加诊断，超额也不得进入运行。恢复旧快照时只检查其自身冻结的上限，不能借用新规则。历史签名仍按原文校验，旧版中有冲突的上限需要先修订再启用。
+5. 按提交号冻结时在进程内直接从 Git 对象读取普通文件。拒绝不安全路径、符号链接、子模块和格式不符的提交号。仅省略提交号时读取当前目录。异步并发冻结同一版本时，复核已登记的清单、来源映射与摘要。恢复文件时核对清单后从 CAS 取回原始字节，临时目录随使用结束清理。
 
 ## 6. 错误
 
@@ -44,6 +47,8 @@
 - 验收：`backend/tests/legacy-snapshot.test.ts#reopens the original documents, constitution and resolutions after the source Registry changes`
 - 验收：`backend/tests/legacy-snapshot.test.ts#looks up typed predicates and templates by subject before and after reopening`
 - 验收：`backend/tests/legacy-snapshot.test.ts#rejects a Run tick from a LineRunner bound to a different epoch`
+- 验收：`backend/tests/registry-native-free.test.ts#freezes concurrent SHA-1 and SHA-256 Registry commits and restores their CAS bytes without Git`
+- 验收：`backend/tests/registry-native-free.test.ts#pins protected async snapshots to the source commit and rejects a corrupted digest mapping`
 
 对比独立树摘要，在源文件变化后重新打开原规则、解析关系与表达式，并拒绝跨版本调度。
 

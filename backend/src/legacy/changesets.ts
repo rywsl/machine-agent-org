@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { validate } from "../../mrl/factory/schema";
+import { isObjectId } from "../git-core/types";
 import { governanceLimits, object } from "./change-facts";
 import { ChangeStageLease, initChangeStageLeases } from "./change-stage-lease";
 import type { Context } from "./context";
@@ -32,7 +33,6 @@ interface ChangeSetRow {
 }
 
 export type ChangeSet = Omit<ChangeSetRow, "document" | "report"> & { document: Data; report: Data };
-const gitObjectId = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 const allowedSlo = new Set(["success_rate", "gate_reject_rate", "cost_per_run_usd"]);
 
 function decodeRow(row: ChangeSetRow): ChangeSet {
@@ -217,9 +217,12 @@ export class ChangeSetStore {
     const active = this.epochs.current();
     const stale = () => new FactoryError("CHANGESET_STALE", "基线不是当前 active 或提交不是其后代", { base_epoch: checked.base, active: this.epochs.current() });
     ensureDeadline();
-    const source = await repository.resolve(`${reference}^{commit}`).catch(() => "");
-    if (!gitObjectId.test(source)) throw new FactoryError("COMMIT_NOT_FOUND", "找不到提交", { commit: reference });
-    if (!active.startsWith(checked.base)) throw stale();
+    const source = await repository.resolve(reference, "commit").catch(() => "");
+    if (!isObjectId(source, repository.format())) throw new FactoryError("COMMIT_NOT_FOUND", "找不到提交", { commit: reference });
+    if (!isObjectId(active, repository.format()) || !active.startsWith(checked.base)) throw stale();
+    // base_epoch is an object id, never a branch with a matching hexadecimal name.
+    if (active !== checked.base && (checked.base.length === 40
+      || await repository.objects.expandPrefix(checked.base).catch(() => null) !== active)) throw stale();
     ensureDeadline();
     if (!await repository.isAncestor(active, source)) throw stale();
     ensureDeadline();
@@ -233,11 +236,14 @@ export class ChangeSetStore {
     const id = ids.new("cs");
     ensureDeadline();
     const date = `${Math.floor(time.getTime() / 1_000)} +0000`;
-    const commit = await repository.commit({tree, parents:[active], author:`mao-governance <governance@factory.invalid> ${date}`, message:`changeset: ${id}\n\n${checked.intent}`});
-    if (!gitObjectId.test(commit)) throw new FactoryError("GIT_FAILED", "Git 未返回候选提交 ID");
+    const author = `mao-governance <governance@factory.invalid> ${date}`;
+    const commit = await repository.commit({ tree, parents: [active], author, committer: author, message: `changeset: ${id}\n\n${checked.intent}` });
+    if (!isObjectId(commit, repository.format())) throw new FactoryError("GIT_FAILED", "Git 未返回候选提交 ID");
     const ref = `refs/changesets/${id}`;
+    ensureDeadline();
     await repository.refs.update(ref, commit, null);
     try {
+      ensureDeadline();
       const runtime = options.by.startsWith("human:") ? null : options.by.startsWith("OperatorRuntime:") ? options.by : `OperatorRuntime:${options.by}`;
       db.transaction(() => {
         if (this.epochs.current() !== active) throw stale();

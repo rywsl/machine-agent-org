@@ -442,7 +442,7 @@ export class BrowserWorkbench {
           if (!socketGuard || !await socketGuard()) return denied();
           const payload = await body();
           if (id === "workspace-default" && !this.chrome.hasAccount(id)) this.chrome.createAccount({id, name:"默认浏览器"});
-          return json(await this.chrome.openTab(id,String(payload.url ?? "about:blank")),201);
+          return json(await this.chrome.openTab(id,String(payload.url ?? "about:blank"),undefined,false,undefined,false,"human"),201);
         }
         if (tabId && (action === "frame" || action === "stream") && method === "GET") {
           if (!this.showWorkbench) return workbenchHidden();

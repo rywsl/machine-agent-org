@@ -26,7 +26,7 @@ export type BrowserStatus = {
   error?: string;
 };
 export type BrowserAccount = { id: string; name: string };
-export type BrowserTab = { id: string; url: string; title: string; openerId?: string };
+export type BrowserTab = { id: string; url: string; title: string; openerId?: string; createdBy?: "human" | "agent" };
 export type BrowserSessionHealth = {
   state: "missing" | "dormant" | "off_origin" | "reachable" | "verified" | "unknown";
   checkedAt: string;
@@ -79,7 +79,9 @@ function readAccounts(path: string): Account[] {
       const tabs = record.tabs.map((tab: TabSlot) => {
         if (typeof tab.id !== "string" || !objectId.test(tab.id) || typeof tab.url !== "string"
           || (tab.openerId !== undefined && !objectId.test(tab.openerId))) throw new Error("invalid browser tab");
-        return { id: tab.id, url: publicAddress(tab.url), openerId: tab.openerId, ...(tab.humanHold === true && { humanHold: true }) };
+        return { id: tab.id, url: publicAddress(tab.url), openerId: tab.openerId,
+          createdBy: tab.createdBy === "agent" ? "agent" : "human",
+          ...(tab.humanHold === true && { humanHold: true }) };
       });
       return { id: record.id, name: record.name, tabs };
     });
@@ -472,7 +474,8 @@ export class ManagedBrowser {
   }
 
   async openTab(accountId: string, url?: string, tabId?: string, existingOnly = false,
-    authorization?: { openerId: string; current: () => Promise<boolean> }, authorizationEntry = false): Promise<BrowserTab> {
+    authorization?: { openerId: string; current: () => Promise<boolean> }, authorizationEntry = false,
+    createdBy: "human" | "agent" = "agent"): Promise<BrowserTab> {
     const account = this.account(accountId);
     const id = tabId ?? randomUuid();
     if (!objectId.test(id)) throw new FactoryError("BROWSER_TAB_INVALID", "浏览器标签页标识无效");
@@ -493,7 +496,8 @@ export class ManagedBrowser {
       }
       await this.createTarget(running, id, start, authorizationEntry);
       if (!slot) {
-        slot = { id, url: publicAddress(start), ...(authorization && { openerId: authorization.openerId }) };
+        slot = { id, url: publicAddress(start), createdBy,
+          ...(authorization && { openerId: authorization.openerId }) };
         account.tabs.push(slot);
         this.save();
       }
@@ -509,10 +513,14 @@ export class ManagedBrowser {
   async closeTab(accountId: string, tabId: string, token?: string): Promise<void> {
     const account = this.account(accountId);
     return this.serial(accountId, "", () => this.serial(accountId, tabId, async () => {
-      if (token !== undefined) this.lease(accountId, tabId, token);
+      const slot = account.tabs.find(tab => tab.id === tabId);
+      if (!slot) throw tabMissing();
+      const lease = token !== undefined ? this.lease(accountId, tabId, token) : undefined;
+      if (lease?.owner.kind === "human" && slot.createdBy === "agent") {
+        throw new FactoryError("BROWSER_TAB_USER_CLOSE_FORBIDDEN", "此页面由 Agent 打开，用户不能关闭");
+      }
       const running = await this.profile(account);
-      const slot = account.tabs.findIndex(tab => tab.id === tabId);
-      if (slot < 0) throw tabMissing();
+      const slotIndex = account.tabs.findIndex(tab => tab.id === tabId);
       const live = running.tabs.get(tabId);
       await live?.loginWatch?.close();
       if (live && (await running.chrome.targets(tabId)).some(target => target.targetId === live.targetId)) {
@@ -523,7 +531,7 @@ export class ManagedBrowser {
       this.leases.delete(this.key(accountId, tabId));
       this.privateProjections.delete(this.key(accountId, tabId));
       this.nativeHandoffs.delete(this.key(accountId, tabId));
-      if (this.removeTab(account, tabId)) this.save();
+      if (slotIndex >= 0 && this.removeTab(account, tabId)) this.save();
     }));
   }
 
@@ -1109,7 +1117,8 @@ export class ManagedBrowser {
   }
 
   private publicTab(slot: TabSlot, info: ChromeTarget): BrowserTab {
-    return { id: slot.id, openerId: slot.openerId, url: publicAddress(info.url), title: pageTitle(info.title) };
+    return { id: slot.id, openerId: slot.openerId, createdBy: slot.createdBy === "agent" ? "agent" : "human",
+      url: publicAddress(info.url), title: pageTitle(info.title) };
   }
 
   async input(accountId: string, tabId: string, token: string, input: BrowserInput, guard?: () => Promise<boolean>, owner?: string): Promise<void> {

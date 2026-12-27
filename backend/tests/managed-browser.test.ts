@@ -122,6 +122,19 @@ test("managed Chrome starts disabled and saves distinct named accounts", async (
   }
 });
 
+test("human workbench close is rejected for an Agent-created tab before touching the browser", async () => {
+  const root = mkdtempSync(join(tmpdir(), "mao-browser-owner-"));
+  writeFileSync(join(root, "accounts.json"), JSON.stringify([{ id: "account:one", name: "账号一", tabs: [{ id: "agent-tab", url: "about:blank", createdBy: "agent" }] }]));
+  const browser = new ManagedBrowser({ root });
+  try {
+    const human = await browser.claim("account:one", "agent-tab", { kind: "human", id: "workbench-user" });
+    await expect(browser.closeTab("account:one", "agent-tab", human.token)).rejects.toMatchObject({ code: "BROWSER_TAB_USER_CLOSE_FORBIDDEN" });
+  } finally {
+    await browser.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("an existing Chrome installation can be reused offline without reporting download progress", async () => {
   const root = mkdtempSync(join(tmpdir(), "mao-browser-cache-"));
   const version = "158.0.8100.1";

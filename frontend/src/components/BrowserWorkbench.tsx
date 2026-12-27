@@ -17,6 +17,7 @@ export function desktopFailure(reason: unknown, locale: ReturnType<typeof useLoc
   const code = typeof payload?.code === "string" ? payload.code : undefined;
   if (code === "MACHINE_RUNTIME_LIFECYCLE_REQUIRED") return {code, message: tr(locale, "桌面 Machine 生命周期未就绪，请先登记并启用 desktop Machine 后重试")};
   if (code === "CROSSDESK_RELEASE_INVALID") return {code, message: tr(locale, "桌面组件发行清单或签名无效，请检查受信发行配置后重试")};
+  if (code === "CROSSDESK_WINDOW_SELECTION_REQUIRED") return {code, message: tr(locale, "选择未完成，请切到目标窗口并按 Ctrl+Shift+F10 后再点完成选择")};
   if (code === "CROSSDESK_DEVICE_INVALID" || code === "CROSSDESK_DEVICE_REGISTRATION_FAILED" || code === "CROSSDESK_DEVICE_NOT_FOUND"
     || code === "CROSSDESK_DEVICE_HEARTBEAT_FAILED" || code === "CROSSDESK_MACHINE_BINDING_CONFLICT") {
     return {code, message: tr(locale, "桌面设备登记或 Machine 绑定失败，请检查设备配置后重试")};
@@ -25,6 +26,13 @@ export function desktopFailure(reason: unknown, locale: ReturnType<typeof useLoc
 }
 export const BrowserNavigation = createContext<(authorizationId?: string) => void>(() => {});
 export function MonitorIcon() { return <span aria-hidden="true" className="browser-monitor-icon" />; }
+export function DesktopIcon() {
+  return <svg aria-hidden="true" className="desktop-workstation-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+    strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+    <rect x="3" y="3" width="18" height="12" rx="2" />
+    <path d="M12 15v5M7 21h10" />
+  </svg>;
+}
 export function BrowserActionIcon({kind}: {kind: "open" | "confirm"}) {
   return <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"
     strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
@@ -50,8 +58,12 @@ function DesktopSetting({connection}:{connection:ReturnType<typeof useWorkbench>
   const locale = useLocale();
   const [busy,setBusy] = useState(false);
   const [failure,setFailure] = useState<DesktopFailure>();
+  const [selectionStage,setSelectionStage] = useState<"start"|"armed">("start");
   const state = connection.status?.desktop;
-  const enabled = state === "watch" || state === "paused" || state === "connecting";
+  const enabled = state === "watch" || state === "paused" || state === "connecting" || state === "selecting";
+  useEffect(() => {
+    if (state !== "selecting") setSelectionStage("start");
+  }, [state]);
   const toggle = async (next = !enabled) => {
     setBusy(true);
     setFailure(undefined);
@@ -61,16 +73,31 @@ function DesktopSetting({connection}:{connection:ReturnType<typeof useWorkbench>
     } catch (error) { setFailure(desktopFailure(error,locale)); }
     finally { setBusy(false); }
   };
+  const selectWindow = async () => {
+    setBusy(true);
+    setFailure(undefined);
+    try {
+      await api("/api/v1/browser/desktop/select",{method:"POST", headers:{"Content-Type":"application/json"},body:"{}"});
+      setSelectionStage("armed");
+    } catch (error) { setFailure(desktopFailure(error,locale)); }
+    finally { setBusy(false); }
+  };
   if (!state) return null;
   const currentFailure = failure || (state === "failed" ? {message:tr(locale,"桌面连接未完成，请检查本机授权和组件来源")} : undefined);
   return <div className="browser-setting desktop-setting">
-    <span className="browser-setting-icon"><MonitorIcon/></span>
+    <span className="browser-setting-icon"><DesktopIcon/></span>
     <div><strong>{tr(locale,"本机桌面控制")}</strong><small role="status">
       {currentFailure ? currentFailure.message
-        : state === "connecting" ? tr(locale,"正在连接，请在本机确认共享窗口")
+        : state === "connecting" ? tr(locale,"正在启动桌面 Host")
+        : state === "selecting" ? tr(locale, selectionStage === "start"
+          ? "点击开始选择，然后切到目标窗口并按 Ctrl+Shift+F10"
+          : "已准备选择，请切到目标窗口并按 Ctrl+Shift+F10，然后点击完成选择")
         : enabled ? tr(locale,"正在共享本机窗口") : tr(locale,"开启后选择要共享的本机窗口")}
     </small></div>
     {currentFailure && <button className="secondary-button" type="button" disabled={busy} onClick={()=>void toggle(true)}>{t(locale,"recycleRetry")}</button>}
+    {state === "selecting" && <button className="secondary-button" type="button" disabled={busy} onClick={()=>void selectWindow()}>
+      {tr(locale, selectionStage === "start" ? "开始选择窗口" : "完成选择")}
+    </button>}
     <button className="browser-switch" type="button" role="switch" disabled={busy} aria-checked={enabled}
       aria-label={tr(locale,"开启桌面控制")} onClick={()=>void toggle()}><span/></button>
   </div>;
@@ -410,7 +437,7 @@ export function ChromeWorkbench({authorizationId,onClose,onAskForeman}:{authoriz
     await act(activePath,"file-upload",{fileHandle});
   };
   return <section className="page browser-page" aria-label={crossDeskActive ? "CrossDesk" : tr(locale, "Machine浏览")}>
-    <header className="browser-titlebar"><button className="browser-back" aria-label={tr(locale, "返回上一工作区")} title={tr(locale, "返回上一工作区")} onClick={onClose}>‹</button>{pageReference && onAskForeman && <AskForemanButton compact reference={pageReference} onAsk={onAskForeman} label={tr(locale, "@向厂长提要求")} />}<MonitorIcon/><h1>{crossDeskActive ? "CrossDesk" : authorizationId ? tr(locale, "MAO Machine浏览 · 授权页面") : tr(locale, "Machine浏览")}</h1></header>
+    <header className="browser-titlebar"><button className="browser-back" aria-label={tr(locale, "返回上一工作区")} title={tr(locale, "返回上一工作区")} onClick={onClose}>‹</button>{pageReference && onAskForeman && <AskForemanButton compact reference={pageReference} onAsk={onAskForeman} label={tr(locale, "@向厂长提要求")} />}{crossDeskActive ? <DesktopIcon/> : <MonitorIcon/>}<h1>{crossDeskActive ? "CrossDesk" : authorizationId ? tr(locale, "MAO Machine浏览 · 授权页面") : tr(locale, "Machine浏览")}</h1></header>
     {!authorizationId && status && !desktopReady && status.state!=="ready" && <section className="panel"><BrowserSettingControl connection={connection}/></section>}
     {authorizationId && !status && !network && <div className="browser-empty" role="status">{tr(locale, "正在连接 MAO Machine浏览…")}</div>}
     {authorizationId && <div className="browser-auth-strip">

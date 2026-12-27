@@ -42,6 +42,7 @@ test("Machine browse exposes a page-level Foreman reference before the page icon
   const reference = source.indexOf("<AskForemanButton compact reference={pageReference}");
   const icon = source.indexOf("<MonitorIcon/>", reference);
   expect(source).toContain('kind: active.desktop ? "crossdesk" : "browser_page"');
+  expect(source).toContain("<DesktopIcon/>");
   expect(reference).toBeGreaterThan(-1);
   expect(icon).toBeGreaterThan(reference);
   expect(source).toContain('tr(locale, "Machine浏览")');
@@ -51,6 +52,13 @@ test("Machine browse exposes a page-level Foreman reference before the page icon
 test("browser control buttons keep a stable control-bar height across takeover states", () => {
   const styles = readFileSync(join(import.meta.dir, "../src/components/browser-workbench.css"), "utf8");
   expect(styles).toContain(".browser-page .browser-control button { flex:none; width:auto; height:38px; min-width:86px; max-width:65%; margin:0;");
+});
+
+test("desktop window selection explains the host-side hotkey flow", () => {
+  const source = readFileSync(join(import.meta.dir, "../src/components/BrowserWorkbench.tsx"), "utf8");
+  expect(source).toContain('"点击开始选择，然后切到目标窗口并按 Ctrl+Shift+F10"');
+  expect(source).toContain('"已准备选择，请切到目标窗口并按 Ctrl+Shift+F10，然后点击完成选择"');
+  expect(source).toContain('selectionStage === "start" ? "开始选择窗口" : "完成选择"');
 });
 
 test("Operator workbench uses terminal tabs and page-level Foreman reference", () => {

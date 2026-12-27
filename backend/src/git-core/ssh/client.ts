@@ -45,6 +45,9 @@ const MSG = {
 const MAX_PACKET = 1024 * 1024;
 const SSH_BLOCK_SIZE = 16;
 const SSH_MAC_SIZE = 32;
+const DEFAULT_EXEC_TIMEOUT_MS = 120_000;
+const DEFAULT_EXEC_OUTPUT_BYTES = 64 * 1024 * 1024;
+const SSH_CHANNEL_DATA_LIMIT = 32 * 1024;
 
 type CryptoKeys = {
   ivC2S: Buffer;
@@ -69,6 +72,24 @@ type PendingEncryptedPacket = {
 export type SshTcpSessionOptions = {
   clientVersion?: string;
   connectTimeoutMs?: number;
+};
+
+export type SshExecStdin = Uint8Array | AsyncIterable<Uint8Array>;
+export type SshExecOutputCallback = (chunk: Uint8Array) => void | Promise<void>;
+
+export type SshExecDuplexOptions = {
+  stdin?: SshExecStdin;
+  signal?: AbortSignal;
+  timeoutMs?: number;
+  maxOutputBytes?: number;
+  onStdout?: SshExecOutputCallback;
+  onStderr?: SshExecOutputCallback;
+};
+
+export type SshExecDuplexResult = {
+  stdout: Uint8Array;
+  stderr: Uint8Array;
+  exitStatus: number;
 };
 
 /** A TCP SSH wire connection with no dependency on a native SSH executable. */
@@ -335,12 +356,16 @@ export class TcpSshSessionFactory {
 }
 
 export class SshClientSession {
+  private writeTail: Promise<void> = Promise.resolve();
+
   private constructor(
     private readonly connection: SocketConnection,
     private readonly sessionId: Buffer,
     private readonly channelId: number,
     private remoteChannel: number,
     private window = 2 ** 20,
+    private remoteWindow = 0,
+    private remoteMaxPacketSize = SSH_CHANNEL_DATA_LIMIT,
   ) {}
 
   static async open(
@@ -437,61 +462,226 @@ export class SshClientSession {
   }
 
   async exec(command: string, signal?: AbortSignal): Promise<Uint8Array> {
-    const request = Buffer.concat([
-      Buffer.from([MSG.channelRequest]),
-      sshU32(this.remoteChannel),
-      sshString("exec"),
-      bool(true),
-      sshString(command),
-    ]);
-    await this.connection.writePacket(request);
-    const output: Buffer[] = [];
+    const result = await this.execDuplex(command, { signal });
+    return result.stdout;
+  }
+
+  async execDuplex(command: string, options: SshExecDuplexOptions = {}): Promise<SshExecDuplexResult> {
+    const timeoutMs = options.timeoutMs ?? DEFAULT_EXEC_TIMEOUT_MS;
+    const maxOutputBytes = options.maxOutputBytes ?? DEFAULT_EXEC_OUTPUT_BYTES;
+    if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) {
+      throw new SshTransportError(sshErrorCodes.protocol, "SSH exec timeout must be a positive finite number");
+    }
+    if (!Number.isSafeInteger(maxOutputBytes) || maxOutputBytes < 0) {
+      throw new SshTransportError(sshErrorCodes.protocol, "SSH exec output limit must be a non-negative safe integer");
+    }
+    options.signal?.throwIfAborted();
+
+    const stdout: Buffer[] = [];
+    const stderr: Buffer[] = [];
+    let outputBytes = 0;
     let requestResult: "pending" | "success" | "failure" = "pending";
-    for (;;) {
-      signal?.throwIfAborted();
-      const packet = await this.connection.readPacket();
-      const type = packet[0];
-      if (type === MSG.channelData) {
-        const channel = packet.readUInt32BE(1);
-        if (channel !== this.channelId) continue;
-        const data = readSshString(packet, 5);
-        output.push(data.value);
-        this.window -= data.value.length;
-        if (this.window < 262144) {
-          const adjustment = 2 ** 20 - this.window;
-          await this.connection.writePacket(Buffer.concat([
-            Buffer.from([MSG.channelWindowAdjust]),
-            sshU32(this.remoteChannel),
-            sshU32(adjustment),
-          ]));
-          this.window = 2 ** 20;
+    let exitStatus: number | undefined;
+    let readerEnded = false;
+    let remoteEof = false;
+    let closeSent = false;
+    let stdinEofSent = false;
+    let failure: unknown;
+    const remoteWindowWaiters: Array<() => void> = [];
+    const abortReason = { value: undefined as unknown };
+    const wakeRemoteWindow = () => {
+      while (remoteWindowWaiters.length) remoteWindowWaiters.shift()!();
+    };
+    const fail = (error: unknown) => {
+      if (failure === undefined) failure = error;
+      readerEnded = true;
+      wakeRemoteWindow();
+    };
+    const onAbort = () => {
+      abortReason.value = options.signal?.reason ?? new DOMException("The operation was aborted", "AbortError");
+      fail(abortReason.value);
+      void this.connection.close();
+    };
+    const timer = setTimeout(() => {
+      abortReason.value = new SshTransportError(sshErrorCodes.protocol, "SSH exec timed out");
+      fail(abortReason.value);
+      void this.connection.close();
+    }, timeoutMs);
+    options.signal?.addEventListener("abort", onAbort, { once: true });
+
+    const readChannelPayload = (packet: Buffer, offset: number, label: string): Buffer => {
+      if (offset > packet.length - 4) throw new SshTransportError(sshErrorCodes.protocol, `truncated SSH ${label}`);
+      try {
+        return readSshString(packet, offset).value;
+      } catch {
+        throw new SshTransportError(sshErrorCodes.protocol, `truncated SSH ${label}`);
+      }
+    };
+    const accountOutput = async (target: Buffer[], data: Buffer, callback?: SshExecOutputCallback) => {
+      outputBytes += data.length;
+      if (outputBytes > maxOutputBytes) {
+        throw new SshTransportError(sshErrorCodes.protocol, "SSH exec output exceeds the configured limit");
+      }
+      target.push(data);
+      if (callback) await callback(data);
+    };
+    const sendWindowAdjustment = async () => {
+      if (this.window >= 262144) return;
+      const adjustment = 2 ** 20 - this.window;
+      await this.sendPacket(Buffer.concat([
+        Buffer.from([MSG.channelWindowAdjust]),
+        sshU32(this.remoteChannel),
+        sshU32(adjustment),
+      ]));
+      this.window = 2 ** 20;
+    };
+
+    const readPackets = async (): Promise<void> => {
+      try {
+        for (;;) {
+          if (readerEnded) return;
+          const packet = await this.connection.readPacket();
+          if (readerEnded) return;
+          if (!packet.length) throw new SshTransportError(sshErrorCodes.protocol, "empty SSH channel packet");
+          const type = packet[0];
+          if (type === MSG.channelData) {
+            if (packet.length < 9) throw new SshTransportError(sshErrorCodes.protocol, "truncated SSH channel data");
+            if (packet.readUInt32BE(1) !== this.channelId) continue;
+            const data = readChannelPayload(packet, 5, "channel data");
+            await accountOutput(stdout, data, options.onStdout);
+            if (data.length > this.window) throw new SshTransportError(sshErrorCodes.protocol, "SSH channel data exceeds the receive window");
+            this.window -= data.length;
+            await sendWindowAdjustment();
+          } else if (type === MSG.channelExtendedData) {
+            if (packet.length < 13) throw new SshTransportError(sshErrorCodes.protocol, "truncated SSH channel extended data");
+            if (packet.readUInt32BE(1) !== this.channelId) continue;
+            if (packet.readUInt32BE(5) !== 1) throw new SshTransportError(sshErrorCodes.protocol, "unsupported SSH extended data type");
+            const data = readChannelPayload(packet, 9, "channel extended data");
+            await accountOutput(stderr, data, options.onStderr);
+            if (data.length > this.window) throw new SshTransportError(sshErrorCodes.protocol, "SSH channel extended data exceeds the receive window");
+            this.window -= data.length;
+            await sendWindowAdjustment();
+          } else if (type === MSG.channelWindowAdjust) {
+            if (packet.length < 9) throw new SshTransportError(sshErrorCodes.protocol, "truncated SSH channel window adjustment");
+            if (packet.readUInt32BE(1) !== this.channelId) continue;
+            const adjustment = packet.readUInt32BE(5);
+            if (adjustment === 0 || this.remoteWindow > 0xffffffff - adjustment) {
+              throw new SshTransportError(sshErrorCodes.protocol, "invalid SSH channel window adjustment");
+            }
+            this.remoteWindow += adjustment;
+            wakeRemoteWindow();
+          } else if (type === MSG.channelSuccess || type === MSG.channelFailure) {
+            if (packet.length < 5) throw new SshTransportError(sshErrorCodes.protocol, "truncated SSH channel request result");
+            if (packet.readUInt32BE(1) !== this.channelId) continue;
+            requestResult = type === MSG.channelSuccess ? "success" : "failure";
+          } else if (type === MSG.channelRequest) {
+            if (packet.length < 6) throw new SshTransportError(sshErrorCodes.protocol, "truncated SSH channel request");
+            if (packet.readUInt32BE(1) !== this.channelId) continue;
+            const request = readSshString(packet, 5);
+            const requestName = request.value.toString("ascii");
+            if (requestName === "exit-status") {
+              if (request.next + 5 > packet.length) throw new SshTransportError(sshErrorCodes.protocol, "truncated SSH exit status");
+              exitStatus = packet.readUInt32BE(request.next + 1);
+            }
+          } else if (type === MSG.channelEof) {
+            if (packet.length < 5) throw new SshTransportError(sshErrorCodes.protocol, "truncated SSH channel EOF");
+            if (packet.readUInt32BE(1) === this.channelId) {
+              remoteEof = true;
+              return;
+            }
+          } else if (type === MSG.channelClose) {
+            if (packet.length < 5) throw new SshTransportError(sshErrorCodes.protocol, "truncated SSH channel close");
+            if (packet.readUInt32BE(1) === this.channelId) {
+              remoteEof = true;
+              return;
+            }
+          }
         }
-      } else if (type === MSG.channelExtendedData) {
-        // Extended data is stderr for a session channel. Git's pack/protocol
-        // stream is stdout, so keep stderr out of the returned byte stream.
-      } else if (type === MSG.channelSuccess) {
-        if (packet.readUInt32BE(1) === this.channelId) requestResult = "success";
-      } else if (type === MSG.channelFailure) {
-        if (packet.readUInt32BE(1) === this.channelId) requestResult = "failure";
-      } else if (type === MSG.channelRequest) {
-        const channel = packet.readUInt32BE(1);
-        const requestName = readSshString(packet, 5).value.toString("ascii");
-        if (channel === this.channelId && requestName === "exit-status") {
-          const request = readSshString(packet, 5);
-          const wantReplyOffset = request.next;
-          const statusOffset = wantReplyOffset + 1;
-          if (statusOffset + 4 > packet.length) throw new SshTransportError(sshErrorCodes.protocol, "truncated SSH exit status");
-          const status = packet.readUInt32BE(statusOffset);
-          if (status !== 0) throw new SshTransportError(sshErrorCodes.protocol, `SSH exec exited with status ${status}`);
-          break;
+      } finally {
+        readerEnded = true;
+        wakeRemoteWindow();
+      }
+    };
+
+    const waitForRemoteWindow = async (): Promise<boolean> => {
+      while (!readerEnded && !remoteEof && this.remoteWindow <= 0) {
+        await new Promise<void>(resolve => remoteWindowWaiters.push(resolve));
+      }
+      return !readerEnded && !remoteEof && this.remoteWindow > 0;
+    };
+    const sendStdin = async (): Promise<void> => {
+      try {
+        const input = options.stdin;
+        if (input) {
+          const chunks = input instanceof Uint8Array ? [input] : input;
+          for await (const value of chunks) {
+            if (!(value instanceof Uint8Array)) throw new SshTransportError(sshErrorCodes.protocol, "SSH exec stdin chunks must be Uint8Array");
+            let offset = 0;
+            while (offset < value.length) {
+              if (!(await waitForRemoteWindow())) return;
+              const length = Math.min(value.length - offset, this.remoteWindow, this.remoteMaxPacketSize, SSH_CHANNEL_DATA_LIMIT);
+              if (length <= 0) return;
+              const data = Buffer.from(value.subarray(offset, offset + length));
+              await this.sendPacket(Buffer.concat([Buffer.from([MSG.channelData]), sshU32(this.remoteChannel), sshString(data)]));
+              this.remoteWindow -= length;
+              offset += length;
+            }
+          }
         }
-      } else if (type === MSG.channelEof || type === MSG.channelClose) {
-        break;
+        if (input !== undefined && !readerEnded && !remoteEof && !stdinEofSent) {
+          await this.sendPacket(Buffer.concat([Buffer.from([MSG.channelEof]), sshU32(this.remoteChannel)]));
+          stdinEofSent = true;
+        }
+      } catch (error) {
+        fail(error);
+        void this.connection.close();
+        throw error;
+      } finally {
+        wakeRemoteWindow();
+      }
+    };
+
+    try {
+      await this.sendPacket(Buffer.concat([
+        Buffer.from([MSG.channelRequest]),
+        sshU32(this.remoteChannel),
+        sshString("exec"),
+        bool(true),
+        sshString(command),
+      ]));
+      const reader = readPackets();
+      const writer = sendStdin();
+      const outcomes = await Promise.allSettled([reader, writer]);
+      for (const outcome of outcomes) if (outcome.status === "rejected" && failure === undefined) failure = outcome.reason;
+      if (failure !== undefined) throw failure;
+      if (requestResult === "failure") throw new SshTransportError(sshErrorCodes.protocol, "SSH exec request failed");
+      if (exitStatus === undefined) throw new SshTransportError(sshErrorCodes.protocol, "SSH exec completed without an exit status");
+      if (exitStatus !== 0) throw new SshTransportError(sshErrorCodes.protocol, `SSH exec exited with status ${exitStatus}`);
+      if (!closeSent) {
+        await this.sendPacket(Buffer.concat([Buffer.from([MSG.channelClose]), sshU32(this.remoteChannel)]));
+        closeSent = true;
+      }
+      return { stdout: Buffer.concat(stdout), stderr: Buffer.concat(stderr), exitStatus };
+    } catch (error) {
+      if (abortReason.value !== undefined) throw abortReason.value;
+      throw error;
+    } finally {
+      clearTimeout(timer);
+      options.signal?.removeEventListener("abort", onAbort);
+      if (!closeSent) {
+        try {
+          await this.sendPacket(Buffer.concat([Buffer.from([MSG.channelClose]), sshU32(this.remoteChannel)]));
+        } catch {
+          // The connection may already be closed after timeout or cancellation.
+        }
       }
     }
-    if (requestResult === "failure") throw new SshTransportError(sshErrorCodes.protocol, "SSH exec request failed");
-    await this.connection.writePacket(Buffer.concat([Buffer.from([MSG.channelClose]), sshU32(this.remoteChannel)]));
-    return Buffer.concat(output);
+  }
+
+  private async sendPacket(payload: Uint8Array): Promise<void> {
+    const next = this.writeTail.then(() => this.connection.writePacket(payload));
+    this.writeTail = next.catch(() => undefined);
+    return next;
   }
 
   async close(): Promise<void> {
@@ -550,13 +740,20 @@ export class SshClientSession {
     if (packet[0] !== MSG.channelOpenConfirmation || packet.readUInt32BE(1) !== this.channelId) {
       throw new SshTransportError(sshErrorCodes.protocol, "invalid SSH session channel confirmation");
     }
+    if (packet.length < 17) throw new SshTransportError(sshErrorCodes.protocol, "truncated SSH session channel confirmation");
     this.remoteChannel = packet.readUInt32BE(5);
+    this.remoteWindow = packet.readUInt32BE(9);
+    this.remoteMaxPacketSize = packet.readUInt32BE(13);
+    if (this.remoteWindow === 0 || this.remoteMaxPacketSize === 0) {
+      throw new SshTransportError(sshErrorCodes.protocol, "invalid SSH session channel window");
+    }
     signal?.throwIfAborted();
   }
 }
 
 export type SshSession = {
   exec(command: string, signal?: AbortSignal): Promise<Uint8Array>;
+  execDuplex(command: string, options?: SshExecDuplexOptions): Promise<SshExecDuplexResult>;
   close(): Promise<void>;
 };
 

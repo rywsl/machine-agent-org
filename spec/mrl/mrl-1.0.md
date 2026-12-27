@@ -1399,6 +1399,7 @@ set until its soundness and elaboration stages are accepted.
 | MRL-PROOF-RESPONSIBILITY-OWNER-MISMATCH | 运行期证明 | 转移责任人与来源责任人不一致 | 生命周期转移 owner 不等于来源状态责任人 |
 | MRL-PROOF-RESPONSIBILITY-DEADEND | 运行期证明 | 责任状态死端 | 非终态没有恢复或完成转移 |
 | MRL-PROOF-RESPONSIBILITY-RECOVERY-MISSING | 运行期证明 | 责任恢复事件缺失 | 指定的 failure、timeout 或 unknown_effect 没有转移 |
+| MRL-PROOF-RESPONSIBILITY-RECOVERY-CONFIG | 运行期证明 | 责任恢复配置无效 | requiredRecoveryEvents 为空或包含不支持的恢复事件 |
 | MRL-PROOF-RESPONSIBILITY-CLOSURE | 运行期证明 | 责任链未闭合 | 状态无法到达成功、失败或其他终态 |
 | MRL-PROOF-RESPONSIBILITY-INVALIDATION | 运行期证明 | 失效围栏无效 | lease、generation 或 token 没有禁止操作 |
 | MRL-PROOF-RESPONSIBILITY-CLOSED | 运行期证明 | 责任闭包证明通过 | 所有状态拥有责任、备用责任、恢复边和终态路径 |

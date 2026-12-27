@@ -6,6 +6,7 @@ import {
   diffieHellman,
   generateKeyPairSync,
   randomBytes,
+  timingSafeEqual,
   verify,
 } from "node:crypto";
 import { connect, type Socket } from "node:net";
@@ -254,7 +255,7 @@ class SocketConnection {
         .update(plain)
         .digest();
       this.sequenceIn += 1;
-      if (!expected.equals(mac)) {
+      if (mac.length !== expected.length || !timingSafeEqual(expected, mac)) {
         this.error = new SshTransportError(sshErrorCodes.protocol, "SSH packet MAC verification failed");
         continue;
       }

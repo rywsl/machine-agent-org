@@ -566,6 +566,7 @@ test("Machine configuration tasks persist through the lifecycle API and bind the
     const published = await service.execute("machine.dev.publish", { ...args, commit: committed.commit }, foreman) as MachineDevelopmentRecord;
     expect(published.state.active?.id).toBe("release-lifecycle-1");
     expect(published.state.active?.configurationTaskRef).toMatch(/^sha256:[0-9a-f]{64}$/);
+    expect(published.state.configurationTask?.evidence.some(item => item.type === "mrl_responsibility_closure")).toBe(true);
     const inspected = await service.execute("machine.lifecycle.inspect", args, foreman) as { task: { status: string; ref: string; releaseId?: string }; history: unknown[] };
     expect(inspected.task).toMatchObject({ status: "published", releaseId: "release-lifecycle-1" });
     expect(inspected.task.ref).toMatch(/^sha256:[0-9a-f]{64}$/);
@@ -588,6 +589,7 @@ test("local authored Machines migrate into a fenced runtime lifecycle and stop o
     const sourceRef = `cas://sha256:${"a".repeat(64)}`;
     const first = await service.acquireLocalRuntime(created.machineId, sourceRef, "release-local");
     expect((await service.get(created.machineId))?.state.runtimeLifecycle).toMatchObject({ kind: "local", status: "ready", generation: 0 });
+    expect((await service.get(created.machineId))?.state.runtimeLifecycle?.evidence.some(item => item.type === "mrl_responsibility_closure")).toBe(true);
     await first.stop();
     expect((await service.get(created.machineId))?.state.runtimeLifecycle).toMatchObject({ kind: "local", status: "stopped", generation: 0 });
     const second = await service.acquireLocalRuntime(created.machineId, sourceRef, "release-local");

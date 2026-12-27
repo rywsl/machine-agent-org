@@ -117,6 +117,9 @@ export class MachineDevelopment {
       const last = lifecycle.evidence.at(-1);
       if (last?.type === "mrl_responsibility_closure" && last.graphDigest === proof.receipt.graphDigest) continue;
       lifecycle.evidence = [...lifecycle.evidence, { type: "mrl_responsibility_closure", ...proof.receipt }].slice(-128);
+      if (lifecycle.kind === "configuration" && state.configurationTask) state.configurationTask.evidence = lifecycle.evidence;
+      if (lifecycle.kind === "runtime" && state.runtimeLifecycle) state.runtimeLifecycle.evidence = lifecycle.evidence;
+      if (lifecycle.kind === "local" && state.localLifecycle) state.localLifecycle.evidence = lifecycle.evidence;
     }
   }
 

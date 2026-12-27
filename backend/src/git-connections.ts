@@ -5,7 +5,7 @@ import { GitAuthorization,type Authorization,type GitHttp } from "./git-authoriz
 import { GitProjection, gitOid, type GitEnv } from "./git-projection";
 import type { GitRepository } from "./git-core/repository";
 import { HttpGitTransport, type GitRemoteTransportResult } from "./git-http-transport";
-import { loadSshAgentSigner, parseGitRemote, type GitAuthMaterial, type GitRemote, type GitSshSigner, type SshHostKeyPolicy } from "./git-credentials";
+import { loadSshAgentSigner, parseGitRemote, type GitAuthMaterial, type GitAuthResolver, type GitRemote, type GitSshSigner, type SshHostKeyPolicy } from "./git-credentials";
 import { SshGitTransport } from "./git-core/ssh/transport";
 import { deliverGitPush } from "./git-delivery";
 import { resolveGitBinding, transferGit, verifyGitBinding } from "./git-host-transfer";
@@ -42,7 +42,7 @@ type DirectSshTransport = {
 };
 export type GitConnectionsOptions = {
   /** Resolve only registered, explicitly authorized SSH identities. */
-  sshAuthResolver?: (remote:GitRemote,connection:Connection)=>Promise<GitAuthMaterial[]>;
+  sshAuthResolver?: GitAuthResolver | ((remote:GitRemote,connection:Connection)=>Promise<GitAuthMaterial[]>);
   /** Called only after a complete fetch or push effect succeeds. */
   recordSshIdentity?: (remote:GitRemote,identityId:string)=>Promise<void>;
   /** Injectable transport for fixtures and platform-specific connectors. */
@@ -153,7 +153,9 @@ export class GitConnections {
     const remote=parseGitRemote(connection.url);
     if(!remote || remote.protocol!=="ssh")rejectManagement("GIT_REMOTE_INVALID");
     if(!this.sshAuthResolver)rejectManagement("GIT_TRANSPORT_UNSUPPORTED");
-    const materials=(await this.sshAuthResolver(remote,connection)).filter((material):material is SshAuthMaterial =>
+    const materials=(await (typeof this.sshAuthResolver === "function"
+      ? this.sshAuthResolver(remote,connection)
+      : this.sshAuthResolver.resolve(remote,connection.identityId))).filter((material):material is SshAuthMaterial =>
       material.kind === "ssh-key" || material.kind === "ssh-agent");
     if(!materials.length)rejectManagement("GIT_TRANSPORT_UNSUPPORTED");
     const resolved:ResolvedSshCredential[]=[];

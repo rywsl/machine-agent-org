@@ -138,6 +138,8 @@ test("runtime fencing accepts only a structured non-sensitive summary and binds 
   expect(ready.fencing).toEqual(fencing);
   expect(() => transitionMachineRuntimeLifecycle(started, { type: "ready", actor: owner, expectedGeneration: 0,
     configurationRef: "sha256:" + "a".repeat(64), at: times.progressBy })).toThrow();
+  expect(() => transitionMachineRuntimeLifecycle(started, { type: "ready", actor: owner, expectedGeneration: 0,
+    configurationRef: "sha256:" + "a".repeat(64), fencing: { ...fencing, generation: 3 }, at: times.progressBy })).toThrow();
   expect(() => createMachineRuntimeLifecycle({ id: "runtime-bad-fence", machineId: "machine-orders", kind: "inside", owner,
     now: times.now, totalDeadline: times.totalDeadline, fencing: { ...fencing, tokenDigest: "bearer" } as any })).toThrow();
 });

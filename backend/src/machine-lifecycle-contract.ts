@@ -330,6 +330,9 @@ export function transitionMachineRuntimeLifecycle(record: MachineRuntimeLifecycl
   const eventFencing = event.type === "ready" && event.fencing !== undefined
     ? normalizeMachineRuntimeFencing(event.fencing) : undefined;
   if (event.type === "ready" && event.fencing !== undefined && !eventFencing) invalid("runtime_fencing_evidence");
+  if (eventFencing?.generation !== undefined && eventFencing.generation !== record.generation) {
+    invalid("runtime_fencing_generation");
+  }
   if (event.type === "ready" && record.fencing && (!eventFencing || JSON.stringify(record.fencing) !== JSON.stringify(eventFencing))) {
     invalid("runtime_fencing_mismatch");
   }

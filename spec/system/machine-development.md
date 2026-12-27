@@ -108,7 +108,9 @@ Inside 和应用 MCP 通过统一的 capability runtime acquire 入口取得这�
 | `machine.runtime.inspect`、`machine.runtime.create`、`machine.runtime.transition` | 管理所有 Machine capability kind 的统一运行生命周期、generation、配置引用、责任交接和历史记录 |
 | `machine.responsibility.assign_backup` | 由 Foreman 为当前 Machine 指定或补齐备用责任人。缺失时生命周期写入会被阻止，直到该操作完成 |
 
-Git 网关单独提供 `/git/<repo>.git` 和管理员接口 `/api/v1/git/`。管理请求使用 JSON，写请求须带 `requestId`、`repoId`。GET `repositories` 查询可用性和公开授权元数据。POST `repositories` 创建隔离仓库，`tokens` 签发限时读令牌，明确指定 `write=true` 才允许写。POST `revoke` 按 `tokenId` 撤销。Git 客户端使用独立 Basic 密码令牌或 Bearer 令牌。
+Git 网关单独提供 `/git/<repo>.git` 和管理员接口 `/api/v1/git/`。管理请求使用 JSON，写请求须带 `requestId`。GET `repositories` 查询内部仓库，POST `repositories` 创建隔离仓库，`tokens` 签发限时读令牌，明确指定 `write=true` 才允许写，POST `revoke` 按 `tokenId` 撤销。GET `identities` 查询不含密钥的 GitHub/GitLab 身份，POST `identities` 登记账号、PAT 和 GitLab 主机，POST `identity-revoke` 撤销身份。Git 客户端使用独立 Basic 密码令牌或 Bearer 令牌。内部仓库和外部 Git 身份是两条独立能力。
+
+源码准备使用已登记的 Git 身份访问 HTTPS 远端。当前项目来源可以在 `metadata.git_identity_id` 中指定身份，省略时按远端主机和已缓存的完整远端引用自动尝试可用身份。成功克隆后记录远端到身份的匹配。PAT 只通过临时 Git HTTP 额外请求头传入，不写入 URL、项目来源或日志。GitHub 使用 `github.com`，GitLab 支持 `gitlab.com` 和登记的自托管域名。GitLab 省略账号时使用 `oauth2` Basic 用户名。已有配对主机的 Git Credential Manager、SSH Agent 和 Deploy Key 流程保持不变。
 
 - `export` 指定 `resourceId`、`revisionId`、`branch` 和 `expectedOid`，空分支指定 null。默认复用目标仓库中已验证的原始提交或父链，缺少父链时只导出所选修订的文件快照。只有管理员明确指定 `includeHistory: true` 才能发布尚未映射的祖先。未正式提交的父修订还须逐项列入 `approvedAncestors`，不能仅凭当前草稿指针判断其历史可见性。跨仓传递仅打包所选对象的可达祖先，按顺序复核父边，保留签名原文，不复制其他引用。原生修订按有序父列表生成确定性 Git 对象。新导出须核验预期引用和快进关系，同一请求重放先核对原有回执。
 - `import` 指定 `resourceId`、`branch` 和 `expectedOid`。按拓扑顺序读取可达提交，使用第一父提交计算文件增量，同时保留原始顺序的全部父边。每个提交有独立修订号，同一棵树可复用，原始对象、签名和标签由隔离仓库的 Git 包保留。先准备文件 CAS，再在同一事务校验分支、登记修订、映射、工作区和唯一草稿。草稿保留共享基线且不推进发布。重复导入同一仓库、资源和对象时复用工作区。请求重放先核对已提交结果，新请求须重新核对当前分支。历史中存在无法物化的特殊模式或符号链接时停止转换。LFS 指针保留原始字节，子模块以带提交号的 `gitlink` 叶保存，导出时重新生成 `160000` 引用。父树与分享包不展开外部数据。Machine 送审拒绝未展开的子模块。详见[用户指南](../../docs/zh-CN/git-history.md)。

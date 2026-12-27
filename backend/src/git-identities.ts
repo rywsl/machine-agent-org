@@ -1,5 +1,5 @@
 import { repositoryReference } from "./project-sources";
-import { dbNow, fingerprint, rejectManagement } from "./management-command";
+import { dbNow, fingerprint, lockResources, rejectManagement } from "./management-command";
 import { upsert } from "./sql";
 import type { SecretProvider } from "./providers";
 import type { AsyncStateDatabase as DB } from "./state-database";
@@ -104,18 +104,21 @@ export class GitIdentities {
     const prior = await this.db.query<IdentityRow>("SELECT credential_digest FROM management_git_identities WHERE id=?").get(id);
     if (prior && prior.credential_digest !== fingerprint(token)) rejectManagement("MANAGEMENT_REQUEST_CONFLICT");
     if (!prior || !await this.secret.has(secretRef)) await this.secret.put(secretRef, token);
-    const now = await dbNow(this.db);
     const receipt = await this.ledger.run({
       actor: "administrator", operation: "git.identity.create", scope: "git-identities", requestId,
       input: { id, provider: kind, host: identityHost, account, label, credential: fingerprint(token) },
-    }, async ({ db }) => {
+    }, async ({ db, now }) => {
+      // Preserve registration order even when the SQL clock returns the same millisecond.
+      await lockResources(db, ["git-identities"]);
       const existing = await db.query<IdentityRow>("SELECT * FROM management_git_identities WHERE id=?").get(id);
       if (existing) {
         if (existing.credential_digest !== fingerprint(token)) rejectManagement("MANAGEMENT_REQUEST_CONFLICT");
         return { result: { identityId: id } };
       }
+      const latest = await db.query("SELECT MAX(created_at) AS latest FROM management_git_identities").get();
+      const createdAt = Math.max(now, Number(latest?.latest ?? 0) + 1);
       await db.query("INSERT INTO management_git_identities(id,provider,host,account,label,secret_ref,credential_digest,enabled,created_at,updated_at,last_used_at) VALUES(?,?,?,?,?,?,?,?,?,?,NULL)")
-        .run(id, kind, identityHost, account, label, secretRef, fingerprint(token), 1, now, now);
+        .run(id, kind, identityHost, account, label, secretRef, fingerprint(token), 1, createdAt, createdAt);
       return { result: { identityId: id } };
     });
     return receipt;

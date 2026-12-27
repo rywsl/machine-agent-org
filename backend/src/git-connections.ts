@@ -13,7 +13,7 @@ import { resolveGitBinding, transferGit, verifyGitBinding } from "./git-host-tra
 import type { GitBinding } from "./host-git-protocol";
 import { loadRepository, saveRepository, type GitGateway, type Repository } from "./git-gateway";
 import { randomUuid } from "./legacy/foundation";
-import { dbNow, fingerprint, rejectManagement, requiredId, writeTransaction } from "./management-command";
+import { dbNow, fingerprint, lockSuffix, rejectManagement, requiredId, writeTransaction } from "./management-command";
 import { upsert } from "./sql";
 import type { SecretProvider } from "./providers";
 import type { AsyncStateDatabase as DB } from "./state-database";
@@ -108,7 +108,7 @@ export class GitConnections {
   }
 
   private async check(db:DB,repo:Repository,expected:Connection,write=false,locked=false) {
-    if(expected.login==="manager"&&!expected.hostBinding)rejectManagement("GIT_CREDENTIAL_PROVIDER_UNSUPPORTED");
+    if(expected.login==="manager")rejectManagement("GIT_CREDENTIAL_PROVIDER_UNSUPPORTED");
     // Host service renewals take the host lock before the repository lock.
     await verifyGitBinding(this.gateway,db,repo.id,expected);
     if(locked)repo=await loadRepository(db,repo.id,true);
@@ -118,19 +118,35 @@ export class GitConnections {
       || repo.remote.sshPolicy && (!(repo.remote.sshPolicy.expiresAt>now) || repo.remote.sshPolicy.connectionId!==expected.id
         || repo.remote.login!==expected.login || repo.remote.url!==expected.url || repo.remote.account!==expected.account)
       || expected.login==="deploy-key"&&expected.hostBinding&&!expected.hostBinding.deploy
-      || repo.remote.host && repo.remote.host!==this.host || write && !repo.remote.write) forbidden();
+      || repo.remote.host && repo.remote.host!==this.host || write && !repo.remote.write) return forbidden();
+    if(this.usesIdentity(expected) && (repo.remote.identityId!==expected.identityId || repo.remote.url!==expected.url
+      || repo.remote.account!==expected.account || !await this.identityEnabled(db,expected,locked))) return forbidden();
     return repo;
   }
 
-  private async httpAuthorization(id:string,remote:Connection) {
-    const token=remote.auth ? await this.authorization.access(id,remote) : remote.secretRef && await this.secret.get(remote.secretRef);
-    if(!token)return forbidden();
-    const account=remote.login==="github-app"?"x-access-token":remote.login==="gitlab-oauth"?"oauth2":remote.account;
-    return "Basic "+Buffer.from(account+":"+token).toString("base64");
+  private usesIdentity(remote:Connection) {
+    return remote.login==="token" && !!remote.identityId && !remote.hostBinding && !remote.secretRef;
+  }
+
+  private async identityEnabled(db:DB,remote:Connection,locked=false) {
+    const row=await db.query<{account:string;provider:string}>("SELECT account,provider FROM management_git_identities WHERE id=? AND host=? AND enabled=1"+(locked?lockSuffix(db):""))
+      .get(remote.identityId,new URL(remote.url).host.toLowerCase());
+    return !!row && (row.provider==="gitlab"&&!row.account?"oauth2":row.account)===remote.account;
+  }
+
+  private async identityMaterial(url:string,identityId:string) {
+    const [material]=await this.gateway.identities.authMaterials(url,identityId);
+    if(material?.kind!=="http-basic" || material.identityId!==identityId || !material.credential.username) return forbidden();
+    return material;
   }
 
   private async authMaterial(id:string,remote:Connection):Promise<GitAuthMaterial> {
     if(remote.login === "public") return {kind:"anonymous"};
+    if(this.usesIdentity(remote)) {
+      const material=await this.identityMaterial(remote.url,remote.identityId!);
+      if(material.credential.username!==remote.account) return forbidden();
+      return material;
+    }
     const token=remote.auth ? await this.authorization.access(id,remote) : remote.secretRef && await this.secret.get(remote.secretRef);
     if(!token)return forbidden();
     const username=remote.login === "github-app" ? "x-access-token" : remote.login === "gitlab-oauth" ? "oauth2" : remote.account;
@@ -141,6 +157,7 @@ export class GitConnections {
   // credential manager, SSH agent and deploy keys never authorize an LFS origin.
   async lfsBatch(target:Repository,pointer:{oid:string;size:number},authorize:()=>Promise<void>) {
     const expected=target.remote;
+    if(expected?.login==="manager")rejectManagement("GIT_CREDENTIAL_PROVIDER_UNSUPPORTED");
     if(!expected || expected.hostBinding || !["public","token","github-app","gitlab-oauth"].includes(expected.login))
       return forbidden();
     await authorize();
@@ -150,7 +167,11 @@ export class GitConnections {
     if(remote.hostBinding || remote.login!==expected.login || repo!==expected.url || remote.account!==expected.account)return forbidden();
     const endpoint=repo+(repo.endsWith(".git")?"":".git")+"/info/lfs/objects/batch";
     const headers=new Headers({accept:"application/vnd.git-lfs+json","content-type":"application/vnd.git-lfs+json"});
-    if(remote.login!=="public")headers.set("authorization",await this.httpAuthorization(target.id,remote));
+    if(remote.login!=="public") {
+      const material=await this.authMaterial(target.id,remote);
+      if(material.kind!=="http-basic")return forbidden();
+      headers.set("authorization","Basic "+Buffer.from(material.credential.username+":"+material.credential.secret).toString("base64"));
+    }
     await authorize();
     await this.check(this.gateway.db,await loadRepository(this.gateway.db,target.id),remote);
     const request=this.gateway.http??((url:string,init:RequestInit)=>fetch(url,init));
@@ -352,6 +373,45 @@ export class GitConnections {
     }
   }
 
+  /** Replace only the inspected legacy connection. Never copy an identity's token or move a worker login to the control plane. */
+  private async migrate(repo:Repository,requestId:string,data:Input) {
+    const connectionId=requiredId(data.connectionId);
+    const identityId=data.identityId===undefined?null:requiredId(data.identityId);
+    if(Object.keys(data).some(key=>!["requestId","repoId","connectionId","identityId","hostBinding"].includes(key))
+      || !!identityId===(data.hostBinding!==undefined))rejectManagement("GIT_GRANT_INVALID");
+    const command={scope:"git:"+repo.id,operation:"git.migrate",actor:"administrator",requestId,
+      input:{connectionId,identityId,hostBinding:data.hostBinding??null}};
+    const replay=await this.gateway.ledger.replay<{connectionId:string}>(command);
+    if(replay)return replay;
+    const old=repo.remote;
+    if(!old || old.id!==connectionId || old.login!=="manager")rejectManagement("GIT_REF_MOVED");
+    if(old.host && old.host!==this.host || old.expiresAt<=await dbNow(this.gateway.db))return forbidden();
+    const next:Connection={id:randomUuid(),login:"token",url:parseRemote(old.url,"token",old.account),
+      account:old.account,write:old.write,expiresAt:old.expiresAt,nextAt:old.nextAt,autoFetchMinutes:old.autoFetchMinutes};
+    if(old.hostBinding) {
+      if(identityId)rejectManagement("GIT_HOST_GRANT_INVALID");
+      const binding=await resolveGitBinding(this.gateway,repo.id,next,data.hostBinding);
+      for(const field of ["hostId","scope","action","branch"] as const) {
+        if(binding[field]!==old.hostBinding[field])rejectManagement("GIT_HOST_GRANT_INVALID");
+      }
+      next.hostBinding=binding;
+    } else {
+      if(!identityId)rejectManagement("GIT_HOST_GRANT_INVALID");
+      const material=await this.identityMaterial(next.url,identityId);
+      next.identityId=identityId;
+      next.account=material.credential.username!;
+      if(old.host)next.host=old.host;
+    }
+    return this.gateway.ledger.run(command,async({db,now})=>{
+      const current=await loadRepository(db,repo.id,true);
+      if(current.generation!==repo.generation || current.remote?.id!==connectionId || current.remote.login!=="manager")
+        rejectManagement("GIT_REF_MOVED");
+      if(next.expiresAt<=now || identityId && !await this.identityEnabled(db,next,true))return forbidden();
+      await saveRepository(db,{...current,remote:next});
+      return {result:{connectionId:next.id},evidence:{replaced:connectionId,login:next.login}};
+    },async tx=>{if(next.hostBinding)await verifyGitBinding(this.gateway,tx,repo.id,next);});
+  }
+
   private async configure(repo:Repository,requestId:string,data:Input,origin:string,disconnect=false) {
     const now=await dbNow(this.gateway.db);
     let next:Connection|null=null;
@@ -360,7 +420,7 @@ export class GitConnections {
       const login=data.login;
       if(login!=="public" && login!=="token" && login!=="manager" && login!=="ssh-agent"&&login!=="deploy-key"
         && login!=="github-app" && login!=="gitlab-oauth")rejectManagement("GIT_LOGIN_INVALID");
-      if(login==="manager" && data.hostBinding === undefined) rejectManagement("GIT_CREDENTIAL_PROVIDER_UNSUPPORTED");
+      if(login==="manager")rejectManagement("GIT_CREDENTIAL_PROVIDER_UNSUPPORTED");
       const deploy=login==="deploy-key";
       if(deploy && Object.prototype.hasOwnProperty.call(data,"hostBinding") && data.hostBinding === undefined)
         rejectManagement("GIT_HOST_GRANT_INVALID");
@@ -380,7 +440,7 @@ export class GitConnections {
       const ttl=Number(data.ttlSeconds??86400);
       if(!Number.isInteger(autoFetchMinutes)||autoFetchMinutes<0||autoFetchMinutes>10080
         || !Number.isInteger(ttl) || ttl<60 || ttl>31_536_000)rejectManagement("GIT_GRANT_INVALID");
-      const host=data.hostBinding===undefined&&(login==="manager"||login==="ssh-agent")?this.host:null;
+      const host=data.hostBinding===undefined&&login==="ssh-agent"?this.host:null;
       next={id:randomUuid(),url,login,account,write:data.write===true && login!=="public",autoFetchMinutes,
         nextAt:now+autoFetchMinutes*60_000,expiresAt:now+ttl*1000,...(host && {host}),
         ...(typeof data.identityId === "string" && {identityId:data.identityId})};
@@ -394,12 +454,14 @@ export class GitConnections {
     }
     const outcome=await this.gateway.ledger.run({actor:"administrator",operation:disconnect?"git.disconnect":"git.connect",
       scope:"git:"+repo.id,requestId,input:{account:next?.account??null,url:next?.url??null,login:next?.login??null,
+        ...(disconnect && data.connectionId!==undefined && {connectionId:requiredId(data.connectionId)}),
         write:next?.write??false,minutes:next?.autoFetchMinutes??0,ttl:data.ttlSeconds??86400,
         ...(next?.hostBinding&&{hostBinding:next.hostBinding}),
         credential:fingerprint([data.token??null,data.clientId??null,data.privateKey??null,data.installationId??null,data.repositoryId??null,next?.host??null,next?.identityId??null])}},
       async({db})=>{
         const current=await loadRepository(db,repo.id,true);
-        if(current.generation!==repo.generation)rejectManagement("GIT_REF_MOVED");
+        if(current.generation!==repo.generation || disconnect && data.connectionId!==undefined && current.remote?.id!==data.connectionId)
+          rejectManagement("GIT_REF_MOVED");
         if(current.remote?.sshPolicy)await db.query("DELETE FROM management_git_identity_matches WHERE remote_key=?").run(sshMatchKey(current.remote.sshPolicy));
         await saveRepository(db,{...current,remote:next});
         return {result:{connectionId:next?.id??null}};
@@ -410,6 +472,7 @@ export class GitConnections {
   }
 
   async manage(op:string,repo:Repository,requestId:string,data:Input,origin:string) {
+    if(op==="migrate")return this.migrate(repo,requestId,data);
     if(op==="connect"||op==="disconnect")return this.configure(repo,requestId,data,origin,op==="disconnect");
     if(op==="ssh-policy" || op==="ssh-revoke")return this.configureSshPolicy(repo,requestId,data,op==="ssh-revoke");
     if(!["fetch","push","reconcile","authorize"].includes(op))rejectManagement("GIT_REQUEST_INVALID");
@@ -463,25 +526,36 @@ export class GitConnections {
           for(const credential of credentials) await credential.signer.close().catch(()=>undefined);
         }
       }
+      const identityId=this.usesIdentity(connection)?connection.identityId:undefined;
+      const request=this.gateway.http??fetch;
+      const transport=new HttpGitTransport(!identityId ? request : async(url,options)=>{
+        if(new URL(url).origin!==new URL(connection.url).origin || options.redirect!=="error")rejectManagement("GIT_REMOTE_INVALID");
+        await ledger.authority(db);
+        await verify(db);
+        return request(url,options);
+      });
       if(op==="fetch") {
         await verify(db);
         const cacheRoot=join(this.gateway.root,"git-transport-cache",repo.id,randomUuid());
         try {
           const auth=await this.authMaterial(repo.id,connection);
-          const fetched=await new HttpGitTransport(this.gateway.http??fetch).fetch(connection.url,auth,cacheRoot);
+          const fetched=await transport.fetch(connection.url,auth,cacheRoot);
           await importTrackingRefs(repo,git,fetched);
-          return this.gateway.publish(repo,await git.snapshot("fetch"),"git.fetch",requestId,"administrator",verify);
+          const result=await this.gateway.publish(repo,await git.snapshot("fetch"),"git.fetch",requestId,"administrator",verify);
+          if(identityId&&!result.replay)await this.gateway.recordSourceCredential(connection.url,identityId);
+          return result;
         } finally {
           await rm(cacheRoot,{recursive:true,force:true,maxRetries:4}).catch(()=>undefined);
         }
       }
       const auth=await this.authMaterial(repo.id,connection);
-      const transport=new HttpGitTransport(this.gateway.http??fetch);
-      return deliverGitPush(this.gateway.resources,repo,connection,op as "push"|"reconcile",requestId,data,verify,{
+      const result=await deliverGitPush(this.gateway.resources,repo,connection,op as "push"|"reconcile",requestId,data,verify,{
         observe: branch => transport.observe(connection.url,auth,branch),
         includes: async (ancestor,commit) => git.repository.isAncestor(ancestor,commit).catch(() => false),
         send: async (branch,commit,expected) => { await transport.push(connection.url,auth,git.repository,branch,commit,expected); },
       });
+      if(identityId&&result.status==="confirmed"&&!("replay" in result && result.replay))await this.gateway.recordSourceCredential(connection.url,identityId);
+      return result;
     });
   }
 
@@ -491,8 +565,9 @@ export class GitConnections {
       const repo=await loadRepository(db,row.repo_id);
       const remote=repo.remote;
       const now=await dbNow(db);
-      if(!remote?.autoFetchMinutes || remote.nextAt>now || remote.expiresAt<=now || remote.host && remote.host!==this.host
+      if(!remote?.autoFetchMinutes || remote.login==="manager" || remote.nextAt>now || remote.expiresAt<=now || remote.host && remote.host!==this.host
         || remote.sshRevoked || remote.sshPolicy && remote.sshPolicy.expiresAt<=now)continue;
+      if(this.usesIdentity(remote)&&!await this.identityEnabled(db,remote))continue;
       if(remote.hostBinding&&!await verifyGitBinding(this.gateway,db,repo.id,remote).then(()=>true,()=>false))continue;
       const request=fingerprint([remote.id,remote.nextAt]);
       const claimed=await ledger.run({actor:"scheduler",operation:"git.poll",scope:"git:"+repo.id,requestId:request,input:{id:remote.id}},

@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { GitRepository } from "../src/git-core/repository";
@@ -31,6 +31,36 @@ test("refs use compare and swap and reject invalid names", async () => {
     await repo.refs.update("refs/heads/main", blob, null);
     await expect(repo.refs.update("refs/heads/main", blob, null)).rejects.toMatchObject({ code: "GIT_REF_MOVED" });
     await expect(repo.refs.update("refs/heads/../escape", blob, null)).rejects.toBeInstanceOf(GitCoreError);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test("ref transactions apply mixed changes as one update", async () => {
+  const { root, repo } = await repository();
+  try {
+    const first = "1".repeat(40);
+    const second = "2".repeat(40);
+    await repo.refs.update("refs/heads/remove", first, null);
+    await repo.refs.transact([
+      { ref: "refs/heads/remove", expected: first, next: null },
+      { ref: "refs/heads/create", expected: null, next: second },
+    ]);
+    expect(await repo.refs.read("refs/heads/remove")).toBeNull();
+    expect(await repo.refs.read("refs/heads/create")).toBe(second);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test("ref transaction failure restores refs already installed", async () => {
+  const { root, repo } = await repository();
+  try {
+    const first = "3".repeat(40);
+    const blocked = join(repo.root, "refs/heads/blocked");
+    mkdirSync(blocked, { recursive: true });
+    await expect(repo.refs.transact([
+      { ref: "refs/heads/first", expected: null, next: first },
+      { ref: "refs/heads/blocked", expected: null, next: "4".repeat(40) },
+    ])).rejects.toBeDefined();
+    expect(await repo.refs.read("refs/heads/first")).toBeNull();
+    expect(existsSync(blocked)).toBe(true);
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 

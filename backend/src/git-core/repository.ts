@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
-import { mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
+import { lstat, mkdir, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { gitBundle, readGitBundle, SHA256_PACK_FORMAT, SHA1_PACK_FORMAT, type GitObject, type GitObjects } from "../machine-git-pack";
 import { LooseObjectStore, parseCommitBody, parseTreeBody } from "./object-store";
@@ -133,12 +134,122 @@ export class GitRefStore {
     if (current !== expected) throw new GitCoreError("GIT_REF_MOVED", "ref changed while deleting");
     await rm(this.refPath(ref), { force: true });
   }
+  private async acquireLock(path: string): Promise<void> {
+    await writeFile(path, "", { encoding: "utf8", flag: "wx", mode: 0o600 }).catch((error: unknown) => {
+      if (error && typeof error === "object" && "code" in error && error.code === "EEXIST") {
+        throw new GitCoreError("GIT_REF_LOCKED", "ref transaction is already locked");
+      }
+      throw error;
+    });
+  }
+
+  private async restoreFile(path: string, bytes: Buffer | null): Promise<void> {
+    if (bytes === null) {
+      await rm(path, { force: true }).catch((error: unknown) => {
+        // A pre-existing directory at a ref path is invalid repository state.
+        // Preserve it while restoring the transaction's other refs.
+        if (!(error && typeof error === "object" && "code" in error && (error.code === "EISDIR" || error.code === "ERR_FS_EISDIR" || error.code === "EPERM"))) throw error;
+      });
+      return;
+    }
+    const temporary = path + ".restore-" + randomUUID();
+    await writeFile(temporary, bytes, { mode: 0o600 });
+    try { await rename(temporary, path); }
+    catch {
+      await writeFile(path, bytes, { mode: 0o600 });
+      await rm(temporary, { force: true });
+    }
+  }
+
+  private async installRefFile(path: string, next: string | null, staged: string | null): Promise<void> {
+    if (next === null) {
+      await rm(path, { force: true });
+      return;
+    }
+    const existing = await lstat(path).catch(() => null);
+    if (existing && !existing.isFile()) throw new GitCoreError("GIT_REF_INVALID", "ref path is not a regular file");
+    if (staged) await rename(staged, path);
+    else await writeFile(path, next + "\n", { encoding: "utf8", mode: 0o600 });
+  }
+
   async transact(changes: readonly RefChange[]) {
-    const current = await this.list();
-    for (const change of changes) if ((current.get(change.ref) ?? null) !== change.expected) throw new GitCoreError("GIT_REF_MOVED", "ref transaction precondition failed");
+    if (!changes.length) return;
+    const seen = new Set<string>();
     for (const change of changes) {
-      if (change.next === null) await this.delete(change.ref, change.expected);
-      else await this.update(change.ref, change.next, change.expected);
+      assertRefName(change.ref);
+      if (seen.has(change.ref)) throw new GitCoreError("GIT_REF_INVALID", "duplicate ref in transaction");
+      seen.add(change.ref);
+      if (change.next !== null) assertObjectId(change.next, this.format);
+    }
+
+    const refPaths = [...seen].sort().map(ref => this.refPath(ref));
+    const packedPath = join(this.root, "packed-refs");
+    const locks = [packedPath + ".lock", ...refPaths.map(path => path + ".lock")].sort();
+    const acquired: string[] = [];
+    const staged: string[] = [];
+    const before = new Map<string, Buffer | null>();
+    let packedBefore: Buffer | null = null;
+    try {
+      // Acquire every touched ref lock before re-checking the CAS values. The
+      // ordinary single-ref writer uses the same lock, preventing interleaving.
+      for (const lock of locks) { await this.acquireLock(lock); acquired.push(lock); }
+      packedBefore = await readFile(packedPath).catch(() => null);
+      for (const path of refPaths) before.set(path, await readFile(path).catch(() => null));
+
+      const current = await this.list();
+      for (const change of changes) {
+        if ((current.get(change.ref) ?? null) !== change.expected) {
+          throw new GitCoreError("GIT_REF_MOVED", "ref transaction precondition failed");
+        }
+      }
+      const packed = await this.packedRefs();
+      const removeFromPacked = new Set(changes.filter(change => change.next === null && packed.has(change.ref)).map(change => change.ref));
+      let stagedPacked: string | null = null;
+      if (removeFromPacked.size) {
+        stagedPacked = packedPath + ".transaction-" + randomUUID();
+        const lines = ["# pack-refs with: peeled fully-peeled", ...[...packed]
+          .filter(([ref]) => !removeFromPacked.has(ref))
+          .map(([ref, oid]) => `${oid} ${ref}`), ""];
+        await writeFile(stagedPacked, lines.join("\n"), { encoding: "utf8", mode: 0o600 });
+        staged.push(stagedPacked);
+      }
+
+      const stagedByPath = new Map<string, string>();
+      for (const change of changes) {
+        const path = this.refPath(change.ref);
+        if (change.next === null) continue;
+        await mkdir(dirname(path), { recursive: true });
+        const temporary = path + ".transaction-" + randomUUID();
+        await writeFile(temporary, change.next + "\n", { encoding: "utf8", mode: 0o600 });
+        staged.push(temporary);
+        stagedByPath.set(path, temporary);
+      }
+
+      let appliedPacked = false;
+      try {
+        if (stagedPacked) {
+          await rename(stagedPacked, packedPath);
+          appliedPacked = true;
+          staged.splice(staged.indexOf(stagedPacked), 1);
+        }
+        for (const change of changes) {
+          const path = this.refPath(change.ref);
+          await this.installRefFile(path, change.next, stagedByPath.get(path) ?? null);
+          const temporary = stagedByPath.get(path);
+          if (temporary) staged.splice(staged.indexOf(temporary), 1);
+        }
+      } catch (error) {
+        for (const [path, bytes] of before) {
+          try { await this.restoreFile(path, bytes); } catch { /* preserve original transaction failure */ }
+        }
+        if (appliedPacked || packedBefore !== null) {
+          try { await this.restoreFile(packedPath, packedBefore); } catch { /* preserve original transaction failure */ }
+        }
+        throw error;
+      }
+    } finally {
+      for (const path of staged) await rm(path, { force: true });
+      for (const lock of acquired.reverse()) await rm(lock, { force: true });
     }
   }
   async head(): Promise<HeadState> {

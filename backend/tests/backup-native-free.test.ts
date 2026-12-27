@@ -39,6 +39,7 @@ async function temporary(run: (root: string) => Promise<void>) {
 test("Registry backup round-trips SHA-1 and SHA-256 packed objects, refs and symbolic HEAD", { timeout: 30_000 }, async () => temporary(async root => {
   for (const format of [SHA1_FORMAT, SHA256_FORMAT]) {
     const { repo, git, commit, checkpoint, target, options } = await fixture(join(root, format.name), format);
+    writeFileSync(join(git, "config"), '[extensions]\nobjectFormat = "' + format.name + '" # explicit format\n');
     const tag = await repo.objects.write({ kind: "tag", body: Buffer.from("object " + commit + "\ntype commit\ntag v1\ntagger " + author + "\n\nrelease\n") });
     const pack = await repo.exportPack([tag]);
     rmSync(join(git, "objects"), { recursive: true });
@@ -238,4 +239,72 @@ test("Machine backup checks late ref changes and restores committed and unborn r
   expect((await restored.files(oid)).get("main.ts")).toEqual(bytes);
   expect((await new LocalMachineGit(join(target, "machine-git", empty)).refs()).size).toBe(0);
   expect(readFileSync(join(target, cas))).toEqual(bytes);
+}));
+
+test("Machine backup preserves SHA-256 and SHA-1 formats for packed and unborn repositories", { timeout: 30_000 }, async () => temporary(async root => {
+  const { checkpoint, target, options } = await fixture(root);
+  const cases = [];
+  for (const format of [SHA1_FORMAT, SHA256_FORMAT]) {
+    const key = (format.name === "sha1" ? "1" : "2").repeat(64);
+    const unborn = (format.name === "sha1" ? "3" : "4").repeat(64);
+    const source = join(options.root, "machine-git", key);
+    const repo = new LocalMachineGit(source, format);
+    await repo.init();
+    await new LocalMachineGit(join(options.root, "machine-git", unborn), format).init();
+    const commit = await repo.commit(new Map([["machine.txt", bytes]]), null, "Machine snapshot", "Developer");
+    expect(commit.length).toBe(format.oidHexLength);
+    expect(await repo.update(branch, commit, null)).toBe(true);
+    const pack = await new GitRepository(source).exportPack([commit]);
+    rmSync(join(source, "objects"), { recursive: true });
+    mkdirSync(join(source, "objects", "pack"), { recursive: true });
+    const trailer = pack.subarray(-format.packChecksumBytes).toString("hex");
+    writeFileSync(join(source, "objects", "pack", "pack-" + trailer + ".pack"), pack);
+    cases.push({ key, unborn, commit, format });
+  }
+  const manifest = await createBackup(options, checkpoint);
+  const path = join(checkpoint, "manifest.json");
+  for (const { key, unborn, format } of cases) {
+    const file = manifest.files.find(file => file.path === "machine-bundles/" + key + ".bundle")!;
+    const marker = manifest.files.find(file => file.path === "machine-bundles/" + unborn + ".empty")!;
+    expect(file.object_format).toBe(format.name);
+    expect(marker).toMatchObject({ object_format: format.name, size: 0 });
+    expect(readGitBundle(readFileSync(join(checkpoint, file.path))).format.hashAlgorithm).toBe(format.name);
+    if (format.name === "sha1") {
+      // Checkpoints written before object_format was recorded were always SHA-1.
+      delete file.object_format;
+      delete marker.object_format;
+    } else {
+      file.object_format = "sha1";
+      writeFileSync(path, JSON.stringify(manifest));
+      expect(await verifyBackup(checkpoint)).toEqual({ ok: false, problems: [{ kind: "bundle", path: file.path }] });
+      await expect(restoreBackup(checkpoint, target)).rejects.toMatchObject({ code: "BACKUP_CORRUPT" });
+      expect(existsSync(target)).toBe(false);
+      file.object_format = "sha256";
+    }
+  }
+  writeFileSync(path, JSON.stringify(manifest));
+  expect(await verifyBackup(checkpoint)).toEqual({ ok: true, problems: [] });
+  await restoreBackup(checkpoint, target);
+  for (const { key, unborn, commit, format } of cases) {
+    const copy = new LocalMachineGit(join(target, "machine-git", key));
+    const empty = new LocalMachineGit(join(target, "machine-git", unborn));
+    expect(copy.format()).toEqual(format);
+    expect(empty.format()).toEqual(format);
+    expect((await empty.refs()).size).toBe(0);
+    expect((await copy.refs()).get(branch)).toBe(commit);
+    expect((await copy.files(commit)).get("machine.txt")).toEqual(bytes);
+  }
+}));
+
+test("Backup rejects an unknown object format instead of defaulting to SHA-1", async () => temporary(async root => {
+  const { checkpoint, options, git } = await fixture(root);
+  const unsupported = "[extensions]\nobjectFormat = unknown\n";
+  writeFileSync(join(git, "config"), unsupported);
+  await expect(createBackup(options, checkpoint)).rejects.toMatchObject({ code: "BACKUP_UNSUPPORTED" });
+  writeFileSync(join(git, "config"), "[core]\nbare = false\n");
+  const machine = join(options.root, "machine-git", "3".repeat(64));
+  await new LocalMachineGit(machine).init();
+  writeFileSync(join(machine, "config"), unsupported);
+  await expect(createBackup(options, checkpoint)).rejects.toMatchObject({ code: "BACKUP_UNSUPPORTED" });
+  expect(existsSync(checkpoint)).toBe(false);
 }));

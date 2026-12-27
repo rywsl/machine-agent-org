@@ -27,6 +27,8 @@ export const validRef = (ref: string) => /^refs\/(?:heads\/[A-Za-z0-9][A-Za-z0-9
 // A bundle contains a closed, SHA-1 object graph. Write ordinary objects so
 // restores do not require external bases or a separate index.
 export function gitBundle(refs: Map<string,string>, objects: GitObjects, format: GitPackFormat = SHA1_PACK_FORMAT) {
+  const oid = new RegExp(`^[a-f0-9]{${format.oidHexLength}}$`);
+  for (const [ref, id] of refs) if (!oid.test(id) || !ref || ref.includes("\n") || ref.includes("\r") || ref.includes(" ")) invalidGit();
   const header = format.hashAlgorithm === "sha256"
     ? ["# v3 git bundle", "@object-format=sha256", ...Array.from(refs, ([ref,id]) => id + " " + ref), "", ""].join("\n")
     : ["# v2 git bundle", ...Array.from(refs, ([ref,id]) => id + " " + ref), "", ""].join("\n");
@@ -156,7 +158,9 @@ export function readGitBundle(input: Uint8Array, gatewayRef?:(ref:string)=>boole
   if (end < 0) invalidGit();
   const [version, ...lines] = bytes.toString("utf8",0,end).split("\n");
   if (version !== "# v2 git bundle" && version !== "# v3 git bundle") invalidGit();
-  const format = requestedFormat ?? (lines.includes("@object-format=sha256") ? SHA256_PACK_FORMAT : SHA1_PACK_FORMAT);
+  const advertisedFormat = lines.find(line => line === "@object-format=sha1" || line === "@object-format=sha256")?.slice("@object-format=".length) as "sha1" | "sha256" | undefined;
+  const format = requestedFormat ?? (advertisedFormat === "sha256" ? SHA256_PACK_FORMAT : SHA1_PACK_FORMAT);
+  if (advertisedFormat && advertisedFormat !== format.hashAlgorithm) invalidGit();
   if (format.hashAlgorithm === "sha256" && version !== "# v3 git bundle") invalidGit();
   const refs = new Map<string,string>();
   for (const line of lines) {

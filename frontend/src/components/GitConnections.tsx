@@ -24,7 +24,7 @@ function GitIcon({ name }: { name: keyof typeof icons }) {
 }
 
 function identityLabel(identity: Identity): string {
-  return identity.label || `${providers[identity.provider]} · ${identity.account}`;
+  return identity.label || `${providers[identity.provider]}${identity.account ? ` · ${identity.account}` : ""}`;
 }
 
 export function GitConnections({ locale }: { locale: Locale }) {
@@ -120,7 +120,7 @@ export function GitConnections({ locale }: { locale: Locale }) {
           <strong>{identityLabel(identity)}</strong>
           <span className="git-identity-provider">{providers[identity.provider]}</span>
         </div>
-        <small>{identity.account} · {identity.host} · {identity.lastUsedAt ? tr(locale, "最近使用 {0}", new Date(identity.lastUsedAt).toLocaleString(locale)) : tr(locale, "尚未自动使用")}</small>
+        <small>{identity.account ? `${identity.account} · ` : ""}{identity.host} · {identity.lastUsedAt ? tr(locale, "最近使用 {0}", new Date(identity.lastUsedAt).toLocaleString(locale)) : tr(locale, "尚未自动使用")}</small>
         <button type="button" className="text-button git-revoke" disabled={busy} onClick={() => {
           if (window.confirm(tr(locale, "确认撤销 Git 身份 {0}？", identityLabel(identity)))) void act("identity-revoke", { identityId: identity.id });
         }}>{tr(locale, "撤销")}</button>

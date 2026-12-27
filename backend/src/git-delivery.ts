@@ -80,7 +80,7 @@ export async function deliverGitPush(resources:ResourceManager,repo:Repository,c
   const ref=branchName(data.branch??"main");
   const id=repo.refs[ref];
   const prior=data.expectedRemoteOid;
-  if(!id || id!==data.oid || !(prior===null || typeof prior==="string" && gitOid.test(prior)))rejectManagement("GIT_REF_INVALID");
+  if(!id || !gitOid.test(id) || id!==data.oid || !(prior===null || typeof prior==="string" && prior.length===id.length && gitOid.test(prior)))rejectManagement("GIT_REF_INVALID");
   const key=destination(connection,ref);
   const spec={kind:"git.push",target:repo.id,payload:{...key,ref,id,prior}};
   const retry=data.retryCancelled===undefined?undefined:requiredId(data.retryCancelled);

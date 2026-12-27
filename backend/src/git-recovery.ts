@@ -1,54 +1,46 @@
 import type { Database } from "bun:sqlite";
 import { canonicalBytes, digestBytes } from "./legacy/foundation";
 import { invalidGit, readGitBundle, type GitObject } from "./machine-git-pack";
+import { parseCommitBody, parseTagBody, parseTreeBody } from "./git-core/object-store";
+import { SHA1_FORMAT, SHA256_FORMAT, type GitObjectFormat } from "./git-core/types";
 import type { BlobProvider } from "./providers";
 
 type Edge={id:string;kind?:GitObject["kind"]};
-const oid=/^[0-9a-f]{40}$/;
 function gatewayRef(ref:string) {
   if(ref==="HEAD")return true;
   const name=/^refs\/(?:heads|tags|remotes\/origin)\/([a-zA-Z0-9][a-zA-Z0-9_./-]{0,159})$/.exec(ref)?.[1];
   return !!name&&name.split("/").every(part=>part&&!part.startsWith(".")&&!part.endsWith(".")&&!part.endsWith(".lock")&&!part.includes(".."));
 }
 
-function links({kind,body}:GitObject,pending:Edge[]) {
-  if(kind==="blob")return;
-  if(kind==="tree") {
-    for(let at=0;at<body.length;){
-      const space=body.indexOf(32,at),end=body.indexOf(0,at);
-      if(space<=at||end<=space+1||end+21>body.length)invalidGit();
-      const mode=body.toString("ascii",at,space);
-      const id=body.toString("hex",end+1,end+21);
-      if(mode==="40000")pending.push({id,kind:"tree"});
-      else if(["100644","100755","120000"].includes(mode))pending.push({id,kind:"blob"});
-      else if(mode!=="160000")invalidGit(); // A submodule commit lives in a different repository.
-      at=end+21;
+function links({kind,body}:GitObject,pending:Edge[],format:GitObjectFormat) {
+  try {
+    if(kind==="tree") {
+      for(const entry of parseTreeBody(body,format)) {
+        if(entry.kind!=="gitlink")pending.push({id:entry.oid,kind:entry.kind==="tree"?"tree":"blob"});
+      }
+    } else if(kind==="tag") {
+      const tag=parseTagBody(body,format);
+      pending.push({id:tag.oid,kind:tag.kind});
+    } else if(kind==="commit") {
+      const commit=parseCommitBody(body,format);
+      pending.push({id:commit.tree,kind:"tree"});
+      for(const id of commit.parents)pending.push({id,kind:"commit"});
     }
-    return;
-  }
-  const end=body.indexOf("\n\n");
-  const header=body.toString("utf8",0,end<0?body.length:end);
-  if(kind==="tag") {
-    const match=/^object ([0-9a-f]{40})\ntype (tag|commit|tree|blob)\n/.exec(header);
-    if(!match)invalidGit();
-    pending.push({id:match[1],kind:match[2] as GitObject["kind"]});
-    return;
-  }
-  const tree=/^tree ([0-9a-f]{40})\n/.exec(header);
-  if(!tree)invalidGit();
-  pending.push({id:tree[1],kind:"tree"});
-  for(const match of header.matchAll(/^parent (.*)$/gm)){
-    if(!oid.test(match[1]))invalidGit();
-    pending.push({id:match[1],kind:"commit"});
-  }
+  } catch { invalidGit(); }
 }
 
 /** Restore only objects reachable from the exact published ref set. A pack
  * checksum alone does not prove that a mapped commit belongs to this repository. */
-export function verifyGatewayBundle(bytes:Uint8Array,expected:Record<string,string>,mapped:Iterable<string>) {
-  const {refs,objects}=readGitBundle(bytes,gatewayRef);
+export function verifyGatewayBundle(bytes:Uint8Array,expected:Record<string,string>,mapped:Iterable<string>,declared?:string) {
+  const format=Object.values(expected)[0]?.length===64?SHA256_FORMAT:SHA1_FORMAT;
+  if(declared!==undefined&&declared!==format.name)invalidGit();
+  const {refs,objects}=readGitBundle(bytes,gatewayRef,format);
   const pending:Edge[]=[];
-  if(refs.has("HEAD")&&refs.get("HEAD")!==expected["refs/heads/main"])invalidGit();
+  if(refs.has("HEAD")) {
+    const head=refs.get("HEAD");
+    if(expected["refs/heads/main"] ? head!==expected["refs/heads/main"]
+      : !Object.entries(expected).some(([ref,id])=>ref.startsWith("refs/heads/")&&id===head))invalidGit();
+  }
   refs.delete("HEAD");
   if(!refs.size||refs.size!==Object.keys(expected).length)invalidGit();
   for(const [ref,id] of refs) {
@@ -62,7 +54,7 @@ export function verifyGatewayBundle(bytes:Uint8Array,expected:Record<string,stri
     if(!item||kind&&item.kind!==kind)invalidGit();
     if(seen.has(id))continue;
     seen.add(id);
-    links(item,pending);
+    links(item,pending,format);
   }
   for(const id of mapped)if(!seen.has(id)||objects.get(id)?.kind!=="commit")invalidGit();
 }
@@ -83,7 +75,8 @@ export async function verifyGatewayHistory(db:Database,reader:Pick<BlobProvider,
   if(known.has("management_git_history")&&db.query(`SELECT 1 FROM management_git_history h LEFT JOIN management_git_mappings g
     ON g.mapping_id=h.mapping_id WHERE g.mapping_id IS NULL LIMIT 1`).get())invalidGit();
   if(known.has("management_git_repositories")) {
-    for(const row of db.query("SELECT repo_id,refs_json,bundle_ref FROM management_git_repositories").all()){
+    // Old backups predate the optional object_format column.
+    for(const row of db.query("SELECT * FROM management_git_repositories").all()){
       const refs=JSON.parse(row.refs_json);
       if(!refs||typeof refs!=="object"||Array.isArray(refs))invalidGit();
       if(row.bundle_ref===null) {
@@ -93,7 +86,7 @@ export async function verifyGatewayHistory(db:Database,reader:Pick<BlobProvider,
       if(!/^cas:\/\/sha256:[0-9a-f]{64}$/.test(row.bundle_ref))invalidGit();
       const bytes=await reader.get(row.bundle_ref.slice(6));
       if("cas://"+digestBytes(bytes)!==row.bundle_ref)invalidGit();
-      verifyGatewayBundle(bytes,refs,mappings.get(row.repo_id)??[]);
+      verifyGatewayBundle(bytes,refs,mappings.get(row.repo_id)??[],row.object_format??undefined);
       mappings.delete(row.repo_id);
     }
   }

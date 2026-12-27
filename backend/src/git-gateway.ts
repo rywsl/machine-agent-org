@@ -1,11 +1,12 @@
-import { GitProjection, limitedBytes, type Projection } from "./git-projection";
+import { GitProjection, limitedBytes, projectionFormat, type Projection } from "./git-projection";
+import { GitCoreError } from "./git-core/types";
 import { FactoryError } from "./legacy/errors";
 import { canonicalJson, digestBytes, randomBearerToken, randomUuid } from "./legacy/foundation";
 import { CommandLedger, dbNow, fingerprint, lockResources, lockSuffix, rejectManagement, requiredId } from "./management-command";
 import { ResourceManager } from "./management-resources";
 import { historySchema, importGitHistory, exportGitHistory } from "./git-history";
 import type { BlobProvider, SecretProvider } from "./providers";
-import type { AsyncStateDatabase as DB } from "./state-database";
+import { asyncTableColumns, type AsyncStateDatabase as DB } from "./state-database";
 import { GitConnections, type Connection, type GitConnectionsOptions } from "./git-connections";
 import { gitHostChoices } from "./git-host-transfer";
 import type { ExecutionPlane } from "./execution-plane";
@@ -20,10 +21,37 @@ const schema=[
   ...referenceSchema,
   ...gitIdentitySchema,
   "CREATE TABLE IF NOT EXISTS management_git_destinations (effect_id VARCHAR(71) PRIMARY KEY,destination_id VARCHAR(71) NOT NULL,account_hash VARCHAR(71) NOT NULL)",
-  "CREATE TABLE IF NOT EXISTS management_git_deliveries (effect_id VARCHAR(71) PRIMARY KEY,repo_id VARCHAR(100) NOT NULL,connection_id VARCHAR(64) NOT NULL,branch VARCHAR(191) NOT NULL,expected_oid VARCHAR(40),target_oid VARCHAR(40) NOT NULL)",
-  "CREATE TABLE IF NOT EXISTS management_git_repositories (repo_id VARCHAR(100) PRIMARY KEY,generation BIGINT NOT NULL,bundle_ref VARCHAR(80),refs_json TEXT NOT NULL,grants_json TEXT NOT NULL,remote_json TEXT)",
-  "CREATE TABLE IF NOT EXISTS management_git_mappings (mapping_id VARCHAR(71) PRIMARY KEY,repo_id VARCHAR(100) NOT NULL,git_oid VARCHAR(40) NOT NULL,revision_id VARCHAR(64) NOT NULL,tree_digest VARCHAR(71) NOT NULL)",
+  "CREATE TABLE IF NOT EXISTS management_git_deliveries (effect_id VARCHAR(71) PRIMARY KEY,repo_id VARCHAR(100) NOT NULL,connection_id VARCHAR(64) NOT NULL,branch VARCHAR(191) NOT NULL,expected_oid VARCHAR(64),target_oid VARCHAR(64) NOT NULL)",
+  "CREATE TABLE IF NOT EXISTS management_git_repositories (repo_id VARCHAR(100) PRIMARY KEY,generation BIGINT NOT NULL,bundle_ref VARCHAR(80),refs_json TEXT NOT NULL,grants_json TEXT NOT NULL,remote_json TEXT,object_format VARCHAR(8))",
+  "CREATE TABLE IF NOT EXISTS management_git_mappings (mapping_id VARCHAR(71) PRIMARY KEY,repo_id VARCHAR(100) NOT NULL,git_oid VARCHAR(64) NOT NULL,revision_id VARCHAR(64) NOT NULL,tree_digest VARCHAR(71) NOT NULL)",
 ];
+
+/** SQLite treats VARCHAR(n) as text. Only providers that enforce the old
+ * width need to widen the three columns, without rewriting existing OIDs. */
+export async function migrateGitObjectFormats(db:DB) {
+  if(!(await asyncTableColumns(db,"management_git_repositories")).has("object_format")) {
+    try { await db.exec("ALTER TABLE management_git_repositories ADD COLUMN object_format VARCHAR(8)"); }
+    catch(error) {
+      if(!(await asyncTableColumns(db,"management_git_repositories")).has("object_format"))throw error;
+    }
+  }
+  if(db.dialect!=="postgres"&&db.dialect!=="mysql")return;
+  const namespace=db.dialect==="postgres"?"current_schema()":"DATABASE()";
+  const narrow=await db.query<{table_name:string;column_name:string}>(
+    "SELECT table_name AS table_name,column_name AS column_name FROM information_schema.columns WHERE table_schema="+namespace+
+    " AND table_name IN ('management_git_deliveries','management_git_mappings') AND character_maximum_length < 64"
+  ).all();
+  for(const [table,column,nullable] of [
+    ["management_git_deliveries","expected_oid",true],
+    ["management_git_deliveries","target_oid",false],
+    ["management_git_mappings","git_oid",false],
+  ] as const) {
+    if(!narrow.some(row=>row.table_name===table&&row.column_name===column))continue;
+    await db.exec(db.dialect==="postgres"
+      ? `ALTER TABLE ${table} ALTER COLUMN ${column} TYPE VARCHAR(64)`
+      : `ALTER TABLE ${table} MODIFY COLUMN ${column} VARCHAR(64) ${nullable?"NULL":"NOT NULL"}`);
+  }
+}
 type Grant={id:string;digest:string;write:boolean;expiresAt:number};
 export type Repository=Projection & {id:string;generation:number;grants:Grant[];remote:Connection|null};
 type Data=Record<string,unknown>;
@@ -35,10 +63,10 @@ const repoName=(key:unknown)=>{
   if(typeof key!=="string" || !/^[a-z0-9][a-z0-9_-]{0,95}$/.test(key))rejectManagement("GIT_REPOSITORY_INVALID");
   return key;
 };
-const projection=(r:Repository):Projection=>({bundleRef:r.bundleRef,refs:r.refs});
+const projection=(r:Repository):Projection=>({bundleRef:r.bundleRef,refs:r.refs,objectFormat:r.objectFormat});
 const asPublic=(repo:Repository,hostBindings:unknown[])=>({
   hostBindings,
-  repoId:repo.id,generation:repo.generation,refs:repo.refs,
+  repoId:repo.id,generation:repo.generation,refs:repo.refs,objectFormat:repo.objectFormat,
   tokens:repo.grants.map(({id,write,expiresAt})=>({id,write,expiresAt})),
   remote:repo.remote && {id:repo.remote.id,url:repo.remote.url,account:repo.remote.account,login:repo.remote.login,
     ...(repo.remote.identityId ? {identityId:repo.remote.identityId} : {}),
@@ -54,13 +82,16 @@ function publicBinding({ownerVersion,deploy,...binding}:NonNullable<Connection["
 export async function loadRepository(db:DB,id:string,locked=false):Promise<Repository> {
   const row=await db.query("SELECT * FROM management_git_repositories WHERE repo_id=?"+(locked?lockSuffix(db):"")).get(repoName(id));
   if(!row)rejectManagement("GIT_REPOSITORY_UNKNOWN");
-  return {id,generation:Number(row.generation),bundleRef:row.bundle_ref,refs:JSON.parse(row.refs_json),
+  const refs:Record<string,string>=JSON.parse(row.refs_json);
+  const objectFormat=projectionFormat(Object.values(refs),row.object_format??undefined)?.name;
+  return {id,generation:Number(row.generation),bundleRef:row.bundle_ref,refs,objectFormat,
     grants:JSON.parse(row.grants_json),remote:row.remote_json?JSON.parse(row.remote_json):null};
 }
 
 export async function saveRepository(db:DB,repo:Repository) {
-  const result=await db.query("UPDATE management_git_repositories SET generation=generation+1,bundle_ref=?,refs_json=?,grants_json=?,remote_json=? WHERE repo_id=? AND generation=?")
-    .run(repo.bundleRef,canonicalJson(repo.refs),canonicalJson(repo.grants),repo.remote?canonicalJson(repo.remote):null,repo.id,repo.generation);
+  const format=projectionFormat(Object.values(repo.refs),repo.objectFormat);
+  const result=await db.query("UPDATE management_git_repositories SET generation=generation+1,bundle_ref=?,refs_json=?,grants_json=?,remote_json=?,object_format=? WHERE repo_id=? AND generation=? AND (object_format IS NULL OR object_format=?)")
+    .run(repo.bundleRef,canonicalJson(repo.refs),canonicalJson(repo.grants),repo.remote?canonicalJson(repo.remote):null,format?.name??null,repo.id,repo.generation,format?.name??null);
   if(!result.changes)rejectManagement("GIT_REF_MOVED");
 }
 
@@ -76,6 +107,7 @@ export async function createGitGateway(db:DB,blob:BlobProvider,secret:SecretProv
   await ledger.open();
   await resources.open();
   for(const ddl of schema)await db.exec(ddl);
+  await migrateGitObjectFormats(db);
   return new GitGateway(db,blob,secret,root,ledger,resources,http,plane,options);
 }
 
@@ -109,9 +141,6 @@ export class GitGateway {
       if(request.method==="GET" && match[1]==="repositories") {
         const rows=await this.db.query("SELECT repo_id FROM management_git_repositories ORDER BY repo_id").all();
         const choices=await gitHostChoices(this);
-        // Git is provided by the built-in TypeScript engine. Keep the legacy
-        // boolean for older clients, but do not derive it from PATH or a
-        // machine executable probe.
         return json({gitEngine:"typescript",repositories:await Promise.all(rows.map(async r=>asPublic(await loadRepository(this.db,r.repo_id),choices.get(r.repo_id)??[])))});
       }
       if(request.method==="GET" && match[1]==="identities") return json({identities:await this.identities.list()});
@@ -128,7 +157,7 @@ export class GitGateway {
       }
       return json(result);
     } catch(error) {
-      const code=error instanceof FactoryError || error instanceof SshTransportError
+      const code=error instanceof FactoryError || error instanceof GitCoreError || error instanceof SshTransportError
         && Object.values<string>(sshErrorCodes).includes(error.code) ? error.code : "GIT_OPERATION_FAILED";
       if(url.pathname.startsWith("/git/oauth/"))return json({code:"GIT_LOGIN_REQUIRED"},401);
       if(url.pathname.startsWith("/git/") && ["GIT_FORBIDDEN","GIT_REPOSITORY_UNKNOWN"].includes(code))
@@ -196,10 +225,13 @@ export class GitGateway {
     const id=repoName(data.repoId);
     const cmd={scope:scope(id),requestId,actor:admin,operation:"git."+op};
     if(op==="repositories") {
-      return this.ledger.run({...cmd,input:{id}},async({db})=>{
+      const objectFormat=data.objectFormat;
+      if(objectFormat!==undefined&&objectFormat!=="sha1"&&objectFormat!=="sha256")rejectManagement("GIT_OBJECT_FORMAT_UNSUPPORTED");
+      const input=objectFormat===undefined?{id}:{id,objectFormat};
+      return this.ledger.run({...cmd,input},async({db})=>{
         await lockResources(db,[scope(id)]);
         if(await db.query("SELECT repo_id FROM management_git_repositories WHERE repo_id=?").get(id))rejectManagement("GIT_REPOSITORY_EXISTS");
-        await db.query("INSERT INTO management_git_repositories(repo_id,generation,bundle_ref,refs_json,grants_json) VALUES(?,1,NULL,'{}','[]')").run(id);
+        await db.query("INSERT INTO management_git_repositories(repo_id,generation,bundle_ref,refs_json,grants_json,object_format) VALUES(?,1,NULL,'{}','[]',?)").run(id,objectFormat??null);
         return {result:{repoId:id,path:"/git/"+id+".git"}};
       });
     }

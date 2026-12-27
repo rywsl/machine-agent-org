@@ -32,8 +32,8 @@ export type TreeEntry = { name: string; mode: string; oid: ObjectId; kind: TreeE
 export type FileEntry = TreeEntry & { path: string; data?: Uint8Array };
 export type TreeChange = {
   path: string;
-  before?: TreeEntry;
-  after?: TreeEntry;
+  before?: FileEntry;
+  after?: FileEntry;
   status: "added" | "deleted" | "modified" | "mode-changed";
 };
 

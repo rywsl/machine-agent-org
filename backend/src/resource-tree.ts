@@ -9,14 +9,14 @@ export type TreeFile = { digest: string; size: number; executable?: true; gitlin
 // A gitlink seals the external commit name only. The child checkout must never
 // become a file or a directory in the parent's immutable tree.
 export function gitlinkBytes(oid:string) {
-  if(!/^[0-9a-f]{40}$/.test(oid)||/^0+$/.test(oid))invalid();
+  if(!/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(oid)||/^0+$/.test(oid))invalid();
   return Buffer.from("160000 "+oid+"\n");
 }
 /** A file already sealed by the Machine workspace reader. Never accept a digest
  * supplied by the caller as a substitute for uploading the selected file. */
 export class StoredTreeFile {
   constructor(readonly digest:string,readonly size:number,readonly gitOid:string) {
-    if(!validDigest.test(digest)||!Number.isSafeInteger(size)||size<0||!/^[0-9a-f]{40}$/.test(gitOid))invalid();
+    if(!validDigest.test(digest)||!Number.isSafeInteger(size)||size<0||!/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(gitOid))invalid();
   }
 }
 export type TreeContent=Uint8Array|StoredTreeFile;

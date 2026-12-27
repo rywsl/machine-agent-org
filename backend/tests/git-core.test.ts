@@ -222,3 +222,24 @@ test("checkout validates names and targets before archive materialization and en
     }
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
+
+test("commit bytes and continuation headers round-trip while malformed identities, tree ordering and formats fail closed", async () => {
+  const { root, repo } = await repository();
+  try {
+    const tree = await repo.objects.write({ kind: "tree", body: Buffer.alloc(0) });
+    const message = Buffer.from([0xf1, 0xa3, 0x0a]);
+    const author = "Alice <alice@example.test> 123 +0000";
+    const headers: Array<[string, string]> = [["encoding", "ISO-8859-1"], ["x-test", "first\nsecond\n third"]];
+    const commit = await repo.commit({ tree, author, message, headers });
+    const read = await repo.readCommit(commit);
+    expect(read.message).toEqual(message);
+    expect(read.headers.slice(-2)).toEqual(headers);
+    await expect(repo.commit({ tree, author: author + "\ncommitter injected", message })).rejects.toMatchObject({ code: "GIT_OBJECT_INVALID" });
+    await expect(repo.commit({ tree, author, message, parents: ["a".repeat(64)] })).rejects.toMatchObject({ code: "GIT_OBJECT_INVALID" });
+    const entry = (name: string) => Buffer.concat([Buffer.from("40000 " + name + "\0"), Buffer.from(tree, "hex")]);
+    const unordered = await repo.objects.write({ kind: "tree", body: Buffer.concat([entry("z"), entry("a")]) });
+    await expect(repo.readTree(unordered)).rejects.toMatchObject({ code: "GIT_OBJECT_INVALID" });
+    writeFileSync(join(repo.root, "config"), "[extensions]\nobjectFormat = unsupported\n");
+    expect(() => new GitRepository(repo.root)).toThrow("unsupported repository object format");
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});

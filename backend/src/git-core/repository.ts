@@ -5,21 +5,41 @@ import { dirname, join } from "node:path";
 import { restrictedPath } from "../git-content-policy";
 import { gitBundle, gitPack, maxGitPackBytes, readGitBundleHeader, unpackGit, type GitObject, type GitObjects } from "../machine-git-pack";
 import { LooseObjectStore, parseCommitBody, parseTagBody, parseTreeBody, QuarantineObjectStore } from "./object-store";
-import { assertObjectId, assertRefName, GitCoreError, isObjectId, isReservedGitPathPart, isValidRefName, SHA1_FORMAT, type ArchiveOptions, type BundleImportOptions, type BundleOptions, type BundleReceipt, type CommitInput, type CommitNode, type FileEntry, type GitObjectFormat, type HeadState, type ObjectId, type PackOptions, type RefChange, type RefName, type TreeChange } from "./types";
+import { assertObjectId, assertRefName, GitCoreError, isObjectId, isReservedGitPathPart, isValidRefName, SHA1_FORMAT, SHA256_FORMAT, type ArchiveOptions, type BundleImportOptions, type BundleOptions, type BundleReceipt, type CommitInput, type CommitNode, type FileEntry, type GitObjectFormat, type HeadState, type ObjectId, type PackOptions, type RefChange, type RefName, type TreeChange } from "./types";
 
 const text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 const utf8 = new TextEncoder();
 const maxArchiveFiles = 100_000;
 
 export function detectGitObjectFormat(root: string): GitObjectFormat {
+  let config: string;
   try {
-    const config = readFileSync(join(root, "config"), "utf8");
-    if (/^\s*objectFormat\s*=\s*sha256\s*$/im.test(config)) return { name: "sha256", oidBytes: 32, oidHexLength: 64, hashAlgorithm: "sha256", packChecksumBytes: 32 };
-  } catch { /* a repository without config is the historical SHA-1 format */ }
-  return SHA1_FORMAT;
+    config = readFileSync(join(root, "config"), "utf8");
+  } catch (error) {
+    if (error && typeof error === "object" && "code" in error && error.code === "ENOENT") return SHA1_FORMAT;
+    throw error;
+  }
+  let extensions = false, name: string | undefined;
+  for (const raw of config.split(/\r?\n/)) {
+    const line = raw.trim();
+    if (line.startsWith("[")) extensions = /^\[extensions\]\s*(?:[#;].*)?$/i.test(line);
+    if (!extensions || !/^objectFormat\b/i.test(line)) continue;
+    const value = /^objectFormat\s*=\s*(sha1|sha256|"sha1"|"sha256")\s*(?:[#;].*)?$/i.exec(line)?.[1]?.replaceAll('"', "").toLowerCase();
+    if (!value || (name && name !== value)) throw new GitCoreError("GIT_OBJECT_FORMAT_UNSUPPORTED", "unsupported repository object format");
+    name = value;
+  }
+  return name === "sha256" ? SHA256_FORMAT : SHA1_FORMAT;
 }
 
 function commitHeader(input: CommitInput) {
+  if (!input.author || /[\r\n\0]/.test(input.author) || /[\r\n\0]/.test(input.committer ?? "")) {
+    throw new GitCoreError("GIT_OBJECT_INVALID", "invalid Git commit identity");
+  }
+  for (const [key, value] of input.headers ?? []) {
+    if (!/^[^\x00-\x20]+$/.test(key) || ["tree", "parent", "author", "committer"].includes(key) || value.includes("\0")) {
+      throw new GitCoreError("GIT_OBJECT_INVALID", "invalid Git commit extension header");
+    }
+  }
   const message = typeof input.message === "string" ? utf8.encode(input.message) : input.message;
   const headers = [["tree", input.tree], ...(input.parents ?? []).map(parent => ["parent", parent] as [string, string]),
     ["author", input.author], ["committer", input.committer ?? input.author], ...(input.headers ?? [])] as [string, string][];
@@ -448,7 +468,15 @@ export class GitRepository {
     for (const path of [...paths].sort()) { const a = left.get(path), b = right.get(path); if (!a && b) result.push({ path, after: b, status: "added" }); else if (a && !b) result.push({ path, before: a, status: "deleted" }); else if (a && b && (a.oid !== b.oid || a.mode !== b.mode)) result.push({ path, before: a, after: b, status: a.oid === b.oid ? "mode-changed" : "modified" }); }
     return result;
   }
-  async commit(input: CommitInput) { const header = commitHeader(input); const body = Buffer.concat([Buffer.from(header.headers.map(([key, value]) => key + " " + value + "\n").join("")), Buffer.from("\n"), Buffer.from(header.message)]); return this.objects.write({ kind: "commit", body }); }
+  async commit(input: CommitInput) {
+    assertObjectId(input.tree, this.objectFormat);
+    for (const parent of input.parents ?? []) assertObjectId(parent, this.objectFormat);
+    const { headers, message } = commitHeader(input);
+    const lines = headers.map(([key, value]) => key + " " + value.replaceAll("\n", "\n ") + "\n").join("");
+    const body = Buffer.concat([Buffer.from(lines + "\n"), message]);
+    parseCommitBody(body, this.objectFormat);
+    return this.objects.write({ kind: "commit", body });
+  }
   async createBundle(options: BundleOptions = {}) {
     const refs = new Map(options.refs ?? await this.refs.list());
     for (const [ref, id] of refs) {

@@ -15,12 +15,12 @@ function objectHash(raw: Uint8Array, format: GitObjectFormat): string {
 function parseLoose(raw: Buffer, id: ObjectId, expected: GitObjectKind | undefined, format: GitObjectFormat): GitObject {
   const nul = raw.indexOf(0);
   if (nul <= 0) throw new GitCoreError("GIT_OBJECT_INVALID", "invalid loose object header");
-  const header = raw.subarray(0, nul).toString("ascii");
+  const header = raw.subarray(0, nul).toString("latin1");
   const space = header.indexOf(" ");
   const kind = header.slice(0, space) as GitObjectKind;
   const size = Number(header.slice(space + 1));
   const body = raw.subarray(nul + 1);
-  if (!space || !["blob", "tree", "commit", "tag"].includes(kind) || !Number.isSafeInteger(size) || size !== body.length
+  if (space < 1 || !["blob", "tree", "commit", "tag"].includes(kind) || header !== kind + " " + body.length || size !== body.length
     || expected && kind !== expected || objectHash(raw, format) !== id) throw new GitCoreError("GIT_OBJECT_INVALID", "loose object validation failed");
   return { kind, body: Buffer.from(body) };
 }
@@ -222,12 +222,15 @@ export function parseCommitBody(body: Buffer, format: GitObjectFormat = SHA1_FOR
   let author = "", committer = "";
   let continuation: [string, string] | undefined;
   for (const line of lines) {
-    if (line.startsWith(" ") && continuation) {
+    if (line.startsWith(" ") && continuation && !["tree", "parent", "author", "committer"].includes(continuation[0])) {
       continuation[1] += "\n" + line.slice(1);
       continue;
     }
-    const match = /^([^ ]+) (.*)$/.exec(line);
-    if (!match) continue;
+    const match = /^([^\x00-\x20]+) ([^\0]*)$/.exec(line);
+    if (!match) throw new GitCoreError("GIT_OBJECT_INVALID", "invalid commit header");
+    if ((match[1] === "tree" && tree) || (match[1] === "author" && author) || (match[1] === "committer" && committer)) {
+      throw new GitCoreError("GIT_OBJECT_INVALID", "duplicate commit header");
+    }
     const header: [string, string] = [match[1], match[2]];
     headers.push(header); continuation = header;
     if (match[1] === "tree") tree = assertObjectId(match[2], format);
@@ -242,12 +245,13 @@ export function parseCommitBody(body: Buffer, format: GitObjectFormat = SHA1_FOR
 export function parseTreeBody(body: Buffer, format: GitObjectFormat = SHA1_FORMAT) {
   const entries: Array<{ name: string; mode: string; oid: ObjectId; kind: "tree" | "blob" | "symlink" | "gitlink" }> = [];
   const names = new Set<string>();
+  let previous: Buffer | undefined;
   for (let offset = 0; offset < body.length;) {
     if (entries.length >= 100_000) throw new GitCoreError("GIT_TREE_LIMIT", "tree entry count exceeds limit");
     const space = body.indexOf(32, offset);
     const nul = body.indexOf(0, offset);
     if (space <= offset || nul <= space + 1 || nul + 1 + format.oidBytes > body.length) throw new GitCoreError("GIT_OBJECT_INVALID", "invalid tree entry");
-    const mode = body.subarray(offset, space).toString("ascii");
+    const mode = body.subarray(offset, space).toString("latin1");
     const name = body.subarray(space + 1, nul).toString("utf8");
     if (!name || /[\\/\0]/.test(name) || name === "." || name === ".." || names.has(name)
       || !Buffer.from(name).equals(body.subarray(space + 1, nul))) throw new GitCoreError("GIT_OBJECT_INVALID", "invalid tree path");
@@ -255,6 +259,9 @@ export function parseTreeBody(body: Buffer, format: GitObjectFormat = SHA1_FORMA
     const oid = body.subarray(nul + 1, nul + 1 + format.oidBytes).toString("hex");
     const kind = mode === "40000" || mode === "040000" ? "tree" : mode === "120000" ? "symlink" : mode === "160000" ? "gitlink" : mode === "100644" || mode === "100755" ? "blob" : undefined;
     if (!kind) throw new GitCoreError("GIT_OBJECT_INVALID", "unsupported tree mode");
+    const sortKey = Buffer.from(name + (kind === "tree" ? "/" : ""));
+    if (previous && previous.compare(sortKey) >= 0) throw new GitCoreError("GIT_OBJECT_INVALID", "noncanonical Git tree order");
+    previous = sortKey;
     entries.push({ name, mode: mode === "040000" ? "40000" : mode, oid, kind });
     offset = nul + 1 + format.oidBytes;
   }

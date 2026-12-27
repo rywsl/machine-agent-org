@@ -1,8 +1,8 @@
-# Native Git Free 设计包
+# TypeScript Git 实现与验收
 
-主方案位于 [00-master-plan.md](00-master-plan.md)。
+从[主计划第 16 节](00-master-plan.md#16-现有实现与验收边界)查看实际支持范围及复现命令。[闭环矩阵](08-implementation-closure-matrix.md)列出每项能力的实现、测试与[回执](receipts/)。
 
-审计报告
+以下为实施前的审计与设计，保留当时的代码状态。当前部署及身份设置见[使用手册](../../docs/zh-CN/git-history.md)。
 
 - [01-native-git-audit.md](01-native-git-audit.md)
 - [02-git-core-design.md](02-git-core-design.md)
@@ -10,5 +10,4 @@
 - [04-business-migration.md](04-business-migration.md)
 - [05-validation-packaging.md](05-validation-packaging.md)
 - [06-ssh-credentials.md](06-ssh-credentials.md)
-
-主方案覆盖当前依赖清单、TypeScript Git 核心、Smart HTTP、PAT、SSH、业务迁移、事务安全、SHA-256、签名验证、测试、容器清理、阶段提交和回滚策略。当前静态 native-free 门禁已经闭环，外部 HTTPS push、完整 SSH 会话和 SHA-256 pack/bundle 仍按主方案第 16 节跟踪。
+- [07-sha256-signature-audit.md](07-sha256-signature-audit.md)

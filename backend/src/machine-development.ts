@@ -89,7 +89,8 @@ export class MachineDevelopment {
   private get store() { return this.options.store; }
 
   private requireBackupOwner(state: MachineDevelopmentState, machineId: string): void {
-    if (state.backupOwner?.role === "foreman" && state.backupOwner.actor && state.backupOwner.context) return;
+    if (state.backupOwner?.role === "foreman" && state.backupOwner.actor !== "machine-supervisor"
+      && machineIdentifier(state.backupOwner.actor) && machineIdentifier(state.backupOwner.context)) return;
     machineFailure("MACHINE_RESPONSIBILITY_BACKUP_REQUIRED", "Machine 缺少 Foreman 指定的备用责任人，请先补齐后再启动生命周期", {
       action: "machine.responsibility.assign_backup",
       reason: "backup_owner_missing",
@@ -105,7 +106,9 @@ export class MachineDevelopment {
    */
   private assertResponsibilityClosure(state: MachineDevelopmentState): void {
     const lifecycles: MachineResponsibilityLifecycle[] = [];
-    if (state.backupOwner && state.backupOwner.role !== "foreman") {
+    if (state.backupOwner && (state.backupOwner.role !== "foreman"
+      || state.backupOwner.actor === "machine-supervisor"
+      || !machineIdentifier(state.backupOwner.actor) || !machineIdentifier(state.backupOwner.context))) {
       machineFailure("MACHINE_RESPONSIBILITY_BACKUP_INVALID", "Machine 备用责任人必须是 Foreman", {
         action: "machine.responsibility.assign_backup",
         reason: "backup_owner_must_be_foreman",
@@ -695,7 +698,7 @@ export class MachineDevelopment {
           reason: "backup_owner_out_of_scope",
         });
       }
-      state.backupOwner = { role: "foreman", actor: backupActor, context: backupContext };
+      state.backupOwner = lifecycleContext({ role: "foreman", id: backupActor }, backupContext, machineId);
       await this.update(machineId, row, state, actor, unit.projectId);
       return this.get(machineId);
     }

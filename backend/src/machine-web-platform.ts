@@ -381,13 +381,13 @@ export class MachineWebPlatform {
   async superviseLifecycles(now = this.options.store.timestamp()): Promise<void> {
     if (this.closing) return;
     const tasks: { key: string; body: string; metadata: Record<string, unknown> }[] = [];
-    const recoveryEvent = (lifecycle: { status: string; totalDeadline: string; recoveryEvent?: string }, at: string): "failure" | "timeout" | "unknown_effect" =>
-      lifecycle.recoveryEvent === "unknown_effect" ? "unknown_effect"
+    const recoveryEvent = (lifecycle: { status: string; totalDeadline: string; pendingRecoveryEvent?: string }, at: string): "failure" | "timeout" | "unknown_effect" =>
+      lifecycle.pendingRecoveryEvent === "unknown_effect" ? "unknown_effect"
         : lifecycle.status === "failed" ? "failure" : "timeout";
     const supervise = async (input: {
       record: MachineDevelopmentRecord;
       kind: "configuration" | "runtime" | "local";
-      lifecycle: { status: string; totalDeadline: string; nextWakeAt: string; recoveryEvent?: string; accountableOwner?: { role: string; actor: string; context: string }; owner?: { role: string; actor: string; context: string }; epoch?: number; generation?: number };
+      lifecycle: { status: string; totalDeadline: string; nextWakeAt: string; pendingRecoveryEvent?: string; accountableOwner?: { role: string; actor: string; context: string }; owner?: { role: string; actor: string; context: string }; epoch?: number; generation?: number };
       ref: string;
       expected: number;
     }) => {

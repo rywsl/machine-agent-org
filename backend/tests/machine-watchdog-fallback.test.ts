@@ -102,13 +102,14 @@ test("explicit unknown effect is delegated to Agent while lifecycle state stays 
       totalDeadline: "2026-12-27T00:00:10.000Z",
     }, foreman);
     await platform.development.transitionRuntimeLifecycle(created.machineId, "start", { at: "2026-12-27T00:00:01.000Z" });
-    const current = await platform.development.get(created.machineId);
-    const state = current!.state as Record<string, unknown>;
-    const runtime = { ...(state.runtimeLifecycle as Record<string, unknown>), recoveryEvent: "unknown_effect" };
-    store.db.query("UPDATE machine_development SET state=? WHERE machine_id=?").run(JSON.stringify({ ...state, runtimeLifecycle: runtime }), created.machineId);
+    await platform.development.transitionRuntimeLifecycle(created.machineId, "unknown_effect", {
+      expectedGeneration: 0, at: "2026-12-27T00:00:02.000Z", reason: "external_effect_unknown",
+    });
     clock.advance(20);
     await platform.superviseLifecycles();
-    expect((await platform.development.get(created.machineId))?.state.runtimeLifecycle).toMatchObject({ status: "starting", generation: 0 });
+    expect((await platform.development.get(created.machineId))?.state.runtimeLifecycle).toMatchObject({
+      status: "starting", generation: 0, pendingRecoveryEvent: "unknown_effect",
+    });
     const alerts = store.db.query<{ metadata: string }>("SELECT metadata FROM business_talk_messages WHERE metadata LIKE '%unknown_effect%'").all();
     expect(alerts).toHaveLength(1);
     expect(JSON.parse(alerts[0].metadata)).toMatchObject({ dispatch: "agent", ownerRole: "agent", delegated: true, foremanRequired: true });

@@ -27,6 +27,8 @@ export type ConfigurationTask = {
   epoch: number;
   incidentId?: string;
   revision?: string;
+  /** Explicit unknown-effect marker awaiting Agent/Foreman evidence. */
+  pendingRecoveryEvent?: "unknown_effect";
   evidence: Record<string, unknown>[];
 };
 
@@ -71,6 +73,8 @@ export type MachineRuntimeLifecycle = {
   fencing?: MachineRuntimeFencing;
   releaseId?: string;
   incidentId?: string;
+  /** Explicit unknown-effect marker awaiting Agent/Foreman evidence. */
+  pendingRecoveryEvent?: "unknown_effect";
   nextWakeAt: string;
   totalDeadline: string;
   evidence: Record<string, unknown>[];
@@ -257,6 +261,7 @@ export function transitionConfigurationTask(task: ConfigurationTask, event: Conf
   const advancesEpoch = event.type === "reconfigure"
     || event.type === "start" && (task.status === "failed" || task.status === "reconfigure_required");
   return { ...task, status: next, nextWakeAt: task.progressBy,
+    ...(event.type === "unknown_effect" ? { pendingRecoveryEvent: "unknown_effect" as const } : { pendingRecoveryEvent: undefined }),
     ...(advancesEpoch && { epoch: task.epoch + 1 }),
     ...(event.type === "reconfigure" && { executor: undefined, writer: undefined }),
     ...(event.type === "approve" && { revision: event.revision }),
@@ -351,7 +356,8 @@ export function transitionMachineRuntimeLifecycle(record: MachineRuntimeLifecycl
   const generation = event.type === "start" && ["stopped", "degraded", "blocked"].includes(record.status) ? record.generation + 1 : record.generation;
   if (event.type === "ready" && event.expectedGeneration !== generation) invalid("runtime_generation");
   return {
-    ...record, status: next, generation, nextWakeAt: at, evidence,
+    ...record, status: event.type === "unknown_effect" ? record.status : next, generation, nextWakeAt: at, evidence,
+    ...(event.type === "unknown_effect" ? { pendingRecoveryEvent: "unknown_effect" as const } : { pendingRecoveryEvent: undefined }),
     ...(event.type === "ready" && { configurationRef: event.configurationRef,
       ...(event.bindingDigest && { bindingDigest: event.bindingDigest }),
       ...(eventFencing && { fencing: { ...eventFencing } }),

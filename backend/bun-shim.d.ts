@@ -56,31 +56,65 @@ declare module "node:vm" {
 
 declare module "node:zlib" {
   export function crc32(data: Uint8Array): number;
-  export function deflateRawSync(bytes: Uint8Array): Buffer;
-  export function deflateSync(bytes: Uint8Array): Buffer;
-  export function inflateSync(bytes: Uint8Array, options?: { maxOutputLength?: number }): Buffer;
+  export function deflateRawSync(bytes: Uint8Array): Buffer<ArrayBuffer>;
+  export function deflateSync(bytes: Uint8Array): Buffer<ArrayBuffer>;
+  export function inflateSync(bytes: Uint8Array, options: { info: true; maxOutputLength?: number }): {
+    buffer: Buffer<ArrayBuffer>; engine: { bytesWritten: number };
+  };
+  export function inflateSync(bytes: Uint8Array, options?: { info?: false; maxOutputLength?: number }): Buffer<ArrayBuffer>;
 }
 
 declare module "node:crypto" {
   export interface KeyObject {
+    readonly type: "secret" | "private" | "public";
     readonly asymmetricKeyType?: string;
-    export(options: { format: "pem"; type: "spki" }): string;
+    readonly asymmetricKeyDetails?: { modulusLength?: number; publicExponent?: bigint; namedCurve?: string };
+    export(options: { format: "pem"; type: "spki" | "pkcs1" | "pkcs8" | "sec1"; cipher?: string; passphrase?: string | Uint8Array }): string;
+    export(options: { format: "der"; type: "spki" | "pkcs1" | "pkcs8" | "sec1" }): Buffer<ArrayBuffer>;
+    export(options: { format: "jwk" }): JsonWebKey;
   }
-  export function createPrivateKey(input: string): KeyObject;
-  export function createPublicKey(input: string | KeyObject): KeyObject;
-  export function sign(algorithm: null | "RSA-SHA256", data: Uint8Array, key: KeyObject): Buffer;
-  export function verify(algorithm: null, data: Uint8Array, key: KeyObject, signature: Uint8Array): boolean;
-  export function generateKeyPairSync(algorithm: "ed25519", options: {
+  type KeyData = string | Uint8Array;
+  type PemKey = { key: KeyData; format?: "pem"; passphrase?: KeyData };
+  type JwkKey = { key: JsonWebKey; format: "jwk" };
+  type SignatureKey = KeyData | KeyObject | { key: KeyObject | KeyData; dsaEncoding?: "der" | "ieee-p1363" };
+  export function createPrivateKey(input: KeyData | PemKey | JwkKey | { key: Uint8Array; format: "der"; type: "pkcs1" | "pkcs8" | "sec1"; passphrase?: KeyData }): KeyObject;
+  export function createPublicKey(input: KeyData | KeyObject | PemKey | JwkKey | { key: Uint8Array; format: "der"; type: "pkcs1" | "spki" }): KeyObject;
+  export function sign(algorithm: string | null, data: Uint8Array, key: SignatureKey): Buffer<ArrayBuffer>;
+  export function verify(algorithm: string | null, data: Uint8Array, key: SignatureKey, signature: Uint8Array): boolean;
+  type PemPairEncoding = {
     publicKeyEncoding: { type: "spki"; format: "pem" };
-    privateKeyEncoding: { type: "pkcs8"; format: "pem" };
-  }): { publicKey: string; privateKey: string };
+    privateKeyEncoding: { type: "pkcs8"; format: "pem"; cipher?: string; passphrase?: KeyData };
+  };
+  type KeyParameters = { rsa: { modulusLength: number; publicExponent?: number }; ec: { namedCurve: string } };
+  type KeyPair<K> = { publicKey: K; privateKey: K };
+  export function generateKeyPairSync(algorithm: "ed25519" | "x25519", options: PemPairEncoding): KeyPair<string>;
+  export function generateKeyPairSync<K extends keyof KeyParameters>(algorithm: K, options: KeyParameters[K] & PemPairEncoding): KeyPair<string>;
+  export function generateKeyPairSync(algorithm: "ed25519" | "x25519"): KeyPair<KeyObject>;
+  export function generateKeyPairSync<K extends keyof KeyParameters>(algorithm: K, options: KeyParameters[K]): KeyPair<KeyObject>;
+  export function diffieHellman(options: { privateKey: KeyObject; publicKey: KeyObject }): Buffer<ArrayBuffer>;
+  export function getDiffieHellman(group: "modp14"): {
+    generateKeys(): Buffer;
+    getPublicKey(): Buffer;
+    computeSecret(otherPublicKey: Uint8Array): Buffer;
+  };
+  interface Digest {
+    update(value: string | ArrayBufferView): this;
+    digest(): Buffer<ArrayBuffer>;
+    digest(format: "hex" | "base64" | "base64url" | "binary"): string;
+  }
   export const randomUUID: () => string;
-  export const randomBytes: (size: number) => any;
-  export const createHmac: (algorithm: string, key: unknown) => { update(value: unknown): any; digest(format?: string): any };
+  export const randomBytes: (size: number) => Buffer<ArrayBuffer>;
+  export const createHmac: (algorithm: string, key: KeyData | KeyObject) => Digest;
   export const timingSafeEqual: (left: Uint8Array, right: Uint8Array) => boolean;
-  export const createHash: (algorithm: string) => { update(value: unknown): any; digest(format: "hex"): string };
-  export const createCipheriv: (...args: any[]) => any;
-  export const createDecipheriv: (...args: any[]) => any;
+  export const createHash: (algorithm: string) => Digest;
+  interface Cipher {
+    update(data: Uint8Array): Buffer;
+    update(data: string, inputEncoding?: BufferEncoding): Buffer;
+    final(): Buffer;
+  }
+  export function createCipheriv(algorithm: "aes-256-gcm", key: Uint8Array, iv: Uint8Array): Cipher & { getAuthTag(): Buffer };
+  export function createCipheriv(algorithm: "aes-128-ctr" | "aes-256-ctr", key: Uint8Array, iv: Uint8Array): Cipher;
+  export function createDecipheriv(algorithm: "aes-256-gcm", key: Uint8Array, iv: Uint8Array): Cipher & { setAuthTag(tag: Uint8Array): void };
 }
 
 declare module "node:fs" {
@@ -88,7 +122,7 @@ declare module "node:fs" {
   export const fstatSync: (fd: number) => ReturnType<typeof lstatSync>;
   export const closeSync: (fd: number) => void;
   export const rmdirSync: (path: string) => void;
-  export const appendFileSync: (path: string, data: string, options?: string) => void;
+  export const appendFileSync: (path: string, data: string | Uint8Array, options?: BufferEncoding) => void;
   export const constants: {
     readonly COPYFILE_EXCL: number;
     readonly O_RDONLY: number;
@@ -108,13 +142,16 @@ declare module "node:fs" {
   export const renameSync: (...args: any[]) => void;
   export const unlinkSync: (...args: any[]) => void;
   export const rmSync: (...args: any[]) => void;
-  export const readFileSync: (...args: any[]) => any;
+  export function readFileSync(path: string | URL | number): Buffer<ArrayBuffer>;
+  export function readFileSync(path: string | URL | number, encoding: BufferEncoding): string;
+  export function readlinkSync(path: string | URL, encoding?: BufferEncoding): string;
   export const writeFileSync: (...args: any[]) => void;
   export const chmodSync: (...args: any[]) => void;
   export const existsSync: (...args: any[]) => boolean;
 }
 
 declare module "node:os" {
+  export const homedir: () => string;
   export const tmpdir: () => string;
   export const hostname: () => string;
   export const userInfo: () => { homedir: string; uid: number };
@@ -155,7 +192,9 @@ declare module "node:fs/promises" {
   export const rm: (...args: any[]) => Promise<void>;
   export const unlink: (path: string) => Promise<void>;
   export const readdir: (...args: any[]) => Promise<any[]>;
-  export const readFile: (...args: any[]) => Promise<any>;
+  export function readFile(path: string | URL): Promise<Buffer<ArrayBuffer>>;
+  export function readFile(path: string | URL, encoding: BufferEncoding): Promise<string>;
+  export function readlink(path: string | URL, encoding?: BufferEncoding): Promise<string>;
   export const rename: (...args: any[]) => Promise<void>;
   export const stat: (...args: any[]) => Promise<any>;
   export const writeFile: (...args: any[]) => Promise<void>;
@@ -163,14 +202,32 @@ declare module "node:fs/promises" {
 
 declare module "bun:test" {
   export const describe: (name: string, body: () => void) => void;
-  export const test: (name: string, bodyOrOptions: (() => void | Promise<void>) | { timeout?: number }, body?: () => void | Promise<void>) => void;
-  export const expect: { (value: any): any; stringContaining(value: string): unknown };
+  type TestBody = () => void | Promise<void>;
+  interface Test {
+    (name: string, body: TestBody): void;
+    (name: string, options: { timeout?: number }, body: TestBody): void;
+    skipIf(condition: boolean): Test;
+  }
+  export const test: Test;
+  export const expect: {
+    (value: any): any;
+    stringContaining(value: string): unknown;
+    stringMatching(value: string | RegExp): unknown;
+    objectContaining(value: object): unknown;
+  };
+}
+
+interface BunPipeWriter {
+  write(value: string | Uint8Array): number;
+  flush(): number | Promise<number>;
+  end(): number | Promise<number>;
 }
 
 declare const Bun: {
   readonly version: string;
+  sleep(duration: number | Date): Promise<void>;
   Transpiler: new (options: { loader: "ts" | "js"; macro: false }) => { scan(source: string): unknown };
-  Archive: new (bytes: Uint8Array) => { files(): Promise<Map<string, File>> };
+  Archive: new (bytes: Uint8Array | Blob) => { files(): Promise<Map<string, File>> };
   zstdDecompressSync(bytes: Uint8Array): Uint8Array;
   SQL: new (url: string, options?: Record<string, unknown>) => {
     unsafe<T = Record<string, unknown>>(sql: string, params?: readonly unknown[]): Promise<T[]>;
@@ -191,13 +248,13 @@ declare const Bun: {
   YAML: { parse(source: string): unknown; stringify(value: unknown): string };
   spawnSync(argv: string[], options?: { cwd?: string; stdin?: "ignore" | Uint8Array; stdout?: "pipe" | "inherit"; stderr?: "pipe" | "inherit" | "ignore";
     env?: Record<string, string | undefined>; timeout?: number; windowsHide?: boolean }): { exitCode: number; stdout: Uint8Array; stderr: Uint8Array };
-  spawn(argv: string[], options: {
+  spawn<Input extends "pipe" | "ignore" | "inherit" | Uint8Array = "ignore">(argv: string[], options: {
     cwd?: string; env?: Record<string, string | undefined>;
-    stdout?: "pipe" | "ignore" | "inherit"; stderr?: "pipe" | "ignore" | "inherit"; stdin?: "pipe" | "ignore" | "inherit";
+    stdout?: "pipe" | "ignore" | "inherit"; stderr?: "pipe" | "ignore" | "inherit"; stdin?: Input;
     timeout?: number; windowsHide?: boolean;
   }): {
     stdout: ReadableStream<Uint8Array>; stderr: ReadableStream<Uint8Array>;
-    stdin?: { write(value: string | Uint8Array): number; flush(): number | Promise<number>; end(): void };
+    stdin: Input extends "pipe" ? BunPipeWriter : undefined;
     pid: number; exitCode: number | null; exited: Promise<number>; kill(signal?: string | number): void;
   };
   serve(options: { port: number; hostname?: string; tls?: {key:Blob;cert:Blob}; websocket?: typeof import("./src/browser-socket").viewerWebSocket;
@@ -206,13 +263,40 @@ declare const Bun: {
   write(path: string, source: unknown): Promise<number>;
 };
 declare const process: { env: Record<string, string | undefined>; execPath: string; platform: string; arch: string; argv: string[]; pid: number; getuid?(): number; kill(pid: number, signal: 0): boolean; cwd(): string; exit(code?: number): never; exitCode?: number; stdout: { write(value: string): boolean }; stderr: { write(value: string): boolean } };
-declare const Buffer: {
-  alloc(size: number): Buffer;
-  from(value: any, encoding?: string): any;
-  from(value: ArrayBufferLike, offset: number, length: number): any;
-  byteLength(value: string | ArrayBuffer | ArrayBufferView, encoding?: string): number;
-  concat(values: any[]): any;
-};
-type Buffer = any;
+type BufferEncoding = "utf8" | "utf-8" | "ascii" | "hex" | "base64" | "base64url" | "latin1" | "binary" | "utf16le" | "utf-16le" | "ucs2" | "ucs-2";
+interface Buffer<TArrayBuffer extends ArrayBufferLike = ArrayBufferLike> extends Uint8Array<TArrayBuffer> {
+  toString(encoding?: BufferEncoding, start?: number, end?: number): string;
+  subarray(start?: number, end?: number): Buffer<TArrayBuffer>;
+  slice(start?: number, end?: number): Buffer<ArrayBuffer>;
+  copy(target: Uint8Array, targetStart?: number, sourceStart?: number, sourceEnd?: number): number;
+  equals(other: Uint8Array): boolean;
+  compare(other: Uint8Array): number;
+  write(value: string, offset?: number, length?: number, encoding?: BufferEncoding): number;
+  indexOf(value: number | string | Uint8Array, byteOffset?: number, encoding?: BufferEncoding): number;
+  lastIndexOf(value: number | string | Uint8Array, byteOffset?: number, encoding?: BufferEncoding): number;
+  includes(value: number | string | Uint8Array, byteOffset?: number, encoding?: BufferEncoding): boolean;
+  readUInt16BE(offset?: number): number;
+  readUInt16LE(offset?: number): number;
+  readUInt32BE(offset?: number): number;
+  readUInt32LE(offset?: number): number;
+  readBigUInt64LE(offset?: number): bigint;
+  writeUInt16BE(value: number, offset?: number): number;
+  writeUInt16LE(value: number, offset?: number): number;
+  writeUInt32BE(value: number, offset?: number): number;
+  writeUInt32LE(value: number, offset?: number): number;
+  writeBigUInt64BE(value: bigint, offset?: number): number;
+  writeBigUInt64LE(value: bigint, offset?: number): number;
+}
+interface BufferConstructor {
+  alloc(size: number, fill?: string | number | Uint8Array, encoding?: BufferEncoding): Buffer<ArrayBuffer>;
+  allocUnsafe(size: number): Buffer<ArrayBuffer>;
+  from(value: string, encoding?: BufferEncoding): Buffer<ArrayBuffer>;
+  from(value: ArrayBuffer | ArrayLike<number>): Buffer<ArrayBuffer>;
+  from<T extends ArrayBufferLike>(value: T, offset?: number, length?: number): Buffer<T>;
+  byteLength(value: string | ArrayBuffer | ArrayBufferView, encoding?: BufferEncoding): number;
+  concat(values: readonly Uint8Array[], totalLength?: number): Buffer<ArrayBuffer>;
+  compare(left: Uint8Array, right: Uint8Array): number;
+}
+declare var Buffer: BufferConstructor;
 declare namespace NodeJS { type ProcessEnv = Record<string, string | undefined>; }
 interface ImportMeta { main?: boolean; dir: string }

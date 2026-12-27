@@ -24,7 +24,7 @@ export function encodeSshPacket(payload: Uint8Array, blockSize = 8, padding?: Ui
 }
 
 
-export function decodeSshPacket(input: Uint8Array, maxPacket = MAX_PACKET): { packet: SshPacket; rest: Buffer } | undefined {
+export function decodeSshPacket(input: Uint8Array, maxPacket = MAX_PACKET): { packet: SshPacket; rest: Buffer<ArrayBuffer> } | undefined {
   const bytes = Buffer.from(input);
   if (bytes.length < 4) return undefined;
   const packetLength = bytes.readUInt32BE(0);

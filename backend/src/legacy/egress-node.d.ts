@@ -7,26 +7,33 @@ declare module "node:net" {
     destroyed: boolean;
     destroy(error?: Error): this;
     end(data?: string | Uint8Array): this;
-    write(data: string | Uint8Array): boolean;
+    write(data: string | Uint8Array, callback?: (error?: Error | null) => void): boolean;
     pipe<T extends Socket>(destination: T): T;
     unpipe(destination?: Socket): this;
     setTimeout(timeout: number, listener?: () => void): this;
     pause(): this;
     resume(): this;
-    removeListener(event: "data", listener: (data: Uint8Array) => void): this;
-    once(event: "connect" | "close", listener: () => void): this;
+    removeListener(event: "data", listener: (data: Buffer) => void): this;
+    removeAllListeners(event?: string | symbol): this;
+    once(event: "connect" | "close" | "drain", listener: () => void): this;
     once(event: "error", listener: (error: Error) => void): this;
-    once(event: "data", listener: (data: Uint8Array) => void): this;
-    on(event: "data", listener: (data: Uint8Array) => void): this;
+    once(event: "data", listener: (data: Buffer) => void): this;
+    on(event: "data", listener: (data: Buffer) => void): this;
+    on(event: "error", listener: (error: Error) => void): this;
+    on(event: "close", listener: (hadError: boolean) => void): this;
   }
   export function createConnection(options: { host: string; port: number } | { path: string }): Socket;
-  export function createServer(listener: (client: Socket) => void): {
+  export function connect(options: { host: string; port: number } | { path: string }): Socket;
+  export function createServer(listener?: (client: Socket) => void): {
     maxConnections: number;
     listen(options: { host: string; port: number }, callback: () => void): void;
+    listen(path: string, callback: () => void): void;
+    listen(port: number, host: string, callback: () => void): void;
     address(): { port: number } | string | null;
     close(callback?: () => void): void;
     once(event: "error", listener: (error: Error) => void): void;
     on(event: "error", listener: (error: Error) => void): void;
+    on(event: "connection", listener: (socket: Socket) => void): void;
     removeListener(event: "error", listener: (error: Error) => void): void;
   };
   export function isIP(value: string): 0 | 4 | 6;

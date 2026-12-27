@@ -46,7 +46,7 @@ function assertManifest(value: unknown): asserts value is ReleaseManifest {
 }
 
 function publicKeyId(key: KeyObject): string {
-  const der = key.export({ type: "spki", format: "der" } as unknown as { type: "spki"; format: "pem" }) as Buffer;
+  const der = key.export({ type: "spki", format: "der" });
   return digestBytes(new Uint8Array(der));
 }
 

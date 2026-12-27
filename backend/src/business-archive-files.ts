@@ -24,7 +24,7 @@ function safeArchivePath(path: string): string {
 class ArchiveReader {
   constructor(readonly file: FileHandle, readonly size: number) {}
 
-  async read(offset: number, length: number): Promise<Buffer> {
+  async read(offset: number, length: number): Promise<Buffer<ArrayBuffer>> {
     if (!Number.isSafeInteger(offset + length) || offset < 0 || offset + length > this.size) throw new Error("archive record is outside file");
     const bytes = Buffer.alloc(length);
     let completed = 0;

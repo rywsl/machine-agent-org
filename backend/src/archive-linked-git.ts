@@ -52,9 +52,10 @@ Promise<{ digest: string; size: number; commits: Map<string, string> } | undefin
       const object = local.objects.get(id);
       if (object?.kind !== type) invalid();
       const raw = Buffer.from(object.body);
-      let updated: Uint8Array = raw;
+      let updated = raw;
       if (type === "blob") {
-        updated = (structured || replace)(raw);
+        const replacement = (structured || replace)(raw);
+        if (replacement !== raw) updated = Buffer.from(replacement);
       } else if (type === "tree") {
         for (let offset = 0; offset < raw.length;) {
           const space = raw.indexOf(32, offset);

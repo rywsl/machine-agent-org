@@ -124,11 +124,26 @@ test("external lifecycle fencing references remain unverified until a trusted ad
     lifecycle: {
       status: "ready",
       accountableOwner: owner,
+      evidence: [{ fencing: { source: "mcp2cli", leaseEpoch: 2, tokenDigest: "sha256:" + "d".repeat(64), evidenceRef: "mcp2cli:req-1:2" } }],
       fencing: { source: "mcp2cli", leaseEpoch: 2, tokenDigest: "sha256:" + "d".repeat(64), evidenceRef: "mcp2cli:req-1:2" },
     },
     backup,
   });
   expect(trusted.receipt.fencingStatus).toBe("bound");
+});
+
+test("a fencing prefix alone cannot produce a bound MRL receipt", () => {
+  const result = proveMachineResponsibilityClosure({
+    lifecycle: {
+      status: "ready",
+      kind: "runtime",
+      accountableOwner: owner,
+      generation: 1,
+      fencing: { source: "crossdesk", evidenceRef: "crossdesk:fake" },
+    },
+    backup,
+  });
+  expect(result.receipt.fencingStatus).toBe("unverified");
 });
 
 test("production adapter proves the complete lifecycle domain and closes each generation", () => {

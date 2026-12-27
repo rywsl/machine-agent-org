@@ -186,7 +186,8 @@ export function isTrustedMachineRuntimeFencing(value: unknown): value is Machine
   const normalized = normalizeMachineRuntimeFencing(value);
   return !!normalized && trustedFencingSources.has(normalized.source)
     && typeof normalized.evidenceRef === "string"
-    && normalized.evidenceRef.startsWith(`${normalized.source}:`);
+    && normalized.evidenceRef.startsWith(`${normalized.source}:`)
+    && (normalized.leaseEpoch !== undefined || normalized.connectionEpoch !== undefined || normalized.generation !== undefined);
 }
 
 export function createConfigurationTask(input: {

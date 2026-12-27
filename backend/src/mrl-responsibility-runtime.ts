@@ -227,6 +227,15 @@ function fencingFromEvidence(evidence: Record<string, unknown>[] | undefined): R
   return undefined;
 }
 
+function fencingMatchesLifecycleEvidence(lifecycle: MachineResponsibilityLifecycle, fencing: ResponsibilityFencingEvidence): boolean {
+  if (!fencing.source || !fencing.evidenceRef || !isTrustedMachineRuntimeFencing(fencing)) return false;
+  if (fencing.generation !== undefined && lifecycle.generation !== undefined && fencing.generation !== lifecycle.generation) return false;
+  return (lifecycle.evidence ?? []).some(item => {
+    const candidate = normalizeFencing(item.fencing ?? item.fencingEvidence);
+    return candidate !== undefined && JSON.stringify(candidate) === JSON.stringify(fencing);
+  });
+}
+
 function evidenceReferences(evidence: Record<string, unknown>[] | undefined): string[] {
   const refs = new Set<string>();
   for (const item of evidence ?? []) {
@@ -377,7 +386,7 @@ export function proveMachineResponsibilityClosure(input: MachineResponsibilityCl
     obligationCodes: proof.obligations.map(item => item.code),
     diagnostics: proof.obligations.map(item => ({ ...item })),
     evidenceRefs: evidenceReferences(input.lifecycle.evidence),
-    fencingStatus: fencing ? (isTrustedMachineRuntimeFencing(fencing) ? "bound" : "unverified") : "missing",
+    fencingStatus: fencing ? (fencingMatchesLifecycleEvidence(input.lifecycle, fencing) ? "bound" : "unverified") : "missing",
     ...(fencing && { fencing: { ...fencing } }),
     ok: proof.ok,
   };

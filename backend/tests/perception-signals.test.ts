@@ -80,6 +80,17 @@ test("causal depth opens a circuit and source changes make subscriptions uncerta
   } finally { f.db.close(); }
 });
 
+test("closed subscriptions cannot be reactivated", () => {
+  const f = fixture();
+  try {
+    const subscription = f.service.create(input);
+    f.service.close(subscription.subscriptionId);
+    expect(() => f.service.activate(subscription.subscriptionId)).toThrow("PERCEPTION_SIGNAL_SUBSCRIPTION_STATE_INVALID");
+    expect(() => f.service.resume(subscription.subscriptionId)).toThrow("PERCEPTION_SIGNAL_SUBSCRIPTION_STATE_INVALID");
+    expect(f.service.get(subscription.subscriptionId)?.status).toBe("closed");
+  } finally { f.db.close(); }
+});
+
 test("legacy event uniqueness is removed so merge windows can create later edges", () => {
   const db = new ManagedDatabase(":memory:");
   db.exec(`CREATE TABLE perception_signal_subscriptions (

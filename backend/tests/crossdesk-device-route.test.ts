@@ -94,6 +94,33 @@ test("sync app exposes device-authenticated clustered desktop lease mutations", 
   }
 });
 
+test("sync app rejects unknown CrossDesk lease kinds", async () => {
+  const registry = new CrossDeskDeviceRegistry(":memory:");
+  const app = createApp({ dbPath: ":memory:", legacyPath: ":memory:", crossdeskDevices: registry, dispatchWork: false });
+  try {
+    const device = registry.register(registry.issue({ clusterId: "cluster-a", expiresAt: futureInvite() }).token, { platform: "linux", arch: "x64" });
+    registry.upsertDesktopProjection(device.device.deviceId, { nodeId: "node-a", machineId: "machine-a", surfaceId: "surface-a", title: "Linux", platform: "linux", endpoint: "https://node.example.invalid/relay", token: "relay-token" });
+    const response = await app.fetch(new Request("http://localhost/api/v1/crossdesk/devices/lease/acquire", {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ deviceId: device.device.deviceId, authToken: device.authToken, machineId: "machine-a", surfaceId: "surface-a", holderId: "agent-a", kind: "evil" }),
+    }));
+    expect(response.status).toBe(409);
+    expect(await response.json()).toMatchObject({ code: "CROSSDESK_LEASE_INVALID" });
+  } finally { await app.shutdown(); registry.close(); }
+});
+
+test("CrossDesk device API rejects oversized JSON before parsing", async () => {
+  const registry = new CrossDeskDeviceRegistry(":memory:");
+  const app = createApp({ dbPath: ":memory:", legacyPath: ":memory:", crossdeskDevices: registry, dispatchWork: false });
+  try {
+    const response = await app.fetch(new Request("http://localhost/api/v1/crossdesk/devices/register", {
+      method: "POST", headers: { "content-type": "application/json", "content-length": String(70 * 1024) }, body: "{}",
+    }));
+    expect(response.status).toBe(413);
+    expect(await response.json()).toEqual({ code: "CROSSDESK_REQUEST_TOO_LARGE" });
+  } finally { await app.shutdown(); registry.close(); }
+});
+
 test("sync app exposes authenticated relay projections and browser desktop relay", async () => {
   const oldToken = process.env.MAO_AUTH_TOKEN;
   const oldCsrf = process.env.MAO_CSRF_TOKEN;

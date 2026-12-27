@@ -428,8 +428,27 @@ function createSql(db: StateDatabase, input: CreatePerceptionSignalInput, now: n
     self_trigger_policy: normalized.selfTriggerPolicy, created_at: now, updated_at: now });
 }
 
+const subscriptionStatusTransitions: Record<PerceptionSignalSubscriptionStatus, readonly PerceptionSignalSubscriptionStatus[]> = {
+  baseline_pending: ["baseline_pending", "closed", "uncertain"],
+  active: ["active", "paused", "uncertain", "closed"],
+  paused: ["paused", "active", "closed"],
+  uncertain: ["uncertain", "active", "closed"],
+  circuit_open: ["circuit_open", "closed"],
+  closed: ["closed"],
+  expired: ["expired"],
+};
+
+function assertSubscriptionStatusTransition(current: unknown, next: PerceptionSignalSubscriptionStatus): asserts current is PerceptionSignalSubscriptionStatus {
+  if (typeof current !== "string" || !subscriptionStatusTransitions[current as PerceptionSignalSubscriptionStatus]?.includes(next)) {
+    throw new Error("PERCEPTION_SIGNAL_SUBSCRIPTION_STATE_INVALID");
+  }
+}
+
 function updateStatusSql(db: StateDatabase, subscriptionId: string, status: PerceptionSignalSubscriptionStatus, now: number) {
-  const result = db.query("UPDATE perception_signal_subscriptions SET status=?,updated_at=? WHERE subscription_id=?").run(status, now, subscriptionId);
+  const current = db.query<{ status: string }>("SELECT status FROM perception_signal_subscriptions WHERE subscription_id=?").get(subscriptionId);
+  if (!current) throw new Error("PERCEPTION_SIGNAL_SUBSCRIPTION_NOT_FOUND");
+  assertSubscriptionStatusTransition(current.status, status);
+  const result = db.query("UPDATE perception_signal_subscriptions SET status=?,updated_at=? WHERE subscription_id=? AND status=?").run(status, now, subscriptionId, current.status);
   if ((result.changes ?? 0) !== 1) throw new Error("PERCEPTION_SIGNAL_SUBSCRIPTION_NOT_FOUND");
   return parseSubscription(db.query<Record<string, unknown>>("SELECT * FROM perception_signal_subscriptions WHERE subscription_id=?").get(subscriptionId)!);
 }
@@ -544,7 +563,10 @@ export class AsyncPerceptionSignalStore implements AsyncPerceptionSignalStore {
   }
   async get(subscriptionId: string) { const row = await this.db.query<Record<string, unknown>>("SELECT * FROM perception_signal_subscriptions WHERE subscription_id=?").get(subscriptionId); return row ? parseSubscription(row) : undefined; }
   async updateStatus(subscriptionId: string, status: PerceptionSignalSubscriptionStatus, now: number) {
-    const result = await this.db.query("UPDATE perception_signal_subscriptions SET status=?,updated_at=? WHERE subscription_id=?").run(status, now, subscriptionId);
+    const current = await this.db.query<{ status: string }>("SELECT status FROM perception_signal_subscriptions WHERE subscription_id=?").get(subscriptionId);
+    if (!current) throw new Error("PERCEPTION_SIGNAL_SUBSCRIPTION_NOT_FOUND");
+    assertSubscriptionStatusTransition(current.status, status);
+    const result = await this.db.query("UPDATE perception_signal_subscriptions SET status=?,updated_at=? WHERE subscription_id=? AND status=?").run(status, now, subscriptionId, current.status);
     if ((result.changes ?? 0) !== 1) throw new Error("PERCEPTION_SIGNAL_SUBSCRIPTION_NOT_FOUND");
     return (await this.get(subscriptionId))!;
   }

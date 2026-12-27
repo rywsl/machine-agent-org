@@ -3,6 +3,40 @@ import { CrossDeskDeviceRegistry } from "./crossdesk-device-registry";
 
 export const crossDeskDeviceApiPath=/^\/api\/(?:v1|async)\/crossdesk\/devices(?:\/(invite|register|heartbeat|revoke|projection|projection\/self(?:\/revoke)?|projections|relay-projections|events|lease\/(?:acquire|renew|release)))?$/;
 const json=(body:unknown,status=200)=>Response.json(body,{status,headers:{"cache-control":"no-store","x-content-type-options":"nosniff"}});
+const maxJsonBytes = 64 * 1024;
+class CrossDeskRequestTooLarge extends Error {}
+
+async function readBoundedJson(request: Request, limit = maxJsonBytes): Promise<unknown> {
+  const header = request.headers.get("content-length");
+  if (header !== null) {
+    const length = Number(header);
+    if (!Number.isSafeInteger(length) || length < 0) throw new Error("CROSSDESK_REQUEST_INVALID");
+    if (length > limit) throw new CrossDeskRequestTooLarge();
+  }
+  if (!request.body) return undefined;
+  const reader = request.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  try {
+    while (true) {
+      const part = await reader.read();
+      if (part.done) break;
+      size += part.value.byteLength;
+      if (size > limit) {
+        await reader.cancel().catch(() => undefined);
+        throw new CrossDeskRequestTooLarge();
+      }
+      chunks.push(part.value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  try {
+    return JSON.parse(new TextDecoder().decode(Buffer.concat(chunks)));
+  } catch {
+    return undefined;
+  }
+}
 
 export async function handleCrossDeskDeviceApi(request:Request,registry:CrossDeskDeviceRegistry,admin:boolean) {
   const url=new URL(request.url);
@@ -10,7 +44,13 @@ export async function handleCrossDeskDeviceApi(request:Request,registry:CrossDes
   if (!match) return json({code:"NOT_FOUND"},404);
   const listing=(match[1]==="projections" || match[1]==="relay-projections" || match[1]==="events") && request.method==="GET";
   if (request.method!=="POST" && !listing) return json({code:"METHOD_NOT_ALLOWED"},405);
-  const body=listing ? {} : await request.json().catch(()=>undefined);
+  let body: unknown;
+  try {
+    body = listing ? {} : await readBoundedJson(request);
+  } catch (error) {
+    if (error instanceof CrossDeskRequestTooLarge) return json({code:"CROSSDESK_REQUEST_TOO_LARGE"},413);
+    body = undefined;
+  }
   if (!body || typeof body!=="object" || Array.isArray(body)) return json({code:"CROSSDESK_REQUEST_INVALID"},400);
   try {
     if (match[1]==="register") {

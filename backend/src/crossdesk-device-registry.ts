@@ -47,6 +47,15 @@ const fail=(code:string,message:string)=>new FactoryError(code,message);
 const digest=(value:string)=>createHash("sha256").update(value).digest("hex");
 const safeId=/^[A-Za-z0-9_.:-]{1,128}$/;
 const maxInviteLifetimeMs=7*24*60*60*1000;
+const desktopLeaseKinds = new Set(["agent", "human", "service"] as const);
+type DesktopLeaseKind = "agent" | "human" | "service";
+function validateDesktopLeaseKind(value: unknown): DesktopLeaseKind {
+  if (value === undefined) return "service";
+  if (typeof value !== "string" || !desktopLeaseKinds.has(value as DesktopLeaseKind)) {
+    throw fail("CROSSDESK_LEASE_INVALID", "桌面写租约控制者类别无效");
+  }
+  return value as DesktopLeaseKind;
+}
 
 /** Durable, one-time CrossDesk device bootstrap registration. */
 export class CrossDeskDeviceRegistry {
@@ -332,7 +341,7 @@ export class CrossDeskDeviceRegistry {
     const device=this.get(deviceId);
     if (!device || device.status!=="active") throw fail("CROSSDESK_DEVICE_NOT_FOUND","CrossDesk 设备不存在或已撤销");
     if (![input.machineId,input.surfaceId,input.holderId].every(value=>typeof value==="string"&&safeId.test(value))) throw fail("CROSSDESK_LEASE_INVALID","桌面写租约标识无效");
-    const kind=input.kind??"service", ttl=Math.trunc(input.ttlMs??30_000);
+    const kind=validateDesktopLeaseKind(input.kind), ttl=Math.trunc(input.ttlMs??30_000);
     if (!Number.isSafeInteger(ttl)||ttl<1_000||ttl>120_000) throw fail("CROSSDESK_LEASE_INVALID","桌面写租约期限无效");
     this.expireLeases();
     this.requireActiveProjection(deviceId,device.clusterId,input.machineId,input.surfaceId);

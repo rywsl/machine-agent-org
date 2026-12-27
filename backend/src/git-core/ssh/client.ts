@@ -385,7 +385,10 @@ export class SshClientSession {
       const e = dh.getPublicKey();
       qCField = sshMpint(e);
       kexInitMessage = Buffer.concat([Buffer.from([MSG.kexEcdhInit]), qCField]);
-      computeShared = serverValue => dh.computeSecret(serverValue);
+      computeShared = serverValue => {
+        const normalized = serverValue.length > 1 && serverValue[0] === 0 ? serverValue.subarray(1) : serverValue;
+        return dh.computeSecret(normalized);
+      };
     }
     await connection.writePacket(kexInitMessage);
     const reply = await nextMessage(connection, MSG.kexEcdhReply, signal);

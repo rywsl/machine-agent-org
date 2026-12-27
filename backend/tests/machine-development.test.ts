@@ -24,6 +24,7 @@ import { request as mailboxRequest } from "../src/legacy/factoryctl";
 import { operatorMachines } from "../src/operator-machines";
 import { openOperatorMailbox } from "../src/platform-contract";
 import type { UnitRun } from "../src/models";
+import { createLocalMachineLifecycle } from "../src/machine-local-lifecycle";
 
 test("resource tree replacements require explicit leaf deletes and preserve executable mode across sparse edits", async()=>{
   const root=mkdtempSync(join(tmpdir(),"mao-tree-mode-"));
@@ -631,6 +632,60 @@ test("local authored Machines migrate into a fenced runtime lifecycle and stop o
     expect(second.generation).toBe(1);
     await second.stop();
     expect((await service.get(created.machineId))?.state.runtimeLifecycle).toMatchObject({ kind: "local", status: "stopped", generation: 1 });
+  } finally {
+    store.close();
+    await rm(root, { recursive: true, force: true, maxRetries: 3 });
+  }
+});
+
+test("machine.local API uses the shared runtime lifecycle as its only writable state", async () => {
+  const root = mkdtempSync(join(tmpdir(), "mao-local-api-runtime-unified-"));
+  const store = new SqliteStore(":memory:", ":memory:");
+  const blob = new LocalBlobProvider(join(root, "cas"));
+  try {
+    const system = store.createBusinessSystem({ name: "Local API unified" });
+    const foreman: MachineActor = { role: "foreman", id: "foreman-local-api", businessSystemId: system.id };
+    const service = new MachineDevelopment({ root, store, blob });
+    const created = await service.execute("machine.dev.create", { systemId: system.id, name: "Local API Machine" }, foreman) as MachineDevelopmentRecord;
+    const args = { systemId: system.id, machineId: created.machineId, lifecycleId: "local-api-1", totalDeadline: new Date(Date.now() + 60_000).toISOString() };
+    const initial = await service.execute("machine.local.create", args, foreman) as { local: { status: string; ref: string } };
+    expect(initial.local.status).toBe("created");
+    expect((await service.get(created.machineId))?.state.localLifecycle).toBeUndefined();
+    expect((await service.get(created.machineId))?.state.runtimeLifecycle).toMatchObject({ kind: "local", status: "declared" });
+    await service.execute("machine.local.transition", { ...args, type: "start", expectedGeneration: 0 }, foreman);
+    await service.execute("machine.local.transition", { ...args, type: "started", expectedGeneration: 0 }, foreman);
+    const inspected = await service.execute("machine.local.inspect", { systemId: system.id, machineId: created.machineId }, foreman) as { local?: { status: string }; history: unknown[] };
+    expect(inspected.local).toMatchObject({ status: "running" });
+    expect(inspected.history).toEqual([]);
+    await service.execute("machine.local.transition", { ...args, type: "remove", expectedGeneration: 0, reason: "retire local API" }, foreman);
+    expect((await service.get(created.machineId))?.state.runtimeLifecycle).toMatchObject({ kind: "local", status: "retired" });
+  } finally {
+    store.close();
+    await rm(root, { recursive: true, force: true, maxRetries: 3 });
+  }
+});
+
+test("legacy local lifecycle is migrated into runtime local with one fenced write", async () => {
+  const root = mkdtempSync(join(tmpdir(), "mao-local-legacy-migration-"));
+  const store = new SqliteStore(":memory:", ":memory:");
+  const blob = new LocalBlobProvider(join(root, "cas"));
+  try {
+    const system = store.createBusinessSystem({ name: "Legacy local migration" });
+    const foreman: MachineActor = { role: "foreman", id: "foreman-legacy-local", businessSystemId: system.id };
+    const service = new MachineDevelopment({ root, store, blob });
+    const created = await service.execute("machine.dev.create", { systemId: system.id, name: "Legacy Local" }, foreman) as MachineDevelopmentRecord;
+    const now = new Date().toISOString();
+    const local = createLocalMachineLifecycle({ id: "legacy-local-1", machineId: created.machineId, owner: { role: "foreman", actor: foreman.id, context: `business:${system.id}` }, now, totalDeadline: new Date(Date.now() + 60_000).toISOString() });
+    const row = store.db.query<{ revision: number; state: string }>("SELECT revision,state FROM machine_development WHERE machine_id=?").get(created.machineId)!;
+    const state = JSON.parse(row.state) as MachineDevelopmentRecord["state"];
+    state.localLifecycle = local;
+    await store.db.query("UPDATE machine_development SET state=?,revision=revision+1 WHERE machine_id=? AND revision=?")
+      .run(JSON.stringify(state), created.machineId, row.revision);
+    const migrated = await service.migrateLegacyLocalLifecycle(created.machineId);
+    expect(migrated?.state.localLifecycle).toBeUndefined();
+    expect(migrated?.state.runtimeLifecycle).toMatchObject({ id: local.id, kind: "local", status: "declared", generation: 0 });
+    const inspected = await service.execute("machine.local.inspect", { systemId: system.id, machineId: created.machineId }, foreman) as { local?: { id: string; status: string } };
+    expect(inspected.local).toMatchObject({ id: local.id, status: "created" });
   } finally {
     store.close();
     await rm(root, { recursive: true, force: true, maxRetries: 3 });

@@ -4407,7 +4407,7 @@ function ProjectSourceEditor({ details, onSaved }: { details: ProjectSourceDetai
                     onChange={(event) => updateMetadata(source.id, "git_identity_id", event.target.value)}>
                     <option value="">{tr(locale, "自动匹配")}</option>
                     {gitIdentities.map(identity => <option key={identity.id} value={identity.id}>
-                      {identity.label || `${identity.provider} · ${identity.account}`} · {identity.host}
+                      {identity.label || `${identity.provider}${identity.account ? ` · ${identity.account}` : ""}`} · {identity.host}
                     </option>)}
                   </select>
                 </label>

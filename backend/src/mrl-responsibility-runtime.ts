@@ -195,11 +195,12 @@ export function buildMachineResponsibilityClosureSpec(input: MachineResponsibili
     );
   }
   const invalidations = [...(input.invalidations ?? [])];
-  if (Number.isSafeInteger(lifecycle.generation) && lifecycle.generation > 0
+  const generation = lifecycle.generation;
+  if (typeof generation === "number" && Number.isSafeInteger(generation) && generation > 0
     && !invalidations.some(item => item.kind === "generation")) {
     invalidations.push({
       kind: "generation",
-      value: `generation-${lifecycle.generation - 1}`,
+      value: `generation-${generation - 1}`,
       forbiddenOperations: ["dispatch"],
     });
   }

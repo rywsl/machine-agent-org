@@ -31,9 +31,7 @@ test("production responsibility adapter reports a stable proof failure for incom
   } catch (caught) { error = caught; }
   expect((error as { code?: string }).code).toBe("MACHINE_RESPONSIBILITY_CLOSURE_FAILED");
   const details = (error as { detail?: { obligations?: Array<{ code?: string }> } }).detail;
-  expect(details?.obligations?.map(item => item.code)).toEqual(expect.arrayContaining([
-    "MRL-PROOF-RESPONSIBILITY-RECOVERY-MISSING",
-  ]));
+  expect(details?.obligations?.map(item => item.code)).toContain("MRL-PROOF-RESPONSIBILITY-RECOVERY-MISSING");
 });
 
 test("stale lease and generation credentials remain fenced by the production proof", () => {

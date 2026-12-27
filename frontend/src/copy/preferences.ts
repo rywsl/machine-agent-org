@@ -113,6 +113,7 @@ export const preferences = {
   "暂无记录": ["No records yet", "記録はありません", "기록 없음", "Aucun enregistrement", "Keine Einträge", "Sin registros", "Sem registros", "Нет записей"],
   "主机": ["Hosts", "ホスト", "호스트", "Hôtes", "Hosts", "Equipos", "Hosts", "Узлы"],
   "会话名称": ["Session name", "セッション名", "세션 이름", "Nom de session", "Sitzungsname", "Nombre de sesión", "Nome da sessão", "Название сеанса"],
+  "会话名称（可选）": ["Session name (optional)", "セッション名（任意）", "세션 이름(선택 사항)", "Nom de session (facultatif)", "Sitzungsname (optional)", "Nombre de sesión (opcional)", "Nome da sessão (opcional)", "Название сеанса (необязательно)"],
   "确认撤销主机 {0}？": ["Revoke host {0}?", "ホスト {0} を取り消しますか？", "호스트 {0}을 취소할까요?", "Révoquer l’hôte {0} ?", "Host {0} widerrufen?", "¿Revocar el equipo {0}?", "Revogar o host {0}?", "Отозвать доступ узла {0}?"],
   "网页工具": ["Web tools", "Web ツール", "웹 도구", "Outils web", "Webwerkzeuge", "Herramientas web", "Ferramentas web", "Веб-инструменты"],
   "主 Machine": ["Primary Machine", "メイン Machine", "기본 Machine", "Machine principale", "Primäre Machine", "Machine principal", "Machine principal", "Основная Machine"],

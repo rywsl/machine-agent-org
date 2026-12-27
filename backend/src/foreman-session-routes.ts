@@ -58,7 +58,7 @@ export async function handleForemanSessions(request: Request, store: Store, admi
     const body = await request.json().catch(() => null);
     if (!body || typeof body !== "object" || Array.isArray(body)
       || Object.keys(body).some(key => !["name", "business_system_id", "project_id", "planMode"].includes(key))
-      || body.name !== undefined && (typeof body.name !== "string" || !body.name.trim() || body.name.length > 128)
+      || body.name !== undefined && (typeof body.name !== "string" || body.name.length > 128)
       || body.planMode !== undefined && typeof body.planMode !== "boolean") return error("FOREMAN_SESSION_INVALID", 400);
     const projectId = body.project_id, system = body.business_system_id;
     if (projectId !== undefined && (typeof projectId !== "string" || !projectId)

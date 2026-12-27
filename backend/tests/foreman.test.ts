@@ -412,6 +412,9 @@ test("named Foreman sessions isolate history, cursors and parallel work under on
       expect((await session("/" + a + "/close", {})).status).toBe(200);
       expect((await request("web/talk", { text: "closed", foreman_session_id: a })).status).toBe(409);
       expect((await session("/" + a + "/resume", {})).status).toBe(409);
+      const unnamed = await session("", {});
+      expect(unnamed.status).toBe(201);
+      expect((await unnamed.json()).name).toBe("");
     } finally {
       release();
       await app.shutdown();

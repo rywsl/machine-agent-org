@@ -70,14 +70,18 @@ export function SessionList({ selected, scope, creating, onSelect, onClose }: Se
     finally { setBusy(false); }
   }
   const current = sessions.find(row => row.id === selected?.id) ?? selected;
+  const create = () => {
+    if (busy) return;
+    void act(() => post<Session>(path, { ...(name.trim() ? { name: name.trim() } : {}), ...scope }));
+  };
   return <section className="foreman-session-list" aria-label={tr(locale, "当前会话")}>
     {creating ? <form onSubmit={event => {
       event.preventDefault();
-      if (name.trim() && !busy) void act(() => post<Session>(path, { name: name.trim(), ...scope }));
+      create();
     }}>
-      <input aria-label={tr(locale, "会话名称")} placeholder={tr(locale, "会话名称")} value={name} autoFocus maxLength={128}
+      <input aria-label={tr(locale, "会话名称（可选）")} placeholder={tr(locale, "会话名称（可选）")} value={name} autoFocus maxLength={128}
         onChange={event => setName(event.target.value)} />
-      <button type="submit" className="primary-button" disabled={!name.trim() || busy}>{tr(locale, "新建")}</button>
+      <button type="submit" className="primary-button" disabled={busy}>{tr(locale, "新建")}</button>
       <button type="button" className="text-button" disabled={busy} onClick={onClose}>{tr(locale, "取消")}</button>
     </form> : <>
       <div className="session-actions">

@@ -38,7 +38,7 @@ function deterministicPushError(error: unknown): boolean {
 }
 
 function destination(connection:Connection,branch:string) {
-  if(connection.login==="deploy-key") {
+  if(connection.login==="deploy-key" && connection.hostBinding) {
     const b=connection.hostBinding;
     if(!b?.deploy||branchName(b.branch)!==branch)rejectManagement("GIT_HOST_GRANT_INVALID");
     return {target:b.deploy.branchId,account:b.deploy.accountId};

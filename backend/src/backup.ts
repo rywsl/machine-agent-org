@@ -677,7 +677,7 @@ async function restoreRegistryBundle(stage: string, registry: RegistryBundle): P
           const linkTarget = blob.body.toString("utf8");
           const resolved = resolve(dirname(target), linkTarget);
           const fromRoot = relative(directory, resolved);
-          const escaped = isAbsolute(linkTarget) || /^[A-Za-z]:[\\/]/.test(linkTarget) || /^\\\\/.test(linkTarget)
+          const escaped = isAbsolute(linkTarget) || /^[A-Za-z]:/.test(linkTarget) || /^\\\\/.test(linkTarget)
             || linkTarget.includes("\\") || linkTarget.includes("\0") || fromRoot.startsWith("..") || isAbsolute(fromRoot);
           if (escaped || !linkTarget) throw new FactoryError("BACKUP_CORRUPT", "Registry symlink target escapes the restored tree", { path: bundleName });
           try { symlinkSync(linkTarget, target); }

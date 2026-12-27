@@ -5,7 +5,7 @@ import { mkdtemp, readFile, rm, writeFile, mkdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { GitRepository } from "../src/git-core/repository";
-import { SHA256_FORMAT } from "../src/git-core/types";
+import { SHA1_FORMAT, SHA256_FORMAT } from "../src/git-core/types";
 import { resolveExternalGitExecutable } from "./native-test-git";
 
 async function git(root: string, ...args: string[]): Promise<Buffer> {
@@ -89,6 +89,41 @@ test("native SHA-256 Git repositories round-trip through the TypeScript reposito
     expect(await reopened.objects.has(commit)).toBe(true);
     expect((await reopened.readCommit(commit)).tree).toBe(parsed.tree);
     expect(await readFile(targetPack)).toEqual(pack);
+  } finally {
+    await rm(root, { recursive: true, force: true, maxRetries: 3 });
+  }
+});
+
+test("native Git and TypeScript exchange incremental SHA-1 v2/v3 and SHA-256 v3 bundles", { timeout: 120_000 }, async () => {
+  const root = await mkdtemp(join(tmpdir(), "mao-git-incremental-external-"));
+  try {
+    for (const [format, version] of [[SHA1_FORMAT, 2], [SHA1_FORMAT, 3], [SHA256_FORMAT, 3]] as const) {
+      const prefix = format.name + "-v" + version;
+      const src = await GitRepository.init(join(root, prefix + "-src"), format);
+      const native = await GitRepository.init(join(root, prefix + "-native"), format);
+      const target = await GitRepository.init(join(root, prefix + "-target"), format);
+      const ref = "refs/heads/main";
+      const author = "Native Verification <native@example.invalid> 1234567890 +0000";
+      const tree = await src.objects.write({ kind: "tree", body: Buffer.alloc(0) });
+      const base = await src.commit({ tree, author, message: "base\n" });
+      const next = await src.commit({ tree, author, message: "tip\n", parents: [base] });
+      await src.refs.update(ref, next, null);
+      const basePack = await src.exportPack([base]);
+      await native.importPack(basePack);
+      await native.refs.update(ref, base, null);
+      const toNative = join(root, prefix + "-to-native.bundle");
+      await writeFile(toNative, await src.createBundle({ version, prerequisites: [base] }));
+      await git(native.root, "bundle", "verify", toNative);
+      await git(native.root, "bundle", "unbundle", toNative);
+      expect((await git(native.root, "cat-file", "-t", next)).toString().trim()).toBe("commit");
+
+      const fromNative = join(root, prefix + "-from-native.bundle");
+      await git(src.root, "bundle", "create", "--version=" + version, fromNative, base + "..main");
+      await target.importPack(basePack);
+      const receipt = await target.importBundle(await readFile(fromNative), { publishRefs: true });
+      expect([...receipt.prerequisites]).toEqual([base]);
+      expect(await target.resolve("HEAD", "commit")).toBe(next);
+    }
   } finally {
     await rm(root, { recursive: true, force: true, maxRetries: 3 });
   }

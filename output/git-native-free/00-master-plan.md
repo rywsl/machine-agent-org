@@ -28,7 +28,9 @@
 - Phase 4 当前已提供 deploy-key signer、host-key policy、SSH agent framing 和稳定错误码。完整 SSH KEX、加密 session channel、Unix socket 和 Windows named pipe 的生产传输仍需独立实现后才能宣布完成。
 - Phase 5 的生产源码静态门禁、Containerfile 清理、内置 Git capability 和空 PATH smoke 已接入。测试 fixture 可以显式使用系统 Git，生产运行时禁止探测或启动它。
 
-## 1. 已确认的当前状态
+## 1. 实施前基线
+
+本节保留实施开始前的审计结果，用于说明迁移覆盖范围。运行时当前状态以“实现状态记录”、native-free policy 和各阶段提交为准。
 
 `LocalMachineGit` 和 `machine-git-pack.ts` 已经实现了部分纯 TypeScript 能力，包括 loose object、commit、tree、blob、refs、ancestor、pack v2/v3、OFS/REF delta、bundle 和 Machine 级别的树操作。
 

@@ -110,6 +110,48 @@ test("Foreman-authored script responsibility stays with the Foreman and never cr
   });
 });
 
+test("every writable script exit action carries its assessed action into the responsibility MRL", () => {
+  const scope = { runId: "run-1", unitRunId: "unit-run-1", attempt: 1, unitId: "operator-1", businessSystemId: "business-1" };
+  const originFor = (unitId: string, contextRef = `ctx-${unitId}`) => ({
+    originId: `origin-${unitId}`, sourceVersion: "release-1", entry: "hook.ts", entryDigest: `sha256:${"a".repeat(64)}`,
+    context: { runId: "run-1", unitRunId: "unit-run-1", attempt: 1, unitId, businessSystemId: "business-1" },
+    contextRef, codeDigest: `sha256:${"b".repeat(64)}`, authorRole: "operator" as const,
+  });
+  const base = {
+    scope, snapshot: `sha256:${"d".repeat(64)}`, versionId: "version-1", scriptId: "script-1", entry: "hook.ts", revision: 1,
+    reason: "script_failed", at: "2026-12-27T00:00:00.000Z",
+  };
+  const cases: Array<{
+    frame: Parameters<typeof scriptBoundary.decide>[0];
+    origin?: ReturnType<typeof originFor>;
+    boundary: { trigger: "transient" | "fault" | "unknown"; waits: number; interventions: number };
+    responsibility: Record<string, unknown>;
+  }> = [
+    { frame: ["current", "fault", "open", "open"], origin: originFor("operator-1"), boundary: { trigger: "fault", waits: 0, interventions: 0 },
+      responsibility: { boundary: "exit", role: "operator", actor: "operator-1", context: "ctx-operator-1", dispatch: "rebuild" } },
+    { frame: ["other", "fault", "open", "open"], origin: originFor("operator-2"), boundary: { trigger: "fault", waits: 0, interventions: 0 },
+      responsibility: { boundary: "exit", role: "operator", actor: "operator-2", context: "ctx-operator-2", dispatch: "rebuild" } },
+    { frame: ["current", "unknown", "open", "open"], origin: originFor("operator-1"), boundary: { trigger: "unknown", waits: 0, interventions: 0 },
+      responsibility: { boundary: "exit", role: "operator", actor: "operator-1", context: "ctx-operator-1", dispatch: "rebuild" } },
+    { frame: ["current", "fault", "open", "spent"], origin: originFor("operator-1"), boundary: { trigger: "fault", waits: 0, interventions: 2 },
+      responsibility: { boundary: "exit", role: "foreman", actor: "business-1", context: "business-1", dispatch: "escalate" } },
+    { frame: ["missing", "transient", "open", "open"], boundary: { trigger: "transient", waits: 0, interventions: 0 },
+      responsibility: { boundary: "exit", role: "foreman", actor: "business-1", context: "business-1", dispatch: "foreman_inbox" } },
+  ];
+  for (const item of cases) {
+    const decision = scriptBoundary.decide(item.frame);
+    const writes = scriptExitWrites({ ...base, origin: item.origin, decision, boundary: item.boundary });
+    const evidence = JSON.parse(String(writes[0]!.params.at(-1)));
+    expect(evidence).toMatchObject({ assessed: decision.action, responsibility: item.responsibility });
+  }
+  const unreachableForemanAction = scriptBoundary.decide(["foreman", "fault", "open", "open"]);
+  expect(unreachableForemanAction.action).toBe("foreman");
+  expect(() => scriptExitWrites({
+    ...base, origin: originFor("operator-1"), decision: unreachableForemanAction,
+    boundary: { trigger: "fault", waits: 0, interventions: 0 },
+  })).toThrow("SCRIPT_EXIT_DECISION_INVALID");
+});
+
 test("script exit writes reject a forged decision tuple even when the tuple is otherwise valid", () => {
   const origin = {
     originId: "origin-1", sourceVersion: "release-1", entry: "hook.ts", entryDigest: `sha256:${"a".repeat(64)}`,

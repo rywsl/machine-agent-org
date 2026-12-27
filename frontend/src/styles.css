@@ -5447,6 +5447,23 @@ html:has(.asset-preview-modal-backdrop[open]) { overflow: hidden; }
   .context-drawer.run-detail-drawer {
     width: calc(100vw - 24px);
   }
+  /* On phones the selected log context must be reachable before the long list.
+     Release the desktop inner scrollers so the page itself owns vertical scroll. */
+  .log-layout {
+    display: flex;
+    flex-direction: column;
+  }
+  .log-layout:has(> .log-context) > .log-context {
+    order: -1;
+    max-height: none;
+    min-height: 0;
+    overflow: visible;
+    scroll-margin-top: 76px;
+  }
+  .log-list {
+    max-height: none;
+    overflow: visible;
+  }
 }
 /* Portalled detail cards share a row without changing the canvas or page width. */
 body:has(> .node-detail-panel):has(> .run-detail-drawer) {

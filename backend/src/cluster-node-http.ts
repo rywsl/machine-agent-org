@@ -7,7 +7,7 @@ const authorizedAdmin = (request: Request, env: NodeJS.ProcessEnv) => {
   const token = adminToken(env);
   return Boolean(token && request.headers.get("authorization") === `Bearer ${token}`);
 };
-export const clusterNodeApiPath = /^\/api\/(?:v1|async)\/cluster\/nodes(?:\/(register|heartbeat|revoke|rotate|events))?$/;
+export const clusterNodeApiPath = /^\/api\/(?:v1|async)\/cluster\/nodes(?:\/(invite|register|heartbeat|revoke|rotate|events))?$/;
 export async function handleClusterNodeApi(request: Request, registry: ClusterNodeRegistry, env: NodeJS.ProcessEnv = process.env) {
   const url = new URL(request.url), match = clusterNodeApiPath.exec(url.pathname);
   if (!match) return json({ code: "NOT_FOUND" }, 404);
@@ -15,8 +15,12 @@ export async function handleClusterNodeApi(request: Request, registry: ClusterNo
   const body = request.method === "GET" ? {} : await request.json().catch(() => undefined);
   if (!body || typeof body !== "object" || Array.isArray(body)) return json({ code: "CLUSTER_NODE_REQUEST_INVALID" }, 400);
   try {
-    if (op === "register") {
+    if (op === "invite") {
       if (!authorizedAdmin(request, env)) return json({ code: "FORBIDDEN_ROLE" }, 403);
+      const value = body as Record<string, unknown>;
+      return json(registry.issue({ clusterId: String(value.clusterId ?? ""), expiresAt: String(value.expiresAt ?? ""), ...(value.allowedNodeId === undefined ? {} : { allowedNodeId: String(value.allowedNodeId) }) }), 201);
+    }
+    if (op === "register") {
       const value = body as Record<string, unknown>;
       return json(registry.register(String(value.inviteToken ?? value.token ?? ""), { nodeId: String(value.nodeId ?? ""), endpoint: String(value.endpoint ?? ""), ...(value.incarnation !== undefined ? { incarnation: Number(value.incarnation) } : {}), ...(value.metadata && typeof value.metadata === "object" && !Array.isArray(value.metadata) ? { metadata: value.metadata as Record<string, unknown> } : {}) }), 201);
     }

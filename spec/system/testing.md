@@ -90,6 +90,7 @@
 - 验收：`backend/tests/cluster-network-server.test.ts#startServer persists CrossDesk projection and lease across restart`
 - 验收：`backend/tests/cluster-network-server.test.ts#startAsyncServer exposes the same durable CrossDesk node entry`
 - 验收：`backend/tests/cluster-network-server.test.ts#projection source keeps healthy peer and clears after total outage`
+- 验收：`backend/tests/cluster-network-server.test.ts#real server membership routes register heartbeat list and revoke a second MAO node`
 - 验收：`backend/tests/cluster-node-http.test.ts#cluster node HTTP routes protect membership and heartbeat credentials`
 - 验收：`backend/tests/cluster-node-registry.test.ts#cluster node registry protects invite registration, heartbeat and reconnect`
 - 验收：`backend/tests/cluster-node-registry.test.ts#cluster node registry marks heartbeat timeout suspect and rejects stale or split-brain projection claims`
@@ -103,7 +104,7 @@
 |---|---|
 | `backend/tests/test-windows.test.ts` | Windows 子进程隐藏控制台的策略、Node 调用静态门禁、精确验收路径，同时保留 CrossDesk 原生窗口夹具的可见性 |
 | `backend/tests/cluster-network-process.test.ts` | 两个真实 Bun MAO 子进程的回环 HTTP 集群验收，覆盖 CrossDesk 桌面共享、显式接管/交还、MCP 写租约、调用回执和旧代次 fencing |
-| `backend/tests/cluster-network-server.test.ts` | 通过 `startServer` 与 `startAsyncServer` 启动真实 MAO 入口，覆盖设备身份、heartbeat、投影与租约重启恢复、健康 peer 保留和全 peer 失联清理 |
+| `backend/tests/cluster-network-server.test.ts` | 通过 `startServer` 与 `startAsyncServer` 启动真实 MAO 入口，覆盖设备身份、节点成员邀请/注册/heartbeat/撤销、投影与租约重启恢复、健康 peer 保留和全 peer 失联清理 |
 | `backend/tests/cluster-node-http.test.ts` | 受保护的节点成员注册、凭据心跳和管理端点权限 |
 | `backend/tests/cluster-node-registry.test.ts` | 节点 invite、注册、heartbeat、失联恢复、撤销、凭据轮换和 split-brain 投影围栏 |
 | `backend/tests/cluster-node.test.ts` | 节点配置校验、身份持久化和默认启动参数 |

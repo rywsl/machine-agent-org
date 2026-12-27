@@ -74,6 +74,7 @@
 - 验收：`backend/tests/cluster-network-server.test.ts#startServer persists CrossDesk projection and lease across restart`
 - 验收：`backend/tests/cluster-network-server.test.ts#startAsyncServer exposes the same durable CrossDesk node entry`
 - 验收：`backend/tests/cluster-network-server.test.ts#projection source keeps healthy peer and clears after total outage`
+- 验收：`backend/tests/cluster-network-server.test.ts#real server membership routes register heartbeat list and revoke a second MAO node`
 - 验收：`backend/tests/cluster-node-http.test.ts#cluster node HTTP routes protect membership and heartbeat credentials`
 - 验收：`backend/tests/cluster-node-registry.test.ts#cluster node registry protects invite registration, heartbeat and reconnect`
 - 验收：`backend/tests/cluster-node-registry.test.ts#cluster node registry marks heartbeat timeout suspect and rejects stale or split-brain projection claims`

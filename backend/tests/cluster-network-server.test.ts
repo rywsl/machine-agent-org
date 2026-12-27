@@ -9,7 +9,7 @@ type Child = { process: ReturnType<typeof Bun.spawn>; info: any };
 async function start(root: string, nodeId: string, prior?: any, mode = "sync"): Promise<Child> {
   const child = Bun.spawn([process.execPath, "--no-env-file", join(import.meta.dir, "cluster-network-server.fixture.ts")], {
     cwd: process.cwd(), stdin: "ignore", stdout: "pipe", stderr: "pipe",
-    env: { ...process.env, MAO_CLUSTER_SERVER_ROOT: root, MAO_CLUSTER_SERVER_NODE: nodeId, MAO_CLUSTER_SERVER_CLUSTER: "server-cluster", MAO_CLUSTER_SERVER_MODE: mode,
+    env: { ...process.env, MAO_CLUSTER_ADMIN_TOKEN: "admin-token", MAO_CLUSTER_SERVER_ROOT: root, MAO_CLUSTER_SERVER_NODE: nodeId, MAO_CLUSTER_SERVER_CLUSTER: "server-cluster", MAO_CLUSTER_SERVER_MODE: mode,
       ...(prior ? { MAO_CLUSTER_SERVER_DEVICE_ID: prior.deviceId, MAO_CLUSTER_SERVER_DEVICE_TOKEN: prior.authToken, MAO_CLUSTER_SERVER_RELAY_TOKEN: prior.relayToken, MAO_CLUSTER_SERVER_PORT: String(new URL(prior.endpoint).port) } : {}) },
     ...(process.platform === "win32" ? { windowsHide: true } : {}),
   });
@@ -82,6 +82,30 @@ test("projection source keeps healthy peer and clears after total outage", { tim
     expect(await source()).toHaveLength(2);
     await stop(second); second = undefined;
     await expect(source()).rejects.toThrow();
+  } finally { if (first) await stop(first); if (second) await stop(second); await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 25 }); }
+});
+
+test("real server membership routes register heartbeat list and revoke a second MAO node", { timeout: 60_000 }, async () => {
+  const root = await mkdtemp(join(tmpdir(), "mao-server-membership-")); let first: Child | undefined, second: Child | undefined;
+  try {
+    first = await start(join(root, "a"), "node-a");
+    second = await start(join(root, "b"), "node-b");
+    const headers = { authorization: "Bearer admin-token", "content-type": "application/json" };
+    const inviteResponse = await fetch(`${first.info.endpoint}/api/v1/cluster/nodes/invite`, { method: "POST", headers, body: JSON.stringify({ clusterId: "server-cluster", expiresAt: new Date(Date.now() + 60_000).toISOString(), allowedNodeId: "node-b" }) });
+    expect(inviteResponse.status).toBe(201);
+    const invite = await inviteResponse.json() as { token: string };
+    const registerResponse = await fetch(`${first.info.endpoint}/api/v1/cluster/nodes/register`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ inviteToken: invite.token, nodeId: "node-b", endpoint: second.info.endpoint }) });
+    expect(registerResponse.status).toBe(201);
+    const registration = await registerResponse.json() as { authToken: string; node: { status: string } };
+    expect(registration.node.status).toBe("active");
+    const heartbeat = await fetch(`${first.info.endpoint}/api/v1/cluster/nodes/heartbeat`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ nodeId: "node-b", authToken: registration.authToken }) });
+    expect(heartbeat.status).toBe(200);
+    const listed = await fetch(`${first.info.endpoint}/api/v1/cluster/nodes?clusterId=server-cluster`, { headers: { authorization: "Bearer admin-token" } });
+    expect((await listed.json()).nodes.some((node: any) => node.nodeId === "node-b" && node.status === "active")).toBe(true);
+    const revoked = await fetch(`${first.info.endpoint}/api/v1/cluster/nodes/revoke`, { method: "POST", headers, body: JSON.stringify({ nodeId: "node-b", reason: "acceptance" }) });
+    expect(revoked.status).toBe(200);
+    const after = await fetch(`${first.info.endpoint}/api/v1/cluster/nodes?clusterId=server-cluster`, { headers: { authorization: "Bearer admin-token" } });
+    expect((await after.json()).nodes.some((node: any) => node.nodeId === "node-b" && node.status === "revoked")).toBe(true);
   } finally { if (first) await stop(first); if (second) await stop(second); await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 25 }); }
 });
 

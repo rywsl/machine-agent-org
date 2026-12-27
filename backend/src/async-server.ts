@@ -150,7 +150,7 @@ import { readForemanTimeline, readForemanTimelineQuery } from "./foreman-timelin
 import { publicForemanEventData } from "./foreman-tool-diagnostics";
 import { discoverModelCatalog, harnessInterfaceForRuntime, modelHarnessCandidates, normalizeHarnessInterface, type HarnessInterfaceType } from "./harness-interfaces";
 import { apiMessageHeader, apiMessageKey } from "../../shared/api-messages";
-import { ClusterNodeIdentity, readClusterNodeConfig, withClusterNodeDefaults } from "./cluster-node";
+import { ClusterNodeIdentity, publicClusterNodeRecord, readClusterNodeConfig, withClusterNodeDefaults } from "./cluster-node";
 import { clusterNodeApiPath, handleClusterNodeApi } from "./cluster-node-http";
 import { ClusterNodeRegistry } from "./cluster-node-registry";
 
@@ -4517,7 +4517,7 @@ export async function startAsyncServer(options: AsyncBusinessAppOptions & { port
         if (clusterNodeApiPath.test(new URL(request.url).pathname)) return handleClusterNodeApi(request, clusterNodeRegistry, configured.env ?? process.env, {
           onNodeRevoked: (nodeId, reason) => syncClusterNodeFailure(nodeId, true, reason),
         });
-        if (new URL(request.url).pathname === "/api/v1/cluster/node" && request.method === "GET") return Response.json(nodeIdentity.record, { headers: { "cache-control": "no-store" } });
+        if (new URL(request.url).pathname === "/api/v1/cluster/node" && request.method === "GET") return Response.json(publicClusterNodeRecord(nodeIdentity.record), { headers: { "cache-control": "no-store" } });
       await gatewayReady;
       const proxied = await web.gateway.handleManagement(request,server);
       if (proxied.matched) return proxied.response;

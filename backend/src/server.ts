@@ -144,7 +144,7 @@ import { defaultTrustedForemanImage, HarnessImageWaits, isManagedHarnessImagePro
 import { createHarnessUpgrade, harnessUpgradePath, upgradedImage, upgradedImageKey, type HarnessImageBuilder } from "./harness-upgrade";
 import { discoverModelCatalog, harnessInterfaceForRuntime, modelHarnessCandidates, normalizeHarnessInterface, type HarnessInterfaceType } from "./harness-interfaces";
 import { apiMessageHeader, apiMessageKey } from "../../shared/api-messages";
-import { ClusterNodeIdentity, readClusterNodeConfig, withClusterNodeDefaults } from "./cluster-node";
+import { ClusterNodeIdentity, publicClusterNodeRecord, readClusterNodeConfig, withClusterNodeDefaults } from "./cluster-node";
 import { clusterNodeApiPath, handleClusterNodeApi } from "./cluster-node-http";
 import { ClusterNodeRegistry } from "./cluster-node-registry";
 
@@ -5620,7 +5620,7 @@ export function startServer(options: BackendAppOptions & { port?: number; hostna
         if (clusterNodeApiPath.test(new URL(request.url).pathname)) return handleClusterNodeApi(request, clusterNodeRegistry, process.env, {
           onNodeRevoked: (nodeId, reason) => syncClusterNodeFailure(nodeId, true, reason),
         });
-        if (new URL(request.url).pathname === "/api/v1/cluster/node" && request.method === "GET") return Response.json(nodeIdentity.record, { headers: { "cache-control": "no-store" } });
+        if (new URL(request.url).pathname === "/api/v1/cluster/node" && request.method === "GET") return Response.json(publicClusterNodeRecord(nodeIdentity.record), { headers: { "cache-control": "no-store" } });
         await gatewayReady;
         if(new URL(request.url).pathname==="/readyz") await app.management.start();
         const proxied = await app.machineWeb.gateway.handleManagement(request,server);

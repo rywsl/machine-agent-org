@@ -35,6 +35,7 @@ async function gitWithInput(root: string, input: Buffer, ...args: string[]): Pro
     windowsHide: true,
     env: { ...process.env, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null", GIT_TERMINAL_PROMPT: "0" },
   });
+  if (!child.stdin) throw new Error("Git input pipe unavailable");
   child.stdin.write(input);
   child.stdin.end();
   const [stdout, stderr, exitCode] = await Promise.all([

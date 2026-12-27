@@ -124,7 +124,11 @@ test("SSH agent client uses a native-free Windows named-pipe channel", async () 
 });
 
 test("SSH Git command and unsupported transport have stable errors", async () => {
-  expect(sshGitExecCommand("git-upload-pack", "/team/repo.git")).toBe("git-upload-pack '/team/repo.git'");
+  expect(sshGitExecCommand("git-upload-pack", "/team/repo.git")).toBe("git-upload-pack 'team/repo.git'");
+  for (const unsafe of ["/team/./repo", "//repo", "/-config", "/team/%2e%2e/repo", "/team/r'e", "/team/$key", "/team/a;ls"]) {
+    expect(() => sshGitExecCommand("git-receive-pack", unsafe)).toThrow(SshTransportError);
+  }
+  expect(() => sshGitExecCommand("other" as "git-upload-pack", "/team/repo")).toThrow(SshTransportError);
   expect(() => sshGitExecCommand("git-upload-pack", "/team/../repo.git")).toThrow(SshTransportError);
   const key = generateKeyPairSync("ed25519");
   const signer = { keyId: "fixture", publicKeyBlob: new Uint8Array(), algorithmNames: ["ssh-ed25519"], sign: async () => new Uint8Array(), close: async () => {} } satisfies GitSshSigner;

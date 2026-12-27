@@ -9,16 +9,19 @@ import { buildReceivePackRequest, buildUploadPackRequest, parseReportStatus, par
 import { decodePktLine, decodePktLines, encodePktLine, pktDelimiter, pktFlush, pktResponseEnd, PktLineDecoder, type PktLine } from "../protocol/pkt-line";
 import { decodeSideBandPackets } from "../protocol/side-band";
 import { GitRepository } from "../repository";
-import { SHA1_FORMAT, SHA256_FORMAT, type GitObjectFormatName } from "../types";
+import { assertRefName, SHA1_FORMAT, SHA256_FORMAT, type GitObjectFormatName } from "../types";
 import { digestBytes } from "../../legacy/foundation";
 
 export type SshExecCommand = "git-upload-pack" | "git-receive-pack";
 
 export function sshGitExecCommand(command: SshExecCommand, repositoryPath: string): string {
-  if (!/^\/[A-Za-z0-9._~!$&'()*+,;=:@%\/-]+$/.test(repositoryPath) || repositoryPath.includes("//") || repositoryPath.includes("..")) {
+  if ((command !== "git-upload-pack" && command !== "git-receive-pack")
+    || !/^\/(?:[A-Za-z0-9._-]+\/)*[A-Za-z0-9._-]+$/.test(repositoryPath)
+    || repositoryPath.slice(1).split("/").some(part => part === "." || part === ".." || part.startsWith("-"))) {
     throw new SshTransportError(sshErrorCodes.commandInvalid, "invalid SSH Git repository path");
   }
-  return command + " '" + repositoryPath.replace(/'/g, "'\\''") + "'";
+  // The initial slash separates URL authority and path, never a server filesystem root.
+  return command + " '" + repositoryPath.slice(1) + "'";
 }
 
 export type SshTransportSession = ClientSshSession;
@@ -100,13 +103,10 @@ async function interactiveAdvertisement(
 ): Promise<{ advertisement: GitAdvertisement; raw: Buffer; result: SshExecDuplexResult }> {
   if (!session.execDuplex) throw new SshTransportError(sshErrorCodes.unsupported, "SSH session duplex is not available in this build");
   const queue = new PacketQueue();
-  const decoder = new (class {
-    private readonly decoder = new PktLineDecoder();
-    push(chunk: Uint8Array) { for (const packet of this.decoder.push(chunk)) queue.push(packet); }
-    finish() { try { this.decoder.finish(); } catch { /* session error is authoritative */ } queue.end(); }
-  })();
+  const decoder = new PktLineDecoder();
+  let received = 0;
   let advertisement: GitAdvertisement | undefined;
-  let raw = Buffer.alloc(0);
+  let raw: Buffer = Buffer.alloc(0);
   let requestFailure: unknown;
   const stdin = async function* (): AsyncGenerator<Uint8Array> {
     const packets: PktLine[] = [];
@@ -115,21 +115,17 @@ async function interactiveAdvertisement(
       if (!packet) return;
       packets.push(packet);
       if (packet.kind !== "flush") continue;
+      // Some relays include the HTTP service preamble. Only that first
+      // flush is intermediate. A malformed advertisement must not hang.
+      if (packets.length === 2 && packets[0]?.payload.toString() === "# service=" + command + "\n") continue;
       try {
-        const parsed = parseAdvertisement(encodePackets(packets), command === "git-upload-pack" ? "git-upload-pack" : "git-receive-pack");
-        if (!parsed.refs.length && parsed.protocol !== 2) continue;
-        advertisement = parsed;
         raw = encodePackets(packets);
-        try {
-          const request = await requestFactory(parsed);
-          if (request) yield request;
-        } catch (error) {
-          requestFailure = error;
-          throw error;
-        }
+        advertisement = parseAdvertisement(raw, command);
+        const request = await requestFactory(advertisement);
+        yield request ?? pktFlush();
         return;
       } catch (error) {
-        if (error instanceof Error && /empty|truncated|pkt-line/.test(error.message)) continue;
+        requestFailure = error;
         throw error;
       }
     }
@@ -137,23 +133,26 @@ async function interactiveAdvertisement(
   let result: SshExecDuplexResult;
   try {
     result = await session.execDuplex(sshGitExecCommand(command, repositoryPath), { signal, stdin: stdin(),
-      onStdout: chunk => decoder.push(chunk), onStderr: () => undefined });
+      maxOutputBytes: 136 * 1024 * 1024,
+      onStdout: chunk => {
+        if (advertisement) return;
+        received += chunk.byteLength;
+        if (received > 8 * 1024 * 1024) protocolError("SSH Git advertisement too large");
+        for (const packet of decoder.push(chunk)) queue.push(packet);
+      },
+      onStdoutEnd: () => queue.end() });
   } catch (error) {
-    decoder.finish();
     if (requestFailure !== undefined) throw requestFailure;
-    if (!advertisement) throw error;
-    result = { stdout: Buffer.alloc(0), stderr: Buffer.alloc(0), exitStatus: 1 };
+    throw error;
+  } finally {
+    queue.end();
   }
-  decoder.finish();
+  if (result.exitStatus !== 0) protocolError("SSH Git command failed");
   if (!advertisement) protocolError("SSH Git server did not send an advertisement");
   return { advertisement, raw, result };
 }
 
-function requireRemoteCommand(command: SshExecCommand, repositoryPath: string): string {
-  return sshGitExecCommand(command, repositoryPath);
-}
-
-/** Contract-only transport boundary. KEX and encrypted channel implementation are supplied by a later transport stage. */
+/** One authenticated duplex session per Git operation. */
 export class SshGitTransport {
   constructor(private readonly options: SshGitTransportOptions = {}) {}
 
@@ -184,19 +183,22 @@ export class SshGitTransport {
   }
 
   async fetch(remote: GitRemote, signer: GitSshSigner, hostKeyPolicy: SshHostKeyPolicy,
-    cacheRoot: string, signal?: AbortSignal): Promise<SshGitFetchResult> {
+    cacheRoot: string, signal?: AbortSignal, requestedRef?: string): Promise<SshGitFetchResult> {
+    if (requestedRef !== undefined) assertRefName(requestedRef);
     const session = await this.factory().connect(remote, signer, hostKeyPolicy, signal);
     try {
       let selected: GitAdvertisement["refs"][number] | undefined;
       const result = await interactiveAdvertisement(session, "git-upload-pack", remote.repositoryPath, advertisement => {
-        selected = defaultRef(advertisement);
+        selected = requestedRef === undefined ? defaultRef(advertisement) : advertisement.refs.find(ref => ref.name === requestedRef);
+        if (!selected && requestedRef !== undefined) protocolError("GIT_REMOTE_REF_NOT_FOUND");
         if (!selected) protocolError("SSH Git remote has no branch refs");
         const format = formatForAdvertisement(advertisement);
-        const wanted = advertisement.refs.filter(ref => ref.name.startsWith("refs/heads/"));
+        const wanted = requestedRef ? [selected] : advertisement.refs.filter(ref => ref.name.startsWith("refs/heads/"));
         const capabilities = new Set([...advertisement.capabilities].map(value => value.split("=", 1)[0]!));
         return buildUploadPackRequest({
           wants: (wanted.length ? wanted : [selected]).map(ref => ref.oid),
-          capabilities: ["multi_ack_detailed", "side-band-64k", "ofs-delta"].filter(value => capabilities.has(value)),
+          capabilities: ["multi_ack_detailed", "side-band-64k", "ofs-delta"].filter(value => capabilities.has(value))
+            .concat(capabilities.has("object-format") ? ["object-format=" + format] : []),
           objectFormat: format,
         });
       }, signal);
@@ -206,8 +208,11 @@ export class SshGitTransport {
       let pack: Buffer;
       if (response.subarray(0, 4).toString("ascii") === "PACK") pack = response;
       else try {
-        pack = parseUploadPackResponse(response).pack;
-      } catch {
+        const parsed = parseUploadPackResponse(response);
+        if (parsed.fatal) protocolError("GIT_REMOTE_FETCH_REJECTED");
+        pack = parsed.pack;
+      } catch (reason) {
+        if (reason instanceof SshTransportError) throw reason;
         try {
           const packets = decodePktLines(response);
           const side = decodeSideBandPackets(packets.filter(packet => packet.kind !== "data" || [1, 2, 3].includes(packet.payload[0] as number)));
@@ -223,19 +228,23 @@ export class SshGitTransport {
       if (pack.subarray(0, 4).toString("ascii") !== "PACK") protocolError("GIT_PACK_INVALID");
       const repository = await GitRepository.init(join(cacheRoot, "repo"), format === "sha256" ? SHA256_FORMAT : SHA1_FORMAT);
       await repository.importPack(pack);
-      const heads = result.advertisement.refs.filter(ref => ref.name.startsWith("refs/heads/"));
+      const heads = requestedRef ? [selected] : result.advertisement.refs.filter(ref => ref.name.startsWith("refs/heads/"));
       const refs = new Map<string, string>();
       for (const ref of (heads.length ? heads : [selected])) {
-        refs.set(ref.name, ref.oid);
-        await repository.refs.update(ref.name, ref.oid, null);
+        if (refs.has(ref.name)) protocolError("GIT_REF_INVALID");
+        refs.set(assertRefName(ref.name), ref.oid);
+        await repository.readCommit(ref.oid);
       }
+      await repository.objects.reachable([...refs.values()]);
+      const files = await repository.checkoutFiles(selected.oid);
+      await repository.refs.transact([...refs].map(([ref, next]) => ({ ref, next, expected: null })));
       const checkout = join(cacheRoot, "checkout");
-      await mkdir(checkout, { recursive: true });
-      for (const [path, entry] of await repository.files(selected.oid)) {
+      await mkdir(checkout);
+      for (const [path, entry] of files) {
         if (entry.kind === "gitlink") continue;
         const target = join(checkout, path);
         await mkdir(join(target, ".."), { recursive: true });
-        await writeFile(target, entry.data ?? Buffer.alloc(0), { mode: entry.mode === "100755" ? 0o755 : 0o644 });
+        await writeFile(target, entry.data ?? Buffer.alloc(0), { flag: "wx", mode: entry.mode === "100755" ? 0o755 : 0o644 });
         if (entry.mode === "120000") await chmod(target, 0o644);
       }
       return { revision: selected.oid, digest: digestBytes(await repository.archive(selected.oid)), checkout,
@@ -251,7 +260,9 @@ export class SshGitTransport {
   }
 
   async push(remote: GitRemote, signer: GitSshSigner, hostKeyPolicy: SshHostKeyPolicy,
-    repository: GitRepository, ref: string, commit: string, expected: string | null, signal?: AbortSignal): Promise<SshGitPushResult> {
+    repository: GitRepository, ref: string, commit: string, expected: string | null, signal?: AbortSignal,
+    authorize?: () => Promise<void>): Promise<SshGitPushResult> {
+    assertRefName(ref);
     const format = repository.format().name as GitObjectFormatName;
     if (!/^refs\/heads\/[A-Za-z0-9][A-Za-z0-9._/-]*$/.test(ref)) throw new SshTransportError(sshErrorCodes.protocol, "GIT_REF_INVALID");
     const oidPattern = new RegExp(`^[0-9a-f]{${format === "sha256" ? 64 : 40}}$`, "i");
@@ -259,14 +270,17 @@ export class SshGitTransport {
     const session = await this.factory().connect(remote, signer, hostKeyPolicy, signal);
     try {
       const result = await interactiveAdvertisement(session, "git-receive-pack", remote.repositoryPath, async advertisement => {
+        if (formatForAdvertisement(advertisement) !== format) protocolError("GIT_OBJECT_FORMAT_UNSUPPORTED");
         const current = advertisement.refs.find(item => item.name === ref)?.oid ?? null;
         if (current !== expected) throw new SshTransportError(sshErrorCodes.protocol, "GIT_REF_MOVED");
         const report = advertisement.capabilities.has("report-status-v2") ? "report-status-v2"
           : advertisement.capabilities.has("report-status") ? "report-status" : undefined;
         if (!report) throw new SshTransportError(sshErrorCodes.unsupported, "GIT_PROTOCOL_UNSUPPORTED");
         const pack = await repository.exportPack([commit]);
+        await authorize?.();
+        signal?.throwIfAborted();
         return buildReceivePackRequest([{ oldOid: expected ?? oidZero(format), newOid: commit, ref }], pack,
-          [report, ...["side-band-64k", "ofs-delta"].filter(capability => advertisement.capabilities.has(capability))], format);
+          [report, ...["side-band-64k", "ofs-delta", "object-format=" + format].filter(capability => advertisement.capabilities.has(capability))], format);
       }, signal);
       const response = result.result.stdout.subarray(result.raw.length);
       let report = response;
@@ -278,6 +292,7 @@ export class SshGitTransport {
         if (error instanceof SshTransportError) throw error;
       }
       const status = parseReportStatus(report);
+      if (!status.unpack || !status.refs.has(ref)) protocolError("GIT_REMOTE_PUSH_UNCERTAIN");
       if (status.unpack && status.unpack !== "ok" || status.refs.get(ref) !== "ok") {
         throw new SshTransportError(sshErrorCodes.protocol, "GIT_REMOTE_PUSH_REJECTED");
       }

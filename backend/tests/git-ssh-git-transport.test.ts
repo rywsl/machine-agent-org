@@ -24,10 +24,11 @@ async function sourceRepository(root: string) {
 }
 
 class FixtureSession implements SshSessionFactory {
-  constructor(private readonly source: GitRepository, private readonly commit: string) {}
+  constructor(private readonly source: GitRepository, private readonly commit: string, private readonly status = 0) {}
   async connect() {
     const source = this.source;
     const commit = this.commit;
+    const exitStatus = this.status;
     const session = {
       async exec() { return new Uint8Array(); },
       async execDuplex(command: string, options: SshExecDuplexOptions = {}) {
@@ -42,10 +43,10 @@ class FixtureSession implements SshSessionFactory {
         }
         if (receive) {
           const report = Buffer.concat([encodePktLine(Buffer.from("unpack ok\n")), encodePktLine(Buffer.from("ok refs/heads/main\n")), pktFlush()]);
-          return { stdout: Buffer.concat([advertisement, report]), stderr: Buffer.alloc(0), exitStatus: 0 };
+          return { stdout: Buffer.concat([advertisement, report]), stderr: Buffer.alloc(0), exitStatus };
         }
         const pack = await source.exportPack([commit]);
-        return { stdout: Buffer.concat([advertisement, encodeSideBand(1, pack), pktFlush()]), stderr: Buffer.alloc(0), exitStatus: 0 };
+        return { stdout: Buffer.concat([advertisement, encodeSideBand(1, pack), pktFlush()]), stderr: Buffer.alloc(0), exitStatus };
       },
       async close() {},
     };
@@ -73,5 +74,28 @@ test("SSH Git transport observes receive-pack refs and validates push status", a
     expect(await transport.observe(remote, signer, hostKeyPolicy, "refs/heads/main")).toBe(source.commit);
     const pushed = await transport.push(remote, signer, hostKeyPolicy, source.repository, "refs/heads/main", source.commit, source.commit);
     expect(pushed).toEqual({ remoteOid: source.commit, ref: "refs/heads/main", status: "ok" });
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test("SSH rejects a nonzero exit even after a valid advertisement, pack or report", async () => {
+  const root = mkdtempSync(join(tmpdir(), "mao-ssh-git-"));
+  try {
+    const { repository, commit } = await sourceRepository(root);
+    const transport = new SshGitTransport({ factory: new FixtureSession(repository, commit, 1) });
+    await expect(transport.discover(remote, signer, hostKeyPolicy)).rejects.toThrow("command failed");
+    await expect(transport.fetch(remote, signer, hostKeyPolicy, join(root, "cache"))).rejects.toThrow("command failed");
+    await expect(transport.push(remote, signer, hostKeyPolicy, repository, "refs/heads/main", commit, commit)).rejects.toThrow("command failed");
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test("SSH requires an explicitly requested ref and rechecks authorization before transmitting a pack", async () => {
+  const root = mkdtempSync(join(tmpdir(), "mao-ssh-git-"));
+  try {
+    const { repository, commit } = await sourceRepository(root);
+    const transport = new SshGitTransport({ factory: new FixtureSession(repository, commit) });
+    await expect(transport.fetch(remote, signer, hostKeyPolicy, join(root, "cache"), undefined, "refs/heads/missing"))
+      .rejects.toThrow("GIT_REMOTE_REF_NOT_FOUND");
+    await expect(transport.push(remote, signer, hostKeyPolicy, repository, "refs/heads/main", commit, commit,
+      undefined, async () => { throw new Error("lease-expired"); })).rejects.toThrow("lease-expired");
   } finally { rmSync(root, { recursive: true, force: true }); }
 });

@@ -48,13 +48,14 @@ export class SocketSshAgentChannel implements SshAgentChannel {
         if (error) reject(error);
         else resolve(value ?? new Uint8Array());
       };
-      const fail = (message: string, code = sshErrorCodes.agentFailure) => finish(new SshTransportError(code, message));
+      const fail = (message: string, code: string = sshErrorCodes.agentFailure) => finish(new SshTransportError(code, message));
       const consume = (chunk: Buffer) => {
         response = Buffer.concat([response, chunk]);
         if (response.length > maxResponse + 4) return fail("SSH agent response is too large");
         if (expected === undefined && response.length >= 4) {
-          expected = response.readUInt32BE(0);
-          if (expected > maxResponse) return fail("SSH agent response is too large");
+          const length = response.readUInt32BE(0);
+          if (length > maxResponse) return fail("SSH agent response is too large");
+          expected = length;
         }
         if (expected !== undefined && response.length >= expected + 4) {
           if (response.length !== expected + 4) return fail("SSH agent response has trailing data");

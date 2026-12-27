@@ -83,6 +83,8 @@ export type SshExecDuplexOptions = {
   timeoutMs?: number;
   maxOutputBytes?: number;
   onStdout?: SshExecOutputCallback;
+  /** Release a duplex request generator if the peer closes before advertising refs. */
+  onStdoutEnd?: () => void;
   onStderr?: SshExecOutputCallback;
 };
 
@@ -134,6 +136,7 @@ class SocketConnection {
       const abort = () => {
         if (settled) return;
         settled = true;
+        clearTimeout(timeout);
         socket.destroy();
         reject(new DOMException("The operation was aborted", "AbortError"));
       };
@@ -346,11 +349,18 @@ export class TcpSshSessionFactory {
   async connect(remote: GitRemote, signer: GitSshSigner, hostKeyPolicy: SshHostKeyPolicy, signal?: AbortSignal): Promise<SshSession> {
     if (remote.protocol !== "ssh") throw new SshTransportError(sshErrorCodes.protocol, "SSH remote required");
     const connection = await SocketConnection.connect(remote.host, remote.port, this.options.connectTimeoutMs, signal);
+    const timeout = setTimeout(() => void connection.close(), this.options.connectTimeoutMs ?? 15_000);
+    const abort = () => void connection.close();
+    signal?.addEventListener("abort", abort, { once: true });
     try {
       return await SshClientSession.open(connection, remote, signer, hostKeyPolicy, signal, this.options);
     } catch (error) {
       await connection.close();
+      signal?.throwIfAborted();
       throw error;
+    } finally {
+      clearTimeout(timeout);
+      signal?.removeEventListener("abort", abort);
     }
   }
 }
@@ -444,6 +454,9 @@ export class SshClientSession {
       shared,
     );
     const parsedSignature = parseSignature(exchangeHashSignature.value);
+    if (parsedSignature.algorithm !== selected.host) {
+      throw new SshTransportError(sshErrorCodes.protocol, "unexpected SSH host signature algorithm");
+    }
     validateHostSignatureAlgorithm(host.algorithm, parsedSignature.algorithm);
     if (!verifyHostSignature(host.publicKey, parsedSignature.algorithm, exchangeHash, parsedSignature.signature)) {
       throw new SshTransportError(sshErrorCodes.protocol, "SSH host key signature invalid");
@@ -480,7 +493,7 @@ export class SshClientSession {
     const stdout: Buffer[] = [];
     const stderr: Buffer[] = [];
     let outputBytes = 0;
-    let requestResult: "pending" | "success" | "failure" = "pending";
+    let accepted = false;
     let exitStatus: number | undefined;
     let readerEnded = false;
     let remoteEof = false;
@@ -573,7 +586,8 @@ export class SshClientSession {
           } else if (type === MSG.channelSuccess || type === MSG.channelFailure) {
             if (packet.length < 5) throw new SshTransportError(sshErrorCodes.protocol, "truncated SSH channel request result");
             if (packet.readUInt32BE(1) !== this.channelId) continue;
-            requestResult = type === MSG.channelSuccess ? "success" : "failure";
+            if (type === MSG.channelFailure) throw new SshTransportError(sshErrorCodes.protocol, "SSH exec request failed");
+            accepted = true;
           } else if (type === MSG.channelRequest) {
             if (packet.length < 6) throw new SshTransportError(sshErrorCodes.protocol, "truncated SSH channel request");
             if (packet.readUInt32BE(1) !== this.channelId) continue;
@@ -582,23 +596,26 @@ export class SshClientSession {
             if (requestName === "exit-status") {
               if (request.next + 5 > packet.length) throw new SshTransportError(sshErrorCodes.protocol, "truncated SSH exit status");
               exitStatus = packet.readUInt32BE(request.next + 1);
+              if (remoteEof) return;
             }
           } else if (type === MSG.channelEof) {
             if (packet.length < 5) throw new SshTransportError(sshErrorCodes.protocol, "truncated SSH channel EOF");
             if (packet.readUInt32BE(1) === this.channelId) {
               remoteEof = true;
-              return;
+              wakeRemoteWindow();
+              options.onStdoutEnd?.();
+              if (exitStatus !== undefined) return;
             }
           } else if (type === MSG.channelClose) {
             if (packet.length < 5) throw new SshTransportError(sshErrorCodes.protocol, "truncated SSH channel close");
             if (packet.readUInt32BE(1) === this.channelId) {
-              remoteEof = true;
               return;
             }
           }
         }
       } finally {
         readerEnded = true;
+        if (!remoteEof) options.onStdoutEnd?.();
         wakeRemoteWindow();
       }
     };
@@ -654,7 +671,7 @@ export class SshClientSession {
       const outcomes = await Promise.allSettled([reader, writer]);
       for (const outcome of outcomes) if (outcome.status === "rejected" && failure === undefined) failure = outcome.reason;
       if (failure !== undefined) throw failure;
-      if (requestResult === "failure") throw new SshTransportError(sshErrorCodes.protocol, "SSH exec request failed");
+      if (!accepted) throw new SshTransportError(sshErrorCodes.protocol, "SSH exec request was not confirmed");
       if (exitStatus === undefined) throw new SshTransportError(sshErrorCodes.protocol, "SSH exec completed without an exit status");
       if (exitStatus !== 0) throw new SshTransportError(sshErrorCodes.protocol, `SSH exec exited with status ${exitStatus}`);
       if (!closeSent) {
@@ -718,11 +735,11 @@ export class SshClientSession {
     const rawSignature = unwrapSignature(signerResult, algorithm);
     const signatureBlob = Buffer.concat([sshString(algorithm), sshString(rawSignature)]);
     await this.connection.writePacket(Buffer.concat([requestWithoutSignature, sshString(signatureBlob)]));
-    const response = await this.connection.readPacket();
+    let response = await this.connection.readPacket();
+    while ([2, 4, 53].includes(response[0]!)) response = await this.connection.readPacket();
     if (response[0] === MSG.userauthSuccess) return;
     if (response[0] === MSG.userauthFailure) {
-      const methods = readSshString(response, 1).value.toString("ascii");
-      throw new SshTransportError(sshErrorCodes.protocol, `SSH user authentication failed (${methods})`);
+      throw new SshTransportError(sshErrorCodes.protocol, "SSH user authentication failed");
     }
     throw new SshTransportError(sshErrorCodes.protocol, `unexpected SSH user authentication response ${response[0]}`);
   }
@@ -735,7 +752,15 @@ export class SshClientSession {
       sshU32(2 ** 20),
       sshU32(32768),
     ]));
-    const packet = await this.connection.readPacket();
+    let packet = await this.connection.readPacket();
+    // OpenSSH may send informational messages and hostkeys announcements
+    // before confirming the channel. Never adopt keys from an announcement.
+    while ([2, 4, 80].includes(packet[0]!)) {
+      if (packet[0] === 80 && packet[readSshString(packet, 1).next]) {
+        await this.connection.writePacket(Buffer.from([82]));
+      }
+      packet = await this.connection.readPacket();
+    }
     if (packet[0] === MSG.channelOpenFailure) throw new SshTransportError(sshErrorCodes.protocol, "SSH session channel refused");
     if (packet[0] !== MSG.channelOpenConfirmation || packet.readUInt32BE(1) !== this.channelId) {
       throw new SshTransportError(sshErrorCodes.protocol, "invalid SSH session channel confirmation");
@@ -744,7 +769,7 @@ export class SshClientSession {
     this.remoteChannel = packet.readUInt32BE(5);
     this.remoteWindow = packet.readUInt32BE(9);
     this.remoteMaxPacketSize = packet.readUInt32BE(13);
-    if (this.remoteWindow === 0 || this.remoteMaxPacketSize === 0) {
+    if (this.remoteMaxPacketSize === 0) {
       throw new SshTransportError(sshErrorCodes.protocol, "invalid SSH session channel window");
     }
     signal?.throwIfAborted();
@@ -862,7 +887,7 @@ function kexInit(): Buffer {
   const cookie = randomBytes(16);
   const names = [
     "curve25519-sha256,diffie-hellman-group14-sha256",
-    "ssh-ed25519,rsa-sha2-512,rsa-sha2-256,ssh-rsa",
+    "ssh-ed25519,rsa-sha2-512,rsa-sha2-256",
     "aes128-ctr",
     "aes128-ctr",
     "hmac-sha2-256",
@@ -889,10 +914,10 @@ function parseKexLists(packet: Buffer): string[][] {
 function selectAlgorithms(packet: Buffer): { kex: string; host: string; cipher: string; mac: string } {
   const lists = parseKexLists(packet);
   return {
-    kex: lists[0]?.find(item => item === "curve25519-sha256" || item === "diffie-hellman-group14-sha256") ?? "",
-    host: lists[1]?.find(item => ["ssh-ed25519", "rsa-sha2-512", "rsa-sha2-256", "ssh-rsa"].includes(item)) ?? "",
-    cipher: lists[2]?.find(item => item === "aes128-ctr") ?? "",
-    mac: lists[4]?.find(item => item === "hmac-sha2-256") ?? "",
+    kex: ["curve25519-sha256", "diffie-hellman-group14-sha256"].find(item => lists[0]?.includes(item)) ?? "",
+    host: ["ssh-ed25519", "rsa-sha2-512", "rsa-sha2-256"].find(item => lists[1]?.includes(item)) ?? "",
+    cipher: lists[2]?.includes("aes128-ctr") && lists[3]?.includes("aes128-ctr") ? "aes128-ctr" : "",
+    mac: lists[4]?.includes("hmac-sha2-256") && lists[5]?.includes("hmac-sha2-256") ? "hmac-sha2-256" : "",
   };
 }
 

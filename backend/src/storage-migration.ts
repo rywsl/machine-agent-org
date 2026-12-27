@@ -97,7 +97,7 @@ function stopMigration(reason: string,table?:string): never {
 function fenceSnapshot(tables: TableSnapshot[], now: number, requireAuthority:boolean) {
   const rows = (name: string) => tables.find(t => t.table.name === name)?.rows ?? [];
   const [authority] = rows("management_authority");
-  if (!authority && !requireAuthority && !tables.some(t => ["management_commands","management_git_repositories","execution_hosts","execution_tasks"].includes(t.table.name))) return;
+  if (!authority && !requireAuthority && !tables.some(t => ["management_commands","management_git_repositories","management_git_identities","execution_hosts","execution_tasks"].includes(t.table.name))) return;
   if (!authority || authority.id!==1 || rows("management_authority").length!==1 || authority.phase !== "frozen") stopMigration("management_not_frozen");
   if (rows("execution_tasks").some(row => assigned.some(state => row.state === state) || row.state==="result_unknown")
     || ["business_runs","unit_runs","machine_attempts"].some(table => rows(table).some(row=>row.status==="running"))
@@ -139,6 +139,13 @@ function fenceSnapshot(tables: TableSnapshot[], now: number, requireAuthority:bo
     row.grants_json = "[]";
     if (row.remote_json) row.remote_json = canonicalJson({ ...JSON.parse(String(row.remote_json)), expiresAt: 0 });
     row.generation = Number(row.generation) + 1;
+  }
+  const identityMatches = tables.find(t => t.table.name === "management_git_identity_matches");
+  if (identityMatches) identityMatches.rows = [];
+  for (const row of rows("management_git_identities")) {
+    row.enabled = 0;
+    row.updated_at = now;
+    row.last_used_at = null;
   }
 }
 
@@ -229,6 +236,8 @@ function verifyLegacySource(root:string,tables:TableSnapshot[],refs:string[]){
     const remote=JSON.parse(String(repo.remote_json));
     if(remote.secretRef&&!known.has(remote.secretRef))stopMigration("source_secret_missing");
   }
+  for(const identity of rows("management_git_identities"))if(identity.secret_ref&&!known.has(String(identity.secret_ref)))
+    stopMigration("source_secret_missing","management_git_identities");
   for(const request of rows("secret_requests"))if(request.status==="available"&&!known.has(String(request.vault_ref)))
     stopMigration("source_secret_missing");
 }

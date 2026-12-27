@@ -141,6 +141,35 @@ test("source fetcher exposes a canonical GitHub metadata endpoint", () => {
   expect(githubArchiveApiUrl("https://git.example.com/openai/example")).toBeUndefined();
 });
 
+test("source fetcher tries registered Git identities and records the successful match", async () => {
+  const root = mkdtempSync(join(tmpdir(), "mao-source-identity-"));
+  const attempts: string[] = [];
+  const successes: string[] = [];
+  try {
+    const fetcher = new SourceFetcher({
+      cacheRoot: root,
+      gitExecutable: "git",
+      identityResolver: async () => [{ identityId: "identity-1", env: {
+        GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "http.https://github.com.extraheader",
+        GIT_CONFIG_VALUE_0: "Authorization: Basic secret",
+      } }],
+      identitySuccess: async (_url, identityId) => { successes.push(identityId); },
+      runner: async (argv, options) => {
+        if (argv.includes("clone")) {
+          attempts.push(options?.env?.GIT_CONFIG_VALUE_0 ?? "anonymous");
+          return { exitCode: options?.env?.GIT_CONFIG_VALUE_0 ? 0 : 1, stdout: new Uint8Array(), stderr: new Uint8Array() };
+        }
+        return { exitCode: 0, stdout: new TextEncoder().encode("a".repeat(40)), stderr: new Uint8Array() };
+      },
+    });
+    const result = await fetcher.fetch(repository);
+    expect(result.tool).toBe("git");
+    expect(attempts).toEqual(["anonymous", "Authorization: Basic secret"]);
+    expect(successes).toEqual(["identity-1"]);
+    expect(fetcher.cached(repository)).toEqual(result);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
 test("source fetcher adopts a checkout prepared by the trusted Foreman", () => {
   const root = mkdtempSync(join(tmpdir(), "mao-source-fetcher-"));
   const workspace = mkdtempSync(join(tmpdir(), "mao-foreman-workspace-"));

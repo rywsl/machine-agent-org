@@ -8,7 +8,7 @@ import type { Project } from "./models";
 import { projectSourceFacts, repositoryReference, requirementsOnlySourceReady } from "./project-sources";
 import { runCommand } from "../runtime/podman";
 import { resolveGitExecutable } from "../runtime/git";
-import { SourceFetcher } from "./source-fetcher";
+import { SourceFetcher, type GitCredentialAttempt } from "./source-fetcher";
 
 export type ProjectSourceMount = { source: string; index: number };
 export const projectSourceRoot = "/mao/sources";
@@ -61,6 +61,10 @@ export interface PrepareProjectSourcesOptions {
   sourceFetcher?: SourceFetcher;
   /** Permission scoped to a native Foreman execution. Never passed by planning or verification. */
   githubArchiveSignal?: AbortSignal;
+  /** Resolve an optional persisted Git identity for source cloning. */
+  identityResolver?: (url: string, identityId?: string) => Promise<GitCredentialAttempt[]>;
+  /** Record a successful source clone identity. */
+  identitySuccess?: (url: string, identityId: string) => Promise<void>;
 }
 
 export async function prepareProjectSources(
@@ -71,7 +75,9 @@ export async function prepareProjectSources(
 ) {
   const cloneRepositories = options.cloneRepositories ?? true;
   const strict = options.strict ?? false;
-  const sourceFetcher = options.sourceFetcher ?? (options.sourceCacheRoot ? new SourceFetcher({ cacheRoot: options.sourceCacheRoot }) : undefined);
+  const sourceFetcher = options.sourceFetcher ?? (options.sourceCacheRoot ? new SourceFetcher({
+    cacheRoot: options.sourceCacheRoot, identityResolver: options.identityResolver, identitySuccess: options.identitySuccess,
+  }) : undefined);
   const protectedRoots = [...protectedPaths.filter((path) => path !== ":memory:").map((path) => {
     try { return realpathSync(path); } catch { return resolve(path); }
   }), ...(process.platform === "linux" ? ["/dev", "/proc", "/sys"] : [])];
@@ -120,7 +126,8 @@ export async function prepareProjectSources(
         }
       } else if (source.kind === "repo_url" && source.repoUrl && cloneRepositories) {
         if (sourceFetcher) {
-          const fetched = await sourceFetcher.fetch(source.repoUrl);
+          const identityId = typeof source.metadata.git_identity_id === "string" ? source.metadata.git_identity_id : undefined;
+          const fetched = await sourceFetcher.fetch(source.repoUrl, identityId);
           facts[offset] = {
             ...facts[offset],
             ...(fetched.tool === "git" ? { commit: fetched.revision } : { source_revision: fetched.revision }),

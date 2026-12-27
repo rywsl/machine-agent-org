@@ -856,6 +856,8 @@ function clearHostState(stage: string, name: string, at: string, historical:bool
         if(known.has("management_effects"))db.exec("UPDATE management_effects SET state='uncertain' WHERE state IN ('dispatching','authorized')");
         if(known.has("management_conflicts"))db.exec("UPDATE management_conflicts SET owner_token=NULL,expires_at=NULL");
         if(known.has("management_git_repositories"))db.exec("UPDATE management_git_repositories SET grants_json='[]',remote_json=NULL");
+        if(known.has("management_git_identity_matches"))db.exec("DELETE FROM management_git_identity_matches");
+        if(known.has("management_git_identities"))db.query("UPDATE management_git_identities SET enabled=0,updated_at=?").run(Date.parse(at));
         if(known.has("execution_invites"))db.exec("DELETE FROM execution_invites");
         if(known.has("execution_hosts"))db.exec(`UPDATE execution_hosts SET body=json_set(body,'$.tokenHash','','$.challenge','','$.challengeUntil',0,
           '$.host.grantVersion',json_extract(body,'$.host.grantVersion')+1,'$.host.state','revoked') WHERE json_extract(body,'$.host.local')=0`);

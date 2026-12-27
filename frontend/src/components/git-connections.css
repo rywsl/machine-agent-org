@@ -26,7 +26,7 @@
 .git-connections summary:hover svg { color: var(--control-action); }
 .git-connections[open] > summary svg,
 .git-connections details[open] > summary svg { transform: rotate(180deg); }
-.git-connections > summary + .git-row { margin-top: 18px; }
+.git-connections > summary + .git-identity-help { margin-top: 18px; }
 .git-connections .git-row {
   display: grid;
   grid-template-columns: minmax(0, 1fr) var(--git-action-width);
@@ -35,6 +35,9 @@
   margin-top: 14px;
 }
 .git-connections .git-row > small { grid-column: 1 / -1; color: var(--status-warn); }
+.git-connections .git-refresh-row { margin-top: 12px; }
+.git-connections .git-refresh-row > span { min-height: 1px; }
+.git-connections .git-identity-help { margin-bottom: 0; color: var(--muted); }
 .git-connections .config-field { min-width: 0; margin: 0; }
 .git-connections .config-field > span { font-size: 13px; font-weight: 500; }
 .git-connections :is(input, select, textarea) {
@@ -87,14 +90,14 @@
 .git-connections .text-button:hover:not(:disabled) { background: var(--bg-hover); }
 .git-connections .git-revoke { color: var(--status-bad); border-color: var(--status-bad-border); }
 .git-connections .git-revoke:hover:not(:disabled) { background: var(--status-bad-bg); }
-.git-connections details { border-top: 1px solid var(--line-soft); padding-top: 16px; }
-.git-connections details > .session-actions > div { flex: 1 1 160px; min-width: 0; }
-.git-connections .git-token-form { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) var(--git-action-width); }
-.git-connections input[readonly] { margin-top: 14px; }
+.git-connections .git-identity-entry { border-top: 1px solid var(--line-soft); padding-top: 14px; display: grid; gap: 4px; }
+.git-connections .git-identity-heading { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+.git-connections .git-identity-provider { color: var(--control-action); font-size: 12px; }
+.git-connections .git-identity-entry .text-button { justify-self: start; margin-top: 4px; }
+.git-connections .git-identity-empty { margin: 16px 0 0; color: var(--muted); }
 .git-connections [role="alert"] { color: var(--status-bad); margin-bottom: 0; }
 @container git (max-width: 500px) {
-  .git-connections .git-token-form { grid-template-columns: minmax(0, 1fr) var(--git-action-width); }
-  .git-token-form .config-field:first-child { grid-column: 1 / -1; }
+  .git-connections .git-refresh-row { grid-template-columns: minmax(0, 1fr) var(--git-action-width); }
 }
 @container git (max-width: 340px) {
   .git-connections .git-row { grid-template-columns: minmax(0, 1fr); }

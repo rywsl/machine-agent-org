@@ -12,10 +12,12 @@ import type { ExecutionPlane } from "./execution-plane";
 import { cookieHeader,type GitHttp } from "./git-authorization";
 import { promoteGitCandidate } from "./git-promotion";
 import { gitReference, referenceSchema } from "./git-references";
+import { GitIdentities, gitIdentitySchema } from "./git-identities";
 
 const schema=[
   historySchema,
   ...referenceSchema,
+  ...gitIdentitySchema,
   "CREATE TABLE IF NOT EXISTS management_git_destinations (effect_id VARCHAR(71) PRIMARY KEY,destination_id VARCHAR(71) NOT NULL,account_hash VARCHAR(71) NOT NULL)",
   "CREATE TABLE IF NOT EXISTS management_git_deliveries (effect_id VARCHAR(71) PRIMARY KEY,repo_id VARCHAR(100) NOT NULL,connection_id VARCHAR(64) NOT NULL,branch VARCHAR(191) NOT NULL,expected_oid VARCHAR(40),target_oid VARCHAR(40) NOT NULL)",
   "CREATE TABLE IF NOT EXISTS management_git_repositories (repo_id VARCHAR(100) PRIMARY KEY,generation BIGINT NOT NULL,bundle_ref VARCHAR(80),refs_json TEXT NOT NULL,grants_json TEXT NOT NULL,remote_json TEXT)",
@@ -74,11 +76,16 @@ export async function createGitGateway(db:DB,blob:BlobProvider,secret:SecretProv
 
 export class GitGateway {
   private readonly connections:GitConnections;
+  readonly identities:GitIdentities;
   constructor(readonly db:DB,readonly blob:BlobProvider,secret:SecretProvider,readonly root:string,readonly ledger:CommandLedger,readonly resources:ResourceManager,readonly http?:GitHttp,readonly plane?:ExecutionPlane) {
+    this.identities=new GitIdentities(db,secret,ledger);
     this.connections=new GitConnections(this,secret,root,http);
   }
 
   async syncDue() {return this.connections.syncDue();}
+
+  async sourceCredentials(url:string,preferredId?:string) {return this.identities.credentials(url,preferredId);}
+  async recordSourceCredential(url:string,identityId:string) {return this.identities.recordSuccess(url,identityId);}
 
   async lfsBatch(target:Repository,pointer:{oid:string;size:number},authorize:()=>Promise<void>) {
     return this.connections.lfsBatch(target,pointer,authorize);
@@ -98,6 +105,7 @@ export class GitGateway {
         const choices=await gitHostChoices(this);
         return json({gitAvailable:Boolean(Bun.which("git")),repositories:await Promise.all(rows.map(async r=>asPublic(await loadRepository(this.db,r.repo_id),choices.get(r.repo_id)??[])))});
       }
+      if(request.method==="GET" && match[1]==="identities") return json({identities:await this.identities.list()});
       if(request.method!=="POST" || !request.headers.get("content-type")?.toLowerCase().startsWith("application/json"))return json({code:"GIT_JSON_REQUIRED"},400);
       const data=JSON.parse((await limitedBytes(request.body,64*1024)).toString("utf8"));
       if(!data || Array.isArray(data) || typeof data!=="object")return json({code:"GIT_JSON_REQUIRED"},400);
@@ -171,8 +179,10 @@ export class GitGateway {
   }
 
   private async manage(op:string,data:Data,origin:string) {
-    const id=repoName(data.repoId);
     const requestId=requiredId(data.requestId);
+    if(op==="identities")return this.identities.create(requestId,data);
+    if(op==="identity-revoke")return this.identities.revoke(requestId,requiredId(data.identityId));
+    const id=repoName(data.repoId);
     const cmd={scope:scope(id),requestId,actor:admin,operation:"git."+op};
     if(op==="repositories") {
       return this.ledger.run({...cmd,input:{id}},async({db})=>{

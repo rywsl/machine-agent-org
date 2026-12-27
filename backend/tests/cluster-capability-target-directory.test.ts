@@ -1,5 +1,10 @@
 import { expect, test } from "bun:test";
 import { ClusterCapabilityTargetDirectory } from "../src/capabilities/cluster-target-directory";
+import { createApp } from "../src/server";
+import { createAsyncApp } from "../src/async-server";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { ClusterCapabilityProjection } from "../src/capabilities/cluster";
 import type { Provider } from "../src/capabilities/common";
 
@@ -103,5 +108,44 @@ test("revoke removes the target and closes its provider", async () => {
   expect(directory.has(current.projectionId)).toBe(false);
   await expect(directory.resolve(current, "catalog")).rejects.toMatchObject({ code: "CLUSTER_CAPABILITY_TARGET_UNAVAILABLE" });
   await expect(directory.revoke(current.projectionId)).resolves.toBe(false);
+});
+
+test("close shuts down every provider and permanently fences the directory", async () => {
+  const closed: string[] = [];
+  const directory = new ClusterCapabilityTargetDirectory();
+  const first = projection({ projectionId: "capability:first" });
+  const second = projection({ projectionId: "capability:second" });
+  await directory.register({ projection: first, provider: provider(closed, "first") });
+  await directory.register({ projection: second, provider: provider(closed, "second") });
+  const close = directory.close();
+  await expect(directory.close()).resolves.toBeUndefined();
+  await close;
+  expect(closed.sort()).toEqual(["first", "second"]);
+  expect(directory.has(first.projectionId)).toBe(false);
+  await expect(directory.resolve(first, "catalog")).rejects.toMatchObject({ code: "CLUSTER_CAPABILITY_TARGET_DIRECTORY_CLOSED" });
+  await expect(directory.register({ projection: first, provider: provider() })).rejects.toMatchObject({ code: "CLUSTER_CAPABILITY_TARGET_DIRECTORY_CLOSED" });
+});
+
+test("sync server shutdown closes its target directory", async () => {
+  const closed: string[] = [];
+  const directory = new ClusterCapabilityTargetDirectory();
+  const current = projection();
+  await directory.register({ projection: current, provider: provider(closed, "sync") });
+  const app = createApp({ dbPath: ":memory:", legacyPath: ":memory:", dispatchWork: false, clusterCapabilityTargetDirectory: directory });
+  await app.shutdown();
+  expect(closed).toEqual(["sync"]);
+  await expect(directory.resolve(current, "catalog")).rejects.toMatchObject({ code: "CLUSTER_CAPABILITY_TARGET_DIRECTORY_CLOSED" });
+});
+
+test("async server shutdown closes its target directory", async () => {
+  const closed: string[] = [];
+  const directory = new ClusterCapabilityTargetDirectory();
+  const current = projection();
+  await directory.register({ projection: current, provider: provider(closed, "async") });
+  const root = mkdtempSync(join(tmpdir(), "mao-target-directory-"));
+  const app = createAsyncApp({ root, env: { MAO_STORAGE_MODE: "local", FACTORY_ROOT: root, MAO_SQLITE_DSN: "sqlite://:memory:" }, clusterCapabilityTargetDirectory: directory });
+  await app.shutdown();
+  expect(closed).toEqual(["async"]);
+  await expect(directory.resolve(current, "catalog")).rejects.toMatchObject({ code: "CLUSTER_CAPABILITY_TARGET_DIRECTORY_CLOSED" });
 });
 

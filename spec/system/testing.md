@@ -114,7 +114,7 @@
 | `backend/tests/cluster-capability.test.ts` | 集群能力投影的本地 AsyncStateDatabase 注册、心跳、租约 fencing、撤销事件与受保护目录 API |
 | `backend/tests/cluster-capability-resolver.test.ts` | registry-backed resolver 的本地双节点 relay、工具/资源/提示词目录、写租约、Machine metadata mismatch、撤销和生命周期 guard |
 | `backend/tests/cluster-capability-relay.test.ts` | 不依赖外部软件的双节点进程内 relay，覆盖 MCP/OpenAPI/GraphQL 统一 Catalog、资源、提示词、写租约、requestId 幂等和 catalog/connection epoch fencing |
-| `backend/tests/cluster-capability-target-directory.test.ts` | 本地 Machine/runtime/source provider 目录注册、完整投影身份围栏、ready fail-closed、代际替换、撤销和 provider 清理 |
+| `backend/tests/cluster-capability-target-directory.test.ts` | 本地 Machine/runtime/source provider 目录注册、完整投影身份围栏、ready fail-closed、代际替换、撤销、shutdown 和 provider 清理 |
 | `backend/tests/crossdesk-lifecycle-registration.test.ts` | 同步与异步服务在缺少 `MAO_DESKTOP_MACHINE_ID` 时拒绝启用本机 CrossDesk，验证桌面不会绕过统一 Machine 生命周期监管器 |
 | `backend/tests/external-app-process.test.ts` | 独立外部应用进程的 CrossDesk 配置、应用故障、CrossDesk 修复、MCP 恢复、丢失客户端回执后的 effect evidence/reconcile，以及进程重启后 generation 变化、旧回执阻断和新实例空状态对账 |
 | `backend/tests/mcp2cli-ledger.test.ts` | mcp2cli 持久台账的 requestId 与 surface 幂等、并发 claim、late-claim 过期租约回收、server clock skew 拒绝、事务状态转换、事件 counter、schema version、provisional recovery、对账证据身份、独立 machine/operator/foreman 授权回调、MCP/OpenAPI/GraphQL 统一 Catalog bridge、真实 Catalog 写 action 的台账接线与回放，以及 reviewed CrossDesk application 写调用的 requestId 回放和 unknown/reconcile fencing |

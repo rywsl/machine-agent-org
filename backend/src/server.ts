@@ -4304,12 +4304,14 @@ export function createApp(options: BackendAppOptions = {}): BackendApp {
     void machineWeb.close().catch(() => {});
     deliveries.close();
     void management.close().catch(()=>undefined);
+    void options.clusterCapabilityTargetDirectory?.close().catch(()=>undefined);
     for (const resume of legacyResumers.values()) resume();
     legacyResumers.clear();
   };
   const shutdown = () => stopPromise ??= (async () => {
     beginStop();
     await management.close();
+    await options.clusterCapabilityTargetDirectory?.close();
     await Promise.allSettled([machineWeb.close(), browserWorkbench.close(), researchBrowser.closeAll(), foreman.close(), operator.close(), machineExecutor.close(), archiveApp?.then((app) => app.shutdown()), ...activeKernelMachines.values(), ...activeFactoryContinuations.values()]);
     for (const context of activeKernelContexts.values()) context.close();
     activeKernelContexts.clear();
@@ -4319,6 +4321,7 @@ export function createApp(options: BackendAppOptions = {}): BackendApp {
   })();
   const stop = () => {
     beginStop();
+    void options.clusterCapabilityTargetDirectory?.close().catch(()=>undefined);
     void archiveApp?.then((app) => app.shutdown()).catch(() => undefined);
     for (const context of activeKernelContexts.values()) context.close();
     activeKernelContexts.clear();

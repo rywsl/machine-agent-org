@@ -4258,6 +4258,7 @@ export function createAsyncApp(options: AsyncBusinessAppOptions = {}): AsyncBusi
     await deliveryPromise.then((value) => value.close());
     await machineWeb.then(value => value.close());
     await management.close();
+    await options.clusterCapabilityTargetDirectory?.close();
     await storePromise.then((value) => value.close());
     await closeAsyncStorage(storage);
     if (ownsCrossdeskDevices) crossdeskDevices.close();

@@ -39,6 +39,7 @@ const unavailable = (message: string, detail: Record<string, unknown> = {}) =>
 
 const stale = (message: string, detail: Record<string, unknown> = {}) =>
   new FactoryError("CLUSTER_CAPABILITY_TARGET_STALE", message, detail);
+const closed = () => new FactoryError("CLUSTER_CAPABILITY_TARGET_DIRECTORY_CLOSED", "集群能力目标目录已关闭");
 
 function assertRegistration(input: ClusterCapabilityTargetDirectoryRegistration) {
   if (!input || !input.projection || !input.provider || typeof input.provider !== "object"
@@ -59,8 +60,11 @@ function snapshotProjection(projection: ClusterCapabilityProjection): ClusterCap
  * actual runtime providers without putting process objects in AsyncStateDatabase. */
 export class ClusterCapabilityTargetDirectory {
   private readonly entries = new Map<string, Entry>();
+  private closed = false;
+  private closing?: Promise<void>;
 
   async register(input: ClusterCapabilityTargetDirectoryRegistration): Promise<void> {
+    if (this.closed) throw closed();
     assertRegistration(input);
     const id = input.projection.projectionId;
     if (this.entries.has(id)) throw new FactoryError("CLUSTER_CAPABILITY_TARGET_ALREADY_REGISTERED", "集群能力目标已注册", { projectionId: id });
@@ -70,17 +74,19 @@ export class ClusterCapabilityTargetDirectory {
   /** Atomically installs a new binding before cleaning up the old provider.
    * Consequently an old projection is rejected even if cleanup is slow. */
   async replace(input: ClusterCapabilityTargetDirectoryRegistration): Promise<void> {
+    if (this.closed) throw closed();
     assertRegistration(input);
     const id = input.projection.projectionId;
     const previous = this.entries.get(id);
     if (!previous) throw unavailable("集群能力目标不存在", { projectionId: id });
     this.entries.set(id, { ...input, projection: snapshotProjection(input.projection) });
-    await this.close(previous);
+    await this.closeEntry(previous);
   }
 
   /** Remove a target and close its provider. Passing a projection also fences
    * against accidentally revoking a newer generation under the same id. */
   async revoke(target: string | ClusterCapabilityProjection): Promise<boolean> {
+    if (this.closed) throw closed();
     const id = typeof target === "string" ? target : target.projectionId;
     const previous = this.entries.get(id);
     if (!previous) return false;
@@ -88,11 +94,12 @@ export class ClusterCapabilityTargetDirectory {
       throw stale("集群能力目标代际不一致", { projectionId: id });
     }
     this.entries.delete(id);
-    await this.close(previous);
+    await this.closeEntry(previous);
     return true;
   }
 
   async resolve(projection: ClusterCapabilityProjection, operation: ClusterCapabilityRelayOperation): Promise<Provider> {
+    if (this.closed) throw closed();
     const entry = this.entries.get(projection.projectionId);
     if (!entry) throw unavailable("集群能力目标未注册", { projectionId: projection.projectionId });
     if (!matchesClusterCapabilityTargetIdentity(entry.projection, projection)) {
@@ -106,6 +113,7 @@ export class ClusterCapabilityTargetDirectory {
     // A readiness probe can yield while another lifecycle transition replaces
     // or revokes the target. Re-check the map before returning the provider so
     // an in-flight resolve can never resurrect an old generation.
+    if (this.closed) throw closed();
     const current = this.entries.get(projection.projectionId);
     if (!current) throw unavailable("集群能力目标已撤销", { projectionId: projection.projectionId });
     if (current !== entry) throw stale("集群能力目标在解析期间已替换", { projectionId: projection.projectionId });
@@ -119,7 +127,22 @@ export class ClusterCapabilityTargetDirectory {
 
   has(projectionId: string) { return this.entries.has(projectionId); }
 
-  private async close(entry: Entry) {
+  /** Close every bound provider exactly once and fence the directory before
+   * cleanup starts. A later resolve/register/replace/revoke fails closed. */
+  close(): Promise<void> {
+    if (this.closing) return this.closing;
+    this.closed = true;
+    const entries = [...this.entries.values()];
+    this.entries.clear();
+    this.closing = (async () => {
+      const results = await Promise.allSettled(entries.map(entry => this.closeEntry(entry)));
+      const failure = results.find(result => result.status === "rejected");
+      if (failure && failure.status === "rejected") throw failure.reason;
+    })();
+    return this.closing;
+  }
+
+  private async closeEntry(entry: Entry) {
     try {
       if (entry.close) await entry.close();
       else await entry.provider.close?.();

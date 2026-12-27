@@ -176,3 +176,46 @@ test("merge bases follow both parents and tag and abbreviated revisions resolve 
     await expect(repo.resolve("HEAD", "commit")).rejects.toMatchObject({ code: "GIT_OBJECT_INVALID" });
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
+
+test("checkout validates names and targets before archive materialization and enforces byte limits", async () => {
+  const { root, repo } = await repository();
+  try {
+    const file = await repo.objects.write({ kind: "blob", body: Buffer.from("contents") });
+    const treeEntry = (mode: string, name: string, oid: string) => Buffer.concat([Buffer.from(mode + " " + name + "\0"), Buffer.from(oid, "hex")]);
+    const make = async (name: string, target: string) => {
+      const link = await repo.objects.write({ kind: "blob", body: Buffer.from(target) });
+      const tree = await repo.objects.write({ kind: "tree", body: Buffer.concat([
+        treeEntry("120000", name, link), treeEntry("100755", "file", file), treeEntry("160000", "submodule", "1".repeat(40)),
+      ]) });
+      return repo.commit({ tree, message: "checkout", author: "Alice <alice@example.test> 123 +0000" });
+    };
+    const id = await make("alias", "file");
+    const portable = await repo.archive(id);
+    expect((await repo.archive(id)).equals(portable)).toBe(true);
+    expect(portable.toString("ascii", 156, 157)).toBe("0");
+    expect(portable.toString("ascii", 512, 516)).toBe("file");
+    expect(portable.toString("ascii", 2048 + 156, 2048 + 157)).toBe("5");
+    const preserved = await repo.archive(id, { symlink: "preserve" });
+    expect(preserved.toString("ascii", 156, 161)).toBe("2file");
+    expect(preserved.toString("ascii", 124, 135)).toBe("00000000000");
+    expect(preserved.toString("ascii", 512, 516)).toBe("file");
+    const prefix = "p".repeat(98) + "/";
+    const split = await repo.archive(id, { prefix });
+    expect(split.toString("ascii", 0, 5)).toBe("alias");
+    expect(split.toString("ascii", 345, 345 + 98)).toBe(prefix.slice(0, -1));
+    for (const option of [{ maxBytes: portable.byteLength - 1 }, { maxFileBytes: 7 }, { maxFiles: 2 }]) {
+      await expect(repo.archive(id, option)).rejects.toMatchObject({ code: "GIT_ARCHIVE_LIMIT" });
+    }
+    for (const option of [{ prefix: "../" }, { prefix: "C:/" }, { gitlink: "reject" }, { symlink: "reject" }] as const) {
+      await expect(repo.archive(id, option)).rejects.toMatchObject({ code: "GIT_ARCHIVE_PATH_INVALID" });
+    }
+    for (const target of ["../escape", "/absolute", "D:/absolute", "..\\escape", ".git/config", "NUL", ""]) {
+      const unsafe = await make("alias", target);
+      await expect(repo.checkoutFiles(unsafe)).rejects.toMatchObject({ code: "GIT_ARCHIVE_PATH_INVALID" });
+      await expect(repo.archive(unsafe)).rejects.toMatchObject({ code: "GIT_ARCHIVE_PATH_INVALID" });
+    }
+    for (const name of [".Git", ".ssh", "CON.txt", "a:b", "FiLe", ".mao-source.json"]) {
+      await expect(repo.checkoutFiles(await make(name, "file"))).rejects.toMatchObject({ code: "GIT_ARCHIVE_PATH_INVALID" });
+    }
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});

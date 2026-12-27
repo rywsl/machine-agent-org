@@ -226,13 +226,17 @@ export function parseCommitBody(body: Buffer, format: GitObjectFormat = SHA1_FOR
 
 export function parseTreeBody(body: Buffer, format: GitObjectFormat = SHA1_FORMAT) {
   const entries: Array<{ name: string; mode: string; oid: ObjectId; kind: "tree" | "blob" | "symlink" | "gitlink" }> = [];
+  const names = new Set<string>();
   for (let offset = 0; offset < body.length;) {
+    if (entries.length >= 100_000) throw new GitCoreError("GIT_TREE_LIMIT", "tree entry count exceeds limit");
     const space = body.indexOf(32, offset);
     const nul = body.indexOf(0, offset);
     if (space <= offset || nul <= space + 1 || nul + 1 + format.oidBytes > body.length) throw new GitCoreError("GIT_OBJECT_INVALID", "invalid tree entry");
     const mode = body.subarray(offset, space).toString("ascii");
     const name = body.subarray(space + 1, nul).toString("utf8");
-    if (!name || /[\\/\0]/.test(name) || name === "." || name === "..") throw new GitCoreError("GIT_OBJECT_INVALID", "invalid tree path");
+    if (!name || /[\\/\0]/.test(name) || name === "." || name === ".." || names.has(name)
+      || !Buffer.from(name).equals(body.subarray(space + 1, nul))) throw new GitCoreError("GIT_OBJECT_INVALID", "invalid tree path");
+    names.add(name);
     const oid = body.subarray(nul + 1, nul + 1 + format.oidBytes).toString("hex");
     const kind = mode === "40000" || mode === "040000" ? "tree" : mode === "120000" ? "symlink" : mode === "160000" ? "gitlink" : mode === "100644" || mode === "100755" ? "blob" : undefined;
     if (!kind) throw new GitCoreError("GIT_OBJECT_INVALID", "unsupported tree mode");

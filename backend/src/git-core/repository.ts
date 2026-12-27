@@ -4,9 +4,9 @@ import { lstat, mkdir, readFile, readdir, rename, rm, writeFile } from "node:fs/
 import { dirname, join } from "node:path";
 import { gitBundle, readGitBundle, SHA256_PACK_FORMAT, SHA1_PACK_FORMAT, type GitObject, type GitObjects } from "../machine-git-pack";
 import { LooseObjectStore, parseCommitBody, parseTagBody, parseTreeBody } from "./object-store";
-import { assertObjectId, assertRefName, GitCoreError, isObjectId, isValidRefName, SHA1_FORMAT, type ArchiveOptions, type BundleOptions, type BundleReceipt, type CommitInput, type CommitNode, type FileEntry, type GitObjectFormat, type HeadState, type ObjectId, type RefChange, type RefName, type TreeChange } from "./types";
+import { assertObjectId, assertRefName, GitCoreError, isObjectId, isReservedGitPathPart, isValidRefName, SHA1_FORMAT, type ArchiveOptions, type BundleOptions, type BundleReceipt, type CommitInput, type CommitNode, type FileEntry, type GitObjectFormat, type HeadState, type ObjectId, type RefChange, type RefName, type TreeChange } from "./types";
 
-const text = new TextDecoder();
+const text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 const utf8 = new TextEncoder();
 const maxArchiveFiles = 100_000;
 
@@ -25,17 +25,22 @@ function commitHeader(input: CommitInput) {
   return { headers, message };
 }
 
-function modeKind(mode: string) {
-  return mode === "40000" || mode === "040000" ? "tree" : mode === "120000" ? "symlink" : mode === "160000" ? "gitlink" : "blob";
-}
-
-function tarHeader(name: string, size: number, mode: string, type = "0") {
+function tarHeader(name: string, size: number, mode: string, type = "0", link = "") {
   const header = Buffer.alloc(512);
-  header.fill(0);
-  const bytes = Buffer.from(name);
-  if (bytes.length > 100) throw new GitCoreError("GIT_ARCHIVE_PATH_INVALID", "archive path is too long");
-  bytes.copy(header, 0);
-  Buffer.from((mode === "100755" ? "0000755" : "0000644") + "\0").copy(header, 100);
+  let leaf = name;
+  if (Buffer.byteLength(name) > 100) {
+    let slash = name.indexOf("/");
+    while (slash >= 0 && Buffer.byteLength(name.slice(slash + 1)) > 100) slash = name.indexOf("/", slash + 1);
+    if (slash <= 0 || slash >= name.length || Buffer.byteLength(name.slice(0, slash)) > 155) {
+      throw new GitCoreError("GIT_ARCHIVE_PATH_INVALID", "archive path is too long for ustar");
+    }
+    leaf = name.slice(slash + 1);
+    Buffer.from(name.slice(0, slash)).copy(header, 345);
+  }
+  if (Buffer.byteLength(link) > 100) throw new GitCoreError("GIT_ARCHIVE_PATH_INVALID", "archive link is too long for ustar");
+  Buffer.from(leaf).copy(header, 0);
+  const permissions = type === "2" ? "0000777" : mode === "100755" || type === "5" ? "0000755" : "0000644";
+  Buffer.from(permissions + "\0").copy(header, 100);
   Buffer.from("0000000\0").copy(header, 108);
   Buffer.from("0000000\0").copy(header, 116);
   Buffer.from(size.toString(8).padStart(11, "0") + "\0").copy(header, 124);
@@ -43,6 +48,7 @@ function tarHeader(name: string, size: number, mode: string, type = "0") {
   Buffer.from("00000000000\0").copy(header, 136);
   header.fill(32, 148, 156);
   header[156] = type.charCodeAt(0);
+  Buffer.from(link).copy(header, 157);
   Buffer.from("ustar\0").copy(header, 257);
   Buffer.from("00").copy(header, 263);
   const checksum = header.reduce((sum: number, value: number) => sum + value, 0);
@@ -50,10 +56,36 @@ function tarHeader(name: string, size: number, mode: string, type = "0") {
   return header;
 }
 
+function unsafePath(): never {
+  throw new GitCoreError("GIT_ARCHIVE_PATH_INVALID", "archive path or link target is unsafe");
+}
+
 function validatePath(path: string) {
-  if (!path || path.startsWith("/") || path.split("/").some(part => !part || part === "." || part === ".." || part === ".git" || /[\\\0]/.test(part))) {
-    throw new GitCoreError("GIT_ARCHIVE_PATH_INVALID", "archive path is unsafe");
+  for (const part of path.split("/")) {
+    if (!part || /[. ]$|[\\\x00-\x1f<>:"|?*]/.test(part) || isReservedGitPathPart(part)
+      || /^(?:\.git|git~1|\.ssh|\.env(?:\..*)?|\.npmrc|credentials(?:\.json)?|cookies?(?:\.json)?|.+\.(?:pem|key|pfx))$/i.test(part)) {
+      unsafePath();
+    }
   }
+}
+
+function validateLink(path: string, bytes: Uint8Array, files?: Map<string, FileEntry>) {
+  if (!bytes.byteLength || bytes.byteLength > 4096) unsafePath();
+  let target: string;
+  try { target = text.decode(bytes); } catch { return unsafePath(); }
+  if (target.startsWith("/") || target.includes("\\")) unsafePath();
+  const segments = path.split("/").slice(0, -1);
+  for (const part of target.split("/")) {
+    if (part === "..") {
+      if (!segments.pop()) unsafePath();
+    } else if (part && part !== ".") {
+      validatePath(part);
+      segments.push(part);
+      if (files?.get(segments.join("/"))?.kind === "symlink") unsafePath();
+    }
+  }
+  if (!segments.length) unsafePath();
+  return { target, destination: segments.join("/") };
 }
 
 export class GitRefStore {
@@ -347,16 +379,44 @@ export class GitRepository {
   async readTree(id: ObjectId) { const body = await this.objects.read(await this.resolve(id, "tree"), "tree"); return parseTreeBody(body.body, this.objectFormat).map(entry => ({ ...entry, name: entry.name })); }
   async files(commit: ObjectId, paths?: readonly string[]) {
     const result = new Map<string, FileEntry>();
+    let entries = 0, bytes = 0;
     const visit = async (tree: ObjectId, prefix: string, depth: number) => {
       if (depth > 64) throw new GitCoreError("GIT_TREE_LIMIT", "tree depth exceeds limit");
       for (const entry of await this.readTree(tree)) {
+        if (++entries > 100_000) throw new GitCoreError("GIT_TREE_LIMIT", "tree entry count exceeds limit");
         const path = prefix + entry.name;
         if (paths && !paths.some(item => item === path || item.startsWith(path + "/") || path.startsWith(item + "/"))) continue;
         if (entry.kind === "tree") await visit(entry.oid, path + "/", depth + 1);
-        else result.set(path, { ...entry, path, data: entry.kind === "gitlink" ? undefined : (await this.objects.read(entry.oid, "blob")).body });
+        else {
+          const data = entry.kind === "gitlink" ? undefined : (await this.objects.read(entry.oid, "blob")).body;
+          bytes += data?.byteLength ?? 0;
+          if (bytes > 512 * 1024 * 1024) throw new GitCoreError("GIT_TREE_LIMIT", "tree contents exceed limit");
+          result.set(path, { ...entry, path, data });
+        }
       }
     };
     const commitObject = await this.readCommit(commit); await visit(commitObject.tree, "", 0); return result;
+  }
+  /** Both HTTP and SSH validate the entire tree before opening a checkout path.
+   * Symlinks are materialized as their target text by the transport writers. */
+  async checkoutFiles(commit: ObjectId) {
+    const files = await this.files(commit);
+    const paths = new Map<string, string>();
+    for (const [path, entry] of files) {
+      validatePath(path);
+      if (/^\.mao-source\.json(?:\/|$)/i.test(path)) unsafePath();
+      const parts = path.split("/");
+      let prefix = "";
+      for (const part of parts) {
+        prefix = prefix ? prefix + "/" + part : part;
+        const key = prefix.normalize("NFC").toLowerCase();
+        const existing = paths.get(key);
+        if (existing && existing !== prefix) unsafePath();
+        paths.set(key, prefix);
+      }
+      if (entry.kind === "symlink") validateLink(path, entry.data!);
+    }
+    return files;
   }
   async ancestry(commit: ObjectId, options: { limit?: number; firstParent?: boolean } = {}) {
     const result: CommitNode[] = []; const seen = new Set<string>(); const visiting = new Set<string>();
@@ -410,8 +470,43 @@ export class GitRepository {
   }
   async fsck() { const refs = await this.refs.list(); const objects = await this.objects.reachable([...refs.values()]); return { refs: refs.size, objects: objects.size }; }
   async archive(commit: ObjectId, options: ArchiveOptions = {}) {
-    const files = await this.files(commit); const chunks: Buffer[] = []; let count = 0; let total = 0;
-    for (const [path, entry] of files) { validatePath(path); if (++count > (options.maxFiles ?? maxArchiveFiles)) throw new GitCoreError("GIT_ARCHIVE_LIMIT", "archive file count exceeds limit"); const data = Buffer.from(entry.data ?? []); total += 512 + data.length + ((512 - data.length % 512) % 512); if (total > (options.maxBytes ?? 512 * 1024 * 1024)) throw new GitCoreError("GIT_ARCHIVE_LIMIT", "archive exceeds limit"); chunks.push(tarHeader((options.prefix ?? "") + path, data.length, entry.mode, entry.kind === "symlink" ? "2" : "0"), data, Buffer.alloc((512 - data.length % 512) % 512)); }
-    chunks.push(Buffer.alloc(1024)); return Buffer.concat(chunks);
+    const prefix = options.prefix ?? "";
+    if (prefix) validatePath(prefix.replace(/\/$/, ""));
+    const files = await this.checkoutFiles(commit);
+    const chunks: Uint8Array[] = [];
+    const maxBytes = options.maxBytes ?? 512 * 1024 * 1024;
+    const maxFileBytes = options.maxFileBytes ?? maxBytes;
+    let total = 1024;
+    if (files.size > (options.maxFiles ?? maxArchiveFiles) || total > maxBytes) {
+      throw new GitCoreError("GIT_ARCHIVE_LIMIT", "archive exceeds limit");
+    }
+    for (const [path, entry] of files) {
+      const name = prefix + path;
+      validatePath(name);
+      let data = entry.data ?? Buffer.alloc(0);
+      if (data.byteLength > maxFileBytes) throw new GitCoreError("GIT_ARCHIVE_LIMIT", "archive file exceeds limit");
+      let type = "0", link = "";
+      if (entry.kind === "gitlink") {
+        if (options.gitlink === "reject") unsafePath();
+        // An empty directory is the checkout placeholder for a submodule.
+        type = "5";
+      } else if (entry.kind === "symlink") {
+        if (options.symlink === "reject") unsafePath();
+        if (options.symlink === "preserve") {
+          const { target, destination } = validateLink(path, data, files);
+          // Never follow a link chain or a dangling target during extraction.
+          if (files.get(destination)?.kind !== "blob" || (prefix && !prefix.endsWith("/"))) unsafePath();
+          type = "2";
+          link = target;
+          data = Buffer.alloc(0);
+        }
+      }
+      const padding = (512 - data.byteLength % 512) % 512;
+      total += 512 + data.byteLength + padding;
+      if (total > maxBytes) throw new GitCoreError("GIT_ARCHIVE_LIMIT", "archive exceeds limit");
+      chunks.push(tarHeader(name, data.byteLength, entry.mode, type, link), data, Buffer.alloc(padding));
+    }
+    chunks.push(Buffer.alloc(1024));
+    return Buffer.concat(chunks);
   }
 }

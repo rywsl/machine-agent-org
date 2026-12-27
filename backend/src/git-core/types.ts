@@ -48,7 +48,15 @@ export type CommitInput = {
   message: Uint8Array | string;
   headers?: readonly [string, string][];
 };
-export type ArchiveOptions = { format?: "ustar"; prefix?: string; maxBytes?: number; maxFiles?: number };
+export type ArchiveOptions = {
+  format?: "ustar";
+  prefix?: string;
+  maxBytes?: number;
+  maxFileBytes?: number;
+  maxFiles?: number;
+  symlink?: "materialize-file" | "preserve" | "reject";
+  gitlink?: "directory" | "reject";
+};
 export type BundleOptions = { refs?: ReadonlyMap<RefName, ObjectId>; includeHead?: boolean };
 export type PackOptions = { maxBytes?: number };
 export type FsckReceipt = { objects: number; refs: number };

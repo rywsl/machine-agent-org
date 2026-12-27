@@ -382,3 +382,6 @@
 
 旧的阶段表和测试数量仅用于历史追踪。真实数据库、容器、浏览器与官方 Harness 的验证需要对应环境、镜像或凭据，按[开发指南](../../docs/zh-CN/development.md)单独执行。
 
+- 验收：`backend/tests/cluster-network-server.test.ts#startServer persists CrossDesk projection and lease across restart`
+- 验收：`backend/tests/cluster-network-server.test.ts#startAsyncServer exposes the same durable CrossDesk node entry`
+- 验收：`backend/tests/cluster-network-server.test.ts#projection source keeps healthy peer and clears after total outage`

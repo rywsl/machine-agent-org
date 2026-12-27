@@ -3,10 +3,11 @@ import {digestBytes} from "../legacy/foundation";
 import {mcp} from "./mcp";
 import {openapi,graphql} from "./api";
 import { Mcp2CliCatalogBridge, type Mcp2CliPrincipalRole } from "../mcp2cli-ledger";
+import { clusterCapabilityProvider, type ClusterCapabilityProjectionResolver } from "./cluster";
 export type Entry={id:string;source:Source;grant:Grant;action:Action;revision:string};
 const digest=(x:unknown)=>digestBytes(new TextEncoder().encode(JSON.stringify(x)));
 type Surface=Grant["surface"];
-export type Loader=(s:Source)=>Promise<Provider>;
+export type Loader=(s:Source,resolver?:ClusterCapabilityProjectionResolver)=>Promise<Provider>;
 export type CatalogExecutionBoundary = {
   bridge: Mcp2CliCatalogBridge;
   owner: string;
@@ -26,7 +27,9 @@ const isAllowed=(route:SurfaceRoute|undefined,item:Obj)=>{
   return [item.uri,item.name].some(value=>typeof value==="string"&&allow.includes(value));
 };
 
-export const loadSource:Loader=s=>loaders[s.protocol](s);
+export const loadSource:Loader=(s,resolver)=>s.clusterProjection
+  ? (resolver ? clusterCapabilityProvider(s,resolver) : Promise.reject(new Fault("CLUSTER_CAPABILITY_RESOLVER_REQUIRED")))
+  : loaders[s.protocol](s);
 
 export class Catalog{
   private entries=new Map<string,Entry>();
@@ -36,7 +39,7 @@ export class Catalog{
   private handshakeEpoch=0;
   private reconnecting?:Promise<void>;
   constructor(private readonly sources:Source[],private load:Loader=loadSource,
-    private readonly execution?: CatalogExecutionBoundary){
+    private readonly execution?: CatalogExecutionBoundary, private readonly clusterResolver?: ClusterCapabilityProjectionResolver){
     validateSources(sources);
   }
   async open(only?:Surface){
@@ -49,7 +52,7 @@ export class Catalog{
         const surfacePrompts = s.surfaces?.prompts !== undefined && (only === undefined || routeSurface(s.surfaces.prompts) === only);
         if(!grants.length && !surfaceResources && !surfacePrompts)continue;
         const projection={...s,allow:Object.fromEntries(grants)};
-        const provider=await this.load(projection);
+        const provider=await this.load(projection,this.clusterResolver);
         if (s.surfaces?.resources !== undefined)
           check(Array.isArray(provider.resources) && typeof provider.readResource === "function", "RESOURCE_SURFACE_UNAVAILABLE");
         if (s.surfaces?.prompts !== undefined)

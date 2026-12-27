@@ -262,7 +262,6 @@ export const composition = {
   "正在连接页面…": ["Connecting to the page…", "ページに接続中…", "페이지 연결 중…", "Connexion à la page…", "Verbindung zur Seite wird hergestellt…", "Conectando con la página…", "Conectando à página…", "Подключение к странице…"],
   "向浏览器页面输入": ["Type into the browser page", "ブラウザーのページに入力", "브라우저 페이지에 입력", "Saisir du texte dans la page", "Eingabe auf der Browserseite", "Escribir en la página del navegador", "Digitar na página do navegador", "Ввод на странице браузера"],
   "向当前页面输入": ["Type into the current page", "現在のページに入力", "현재 페이지에 입력", "Saisir dans la page actuelle", "In die aktuelle Seite eingeben", "Escribir en la página actual", "Digitar na página atual", "Ввод на текущей странице"],
-  "Machine浏览": ["Machine browse", "Machine ブラウズ", "Machine 브라우징", "Machine browse", "Machine-Browsing", "Navegación de Machine", "Navegação da Machine", "Просмотр Machine"],
   "Machine页面": ["Machine page", "Machine ページ", "Machine 페이지", "Page Machine", "Machine-Seite", "Página de Machine", "Página da Machine", "Страница Machine"],
   "@向厂长提要求": ["@ Ask Foreman to change this", "@ Foreman に変更を依頼", "@ Foreman에게 변경 요청", "@ demander une modification à Foreman", "@ Foreman um Änderung bitten", "@ pedir a Foreman que cambie esto", "@ pedir ao Foreman para alterar isto", "@ попросить Foreman изменить это"],
   "对话框状态已改变，请检查当前页面": ["The dialog changed. Check the current page.", "ダイアログの状態が変わりました。現在のページを確認してください。", "대화상자 상태가 변경되었습니다. 현재 페이지를 확인하세요.", "La boîte de dialogue a changé. Vérifiez la page actuelle.", "Der Dialog hat sich geändert. Prüfen Sie die aktuelle Seite.", "El cuadro de diálogo cambió. Revisa la página actual.", "A caixa de diálogo mudou. Confira a página atual.", "Состояние окна изменилось. Проверьте текущую страницу."],
@@ -309,8 +308,7 @@ export const composition = {
   "脚本调用": ["Script call", "スクリプト呼び出し", "스크립트 호출", "Appel de script", "Skriptaufruf", "Llamada de script", "Chamada de script", "Вызов скрипта"],
   "Machine 调用": ["Machine call", "Machine 呼び出し", "Machine 호출", "Appel Machine", "Machine-Aufruf", "Llamada de Machine", "Chamada de Machine", "Вызов Machine"],
   "终端输出": ["Terminal output", "ターミナル出力", "터미널 출력", "Sortie du terminal", "Terminalausgabe", "Salida del terminal", "Saída do terminal", "Вывод терминала"],
-  "调用参数": ["Call input", "呼び出し入力", "호출 입력", "Entrée de l’appel", "Aufruf-Eingabe", "Entrada de llamada", "Entrada da chamada", "Вход вызова"],
-  "执行中": ["Running", "実行中", "실행 중", "En cours", "Wird ausgeführt", "En ejecución", "Em execução", "Выполняется"],
   "已完成": ["Completed", "完了", "완료", "Terminé", "Abgeschlossen", "Completado", "Concluído", "Завершено"],
   "展开详情": ["Expand details", "詳細を展開", "세부 정보 펼치기", "Développer les détails", "Details erweitern", "Expandir detalles", "Expandir detalhes", "Развернуть подробности"],
 } satisfies Record<string, Translations>;
+

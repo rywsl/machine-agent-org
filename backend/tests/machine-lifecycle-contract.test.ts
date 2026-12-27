@@ -48,6 +48,24 @@ test("operator configuration failures hand off to the business Foreman with a ne
   expect(task.evidence.map(item => item.type)).toEqual(["start", "fail", "handoff", "handoff_reason"]);
 });
 
+test("configuration retries and reconfiguration advance the responsibility epoch", () => {
+  let failed = createConfigurationTask({ id: "config-retry", machineId: "machine-orders", owner: operator, ...times });
+  failed = transitionConfigurationTask(failed, { type: "start", actor: operator, at: times.claimBy });
+  failed = transitionConfigurationTask(failed, { type: "fail", actor: operator, reason: "probe_failed", at: times.progressBy });
+  const failedEpoch = failed.epoch;
+  failed = transitionConfigurationTask(failed, { type: "start", actor: operator, at: times.progressBy });
+  expect(failed.epoch).toBe(failedEpoch + 1);
+
+  let reconfigure = createConfigurationTask({ id: "config-reconfigure", machineId: "machine-orders", owner: operator, ...times });
+  reconfigure = transitionConfigurationTask(reconfigure, { type: "start", actor: operator, at: times.claimBy });
+  reconfigure = transitionConfigurationTask(reconfigure, { type: "reconfigure", actor: operator, reason: "schema_changed", at: times.progressBy });
+  expect(reconfigure.epoch).toBe(1);
+  expect(reconfigure.executor).toBeUndefined();
+  reconfigure = transitionConfigurationTask(reconfigure, { type: "start", actor: operator, at: times.progressBy });
+  expect(reconfigure.epoch).toBe(1);
+  expect(reconfigure.executor).toEqual(operator);
+});
+
 test("a Foreman-authored task cannot be handed to an Operator and expired deadlines are fenced", () => {
   const task = createConfigurationTask({ id: "config-3", machineId: "machine-orders", owner: foreman, ...times });
   const codeOf = (fn: () => unknown) => {

@@ -193,7 +193,11 @@ export function transitionConfigurationTask(task: ConfigurationTask, event: Conf
   }
   if (event.type === "approve" && !identifier(event.revision)) invalid("revision");
   if (event.type === "publish" && !identifier(event.releaseId)) invalid("release_id");
+  const advancesEpoch = event.type === "reconfigure"
+    || event.type === "start" && task.status === "failed";
   return { ...task, status: next, nextWakeAt: task.progressBy,
+    ...(advancesEpoch && { epoch: task.epoch + 1 }),
+    ...(event.type === "reconfigure" && { executor: undefined, writer: undefined }),
     ...(event.type === "approve" && { revision: event.revision }),
     ...(event.type === "publish" && { releaseId: event.releaseId }),
     ...(event.type === "start" && { executor: { ...event.actor } }),

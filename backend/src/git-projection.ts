@@ -63,6 +63,10 @@ export class GitProjection {
           if (!/^(?:refs\/heads|refs\/tags|refs\/remotes\/origin)\/[a-zA-Z0-9_./-]+$/.test(key) || !gitOid.test(id)) rejectManagement("GIT_REF_INVALID");
           await repository.refs.update(key,id,null).catch(error => { if (error instanceof GitCoreError && error.code === "GIT_REF_MOVED") return; throw error; });
         }
+        const headRef = base.refs["refs/heads/main"]
+          ? "refs/heads/main"
+          : Object.keys(base.refs).find(ref => ref.startsWith("refs/heads/"));
+        if (headRef) await repository.refs.setHead({ kind: "symbolic", ref: headRef });
       } else if (Object.keys(base.refs).length) rejectManagement("GIT_OBJECT_MISSING");
       return await use(git);
     } finally { await rm(dir,{recursive:true,force:true,maxRetries:4}); }
@@ -164,14 +168,22 @@ export class GitProjection {
   async service(service:"git-receive-pack"|"git-upload-pack", advertise:boolean, input?:Uint8Array) {
     const refs=await this.repository.refs.list();
     const advertisedRefs=[...refs].map(([name,oid])=>({name,oid}));
-    const main=refs.get("refs/heads/main");
-    if(main)advertisedRefs.unshift({name:"HEAD",oid:main});
-    const advertisement:GitAdvertisement={service,protocol:0,refs:advertisedRefs,capabilities:new Set(["report-status","side-band-64k","ofs-delta","symref=HEAD:refs/heads/main"]),symrefs:new Map([["HEAD","refs/heads/main"]]),shallow:new Set()};
+    const head=await this.repository.refs.head();
+    const symrefs=new Map<string,string>();
+    if (head.kind === "symbolic") {
+      const oid=refs.get(head.ref);
+      if (oid) {
+        advertisedRefs.unshift({name:"HEAD",oid});
+        symrefs.set("HEAD",head.ref);
+      }
+    } else if (head.kind === "detached") advertisedRefs.unshift({name:"HEAD",oid:head.oid});
+    const capabilities=new Set(["report-status","side-band-64k","ofs-delta"]);
+    if (symrefs.size) capabilities.add("symref=HEAD:"+symrefs.get("HEAD"));
+    const advertisement:GitAdvertisement={service,protocol:0,refs:advertisedRefs,capabilities,symrefs,shallow:new Set()};
     if (advertise) return encodeAdvertisement(advertisement);
     if (service === "git-upload-pack") {
       const request=parseUploadPackRequest(input ?? Buffer.alloc(0));
-      const root=request.wants[0]!;
-      const pack=await this.repository.exportPack([root]);
+      const pack=await this.repository.exportPack(request.wants);
       const frames:Buffer[]=[encodePktLine(Buffer.from("NAK\n"))];
       for (let offset=0;offset<pack.length;) {
         const end=Math.min(pack.length,offset+65_500);
@@ -184,11 +196,30 @@ export class GitProjection {
     const parsed=parseReceivePackCommands(input ?? Buffer.alloc(0));
     await this.repository.importPack(parsed.pack);
     const statuses:Buffer[]=[];
+    const atomic=parsed.commands.some(command=>command.options?.includes("atomic"));
+    const accepted:{command:typeof parsed.commands[number]; current:string|null}[]=[];
+    let rejected=false;
     for (const command of parsed.commands) {
       const current=await this.repository.refs.read(command.ref);
-      if (current !== command.oldOid && !(current===null && /^0+$/.test(command.oldOid))) { statuses.push(Buffer.from(`ng ${command.ref} stale info\n`)); continue; }
-      await this.repository.refs.update(command.ref,command.newOid,current);
-      statuses.push(Buffer.from(`ok ${command.ref}\n`));
+      if (current !== command.oldOid && !(current===null && /^0+$/.test(command.oldOid))) {
+        statuses.push(Buffer.from(`ng ${command.ref} stale info\n`));
+        rejected=true;
+        continue;
+      }
+      accepted.push({command,current});
+    }
+    if (!rejected || !atomic) {
+      for (const {command,current} of accepted) {
+        try {
+          await this.repository.refs.update(command.ref,command.newOid,current);
+          statuses.push(Buffer.from(`ok ${command.ref}\n`));
+        } catch {
+          statuses.push(Buffer.from(`ng ${command.ref} update failed\n`));
+          rejected=true;
+        }
+      }
+    } else {
+      for (const {command} of accepted) statuses.push(Buffer.from(`ng ${command.ref} atomic push failed\n`));
     }
     return Buffer.concat([encodePktLine(Buffer.from("unpack ok\n")), ...statuses.map(value=>encodePktLine(value)), pktFlush()]);
   }
@@ -279,6 +310,12 @@ export class GitProjection {
   async copyHistory(source:GitProjection,oids:string[]) {
     if(!oids.length||oids.some(id=>!gitOid.test(id)))rejectManagement("GIT_HISTORY_INVALID");
     await this.repository.importPack(await source.repository.exportPack(oids));
+  }
+
+  /** Import a verified pack from a structured remote repository without exposing argv translation. */
+  async importRepository(source:GitRepository,oids:readonly string[]) {
+    if(!oids.length||oids.some(id=>!gitOid.test(id)))rejectManagement("GIT_HISTORY_INVALID");
+    await this.repository.importPack(await source.exportPack(oids));
   }
 
   async exportRevision(files:Map<string,Uint8Array>, revisionId:string, parents:string[], modes:ReadonlyMap<string,boolean>,

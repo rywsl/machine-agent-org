@@ -13,6 +13,8 @@ export type GitRemoteTransportResult = {
   digest: string;
   checkout: string;
   protocol: number;
+  repository?: GitRepository;
+  refs?: ReadonlyMap<string,string>;
 };
 
 export type GitRemoteTransport = {
@@ -83,8 +85,10 @@ export class HttpGitTransport implements GitRemoteTransport {
     const advertisement = parseAdvertisement(await responseBytes(discovery, 8 * 1024 * 1024, signal), "git-upload-pack");
     const selected = defaultRef(advertisement);
     if (!selected) throw new Error("GIT_REMOTE_REF_NOT_FOUND");
+    const advertised = advertisement.refs.filter(ref => ref.name.startsWith("refs/heads/") && /^[0-9a-f]{40}$/i.test(ref.oid));
+    const wanted = advertised.length ? advertised : [selected];
     const repository = await GitRepository.init(join(cacheRoot, "repo"));
-    const request = buildUploadPackRequest({ wants: [selected.oid], capabilities: ["multi_ack_detailed", "side-band-64k", "ofs-delta"] });
+    const request = buildUploadPackRequest({ wants: wanted.map(ref => ref.oid), capabilities: ["multi_ack_detailed", "side-band-64k", "ofs-delta"] });
     const response = await this.request(`${remote.canonical}/git-upload-pack`, { method: "POST", headers: { "content-type": "application/x-git-upload-pack-request", accept: "application/x-git-upload-pack-result", ...authHeaders(auth) }, body: request, redirect: "error", signal });
     const bytes = await responseBytes(response, this.maxPackBytes, signal);
     let pack: Buffer;
@@ -102,7 +106,7 @@ export class HttpGitTransport implements GitRemoteTransport {
     }
     if (pack.subarray(0, 4).toString("ascii") !== "PACK") throw new Error("GIT_PACK_INVALID");
     await repository.importPack(pack);
-    await repository.refs.update(selected.ref, selected.oid, null);
+    for (const ref of wanted) await repository.refs.update(ref.name, ref.oid, null);
     const checkout = join(cacheRoot, "checkout");
     await mkdir(checkout, { recursive: true });
     for (const [path, entry] of await repository.files(selected.oid)) {
@@ -112,6 +116,7 @@ export class HttpGitTransport implements GitRemoteTransport {
       await writeFile(target, entry.data ?? Buffer.alloc(0), { mode: entry.mode === "100755" ? 0o755 : 0o644 });
       if (entry.mode === "120000") await chmod(target, 0o644);
     }
-    return { revision: selected.oid, digest: `sha256:${selected.oid}`, checkout, protocol: advertisement.protocol };
+    return { revision: selected.oid, digest: `sha256:${selected.oid}`, checkout, protocol: advertisement.protocol,
+      repository, refs: new Map(wanted.map(ref => [ref.name, ref.oid])) };
   }
 }

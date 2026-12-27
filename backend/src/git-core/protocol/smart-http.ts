@@ -251,12 +251,15 @@ export function parseReceivePackCommands(input: Uint8Array, requestedFormat?: Gi
   const packets: PktLine[] = [];
   let offset = 0;
   while (offset < bytes.length) {
+    if (packets.length >= 100_000) protocolError("commands-limit");
     const decoded = decodePktLine(bytes, offset);
     const packet = decoded.packet;
+    if (packet.kind !== "data" && packet.kind !== "flush") protocolError("commands-framing");
     offset = decoded.next;
     packets.push(packet);
     if (packet.kind === "flush") break;
   }
+  if (packets.at(-1)?.kind !== "flush") protocolError("commands-framing");
   const commands: ReceiveCommand[] = [];
   for (const packet of packets) {
     if (packet.kind !== "data") continue;
@@ -266,7 +269,7 @@ export function parseReceivePackCommands(input: Uint8Array, requestedFormat?: Gi
     const fields = commandText.split(" ");
     const [oldOid, newOid, ref] = fields;
     const format = requestedFormat ?? (newOid?.length === 64 ? "sha256" : "sha1");
-    if (fields.length !== 3 || !oid(format).test(oldOid) || !oid(format).test(newOid) || !ref?.startsWith("refs/")) protocolError("commands");
+    if (fields.length !== 3 || !oid(format).test(oldOid) || !oid(format).test(newOid) || !isValidRefName(ref)) protocolError("commands");
     requestedFormat ??= format;
     const options = firstNul < 0
       ? []

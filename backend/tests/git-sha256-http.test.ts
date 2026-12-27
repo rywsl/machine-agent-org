@@ -123,7 +123,7 @@ test("internal GitProjection advertises and serves SHA-256 refs", async () => {
       const advertisement = parseAdvertisement(await projection.service("git-upload-pack", true), "git-upload-pack", "sha256");
       expect(advertisement.objectFormat).toBe("sha256");
       expect(advertisement.refs.find(ref => ref.name === "refs/heads/main")?.oid).toBe(source.commit);
-      const request = buildUploadPackRequest({ wants: [source.commit], objectFormat: "sha256" });
+      const request = buildUploadPackRequest({ wants: [source.commit], objectFormat: "sha256", capabilities: ["side-band-64k"] });
       const response = await projection.service("git-upload-pack", false, request);
       const decoded = decodeSideBandPackets(decodePktLines(response).filter(packet => packet.kind !== "data" || [1, 2, 3].includes(packet.payload[0] as number)));
       expect(decoded.pack.subarray(0, 4).toString()).toBe("PACK");

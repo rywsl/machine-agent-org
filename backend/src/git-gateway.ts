@@ -156,13 +156,14 @@ export class GitGateway {
     const encoding=request.headers.get("content-encoding");
     if(encoding && encoding!=="gzip")return new Response(null,{status:415});
     if (body && encoding)body=body.pipeThrough(new DecompressionStream("gzip"));
+    const requested=(request.headers.get("git-protocol")??"").split(":");
+    const version=!write && requested.includes("version=2") ? 2 : requested.includes("version=1") ? 1 : 0;
     const bytes=advertise?undefined:await limitedBytes(body);
     const output=await GitProjection.with(this.blob,projection(repo),async git=>{
-      const data=await git.service(service,advertise,bytes);
+      const data=await git.service(service,advertise,bytes,version);
       if(write && bytes) {
         const candidate=await git.snapshot("push");
-        // Native receive-pack owns atomic vs per-ref status. A rejected batch may
-        // exit successfully with only "ng" records and leave every ref unchanged.
+        // A rejected receive-pack batch can contain only "ng" statuses.
         if(candidate===git.base) {
           await grant(this.db,await loadRepository(this.db,repo.id),token,true);
           return data;

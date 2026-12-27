@@ -10,7 +10,7 @@ import { GitRepository } from "./git-core/repository";
 import { parseTreeBody } from "./git-core/object-store";
 import { restrictedPath, secretContent } from "./git-content-policy";
 import { GitCoreError, isObjectId, SHA1_FORMAT, SHA256_FORMAT, type GitObjectFormat, type TreeChange } from "./git-core/types";
-import { encodeAdvertisement, encodePktLine, encodeSideBand, parseReceivePackCommands, parseUploadPackRequest, pktFlush, type GitAdvertisement } from "./git-core/protocol";
+import { GitSmartServer } from "./git-smart-server";
 
 const maxBytes = 128 * 1024 * 1024;
 export const gitOid = /^[0-9a-f]{40}$/;
@@ -85,74 +85,8 @@ export class GitProjection {
     } finally { await rm(dir,{recursive:true,force:true,maxRetries:4}); }
   }
 
-  async service(service:"git-receive-pack"|"git-upload-pack", advertise:boolean, input?:Uint8Array) {
-    const refs=await this.repository.refs.list();
-    const advertisedRefs=[...refs].map(([name,oid])=>({name,oid}));
-    const head=await this.repository.refs.head();
-    const symrefs=new Map<string,string>();
-    if (head.kind === "symbolic") {
-      const oid=refs.get(head.ref);
-      if (oid) {
-        advertisedRefs.unshift({name:"HEAD",oid});
-        symrefs.set("HEAD",head.ref);
-      }
-    } else if (head.kind === "detached") advertisedRefs.unshift({name:"HEAD",oid:head.oid});
-    const capabilities=service === "git-upload-pack"
-      ? new Set(["report-status","side-band-64k","ofs-delta","atomic"])
-      : new Set(["report-status","report-status-v2","ofs-delta","atomic"]);
-    if (symrefs.size) capabilities.add("symref=HEAD:"+symrefs.get("HEAD"));
-    const advertisement:GitAdvertisement={service,protocol:0,refs:advertisedRefs,capabilities,symrefs,shallow:new Set(),objectFormat:this.repository.format().name};
-    if (advertise) return encodeAdvertisement(advertisement);
-    if (service === "git-upload-pack") {
-      const request=parseUploadPackRequest(input ?? Buffer.alloc(0), this.repository.format().name);
-      const pack=await this.repository.exportPack(request.wants);
-      const frames:Buffer[]=[encodePktLine(Buffer.from("NAK\n"))];
-      for (let offset=0;offset<pack.length;) {
-        const end=Math.min(pack.length,offset+65_500);
-        frames.push(encodeSideBand(1,pack.subarray(offset,end)));
-        offset=end;
-      }
-      frames.push(pktFlush());
-      return Buffer.concat(frames);
-    }
-    const parsed=parseReceivePackCommands(input ?? Buffer.alloc(0), this.repository.format().name);
-    await this.repository.importPack(parsed.pack);
-    const statuses:Buffer[]=[];
-    const atomic=parsed.commands.some(command=>command.options?.includes("atomic"));
-    const accepted:{command:typeof parsed.commands[number]; current:string|null}[]=[];
-    let rejected=false;
-    for (const command of parsed.commands) {
-      const current=await this.repository.refs.read(command.ref);
-      if (current !== command.oldOid && !(current===null && /^0+$/.test(command.oldOid))) {
-        statuses.push(Buffer.from(`ng ${command.ref} stale info\n`));
-        rejected=true;
-        continue;
-      }
-      if (current && !/^0+$/.test(command.newOid) && !await this.repository.isAncestor(current, command.newOid)) {
-        statuses.push(Buffer.from(`ng ${command.ref} non-fast-forward\n`));
-        rejected=true;
-        continue;
-      }
-      accepted.push({command,current});
-    }
-    if (!rejected || !atomic) {
-      for (const {command,current} of accepted) {
-        try {
-          if (/^0+$/.test(command.newOid)) {
-            if (current !== null) await this.repository.refs.delete(command.ref,current);
-          } else {
-            await this.repository.refs.update(command.ref,command.newOid,current);
-          }
-          statuses.push(Buffer.from(`ok ${command.ref}\n`));
-        } catch {
-          statuses.push(Buffer.from(`ng ${command.ref} update failed\n`));
-          rejected=true;
-        }
-      }
-    } else {
-      for (const {command} of accepted) statuses.push(Buffer.from(`ng ${command.ref} atomic push failed\n`));
-    }
-    return Buffer.concat([encodePktLine(Buffer.from("unpack ok\n")), ...statuses.map(value=>encodePktLine(value)), pktFlush()]);
+  async service(service:"git-receive-pack"|"git-upload-pack", advertise:boolean, input?:Uint8Array, protocol:0|1|2=0) {
+    return new GitSmartServer(this.repository).service(service,advertise,input,protocol);
   }
 
   async snapshot(mode:"push"|"fetch"|"export"):Promise<Projection> {

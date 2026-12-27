@@ -5,6 +5,7 @@ import {
   decodePktLines,
   encodeAdvertisement,
   encodePktLine,
+  encodePktLines,
   parseAdvertisement,
   parseV2FetchResponse,
   parseV2LsRefsResponse,
@@ -41,15 +42,18 @@ test("protocol v2 request framing carries capabilities and command arguments", (
     .toEqual(["command=ls-refs\n", "delimiter", "peel\n", "symrefs\n", "unborn\n", "ref-prefix refs/heads/\n", "ref-prefix HEAD\n", "flush"]);
 
   const fetch = buildV2FetchRequest({
-    wants: [sha256], haves: [sha256], depth: 3, deepenSince: 100, deepenNot: ["refs/heads/old"],
+    wants: [sha256], haves: [sha256], deepenSince: 100, deepenNot: ["refs/heads/old"],
     done: true, objectFormat: "sha256", capabilities: ["ofs-delta", "agent=fixture/1"],
   });
   expect(decodePktLines(fetch).map(packet => packet.kind === "data" ? packet.payload.toString() : packet.kind))
     .toEqual([
-      "command=fetch\n", "ofs-delta\n", "agent=fixture/1\n", "delimiter",
-      `want ${sha256}\n`, `have ${sha256}\n`, "deepen 3\n", "deepen-since 100\n",
+      "command=fetch\n", "object-format=sha256\n", "agent=fixture/1\n", "delimiter", "ofs-delta\n",
+      `want ${sha256}\n`, `have ${sha256}\n`, "deepen-since 100\n",
       "deepen-not refs/heads/old\n", "done\n", "flush",
     ]);
+  expect(buildV2FetchRequest({ wants: [sha1], depth: 3 }).toString()).toContain("deepen 3\n");
+  expect(() => buildV2FetchRequest({ wants: [sha1], depth: 3, deepenSince: 1 })).toThrow("deepen-conflict");
+  expect(() => buildV2FetchRequest({ wants: [sha1], depth: 3, deepenNot: ["main"] })).toThrow("deepen-conflict");
 });
 
 test("protocol v2 ls-refs parses peeled, symref and unborn records", () => {
@@ -64,11 +68,12 @@ test("protocol v2 ls-refs parses peeled, symref and unborn records", () => {
     { oid: sha1b, name: "refs/tags/v1", peeled: sha1 },
     { oid: "", name: "HEAD", unborn: true, symrefTarget: "refs/heads/main" },
   ]);
-  expect(() => parseV2LsRefsResponse(encodePktLine(Buffer.from(`${sha1} refs/heads/main unsupported:x\n`))))
+  const record = (line: string) => encodePktLines([Buffer.from(line), "flush"]);
+  expect(() => parseV2LsRefsResponse(record(`${sha1} refs/heads/main unsupported:x\n`)))
     .toThrow("git-protocol-smart-http-v2-ls-refs-attribute");
-  expect(() => parseV2LsRefsResponse(encodePktLine(Buffer.from("unborn refs/heads/main\n"))))
+  expect(() => parseV2LsRefsResponse(record("unborn refs/heads/main\n")))
     .toThrow("git-protocol-smart-http-v2-unborn");
-  expect(() => parseV2LsRefsResponse(encodePktLine(Buffer.from(`${"z".repeat(40)} refs/heads/main\n`))))
+  expect(() => parseV2LsRefsResponse(record(`${"z".repeat(40)} refs/heads/main\n`)))
     .toThrow("git-protocol-smart-http-v2-ls-refs");
 });
 
@@ -91,4 +96,15 @@ test("protocol v2 fetch response extracts packfile side-band section", () => {
 test("protocol v2 rejects invalid object ids and malformed prefixes", () => {
   expect(() => buildV2FetchRequest({ wants: ["a"], objectFormat: "sha1" })).toThrow("git-protocol-smart-http-want");
   expect(() => buildV2LsRefsRequest({ refPrefixes: ["bad\nprefix"] })).toThrow("git-protocol-smart-http-v2-ref-prefix");
+});
+
+test("protocol v2 requires a complete response with one ordered section sequence", () => {
+  const name = Buffer.from("packfile\n"), data = Buffer.from("\x01PACK");
+  expect(parseV2FetchResponse(encodePktLines([name, data, "flush", "response-end"])).pack.toString()).toBe("PACK");
+  expect(() => parseV2FetchResponse(encodePktLines([name, data]))).toThrow("v2-framing");
+  expect(() => parseV2FetchResponse(encodePktLines([name, data, "flush", data, "flush"]))).toThrow("v2-framing");
+  expect(() => parseV2FetchResponse(encodePktLines([name, data, "delimiter", name, data, "flush"]))).toThrow("v2-packfile");
+  expect(() => parseV2FetchResponse(encodePktLines([data, "flush"]))).toThrow("v2-section");
+  expect(() => parseV2LsRefsResponse(encodePktLines([Buffer.from(`${sha1} HEAD\n`)]))).toThrow("v2-framing");
+  expect(() => parseAdvertisement(encodePktLines([Buffer.from("version 2\n"), Buffer.from(`${sha1} HEAD\n`), "flush"]))).toThrow("capability");
 });

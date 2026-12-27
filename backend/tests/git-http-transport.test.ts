@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { gitHttpResponse } from "./git-http-response";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -23,7 +24,7 @@ test("HttpGitTransport pushes a TypeScript pack after expected-ref discovery and
     const remote = await repository(join(root, "remote"), "base");
     const old = await remote.repo.refs.read("refs/heads/main");
     const calls: string[] = [];
-    let pushedCapabilities: string[] = [];
+    let pushedCapabilities: readonly string[] = [];
     const request: typeof fetch = async (input, init) => {
       const url = String(input);
       calls.push(`${init?.method ?? "GET"} ${url}`);
@@ -35,7 +36,7 @@ test("HttpGitTransport pushes a TypeScript pack after expected-ref discovery and
           capabilities: new Set(["multi_ack_detailed", "side-band-64k", "ofs-delta"]),
           symrefs: new Map([["HEAD", "refs/heads/main"]]), shallow: new Set(),
         };
-        return new Response(encodeAdvertisement(advertisement));
+        return gitHttpResponse(url, encodeAdvertisement(advertisement));
       }
       if (url.includes("/info/refs?service=git-receive-pack")) {
         const refs = await remote.repo.refs.list();
@@ -45,7 +46,7 @@ test("HttpGitTransport pushes a TypeScript pack after expected-ref discovery and
           capabilities: new Set(["report-status", "report-status-v2", "ofs-delta"]),
           symrefs: new Map([["HEAD", "refs/heads/main"]]), shallow: new Set(),
         };
-        return new Response(encodeAdvertisement(advertisement));
+        return gitHttpResponse(url, encodeAdvertisement(advertisement));
       }
       if (url.endsWith("/git-receive-pack")) {
         const body = Buffer.from(await new Response(init?.body as BodyInit).arrayBuffer());
@@ -54,14 +55,14 @@ test("HttpGitTransport pushes a TypeScript pack after expected-ref discovery and
         await remote.repo.importPack(parsed.pack);
         const command = parsed.commands[0]!;
         const current = await remote.repo.refs.read(command.ref);
-        if (current !== command.oldOid) return new Response(Buffer.concat([encodePktLine(Buffer.from("unpack ok\n")), encodePktLine(Buffer.from(`ng ${command.ref} stale info\n`)), pktFlush()]));
+        if (current !== command.oldOid) return gitHttpResponse(url, Buffer.concat([encodePktLine(Buffer.from("unpack ok\n")), encodePktLine(Buffer.from(`ng ${command.ref} stale info\n`)), pktFlush()]));
         await remote.repo.refs.update(command.ref, command.newOid, current);
-        return new Response(Buffer.concat([encodePktLine(Buffer.from("unpack ok\n")), encodePktLine(Buffer.from(`ok ${command.ref}\n`)), pktFlush()]));
+        return gitHttpResponse(url, Buffer.concat([encodePktLine(Buffer.from("unpack ok\n")), encodePktLine(Buffer.from(`ok ${command.ref}\n`)), pktFlush()]));
       }
       if (url.endsWith("/git-upload-pack")) {
         const current = await remote.repo.refs.read("refs/heads/main");
         if (!current) throw new Error("fixture remote ref missing");
-        return new Response(await remote.repo.exportPack([current]));
+        return gitHttpResponse(url, await remote.repo.exportPack([current]));
       }
       throw new Error(`unexpected fixture request ${url}`);
     };
@@ -83,7 +84,7 @@ test("HttpGitTransport pushes a TypeScript pack after expected-ref discovery and
       const url = String(input);
       if (!url.includes("/info/refs?service=git-receive-pack")) throw new Error("unexpected POST without report-status");
       const refs = await remote.repo.refs.list();
-      return new Response(encodeAdvertisement({
+      return gitHttpResponse(url, encodeAdvertisement({
         service: "git-receive-pack", protocol: 0,
         refs: [...refs].map(([name, oid]) => ({ name, oid })),
         capabilities: new Set(["ofs-delta"]), symrefs: new Map([["HEAD", "refs/heads/main"]]), shallow: new Set(),

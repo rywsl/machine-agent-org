@@ -23,8 +23,10 @@ export const pktEmpty = () => Buffer.from("0004", "ascii");
 export function decodePktLine(input: Uint8Array, offset = 0): { packet: PktLine; next: number } {
   if (!Number.isInteger(offset) || offset < 0 || offset > input.byteLength) packetError("offset");
   if (input.byteLength - offset < 4) packetError("truncated-header");
-  const bytes = Buffer.from(input);
-  const header = bytes.toString("ascii", offset, offset + 4);
+  // A pack contains thousands of frames. Copying the whole input for every
+  // frame makes both time and retained memory quadratic in the pack size.
+  const bytes = Buffer.from(input.buffer, input.byteOffset, input.byteLength);
+  const header = bytes.toString("latin1", offset, offset + 4);
   if (!/^[0-9a-f]{4}$/i.test(header)) packetError("length");
   const length = Number.parseInt(header, 16);
   if (length === 0) return { packet: { kind: "flush", payload: Buffer.alloc(0) }, next: offset + 4 };

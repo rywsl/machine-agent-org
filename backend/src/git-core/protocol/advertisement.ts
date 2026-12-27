@@ -32,14 +32,20 @@ export function parseAdvertisement(input: Uint8Array, expectedService?: GitAdver
     capabilities.add(capability);
     if (key === "object-format" && separator > 0) {
       const value = capability.slice(separator + 1);
-      if (value !== "sha1" && value !== "sha256" || objectFormat && objectFormat !== value) error("object-format");
+      if (value !== "sha1" && value !== "sha256" || objectFormat && objectFormat !== value) return error("object-format");
       objectFormat = value;
       explicitObjectFormat = true;
     }
   };
-  for (const packet of packets) {
+  for (const [index, packet] of packets.entries()) {
+    if (protocol === 2 && packet.kind !== "data" && !(packet.kind === "flush" && index === packets.length - 1)) error("v2-framing");
     if (packet.kind !== "data") continue;
     const text = packet.payload.toString("utf8").replace(/\n$/, "");
+    if (protocol === 2) {
+      if (!/^[A-Za-z0-9_-]+(?:=[ -~]+)?$/.test(text)) error("capability");
+      addCapability(text);
+      continue;
+    }
     if (text.startsWith("# service=")) {
       const candidate = text.slice("# service=".length);
       if (candidate !== "git-upload-pack" && candidate !== "git-receive-pack") error("service");
@@ -47,7 +53,11 @@ export function parseAdvertisement(input: Uint8Array, expectedService?: GitAdver
       if (expectedService && service !== expectedService) error("service-mismatch");
       continue;
     }
-    if (text === "version 2") { protocol = 2; continue; }
+    if (text === "version 2") {
+      if (index !== 0 || packets.at(-1)?.kind !== "flush" || expectedService === "git-receive-pack") error("v2-framing");
+      protocol = 2;
+      continue;
+    }
     if (text.startsWith("version ")) { if (text !== "version 1") error("version"); protocol = 1; continue; }
     if (text.startsWith("shallow ")) {
       const value = text.slice(8);
@@ -59,18 +69,6 @@ export function parseAdvertisement(input: Uint8Array, expectedService?: GitAdver
     }
     const nul = text.indexOf("\0");
     const first = nul < 0 ? text : text.slice(0, nul);
-    if (protocol === 2) {
-      const candidate = first.split(" ");
-      const candidateFormat = objectFormat ?? (candidate[0]?.length === 64 ? "sha256" : "sha1");
-      if (!candidate[1] || !oid(candidateFormat).test(candidate[0] ?? "")) {
-        addCapability(text);
-        continue;
-      }
-    }
-    if (protocol === 2 && !first.includes(" ")) {
-      addCapability(first);
-      continue;
-    }
     const [id, name, ...extra] = first.split(" ");
     const format = objectFormat ?? (id?.length === 64 ? "sha256" : "sha1");
     if (!oid(format).test(id) || !name || extra.length) error("ref");
@@ -110,6 +108,7 @@ export function encodeAdvertisement(advertisement: GitAdvertisement): Buffer {
     output.push(pktFlush());
     return Buffer.concat(output);
   }
+  if (advertisement.protocol === 1) output.push(encodePktLine(Buffer.from("version 1\n")));
   const format = advertisement.objectFormat ?? (advertisement.refs.some(ref => ref.oid.length === 64) ? "sha256" : "sha1");
   for (const [index, ref] of advertisement.refs.entries()) {
     if (!oid(format).test(ref.oid) || !ref.name) error("ref");

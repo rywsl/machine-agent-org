@@ -86,6 +86,16 @@ const enumValue = <T extends readonly string[]>(value: unknown, values: T, field
   if (typeof value !== "string" || !values.includes(value)) throw new Error(`INTERACTIVE_INTERFACE_${field.toUpperCase()}_INVALID`);
   return value as T[number];
 };
+function assertPublicEndpoint(value: unknown, observedStatus: InteractiveInterfaceObservedStatus): void {
+  if (value === undefined || value === null || value === "") return;
+  if (observedStatus !== "ready" || typeof value !== "string" || value.length > 2048) throw new Error("INTERACTIVE_INTERFACE_PUBLIC_ENDPOINT_INVALID");
+  let url: URL;
+  try { url = new URL(value); } catch { throw new Error("INTERACTIVE_INTERFACE_PUBLIC_ENDPOINT_INVALID"); }
+  if (!["https:", "http:"].includes(url.protocol) || url.username || url.password || url.search || url.hash
+    || (url.protocol === "http:" && !["localhost", "127.0.0.1", "[::1]"].includes(url.hostname))) {
+    throw new Error("INTERACTIVE_INTERFACE_PUBLIC_ENDPOINT_INVALID");
+  }
+}
 
 export function parseInteractiveInterfaceRow(row: any): InteractiveInterface {
   return { id: String(row.id), name: String(row.name), ...(typeof row.description === "string" && row.description.length ? { description: row.description } : {}),
@@ -128,6 +138,7 @@ function assertRuntimeInput(input: SetInteractiveInterfaceRuntimeInput) {
   text(input.interfaceId, "interface_id");
   if (!Number.isSafeInteger(input.generation) || input.generation < 0) throw new Error("INTERACTIVE_INTERFACE_GENERATION_INVALID");
   enumValue(input.observedStatus, interactiveInterfaceObservedStatuses, "observed_status");
+  assertPublicEndpoint(input.publicEndpoint, input.observedStatus);
 }
 
 function productionUnitExistsSync(db: StateDatabase, businessSystemId: string, productionUnitId: string): boolean {

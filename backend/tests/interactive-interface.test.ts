@@ -26,3 +26,14 @@ test("interactive interface rejects binding to another system", () => {
     expect(system.id).not.toBe(other.id);
   } finally { store.close(); }
 });
+
+test("interactive interface runtime accepts only explicit secure public endpoints on ready generations", () => {
+  const store = new SqliteStore(":memory:", ":memory:");
+  try {
+    store.createInteractiveInterface({ id: "interface-public", name: "Public", status: "published", desiredStatus: "running", metadata: {} });
+    expect(() => store.setInteractiveInterfaceRuntime({ interfaceId: "interface-public", generation: 1, observedStatus: "starting", publicEndpoint: "https://ui.example.test/public" })).toThrow("INTERACTIVE_INTERFACE_PUBLIC_ENDPOINT_INVALID");
+    expect(() => store.setInteractiveInterfaceRuntime({ interfaceId: "interface-public", generation: 1, observedStatus: "ready", publicEndpoint: "http://ui.example.test/public" })).toThrow("INTERACTIVE_INTERFACE_PUBLIC_ENDPOINT_INVALID");
+    store.setInteractiveInterfaceRuntime({ interfaceId: "interface-public", generation: 1, observedStatus: "ready", publicEndpoint: "https://ui.example.test/public" });
+    expect(store.getInteractiveInterface("interface-public")?.runtime).toMatchObject({ publicEndpoint: "https://ui.example.test/public" });
+  } finally { store.close(); }
+});

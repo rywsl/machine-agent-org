@@ -124,6 +124,28 @@ test("Catalog bridge rejects request identity conflicts before returned replay",
   } finally { db.close(); rmSync(root, { recursive: true, force: true }); }
 });
 
+test("Catalog bridge keeps reconciled failures terminal and never redispatches", async () => {
+  const { root, db } = open();
+  try {
+    const ledger = await new Mcp2CliLedger(db, () => "2026-12-26T12:00:00.000Z").open();
+    const bridge = new Mcp2CliCatalogBridge(ledger, "operator-1");
+    const input = { requestId: "req-failed-replay", sourceId: "orders", actionId: "orders.write", surface: "cli" as const, revision: "rev-1", input: { id: "A" } };
+    let calls = 0;
+    await ledger.begin(input);
+    const lease = await ledger.claim(input.requestId, "operator-1");
+    await ledger.unknown(lease.leaseId, "operator-1", "TRANSPORT_ERROR");
+    const operation = await ledger.get(input.requestId);
+    await ledger.reconcile(input.requestId, {
+      state: "failed", errorCode: "SOURCE_OFFLINE", reconciliationId: "reconcile-failed-replay", reconcilerId: "foreman-1",
+      evidence: { sourceId: "orders", machineId: "orders", actionId: "orders.write", revision: "rev-1", inputDigest: operation!.input_digest },
+    });
+    await expect(bridge.call(input, async () => { calls++; return { should: "never" }; }))
+      .rejects.toMatchObject({ code: "MCP2CLI_OPERATION_FAILED" });
+    expect(calls).toBe(0);
+    expect((await ledger.get(input.requestId))?.state).toBe("failed");
+  } finally { db.close(); rmSync(root, { recursive: true, force: true }); }
+});
+
 test("Catalog write actions use the durable mcp2cli bridge and replay without redispatch", async () => {
   const { root, db } = open();
   try {

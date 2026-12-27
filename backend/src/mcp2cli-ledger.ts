@@ -475,6 +475,18 @@ export class Mcp2CliCatalogBridge {
       if (!receipt) throw new FactoryError("MCP2CLI_RECEIPT_MISSING", "已完成操作缺少持久回执", { requestId: input.requestId });
       return { receipt, value: receipt.result as T, replayed: true };
     }
+    // A reconciled failure is terminal as well. Replaying a failed request
+    // must return the persisted failure boundary and must never reclaim the
+    // operation or dispatch the external effect again.
+    if (existing?.state === "failed") {
+      const receipt = await this.ledger.receipt(input.requestId);
+      if (!receipt) throw new FactoryError("MCP2CLI_RECEIPT_MISSING", "失败操作缺少持久回执", { requestId: input.requestId });
+      throw new FactoryError("MCP2CLI_OPERATION_FAILED", "操作已由对账确定失败", {
+        requestId: input.requestId,
+        errorCode: receipt.errorCode ?? "EFFECT_FAILED",
+        receipt,
+      });
+    }
     if (existing?.state === "unknown") throw new FactoryError("MCP2CLI_RECONCILIATION_REQUIRED", "操作效果未知，必须先对账", { requestId: input.requestId });
     const result = await executeMcp2CliOperation(this.ledger, { ...input, owner, role: input.role ?? "operator", leaseSeconds: input.leaseSeconds ?? this.leaseSeconds }, invoke);
     return { ...result, replayed: false };

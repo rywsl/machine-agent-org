@@ -28,6 +28,7 @@
 4. invoke 失败会进入 unknown 并保留恢复边界。结果产生但回执提交失败时返回 `MCP2CLI_COMMIT_FAILED`，不得伪装成传输失败。
 5. 过期租约进入 unknown。重复执行未知效果前必须先 reconcile。late-claim 只关闭租约边界并重新领取，不会自动重放外部效果，旧执行者的回执仍会因 epoch/lease fencing 被拒绝。
 6. `renew`、`returned` 和 `unknown` 只能作用于仍处于 `leased` 且同时匹配 `lease_id` 与 `lease_epoch` 的台账。终态或已解绑的操作即使租约行异常保持 active，也必须返回 `MCP2CLI_LEASE_CONFLICT`。
+   已由对账确定为 `failed` 的终态也不可重新 claim 或 dispatch。Catalog bridge 只返回 `MCP2CLI_OPERATION_FAILED` 及持久失败回执，确保失败边界不会被重放覆盖。
 7. 显式传入的操作时间必须处于服务端时钟的允许偏差内，默认最大偏差为 5 分钟。超出窗口返回 `MCP2CLI_CLOCK_SKEW`，防止客户端时钟漂移伪造租约有效期或事件顺序。服务端自动时间仍由 ledger clock 提供。
 8. 本阶段已验证 request 幂等、租约 fencing、状态转换事务、事件顺序、对账人和证据摘要绑定、时钟偏差拒绝，以及独立外部应用进程的 CrossDesk 配置到应用 MCP 闭环和丢回复后的 evidence/reconcile。
 9. 独立外部应用重启后，generation 变化会阻止旧 requestId 的成功回放。新实例状态为空或不可用时，操作必须进入 unknown 并通过 evidence/reconcile 形成 failed 或 returned 的明确结论。
@@ -50,6 +51,7 @@
 
 - 验收：`backend/tests/mcp2cli-ledger.test.ts#claim contention returns a classified lease conflict and preserves one active winner`
 - 验收：`backend/tests/mcp2cli-ledger.test.ts#Catalog write actions use the durable mcp2cli bridge and replay without redispatch`
+- 验收：`backend/tests/mcp2cli-ledger.test.ts#Catalog bridge keeps reconciled failures terminal and never redispatches`
 - 验收：`backend/tests/mcp2cli-ledger.test.ts#reviewed CrossDesk application writes use the same ledger at the host call boundary`
 - 验收：`backend/tests/mcp2cli-ledger.test.ts#event sequence preserves causal order when timestamps are identical`
 - 验收：`backend/tests/inside-capabilities.test.ts#external application loop records CrossDesk configuration, MCP production, repair fallback and MCP resume`

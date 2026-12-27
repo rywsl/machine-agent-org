@@ -15,7 +15,7 @@ async function start(root: string, nodeId: string): Promise<Child> {
   });
   const reader = child.stdout!.getReader();
   const read = reader.read();
-  const timeout = Bun.sleep(10_000).then(() => ({ done: true, value: new Uint8Array() }));
+  const timeout = new Promise<{ done: true; value: Uint8Array }>(resolve => setTimeout(() => resolve({ done: true, value: new Uint8Array() }), 10_000));
   const next = await Promise.race([read, timeout]);
   reader.releaseLock();
   if (!next.done && next.value?.length) {

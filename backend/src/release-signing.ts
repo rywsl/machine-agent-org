@@ -46,7 +46,7 @@ function assertManifest(value: unknown): asserts value is ReleaseManifest {
 }
 
 function publicKeyId(key: KeyObject): string {
-  const der = key.export({ type: "spki", format: "der" }) as Buffer;
+  const der = key.export({ type: "spki", format: "der" } as unknown as { type: "spki"; format: "pem" }) as Buffer;
   return digestBytes(new Uint8Array(der));
 }
 
@@ -60,12 +60,14 @@ export function generateReleaseSigningKeyPair(paths?: { privatePath?: string; pu
   const publicKey = createPublicKey(pair.publicKey);
   const keyId = publicKeyId(publicKey);
   if (paths?.privatePath || paths?.publicPath) {
-    if (!paths.privatePath || !paths.publicPath || !isAbsolute(paths.privatePath) || !isAbsolute(paths.publicPath)) fail("key-path-invalid");
-    mkdirSync(dirname(paths.privatePath), { recursive: true, mode: 0o700 });
-    mkdirSync(dirname(paths.publicPath), { recursive: true, mode: 0o755 });
-    writeFileSync(paths.privatePath, pair.privateKey, { mode: 0o600, flag: "wx", encoding: "utf8" });
-    writeFileSync(paths.publicPath, pair.publicKey, { mode: 0o644, flag: "wx", encoding: "utf8" });
-    try { chmodSync(paths.privatePath, 0o600); chmodSync(paths.publicPath, 0o644); } catch { /* Windows ACLs are managed by the host. */ }
+    const privatePath = paths.privatePath ?? fail("key-path-invalid");
+    const publicPath = paths.publicPath ?? fail("key-path-invalid");
+    if (!isAbsolute(privatePath) || !isAbsolute(publicPath)) fail("key-path-invalid");
+    mkdirSync(dirname(privatePath), { recursive: true, mode: 0o700 });
+    mkdirSync(dirname(publicPath), { recursive: true, mode: 0o755 });
+    writeFileSync(privatePath, pair.privateKey, { mode: 0o600, flag: "wx", encoding: "utf8" });
+    writeFileSync(publicPath, pair.publicKey, { mode: 0o644, flag: "wx", encoding: "utf8" });
+    try { chmodSync(privatePath, 0o600); chmodSync(publicPath, 0o644); } catch { /* Windows ACLs are managed by the host. */ }
   }
   return { ...pair, keyId };
 }

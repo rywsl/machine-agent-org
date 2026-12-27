@@ -2,7 +2,8 @@ import { BunSqliteStateProvider } from "../src/storage-bun-sql";
 import { AsyncProviderStateDatabase } from "../src/state-database";
 import { CrossDeskDeviceRegistry } from "../src/crossdesk-device-registry";
 import { DesktopSharingHub } from "../src/desktop-sharing";
-import { ClusterCapabilityRegistry, handleClusterCapabilityApi, type Provider } from "../src/capabilities/cluster";
+import { ClusterCapabilityRegistry, handleClusterCapabilityApi } from "../src/capabilities/cluster";
+import type { Provider } from "../src/capabilities/common";
 import { createHash } from "node:crypto";
 import { mkdirSync } from "node:fs";
 
@@ -22,7 +23,7 @@ function desktopControl(id: string) {
   let token: string | undefined;
   let frame = 0;
   let changed = () => {};
-  const tab = { accountId: "::mao-desktop", id, title: nodeId, url: "", desktop: true };
+  const tab = { accountId: "::mao-desktop", id, title: nodeId, url: "", desktop: true as const };
   return {
     onChange(callback: () => void) { changed = callback; },
     status: () => mode === "off" ? "off" : mode,
@@ -51,8 +52,8 @@ const stateDb = AsyncProviderStateDatabase.from(new BunSqliteStateProvider({ dsn
 const input = { type: "object", properties: { value: { type: "string" } }, required: ["value"], additionalProperties: false };
 const provider: Provider = {
   actions: [
-    { name: "inspect", description: `inspect ${nodeId}`, input, binding: { effect: "read" }, invoke: async args => ({ nodeId, value: args.value }) },
-    { name: "update", description: `update ${nodeId}`, input, binding: { effect: "write" }, invoke: async args => ({ nodeId, updated: args.value }) },
+    { name: "inspect", description: `inspect ${nodeId}`, input, binding: { effect: "read" }, invoke: async (args: Record<string, unknown>) => ({ nodeId, value: args.value }) },
+    { name: "update", description: `update ${nodeId}`, input, binding: { effect: "write" }, invoke: async (args: Record<string, unknown>) => ({ nodeId, updated: args.value }) },
   ],
 };
 const capability = await new ClusterCapabilityRegistry(stateDb, undefined, async () => provider).open();
@@ -77,9 +78,10 @@ const endpoint = `http://127.0.0.1:${server.port}`;
 devices.upsertDesktopProjection(deviceRegistration.device.deviceId, { nodeId, machineId, surfaceId: `desktop.${nodeId}`, title: nodeId, platform: "linux", endpoint: `${endpoint}/api/v1/browser/desktop/relay`, token: relayToken });
 const published = await capability.register({ projectionId: capabilityId, clusterId, nodeId, machineId, runtimeId: `runtime.${nodeId}`, sourceId: `source.${nodeId}`, protocol: "mcp", sourceRevision: "sha256:" + createHash("sha256").update(nodeId).digest("hex"), sourceGeneration: "generation-1", catalogDigest: "sha256:" + "b".repeat(64), lifecycleRef: "sha256:" + "c".repeat(64), endpoint: `${endpoint}/api/v1/capabilities/relay`, surfaces: { actions: ["native", "cli"], resources: false, prompts: false } });
 console.log(JSON.stringify({ ready: true, nodeId, clusterId, endpoint, relayToken, capability: { ...published.projection, endpoint: `${endpoint}/api/v1/capabilities/relay`, token: published.authToken } }));
-const shutdown = async () => { server.stop(true); await stateDb.close(); devices.close(); };
-process.on("SIGTERM", () => { void shutdown().finally(() => process.exit(0)); });
-process.on("SIGINT", () => { void shutdown().finally(() => process.exit(0)); });
+const shutdown = async () => { await server.stop(true); await stateDb.close(); devices.close(); };
+const processEvents = process as unknown as { on(event: string, listener: () => void): void };
+processEvents.on("SIGTERM", () => { void shutdown().finally(() => process.exit(0)); });
+processEvents.on("SIGINT", () => { void shutdown().finally(() => process.exit(0)); });
 
 
 

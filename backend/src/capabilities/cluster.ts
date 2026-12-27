@@ -444,12 +444,28 @@ export class ClusterCapabilityRegistry {
       try {
         const result = await action.invoke(request.input ?? {}, requestId, { revision, sourceGeneration: row.source_generation, requestId });
         const persistedResult = result === undefined ? null : result;
-        await this.db.query("UPDATE cluster_capability_relay_calls SET status='completed',result_json=?,updated_at=? WHERE projection_id=? AND request_id=?")
+        const completion = await this.db.query("UPDATE cluster_capability_relay_calls SET status='completed',result_json=?,updated_at=? WHERE projection_id=? AND request_id=? AND status='pending'")
           .run(JSON.stringify(persistedResult), this.clock.now().toISOString(), row.projection_id, requestId);
-        return persistedResult;
+        if ((completion.changes ?? 0) === 1) return persistedResult;
+        // A reconciler may have fenced this pending row while the provider
+        // call was still returning. Never overwrite its durable receipt with
+        // a late completion from the old invocation.
+        const settled = await this.db.query<{ status: string; result_json: string | null; error_code: string | null }>(
+          "SELECT status,result_json,error_code FROM cluster_capability_relay_calls WHERE projection_id=? AND request_id=?"
+        ).get(row.projection_id, requestId);
+        if (settled?.status === "completed") return settled.result_json === null ? null : JSON.parse(settled.result_json);
+        if (settled?.status === "failed") fail("CLUSTER_CAPABILITY_OPERATION_FAILED", "集群能力写入已确认失败");
+        fail("CLUSTER_CAPABILITY_RECONCILIATION_REQUIRED", "写入请求已有未确定结果");
       } catch (error) {
-        await this.db.query("UPDATE cluster_capability_relay_calls SET status='unknown',updated_at=? WHERE projection_id=? AND request_id=?")
+        const settled = await this.db.query("UPDATE cluster_capability_relay_calls SET status='unknown',updated_at=? WHERE projection_id=? AND request_id=? AND status='pending'")
           .run(this.clock.now().toISOString(), row.projection_id, requestId);
+        if ((settled.changes ?? 0) !== 1) {
+          const current = await this.db.query<{ status: string; result_json: string | null }>(
+            "SELECT status,result_json FROM cluster_capability_relay_calls WHERE projection_id=? AND request_id=?"
+          ).get(row.projection_id, requestId);
+          if (current?.status === "completed") return current.result_json === null ? null : JSON.parse(current.result_json);
+          if (current?.status === "failed") fail("CLUSTER_CAPABILITY_OPERATION_FAILED", "集群能力写入已确认失败");
+        }
         throw error;
       }
     }
@@ -514,6 +530,30 @@ export class ClusterCapabilityRegistry {
       if (existing.source_generation !== row.source_generation || Number(existing.connection_epoch) !== Number(row.connection_epoch)
         || existing.lease_epoch === null || existing.lease_holder_id === null || existing.lease_token_digest === null)
         fail("CLUSTER_CAPABILITY_RECONCILIATION_EVIDENCE_INVALID", "写入台账缺少原始连接代次或租约围栏证据");
+      // A relay call is journaled as `pending` before invoking the remote
+      // provider. If the hosting process dies in that window, the row can
+      // survive without ever reaching `unknown`. Only permit reconciliation
+      // after the original lease has been fenced or has expired. This keeps a
+      // still-running invocation from being reconciled concurrently while
+      // making crash recovery possible after the lease window closes.
+      if (existing.status === "pending") {
+        const currentLease = await tx.query<LeaseRow>("SELECT * FROM cluster_capability_leases WHERE projection_id=?").get(row.projection_id);
+        const originalLeaseEpoch = existing.lease_epoch === null ? undefined : Number(existing.lease_epoch);
+        const leaseStillValid = currentLease !== undefined
+          && originalLeaseEpoch !== undefined
+          && Number(currentLease.epoch) === originalLeaseEpoch
+          && Date.parse(currentLease.expires_at) > this.clock.now().getTime();
+        if (leaseStillValid) fail("CLUSTER_CAPABILITY_RECONCILIATION_PENDING", "写入仍在原租约窗口内，暂不能对账");
+        const promoted = await tx.query("UPDATE cluster_capability_relay_calls SET status='unknown',updated_at=? WHERE projection_id=? AND request_id=? AND status='pending'")
+          .run(this.clock.now().toISOString(), row.projection_id, requestId);
+        if ((promoted.changes ?? 0) !== 1) {
+          const raced = await tx.query<any>("SELECT * FROM cluster_capability_relay_calls WHERE projection_id=? AND request_id=?").get(row.projection_id, requestId);
+          if (!raced || raced.status === "pending") fail("CLUSTER_CAPABILITY_RECONCILIATION_PENDING", "写入仍在处理中，暂不能对账");
+          Object.assign(existing, raced);
+        } else {
+          existing.status = "unknown";
+        }
+      }
       if (existing.status !== "unknown") {
         if (existing.reconciliation_id === reconciliationId && existing.reconciliation_digest === reconciliationDigest && existing.receipt_json)
           return JSON.parse(existing.receipt_json);

@@ -197,6 +197,41 @@ test("cluster reconciliation rejects mismatched evidence and closes failed write
   } finally { await f.db.close(); }
 });
 
+test("cluster reconciliation promotes a crash-window pending write after lease fencing", async () => {
+  const f = await fixture("mcp");
+  try {
+    const projection = f.registration.projection;
+    const lease = await f.registry.acquireLease(projection.projectionId, { holderId: "operator-a", kind: "agent", ttlMs: 5_000 });
+    const requestId = "pending-crash-window";
+    const actionId = "update";
+    const input = { value: "crashed-before-invoke" };
+    const inputDigest = sha256(JSON.stringify({ actionId, input }));
+    const createdAt = f.clock.now().toISOString();
+    await f.db.query(`INSERT INTO cluster_capability_relay_calls
+      (projection_id,request_id,action_id,input_digest,status,result_json,source_generation,connection_epoch,lease_epoch,lease_holder_id,lease_token_digest,created_at,updated_at)
+      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(
+      projection.projectionId, requestId, actionId, inputDigest, "pending", null,
+      projection.sourceGeneration, projection.connectionEpoch, lease.lease.epoch,
+      lease.lease.holderId, sha256(lease.token).slice("sha256:".length), createdAt, createdAt,
+    );
+    const result = { updated: "recovered", sequence: 9 };
+    const evidence = {
+      sourceId: projection.sourceId, machineId: projection.machineId, actionId, inputDigest,
+      sourceGeneration: projection.sourceGeneration, connectionEpoch: projection.connectionEpoch,
+      resultDigest: valueDigest(result),
+    };
+    await expect(f.registry.reconcile({ ...projection, authToken: f.registration.authToken, requestId, actionId, input,
+      reconciliationId: "reconcile-pending-live", reconcilerId: "foreman-1", state: "returned", result, evidence }))
+      .rejects.toHaveProperty("code", "CLUSTER_CAPABILITY_RECONCILIATION_PENDING");
+    f.clock.advance(6);
+    const receipt = await f.registry.reconcile({ ...projection, authToken: f.registration.authToken, requestId, actionId, input,
+      reconciliationId: "reconcile-pending-after-expiry", reconcilerId: "foreman-1", state: "returned", result, evidence });
+    expect(receipt).toMatchObject({ requestId, state: "returned", reconciled: true, reconciliationId: "reconcile-pending-after-expiry" });
+    expect((await f.db.query<{ status: string }>("SELECT status FROM cluster_capability_relay_calls WHERE projection_id=? AND request_id=?").get(projection.projectionId, requestId))?.status)
+      .toBe("completed");
+  } finally { await f.db.close(); }
+});
+
 test("cluster relay schema migration adds reconciliation and fencing columns to an old ledger", async () => {
   const db = AsyncProviderStateDatabase.from(new BunSqliteStateProvider({ dsn: "sqlite://:memory:" }));
   try {
@@ -219,6 +254,83 @@ test("cluster relay schema migration adds reconciliation and fencing columns to 
     expect(["request_id", "action_id", "reconciliation_id", "evidence_digest", "reconciliation_digest"].every(name => eventNames.includes(name))).toBe(true);
     expect(registry).toBeDefined();
   } finally { await db.close(); }
+});
+
+test("legacy unknown relay rows without generation or fencing evidence stay blocked from reconciliation", async () => {
+  const f = await fixture("mcp");
+  try {
+    const projection = f.registration.projection;
+    const catalog = await f.registry.relay({ operation: "catalog", ...projection, authToken: f.registration.authToken }) as any;
+    const revision = catalog.actions.find((item: any) => item.name === "update").revision;
+    const lease = await f.registry.acquireLease(projection.projectionId, { holderId: "legacy-audit", kind: "agent", ttlMs: 5_000 });
+    f.calls.failUpdate = true;
+    const requestId = "legacy-unknown-no-fence";
+    await expect(f.registry.relay({ operation: "call", ...projection, authToken: f.registration.authToken, actionId: "update", surface: "cli",
+      input: { value: "legacy" }, revision, requestId, lease: { ...lease.lease, token: lease.token } })).rejects.toThrow("remote transport lost");
+
+    // Rows written before reconciliation fencing was introduced have these
+    // nullable columns empty. They must remain explicitly blocked instead of
+    // being backfilled with the current projection identity.
+    await f.db.query(`UPDATE cluster_capability_relay_calls
+      SET source_generation=NULL, connection_epoch=NULL, lease_epoch=NULL,
+          lease_holder_id=NULL, lease_token_digest=NULL
+      WHERE projection_id=? AND request_id=?`).run(projection.projectionId, requestId);
+
+    const inputDigest = sha256(JSON.stringify({ actionId: "update", input: { value: "legacy" } }));
+    await expect(f.registry.reconcile({ ...projection, authToken: f.registration.authToken, requestId, actionId: "update", input: { value: "legacy" },
+      reconciliationId: "legacy-reconcile-1", reconcilerId: "foreman-1", state: "failed", errorCode: "LEGACY_UNPROVABLE",
+      evidence: { sourceId: projection.sourceId, machineId: projection.machineId, actionId: "update", inputDigest,
+        sourceGeneration: projection.sourceGeneration, connectionEpoch: projection.connectionEpoch,
+        resultDigest: valueDigest({ errorCode: "LEGACY_UNPROVABLE" }) } }))
+      .rejects.toHaveProperty("code", "CLUSTER_CAPABILITY_RECONCILIATION_EVIDENCE_INVALID");
+  } finally { await f.db.close(); }
+});
+
+test("cluster reconciliation fails closed for legacy unknown or pending rows without fencing evidence", async () => {
+  const f = await fixture("mcp");
+  try {
+    const projection = f.registration.projection;
+    const actionId = "update";
+    const input = { value: "legacy-row" };
+    const inputDigest = sha256(JSON.stringify({ actionId, input }));
+    const result = { updated: "legacy-row", sequence: 1 };
+    const evidence = {
+      sourceId: projection.sourceId,
+      machineId: projection.machineId,
+      actionId,
+      inputDigest,
+      sourceGeneration: projection.sourceGeneration,
+      connectionEpoch: projection.connectionEpoch,
+      resultDigest: valueDigest(result),
+    };
+
+    for (const status of ["unknown", "pending"] as const) {
+      const requestId = `legacy-${status}-without-fencing`;
+      const now = f.clock.now().toISOString();
+      await f.db.query(`INSERT INTO cluster_capability_relay_calls
+        (projection_id,request_id,action_id,input_digest,status,result_json,created_at,updated_at)
+        VALUES(?,?,?,?,?,?,?,?)`).run(
+        projection.projectionId, requestId, actionId, inputDigest, status, null, now, now,
+      );
+
+      await expect(f.registry.reconcile({
+        ...projection,
+        authToken: f.registration.authToken,
+        requestId,
+        actionId,
+        input,
+        reconciliationId: `reconcile-${status}-legacy`,
+        reconcilerId: "foreman-1",
+        state: "returned",
+        result,
+        evidence,
+      })).rejects.toHaveProperty("code", "CLUSTER_CAPABILITY_RECONCILIATION_EVIDENCE_INVALID");
+
+      expect((await f.db.query<{ status: string }>(
+        "SELECT status FROM cluster_capability_relay_calls WHERE projection_id=? AND request_id=?",
+      ).get(projection.projectionId, requestId))?.status).toBe(status);
+    }
+  } finally { await f.db.close(); }
 });
 
 test("node heartbeat loss expires capability projections and reconnect advances epoch", async () => {

@@ -115,6 +115,10 @@ export type PerceptionSignalDelivery = Readonly<{
   idempotencyKey: string;
   status: PerceptionSignalDeliveryStatus;
   attempts: number;
+  claimToken?: string;
+  claimedAt?: number;
+  claimExpiresAt?: number;
+  claimedBy?: string;
   nextAttemptAt?: number;
   lastError?: string;
   createdAt: number;
@@ -183,7 +187,8 @@ export type SignalAppendResult = Readonly<{
 }>;
 
 export type PerceptionSignalDeliveryOutcome = Readonly<{
-  status: Exclude<PerceptionSignalDeliveryStatus, "PENDING">;
+  status: Exclude<PerceptionSignalDeliveryStatus, "PENDING" | "DELIVERED">;
+  claimToken?: string;
   error?: string;
   nextAttemptAt?: number;
 }>;
@@ -198,7 +203,7 @@ export interface PerceptionSignalStore {
   listRecipientPending(recipientKind: PerceptionSignalRecipient["kind"], recipientId: string, recipientSession: string | undefined, now: number, limit: number): PerceptionSignalDelivery[];
   getDelivery(deliveryId: string): PerceptionSignalDelivery | undefined;
   getEvent(eventId: string): PerceptionSignalEvent | undefined;
-  claim(deliveryId: string, now: number): PerceptionSignalDelivery | undefined;
+  claim(deliveryId: string, now: number, claimedBy?: string): PerceptionSignalDelivery | undefined;
   settle(deliveryId: string, outcome: PerceptionSignalDeliveryOutcome, now: number): PerceptionSignalDelivery;
   closeForSource(subscriptionId: string, sourceGeneration: string, now: number): PerceptionSignalSubscription;
 }
@@ -215,7 +220,7 @@ export interface AsyncPerceptionSignalStore {
   listRecipientPending(recipientKind: PerceptionSignalRecipient["kind"], recipientId: string, recipientSession: string | undefined, now: number, limit: number): Promise<PerceptionSignalDelivery[]>;
   getDelivery(deliveryId: string): Promise<PerceptionSignalDelivery | undefined>;
   getEvent(eventId: string): Promise<PerceptionSignalEvent | undefined>;
-  claim(deliveryId: string, now: number): Promise<PerceptionSignalDelivery | undefined>;
+  claim(deliveryId: string, now: number, claimedBy?: string): Promise<PerceptionSignalDelivery | undefined>;
   settle(deliveryId: string, outcome: PerceptionSignalDeliveryOutcome, now: number): Promise<PerceptionSignalDelivery>;
   closeForSource(subscriptionId: string, sourceGeneration: string, now: number): Promise<PerceptionSignalSubscription>;
 }
@@ -346,6 +351,10 @@ function parseDelivery(row: Record<string, unknown>): PerceptionSignalDelivery {
     recipientId: String(row.recipient_id), ...(row.recipient_session == null ? {} : { recipientSession: String(row.recipient_session) }),
     policy: String(row.policy), idempotencyKey: String(row.idempotency_key), status: String(row.status) as PerceptionSignalDeliveryStatus,
     attempts: Number(row.attempts), ...(row.next_attempt_at == null ? {} : { nextAttemptAt: Number(row.next_attempt_at) }),
+    ...(row.claim_token == null ? {} : { claimToken: String(row.claim_token) }),
+    ...(row.claimed_at == null ? {} : { claimedAt: Number(row.claimed_at) }),
+    ...(row.claim_expires_at == null ? {} : { claimExpiresAt: Number(row.claim_expires_at) }),
+    ...(row.claimed_by == null ? {} : { claimedBy: String(row.claimed_by) }),
     ...(row.last_error == null ? {} : { lastError: String(row.last_error) }), createdAt: Number(row.created_at), updatedAt: Number(row.updated_at),
   });
 }
@@ -455,6 +464,7 @@ function updateStatusSql(db: StateDatabase, subscriptionId: string, status: Perc
 
 function listPendingSql(db: StateDatabase, now: number, limit: number) {
   if (!finite(limit) || limit < 1 || limit > 4096) throw new Error("PERCEPTION_SIGNAL_DELIVERY_LIMIT_INVALID");
+  recoverExpiredClaimsSql(db, now);
   return db.query<Record<string, unknown>>(`SELECT * FROM perception_signal_deliveries
     WHERE (status='PENDING' OR status='RETRYING') AND (next_attempt_at IS NULL OR next_attempt_at<=?)
     ORDER BY created_at,delivery_id LIMIT ?`).all(now, limit).map(parseDelivery);
@@ -463,24 +473,50 @@ function listPendingSql(db: StateDatabase, now: number, limit: number) {
 function listRecipientPendingSql(db: StateDatabase, recipientKind: PerceptionSignalRecipient["kind"], recipientId: string, recipientSession: string | undefined, now: number, limit: number) {
   if (!recipientKinds.has(recipientKind) || !text(recipientId, 255) || recipientSession !== undefined && !text(recipientSession, 255)) throw new Error("PERCEPTION_SIGNAL_RECIPIENT_INVALID");
   if (!finite(limit) || limit < 1 || limit > 4096) throw new Error("PERCEPTION_SIGNAL_DELIVERY_LIMIT_INVALID");
+  recoverExpiredClaimsSql(db, now);
   return db.query<Record<string, unknown>>(`SELECT * FROM perception_signal_deliveries
     WHERE recipient_kind=? AND recipient_id=? AND (recipient_session=? OR (recipient_session IS NULL AND ? IS NULL))
       AND (status='PENDING' OR status='RETRYING') AND (next_attempt_at IS NULL OR next_attempt_at<=?)
     ORDER BY created_at,delivery_id LIMIT ?`).all(recipientKind, recipientId, recipientSession ?? null, recipientSession ?? null, now, limit).map(parseDelivery);
 }
 
-function claimSql(db: StateDatabase, deliveryId: string, now: number) {
-  const result = db.query("UPDATE perception_signal_deliveries SET status='DELIVERED',attempts=attempts+1,updated_at=? WHERE delivery_id=? AND (status='PENDING' OR status='RETRYING') AND (next_attempt_at IS NULL OR next_attempt_at<=?)").run(now, deliveryId, now);
+const signalClaimLeaseMs = 60_000;
+const defaultClaimOwner = "mcu-dispatcher";
+
+function recoverExpiredClaimsSql(db: StateDatabase, now: number) {
+  db.query(`UPDATE perception_signal_deliveries
+    SET status='RETRYING',next_attempt_at=?,last_error=COALESCE(last_error,'delivery claim expired'),
+        claim_token=NULL,claimed_at=NULL,claim_expires_at=NULL,claimed_by=NULL,updated_at=?
+    WHERE status='DELIVERED' AND claim_expires_at IS NOT NULL AND claim_expires_at<=?`).run(now, now, now);
+}
+
+function claimSql(db: StateDatabase, deliveryId: string, now: number, claimedBy = defaultClaimOwner) {
+  if (!text(claimedBy, 255)) throw new Error("PERCEPTION_SIGNAL_DELIVERY_CLAIM_OWNER_INVALID");
+  recoverExpiredClaimsSql(db, now);
+  const claimToken = randomUuid();
+  const result = db.query(`UPDATE perception_signal_deliveries
+    SET status='DELIVERED',attempts=attempts+1,claim_token=?,claimed_at=?,claim_expires_at=?,claimed_by=?,updated_at=?
+    WHERE delivery_id=? AND (status='PENDING' OR status='RETRYING') AND (next_attempt_at IS NULL OR next_attempt_at<=?)`)
+    .run(claimToken, now, now + signalClaimLeaseMs, claimedBy, now, deliveryId, now);
   if ((result.changes ?? 0) !== 1) return undefined;
   return parseDelivery(db.query<Record<string, unknown>>("SELECT * FROM perception_signal_deliveries WHERE delivery_id=?").get(deliveryId)!);
 }
 
 function settleSql(db: StateDatabase, deliveryId: string, outcome: PerceptionSignalDeliveryOutcome, now: number) {
-  if (!["RETRYING", "DELIVERED", "ACCEPTED", "COMPLETED", "FAILED", "DROPPED"].includes(outcome.status)) throw new Error("PERCEPTION_SIGNAL_DELIVERY_STATUS_INVALID");
+  if (!["RETRYING", "ACCEPTED", "COMPLETED", "FAILED", "DROPPED"].includes(outcome.status)) throw new Error("PERCEPTION_SIGNAL_DELIVERY_STATUS_INVALID");
+  if (!text(outcome.claimToken ?? "", 128)) throw new Error("PERCEPTION_SIGNAL_DELIVERY_CLAIM_REQUIRED");
   if (outcome.error !== undefined && !text(outcome.error, 2048)) throw new Error("PERCEPTION_SIGNAL_DELIVERY_ERROR_INVALID");
   if (outcome.nextAttemptAt !== undefined && (!finite(outcome.nextAttemptAt) || outcome.nextAttemptAt < now)) throw new Error("PERCEPTION_SIGNAL_DELIVERY_TIME_INVALID");
-  const result = db.query("UPDATE perception_signal_deliveries SET status=?,next_attempt_at=?,last_error=?,updated_at=? WHERE delivery_id=?").run(outcome.status, outcome.nextAttemptAt ?? null, outcome.error ?? null, now, deliveryId);
-  if ((result.changes ?? 0) !== 1) throw new Error("PERCEPTION_SIGNAL_DELIVERY_NOT_FOUND");
+  const result = db.query(`UPDATE perception_signal_deliveries
+    SET status=?,next_attempt_at=?,last_error=?,claim_token=NULL,claimed_at=NULL,claim_expires_at=NULL,claimed_by=NULL,updated_at=?
+    WHERE delivery_id=? AND status='DELIVERED' AND claim_token=? AND claim_expires_at>?`)
+    .run(outcome.status, outcome.nextAttemptAt ?? null, outcome.error ?? null, now, deliveryId, outcome.claimToken, now);
+  if ((result.changes ?? 0) !== 1) {
+    const current = db.query<{ status: string; claim_token: string | null; claim_expires_at: number | null }>("SELECT status,claim_token,claim_expires_at FROM perception_signal_deliveries WHERE delivery_id=?").get(deliveryId);
+    if (!current) throw new Error("PERCEPTION_SIGNAL_DELIVERY_NOT_FOUND");
+    if (current.status !== "DELIVERED") throw new Error("PERCEPTION_SIGNAL_DELIVERY_STATE_INVALID");
+    throw new Error("PERCEPTION_SIGNAL_DELIVERY_CLAIM_STALE");
+  }
   return parseDelivery(db.query<Record<string, unknown>>("SELECT * FROM perception_signal_deliveries WHERE delivery_id=?").get(deliveryId)!);
 }
 
@@ -499,7 +535,7 @@ export class SyncPerceptionSignalStore implements PerceptionSignalStore {
   listRecipientPending(recipientKind: PerceptionSignalRecipient["kind"], recipientId: string, recipientSession: string | undefined, now: number, limit: number) { return listRecipientPendingSql(this.db, recipientKind, recipientId, recipientSession, now, limit); }
   getDelivery(deliveryId: string) { const row = this.db.query<Record<string, unknown>>("SELECT * FROM perception_signal_deliveries WHERE delivery_id=?").get(deliveryId); return row ? parseDelivery(row) : undefined; }
   getEvent(eventId: string) { const row = this.db.query<Record<string, unknown>>("SELECT * FROM perception_signal_events WHERE event_id=?").get(eventId); return row ? parseEvent(row) : undefined; }
-  claim(deliveryId: string, now: number) { return claimSql(this.db, deliveryId, now); }
+  claim(deliveryId: string, now: number, claimedBy?: string) { return claimSql(this.db, deliveryId, now, claimedBy); }
   settle(deliveryId: string, outcome: PerceptionSignalDeliveryOutcome, now: number) { return settleSql(this.db, deliveryId, outcome, now); }
   closeForSource(subscriptionId: string, sourceGeneration: string, now: number) {
     const current = this.get(subscriptionId);
@@ -578,6 +614,10 @@ export class AsyncPerceptionSignalStore implements AsyncPerceptionSignalStore {
   append(input: AppendPerceptionSignalInput, now: number) { return appendAsync(this.db, input, now); }
   async listPending(now: number, limit: number) {
     if (!finite(limit) || limit < 1 || limit > 4096) throw new Error("PERCEPTION_SIGNAL_DELIVERY_LIMIT_INVALID");
+    await this.db.query(`UPDATE perception_signal_deliveries
+      SET status='RETRYING',next_attempt_at=?,last_error=COALESCE(last_error,'delivery claim expired'),
+          claim_token=NULL,claimed_at=NULL,claim_expires_at=NULL,claimed_by=NULL,updated_at=?
+      WHERE status='DELIVERED' AND claim_expires_at IS NOT NULL AND claim_expires_at<=?`).run(now, now, now);
     return (await this.db.query<Record<string, unknown>>(`SELECT * FROM perception_signal_deliveries
       WHERE (status='PENDING' OR status='RETRYING') AND (next_attempt_at IS NULL OR next_attempt_at<=?)
       ORDER BY created_at,delivery_id LIMIT ?`).all(now, limit)).map(parseDelivery);
@@ -585,6 +625,10 @@ export class AsyncPerceptionSignalStore implements AsyncPerceptionSignalStore {
   async listRecipientPending(recipientKind: PerceptionSignalRecipient["kind"], recipientId: string, recipientSession: string | undefined, now: number, limit: number) {
     if (!recipientKinds.has(recipientKind) || !text(recipientId, 255) || recipientSession !== undefined && !text(recipientSession, 255)) throw new Error("PERCEPTION_SIGNAL_RECIPIENT_INVALID");
     if (!finite(limit) || limit < 1 || limit > 4096) throw new Error("PERCEPTION_SIGNAL_DELIVERY_LIMIT_INVALID");
+    await this.db.query(`UPDATE perception_signal_deliveries
+      SET status='RETRYING',next_attempt_at=?,last_error=COALESCE(last_error,'delivery claim expired'),
+          claim_token=NULL,claimed_at=NULL,claim_expires_at=NULL,claimed_by=NULL,updated_at=?
+      WHERE status='DELIVERED' AND claim_expires_at IS NOT NULL AND claim_expires_at<=?`).run(now, now, now);
     return (await this.db.query<Record<string, unknown>>(`SELECT * FROM perception_signal_deliveries
       WHERE recipient_kind=? AND recipient_id=? AND (recipient_session=? OR (recipient_session IS NULL AND ? IS NULL))
         AND (status='PENDING' OR status='RETRYING') AND (next_attempt_at IS NULL OR next_attempt_at<=?)
@@ -592,17 +636,35 @@ export class AsyncPerceptionSignalStore implements AsyncPerceptionSignalStore {
   }
   async getDelivery(deliveryId: string) { const row = await this.db.query<Record<string, unknown>>("SELECT * FROM perception_signal_deliveries WHERE delivery_id=?").get(deliveryId); return row ? parseDelivery(row) : undefined; }
   async getEvent(eventId: string) { const row = await this.db.query<Record<string, unknown>>("SELECT * FROM perception_signal_events WHERE event_id=?").get(eventId); return row ? parseEvent(row) : undefined; }
-  async claim(deliveryId: string, now: number) {
-    const result = await this.db.query("UPDATE perception_signal_deliveries SET status='DELIVERED',attempts=attempts+1,updated_at=? WHERE delivery_id=? AND (status='PENDING' OR status='RETRYING') AND (next_attempt_at IS NULL OR next_attempt_at<=?)").run(now, deliveryId, now);
+  async claim(deliveryId: string, now: number, claimedBy = defaultClaimOwner) {
+    if (!text(claimedBy, 255)) throw new Error("PERCEPTION_SIGNAL_DELIVERY_CLAIM_OWNER_INVALID");
+    await this.db.query(`UPDATE perception_signal_deliveries
+      SET status='RETRYING',next_attempt_at=?,last_error=COALESCE(last_error,'delivery claim expired'),
+          claim_token=NULL,claimed_at=NULL,claim_expires_at=NULL,claimed_by=NULL,updated_at=?
+      WHERE status='DELIVERED' AND claim_expires_at IS NOT NULL AND claim_expires_at<=?`).run(now, now, now);
+    const claimToken = randomUuid();
+    const result = await this.db.query(`UPDATE perception_signal_deliveries
+      SET status='DELIVERED',attempts=attempts+1,claim_token=?,claimed_at=?,claim_expires_at=?,claimed_by=?,updated_at=?
+      WHERE delivery_id=? AND (status='PENDING' OR status='RETRYING') AND (next_attempt_at IS NULL OR next_attempt_at<=?)`)
+      .run(claimToken, now, now + signalClaimLeaseMs, claimedBy, now, deliveryId, now);
     if ((result.changes ?? 0) !== 1) return undefined;
     return parseDelivery((await this.db.query<Record<string, unknown>>("SELECT * FROM perception_signal_deliveries WHERE delivery_id=?").get(deliveryId))!);
   }
   async settle(deliveryId: string, outcome: PerceptionSignalDeliveryOutcome, now: number) {
-    if (!["RETRYING", "DELIVERED", "ACCEPTED", "COMPLETED", "FAILED", "DROPPED"].includes(outcome.status)) throw new Error("PERCEPTION_SIGNAL_DELIVERY_STATUS_INVALID");
+    if (!["RETRYING", "ACCEPTED", "COMPLETED", "FAILED", "DROPPED"].includes(outcome.status)) throw new Error("PERCEPTION_SIGNAL_DELIVERY_STATUS_INVALID");
+    if (!text(outcome.claimToken ?? "", 128)) throw new Error("PERCEPTION_SIGNAL_DELIVERY_CLAIM_REQUIRED");
     if (outcome.error !== undefined && !text(outcome.error, 2048)) throw new Error("PERCEPTION_SIGNAL_DELIVERY_ERROR_INVALID");
     if (outcome.nextAttemptAt !== undefined && (!finite(outcome.nextAttemptAt) || outcome.nextAttemptAt < now)) throw new Error("PERCEPTION_SIGNAL_DELIVERY_TIME_INVALID");
-    const result = await this.db.query("UPDATE perception_signal_deliveries SET status=?,next_attempt_at=?,last_error=?,updated_at=? WHERE delivery_id=?").run(outcome.status, outcome.nextAttemptAt ?? null, outcome.error ?? null, now, deliveryId);
-    if ((result.changes ?? 0) !== 1) throw new Error("PERCEPTION_SIGNAL_DELIVERY_NOT_FOUND");
+    const result = await this.db.query(`UPDATE perception_signal_deliveries
+      SET status=?,next_attempt_at=?,last_error=?,claim_token=NULL,claimed_at=NULL,claim_expires_at=NULL,claimed_by=NULL,updated_at=?
+      WHERE delivery_id=? AND status='DELIVERED' AND claim_token=? AND claim_expires_at>?`)
+      .run(outcome.status, outcome.nextAttemptAt ?? null, outcome.error ?? null, now, deliveryId, outcome.claimToken, now);
+    if ((result.changes ?? 0) !== 1) {
+      const current = await this.db.query<{ status: string }>("SELECT status FROM perception_signal_deliveries WHERE delivery_id=?").get(deliveryId);
+      if (!current) throw new Error("PERCEPTION_SIGNAL_DELIVERY_NOT_FOUND");
+      if (current.status !== "DELIVERED") throw new Error("PERCEPTION_SIGNAL_DELIVERY_STATE_INVALID");
+      throw new Error("PERCEPTION_SIGNAL_DELIVERY_CLAIM_STALE");
+    }
     return parseDelivery((await this.db.query<Record<string, unknown>>("SELECT * FROM perception_signal_deliveries WHERE delivery_id=?").get(deliveryId))!);
   }
   async closeForSource(subscriptionId: string, sourceGeneration: string, now: number) {
@@ -629,7 +691,7 @@ export class PerceptionSignalService {
   }
   delivery(deliveryId: string): any { return this.store.getDelivery(deliveryId); }
   event(eventId: string): any { return this.store.getEvent(eventId); }
-  claim(deliveryId: string): any { return this.store.claim(deliveryId, this.now()); }
+  claim(deliveryId: string, claimedBy?: string): any { return this.store.claim(deliveryId, this.now(), claimedBy); }
   settle(deliveryId: string, outcome: PerceptionSignalDeliveryOutcome): any { return this.store.settle(deliveryId, outcome, this.now()); }
   closeForSource(subscriptionId: string, sourceGeneration: string): any { return this.store.closeForSource(subscriptionId, sourceGeneration, this.now()); }
 
@@ -643,9 +705,10 @@ export class PerceptionSignalService {
       const claimed = await this.claim(item.deliveryId);
       if (!claimed) continue;
       try {
-        results.push(await this.settle(claimed.deliveryId, await handler(claimed)));
+        const outcome = await handler(claimed);
+        results.push(await this.settle(claimed.deliveryId, { ...outcome, claimToken: claimed.claimToken }));
       } catch (error) {
-        results.push(await this.settle(claimed.deliveryId, { status: "RETRYING", error: error instanceof Error ? error.message.slice(0, 2048) : "signal delivery failed", nextAttemptAt: this.now() + 1_000 }));
+        results.push(await this.settle(claimed.deliveryId, { status: "RETRYING", claimToken: claimed.claimToken, error: error instanceof Error ? error.message.slice(0, 2048) : "signal delivery failed", nextAttemptAt: this.now() + 1_000 }));
       }
     }
     return results;

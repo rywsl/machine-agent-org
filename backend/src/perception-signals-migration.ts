@@ -60,6 +60,10 @@ const perceptionSignalMigrationStatements = [
   attempts INTEGER NOT NULL DEFAULT 0,
   next_attempt_at BIGINT,
   last_error TEXT,
+  claim_token VARCHAR(128),
+  claimed_at BIGINT,
+  claim_expires_at BIGINT,
+  claimed_by VARCHAR(255),
   created_at BIGINT NOT NULL,
   updated_at BIGINT NOT NULL,
   UNIQUE(event_id, recipient_kind, recipient_id, recipient_session),
@@ -138,10 +142,22 @@ async function repairLegacyEventUniquenessAsync(db: AsyncStateDatabase): Promise
 
 export function migratePerceptionSignals(db: StateDatabase): void {
   for (const statement of perceptionSignalMigrationStatements) db.exec(statement);
+  for (const statement of [
+    "ALTER TABLE perception_signal_deliveries ADD COLUMN claim_token VARCHAR(128)",
+    "ALTER TABLE perception_signal_deliveries ADD COLUMN claimed_at BIGINT",
+    "ALTER TABLE perception_signal_deliveries ADD COLUMN claim_expires_at BIGINT",
+    "ALTER TABLE perception_signal_deliveries ADD COLUMN claimed_by VARCHAR(255)",
+  ]) { try { db.exec(statement); } catch { /* Column already exists. */ } }
   repairLegacyEventUniqueness(db);
 }
 
 export async function migratePerceptionSignalsAsync(db: AsyncStateDatabase): Promise<void> {
   for (const statement of perceptionSignalMigrationStatements) await db.exec(statement);
+  for (const statement of [
+    "ALTER TABLE perception_signal_deliveries ADD COLUMN claim_token VARCHAR(128)",
+    "ALTER TABLE perception_signal_deliveries ADD COLUMN claimed_at BIGINT",
+    "ALTER TABLE perception_signal_deliveries ADD COLUMN claim_expires_at BIGINT",
+    "ALTER TABLE perception_signal_deliveries ADD COLUMN claimed_by VARCHAR(255)",
+  ]) { try { await db.exec(statement); } catch { /* Column already exists. */ } }
   await repairLegacyEventUniquenessAsync(db);
 }

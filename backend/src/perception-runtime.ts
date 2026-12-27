@@ -506,14 +506,15 @@ export class PerceptionRuntime {
     if (!signals) return;
     const handler = this.options.signalDispatch?.[delivery.recipientKind];
     if (handler) {
-      const claimed = await signals.claim(delivery.deliveryId);
+      const claimed = await signals.claim(delivery.deliveryId, `runtime:${entry.id}`);
       if (!claimed) return;
       try {
         await handler({ scope: entry.scope, subscription, event, delivery: claimed });
-        await signals.settle(claimed.deliveryId, { status: "COMPLETED" });
+        await signals.settle(claimed.deliveryId, { status: "COMPLETED", claimToken: claimed.claimToken });
       } catch (error) {
         await Promise.resolve(signals.settle(claimed.deliveryId, {
           status: "RETRYING",
+          claimToken: claimed.claimToken,
           error: error instanceof Error ? error.message.slice(0, 2048) : "signal delivery failed",
           nextAttemptAt: this.now() + 1_000,
         })).catch(() => {});
@@ -525,7 +526,7 @@ export class PerceptionRuntime {
     // projected into the existing durable perception event stream. A session
     // specific recipient remains pending for its owning dispatcher.
     if ((delivery.recipientKind !== "agent" && delivery.recipientKind !== "harness") || delivery.recipientSession !== undefined) return;
-    const claimed = await signals.claim(delivery.deliveryId);
+    const claimed = await signals.claim(delivery.deliveryId, `runtime:${entry.id}`);
     if (!claimed) return;
     const previous = entry.signalProjectedEvents.get(event.eventId);
     const projected = previous !== undefined;
@@ -552,11 +553,12 @@ export class PerceptionRuntime {
       if (delivery.policy === "wake_agent" && saved) {
         await this.options.wake?.event(attemptScope(entry.scope), entry.subscription, saved);
       }
-      await signals.settle(delivery.deliveryId, { status: "ACCEPTED" });
+      await signals.settle(delivery.deliveryId, { status: "ACCEPTED", claimToken: claimed.claimToken });
     } catch (error) {
       if (!projected) entry.signalProjectedEvents.delete(event.eventId);
       await Promise.resolve(signals.settle(delivery.deliveryId, {
         status: "RETRYING",
+        claimToken: claimed.claimToken,
         error: error instanceof Error ? error.message.slice(0, 2048) : "signal projection failed",
         nextAttemptAt: this.now() + 1_000,
       })).catch(() => {});

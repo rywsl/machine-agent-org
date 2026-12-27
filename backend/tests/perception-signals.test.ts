@@ -56,14 +56,47 @@ test("deliveries have independent state and idempotency", () => {
     f.service.establishBaseline(subscription.subscriptionId);
     const created = f.service.append({ subscriptionId: subscription.subscriptionId, eventKey: "visible", signal: "object.visible", sourceGeneration: input.sourceGeneration, observedAt: 10_000 });
     const [first, second] = created.deliveries;
-    expect(f.service.claim(first.deliveryId)?.status).toBe("DELIVERED");
-    expect(f.service.settle(first.deliveryId, { status: "COMPLETED" }).status).toBe("COMPLETED");
+    const firstClaim = f.service.claim(first.deliveryId);
+    expect(firstClaim?.status).toBe("DELIVERED");
+    expect(f.service.settle(first.deliveryId, { status: "COMPLETED", claimToken: firstClaim?.claimToken }).status).toBe("COMPLETED");
     expect(f.service.claim(first.deliveryId)).toBeUndefined();
-    expect(f.service.claim(second.deliveryId)?.status).toBe("DELIVERED");
-    expect(f.service.settle(second.deliveryId, { status: "RETRYING", error: "temporary", nextAttemptAt: 11_000 }).status).toBe("RETRYING");
+    const secondClaim = f.service.claim(second.deliveryId);
+    expect(secondClaim?.status).toBe("DELIVERED");
+    expect(f.service.settle(second.deliveryId, { status: "RETRYING", claimToken: secondClaim?.claimToken, error: "temporary", nextAttemptAt: 11_000 }).status).toBe("RETRYING");
     expect(f.service.pending()).toHaveLength(0);
     f.advance(1_000);
     expect(f.service.pending()).toHaveLength(1);
+  } finally { f.db.close(); }
+});
+
+test("delivery claims recover after expiry and stale settlements are rejected", () => {
+  const f = fixture();
+  try {
+    const subscription = f.service.create(input);
+    f.service.establishBaseline(subscription.subscriptionId);
+    const created = f.service.append({ subscriptionId: subscription.subscriptionId, eventKey: "expired", signal: "object.visible", sourceGeneration: input.sourceGeneration, observedAt: 10_000 });
+    const first = created.deliveries[0]!;
+    const claim = f.service.claim(first.deliveryId, "worker-a");
+    expect(claim?.claimToken).toBeString();
+    f.advance(60_001);
+    expect(f.service.pending()).toContainEqual(expect.objectContaining({ deliveryId: first.deliveryId, status: "RETRYING" }));
+    expect(() => f.service.settle(first.deliveryId, { status: "COMPLETED", claimToken: claim?.claimToken })).toThrow("PERCEPTION_SIGNAL_DELIVERY_STATE_INVALID");
+    const reclaimed = f.service.claim(first.deliveryId, "worker-b");
+    expect(reclaimed?.claimToken).not.toBe(claim?.claimToken);
+    expect(() => f.service.settle(first.deliveryId, { status: "COMPLETED", claimToken: claim?.claimToken })).toThrow("PERCEPTION_SIGNAL_DELIVERY_CLAIM_STALE");
+    expect(f.service.settle(first.deliveryId, { status: "COMPLETED", claimToken: reclaimed?.claimToken }).status).toBe("COMPLETED");
+  } finally { f.db.close(); }
+});
+
+test("delivery settle cannot overwrite a terminal receipt", () => {
+  const f = fixture();
+  try {
+    const subscription = f.service.create(input);
+    f.service.establishBaseline(subscription.subscriptionId);
+    const created = f.service.append({ subscriptionId: subscription.subscriptionId, eventKey: "terminal", signal: "object.visible", sourceGeneration: input.sourceGeneration, observedAt: 10_000 });
+    const claim = f.service.claim(created.deliveries[0]!.deliveryId)!;
+    f.service.settle(claim.deliveryId, { status: "COMPLETED", claimToken: claim.claimToken });
+    expect(() => f.service.settle(claim.deliveryId, { status: "RETRYING", claimToken: claim.claimToken, nextAttemptAt: 11_000 })).toThrow("PERCEPTION_SIGNAL_DELIVERY_STATE_INVALID");
   } finally { f.db.close(); }
 });
 

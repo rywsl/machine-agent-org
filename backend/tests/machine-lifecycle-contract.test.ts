@@ -219,6 +219,9 @@ test("MRL recovery events are executable and remain generation fenced", () => {
 test("configuration failure and timeout recovery events preserve epoch fencing", () => {
   let task = createConfigurationTask({ id: "config-recovery", machineId: "machine-orders", owner: operator, ...times });
   task = transitionConfigurationTask(task, { type: "start", actor: operator, expectedEpoch: 0, at: times.claimBy });
+  const unknown = transitionConfigurationTask(task, { type: "unknown_effect", actor: operator, expectedEpoch: 0, reason: "external_effect_unknown", at: times.progressBy });
+  expect(unknown.status).toBe("configuring");
+  expect(unknown.pendingRecoveryEvent).toBe("unknown_effect");
   task = transitionConfigurationTask(task, { type: "failure", actor: operator, expectedEpoch: 0, reason: "watchdog_failure", at: times.progressBy });
   expect(task.status).toBe("failed");
   expect(() => transitionConfigurationTask(task, { type: "timeout", actor: operator, expectedEpoch: 1, reason: "stale", at: times.progressBy })).toThrow();

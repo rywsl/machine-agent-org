@@ -260,7 +260,7 @@ export function transitionConfigurationTask(task: ConfigurationTask, event: Conf
   if (event.type === "publish" && !identifier(event.releaseId)) invalid("release_id");
   const advancesEpoch = event.type === "reconfigure"
     || event.type === "start" && (task.status === "failed" || task.status === "reconfigure_required");
-  return { ...task, status: next, nextWakeAt: task.progressBy,
+  return { ...task, status: event.type === "unknown_effect" ? task.status : next, nextWakeAt: task.progressBy,
     ...(event.type === "unknown_effect" ? { pendingRecoveryEvent: "unknown_effect" as const } : { pendingRecoveryEvent: undefined }),
     ...(advancesEpoch && { epoch: task.epoch + 1 }),
     ...(event.type === "reconfigure" && { executor: undefined, writer: undefined }),

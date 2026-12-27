@@ -3,6 +3,7 @@ import { DesktopSharingHub, type RemoteDesktopRegistration } from "./desktop-sha
 import { CrossDeskDeviceRegistry } from "./crossdesk-device-registry";
 import { crossDeskDeviceApiPath, handleCrossDeskDeviceApi } from "./crossdesk-device-http";
 import { hostRelease } from "./crossdesk-release";
+import type { CrossDeskReleaseConfigSource } from "./crossdesk-release";
 import { CrossDeskDeviceBootstrapLease, CrossDeskDeviceLease, crossDeskDeviceHeartbeat, type CrossDeskDeviceBootstrap, type CrossDeskDeviceRegistration } from "./crossdesk-device-lease";
 import { crossDeskProjectionSources, type CrossDeskProjectionPeer } from "./crossdesk-device-source";
 import type { ClusterCapabilityProjectionResolver, ClusterCapabilityTargetResolver } from "./capabilities/cluster";
@@ -512,7 +513,7 @@ interface BackendAppOptions {
   /** Host-side registration receipt returned by CrossDesk device bootstrap. */
   crossdeskDeviceRegistration?: CrossDeskDeviceRegistration;
   crossdeskDeviceBootstrap?: CrossDeskDeviceBootstrap;
-  crossdeskRelease?: { publicKey: string; manifest: string; requireChannel?: boolean };
+  crossdeskRelease?: CrossDeskReleaseConfigSource;
   dbPath?: string;
   legacyPath?: string;
   runtime?: RuntimeProbe | ContainerProvider;
@@ -5666,11 +5667,9 @@ function scopedEventVisible(principal: AuthPrincipal, store: EventLookups, event
 }
 
 export function startServer(options: BackendAppOptions & { port?: number; hostname?: string } = {}) {
-  const releaseConfigured = Boolean(options.crossdeskRelease?.manifest || process.env.MAO_CROSSDESK_MANIFEST);
   const configured = withClusterNodeDefaults({
     ...options,
-    desktopAutoStart: options.desktopAutoStart ?? (process.env.MAO_DESKTOP_AUTOSTART === "1"
-      || releaseConfigured && process.env.MAO_DESKTOP_AUTOSTART !== "0"),
+    desktopAutoStart: options.desktopAutoStart ?? process.env.MAO_DESKTOP_AUTOSTART === "1",
   });
   const nodeIdentity = new ClusterNodeIdentity(readClusterNodeConfig(process.env));
   const clusterNodeRegistry = new ClusterNodeRegistry(join(nodeIdentity.config.stateRoot, "cluster", "nodes.sqlite"));

@@ -40,6 +40,7 @@ const asPublic=(repo:Repository,hostBindings:unknown[])=>({
   repoId:repo.id,generation:repo.generation,refs:repo.refs,
   tokens:repo.grants.map(({id,write,expiresAt})=>({id,write,expiresAt})),
   remote:repo.remote && {id:repo.remote.id,url:repo.remote.url,account:repo.remote.account,login:repo.remote.login,
+    ...(repo.remote.login === "manager" ? {migrationRequired:true,credentialProvider:"git-credential-manager"} : {}),
     hostBinding:repo.remote.hostBinding&&publicBinding(repo.remote.hostBinding),
     write:repo.remote.write,autoFetchMinutes:repo.remote.autoFetchMinutes,expiresAt:repo.remote.expiresAt,
     authorization:repo.remote.auth?.status,accessExpiry:repo.remote.auth?.accessExpiry},
@@ -85,6 +86,7 @@ export class GitGateway {
   async syncDue() {return this.connections.syncDue();}
 
   async sourceCredentials(url:string,preferredId?:string) {return this.identities.credentials(url,preferredId);}
+  async sourceAuthMaterials(url:string,preferredId?:string) {return this.identities.authMaterials(url,preferredId);}
   async recordSourceCredential(url:string,identityId:string) {return this.identities.recordSuccess(url,identityId);}
 
   async lfsBatch(target:Repository,pointer:{oid:string;size:number},authorize:()=>Promise<void>) {
@@ -103,7 +105,10 @@ export class GitGateway {
       if(request.method==="GET" && match[1]==="repositories") {
         const rows=await this.db.query("SELECT repo_id FROM management_git_repositories ORDER BY repo_id").all();
         const choices=await gitHostChoices(this);
-        return json({gitAvailable:Boolean(Bun.which("git")),repositories:await Promise.all(rows.map(async r=>asPublic(await loadRepository(this.db,r.repo_id),choices.get(r.repo_id)??[])))});
+        // Git is provided by the built-in TypeScript engine. Keep the legacy
+        // boolean for older clients, but do not derive it from PATH or a
+        // machine executable probe.
+        return json({gitEngine:"typescript",gitAvailable:true,repositories:await Promise.all(rows.map(async r=>asPublic(await loadRepository(this.db,r.repo_id),choices.get(r.repo_id)??[])))});
       }
       if(request.method==="GET" && match[1]==="identities") return json({identities:await this.identities.list()});
       if(request.method!=="POST" || !request.headers.get("content-type")?.toLowerCase().startsWith("application/json"))return json({code:"GIT_JSON_REQUIRED"},400);

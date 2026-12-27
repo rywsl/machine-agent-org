@@ -19,6 +19,17 @@ export type Connection={
 type Input=Record<string,unknown>;
 const forbidden=()=>rejectManagement("GIT_LOGIN_REQUIRED");
 
+/**
+ * Git Credential Manager is retained as a readable legacy value so existing
+ * rows can be migrated and revoked. It is never an executable credential
+ * provider for the TypeScript Git engine.
+ */
+export function legacyCredentialStatus(login: Connection["login"]) {
+  return login === "manager"
+    ? { migrationRequired: true, credentialProvider: "git-credential-manager" as const }
+    : undefined;
+}
+
 export function parseRemote(raw:unknown,login:Connection["login"],account:string) {
   if(typeof raw!=="string" || raw.length>1000 || !/^(?:https|ssh):\/\/[a-zA-Z0-9_.:@-]+\/[a-zA-Z0-9_./-]+$/.test(raw)
     || raw.includes("..") || raw.includes("/./"))rejectManagement("GIT_REMOTE_INVALID");
@@ -46,6 +57,11 @@ export class GitConnections {
   }
 
   private async check(db:DB,repo:Repository,expected:Connection,write=false,locked=false) {
+    if(expected.login==="manager")rejectManagement("GIT_CREDENTIAL_PROVIDER_UNSUPPORTED");
+    // SSH credentials are consumed by the paired-host structured transport.
+    // A direct repository connection must never fall through to an empty
+    // environment and accidentally invoke a workstation helper.
+    if(expected.login==="ssh-agent"&&!expected.hostBinding)rejectManagement("GIT_TRANSPORT_UNSUPPORTED");
     // Host service renewals take the host lock before the repository lock.
     await verifyGitBinding(this.gateway,db,repo.id,expected);
     if(locked)repo=await loadRepository(db,repo.id,true);
@@ -66,7 +82,8 @@ export class GitConnections {
     // Authentication is passed as structured material to GitTransport. Keep
     // the old return shape only for source compatibility with callers that
     // still pass an environment object to GitProjection.
-    if(remote.login==="manager"||remote.login==="ssh-agent")return hostGitEnv(remote.login,remote.account);
+    if(remote.login==="manager")rejectManagement("GIT_CREDENTIAL_PROVIDER_UNSUPPORTED");
+    if(remote.login==="ssh-agent")rejectManagement("GIT_TRANSPORT_UNSUPPORTED");
     if(remote.login==="token" || remote.auth) await this.httpAuthorization(id,remote);
     return {};
   }
@@ -100,6 +117,7 @@ export class GitConnections {
       const login=data.login;
       if(login!=="public" && login!=="token" && login!=="manager" && login!=="ssh-agent"&&login!=="deploy-key"
         && login!=="github-app" && login!=="gitlab-oauth")rejectManagement("GIT_LOGIN_INVALID");
+      if(login==="manager")rejectManagement("GIT_CREDENTIAL_PROVIDER_UNSUPPORTED");
       const deploy=login==="deploy-key";
       if(deploy&&(!data.hostBinding||Object.keys(data).some(k=>!["repoId","requestId","login","write","hostBinding","ttlSeconds","autoFetchMinutes"].includes(k))))
         rejectManagement("GIT_HOST_GRANT_INVALID");

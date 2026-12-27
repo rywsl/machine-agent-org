@@ -9,7 +9,6 @@ import { ForemanSources } from "../src/foreman-sources";
 
 const repository = "https://github.com/owner/repo.git";
 const archive = async (name = "repo-main/README.md") => Buffer.from(await createZip(new Map([[name, Buffer.from("source")]])));
-const noCommands = async () => { throw new Error("Git and external extractors must not be used"); };
 const unavailableTransport = { fetch: async () => { throw new Error("transport unavailable"); } };
 
 function checkoutTransport(options: {
@@ -43,7 +42,6 @@ test("source fetcher uses a persistent GitHub archive cache when Git is unavaila
         if (String(input).includes("api.github.com")) return new Response(JSON.stringify({ default_branch: "main" }), { status: 200 });
         return new Response(new Uint8Array(await archive()), { status: 200 });
       },
-      runner: noCommands,
     });
     const first = await fetcher.fetch("https://github.com/owner/repo.git");
     expect(first.tool).toBe("github-archive");
@@ -72,7 +70,6 @@ test("source fetcher rejects unsafe archive paths and unsupported repositories w
       fetcher: async (input) => String(input).includes("api.github.com")
         ? new Response(JSON.stringify({ default_branch: "main" }), { status: 200 })
         : new Response(new Uint8Array(malicious), { status: 200 }),
-      runner: noCommands,
     });
     await expect(unsafe.fetch("https://github.com/owner/repo")).rejects.toThrow("unsafe path");
 
@@ -87,7 +84,7 @@ test("GitHub ZIP rejects links, reserved paths and oversized downloads or expans
   const root = mkdtempSync(join(tmpdir(), "mao-source-archive-"));
   try {
     const fixture = (zip: Buffer, limit = 4096, headers?: HeadersInit) => new SourceFetcher({
-      cacheRoot: root, transport: unavailableTransport, runner: noCommands, archiveLimitBytes: limit,
+      cacheRoot: root, transport: unavailableTransport, archiveLimitBytes: limit,
       fetcher: async input => String(input).includes("api.github.com")
         ? Response.json({default_branch:"main"}) : new Response(new Uint8Array(zip), {headers}),
     });
@@ -116,7 +113,7 @@ test("only native Foreman execution without Git fetches a declared GitHub archiv
     sources: [{ id: "r", projectId: "p", kind: "repo_url" as const, repoUrl: repository, metadata: {}, createdAt: "" }] };
   let requests = 0;
   let failure = true;
-  const provider = () => new SourceFetcher({cacheRoot:root, transport: unavailableTransport, runner:noCommands,
+  const provider = () => new SourceFetcher({cacheRoot:root, transport: unavailableTransport,
     fetcher: async input => {
       requests++;
       if (failure) return new Response(null, {status:403});

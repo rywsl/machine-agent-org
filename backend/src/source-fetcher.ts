@@ -19,17 +19,8 @@ export type SourceFetcherOptions = {
   fetcher?: typeof fetch;
   transport?: GitRemoteTransport;
   authResolver?: (url: string, identityId?: string) => Promise<GitAuthMaterial[]>;
-  /** @deprecated retained for fixture compatibility. Native Git is never used. */
-  runner?: unknown;
   archiveLimitBytes?: number;
-  identityResolver?: (url: string, identityId?: string) => Promise<GitCredentialAttempt[]>;
   identitySuccess?: (url: string, identityId: string) => Promise<void>;
-};
-
-export type GitCredentialAttempt = {
-  identityId: string;
-  env: Record<string, string>;
-  headers?: Record<string, string>;
 };
 
 export class SourceToolUnavailableError extends Error {

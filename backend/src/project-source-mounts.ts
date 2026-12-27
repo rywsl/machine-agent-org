@@ -6,7 +6,7 @@ import { authoredProjectSourceFormat, extractAuthoredProjectSource, readAuthored
 import { digestBytes } from "./legacy/foundation";
 import type { Project } from "./models";
 import { projectSourceFacts, repositoryReference, requirementsOnlySourceReady } from "./project-sources";
-import { SourceFetcher, type GitCredentialAttempt } from "./source-fetcher";
+import { SourceFetcher } from "./source-fetcher";
 import type { GitAuthMaterial } from "./git-credentials";
 
 export type ProjectSourceMount = { source: string; index: number };
@@ -62,8 +62,6 @@ export interface PrepareProjectSourcesOptions {
   authResolver?: (url: string, identityId?: string) => Promise<GitAuthMaterial[]>;
   /** Permission scoped to a native Foreman execution. Never passed by planning or verification. */
   githubArchiveSignal?: AbortSignal;
-  /** Resolve an optional persisted Git identity for source cloning. */
-  identityResolver?: (url: string, identityId?: string) => Promise<GitCredentialAttempt[]>;
   /** Record a successful source clone identity. */
   identitySuccess?: (url: string, identityId: string) => Promise<void>;
 }

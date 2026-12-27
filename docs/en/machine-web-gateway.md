@@ -24,6 +24,8 @@ http://127.0.0.1:9101/
 
 As Foreman, read `generation`, `desired` and `observed` through `machine.instance.inspect`. Call `machine.instance.stop`, `machine.instance.start` or `machine.instance.restart` with the same system and Machine IDs, a unique `requestId` and the last generation as `expectedGeneration`. Reuse those values if the reply is lost. Check `observed` to confirm completion.
 
+Scoped viewer identities may also inspect the instance, Machine development state and history, policy previews, and all lifecycle inspection surfaces. They cannot use workspaces, start or stop instances, publish releases, or perform other writes.
+
 After a manual stop, the approved address stays reserved and returns 503 across MAO restarts. Explicitly start or restart the instance before publishing again. Keep the original host's exit records intact while the status is `reconciling`.
 
 ## Custom readiness checks

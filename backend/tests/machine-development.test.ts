@@ -520,6 +520,39 @@ test("selected Machine commits ignore other disk edits but approval covers every
   } finally {store.close();await rm(root,{recursive:true,force:true,maxRetries:3});}
 });
 
+test("viewer actors can inspect every declared Machine read operation but cannot mutate", async () => {
+  const root = mkdtempSync(join(tmpdir(), "mao-machine-viewer-read-"));
+  const store = new SqliteStore(":memory:", ":memory:");
+  const blob = new LocalBlobProvider(join(root, "cas"));
+  try {
+    const system = store.createBusinessSystem({ name: "Viewer reads" });
+    const foreman: MachineActor = { role: "foreman", id: "foreman-viewer", businessSystemId: system.id };
+    const viewer: MachineActor = { role: "viewer", id: "viewer-1", businessSystemId: system.id };
+    const service = new MachineDevelopment({ root, store, blob });
+    const record = await service.execute("machine.dev.create", { systemId: system.id, name: "Inspectable" }, foreman) as MachineDevelopmentRecord;
+    const args = { systemId: system.id, machineId: record.machineId };
+    const readResults = await Promise.all([
+      service.execute("machine.dev.status", args, viewer),
+      service.execute("machine.dev.history", args, viewer),
+      service.execute("machine.lifecycle.inspect", args, viewer),
+      service.execute("machine.runtime.inspect", args, viewer),
+      service.execute("machine.local.inspect", args, viewer),
+    ]);
+    expect(readResults[0]).toMatchObject({ machineId: record.machineId });
+    expect(readResults[1]).toMatchObject({ branches: expect.any(Array), commits: expect.any(Array) });
+    expect(readResults[2]).toMatchObject({ machineId: record.machineId });
+    expect(readResults[3]).toMatchObject({ machineId: record.machineId });
+    expect(readResults[4]).toMatchObject({ machineId: record.machineId });
+    await expect(service.execute("machine.dev.request", { ...args, scope: { onManagementPort: true, access: "machine", publishers: [] }, reason: "write" }, viewer))
+      .rejects.toHaveProperty("code", "MACHINE_DEVELOPMENT_FORBIDDEN");
+    await expect(service.execute("machine.lifecycle.create", { ...args, taskId: "task-viewer", claimBy: new Date(Date.now() + 1000).toISOString(), progressBy: new Date(Date.now() + 2000).toISOString(), totalDeadline: new Date(Date.now() + 3000).toISOString() }, viewer))
+      .rejects.toHaveProperty("code", "MACHINE_DEVELOPMENT_FORBIDDEN");
+  } finally {
+    store.close();
+    await rm(root, { recursive: true, force: true, maxRetries: 3 });
+  }
+});
+
 test("Machine configuration tasks persist through the lifecycle API and bind the published release", async () => {
   const root = mkdtempSync(join(tmpdir(), "mao-machine-lifecycle-api-"));
   const store = new SqliteStore(":memory:", ":memory:");

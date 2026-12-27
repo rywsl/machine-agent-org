@@ -81,6 +81,8 @@ Web Machine 的厂长使用 `machine.policy.validate` 读取基线和候选检�
 
 厂长使用受信邮箱，开发型 Operator 通过 `machine.mjs` 和 `MAO_MACHINE_WORKSPACE` 工作。操作使用 `machine.dev.` 前缀，按 `systemId` 和目标 `machineId` 定位。
 
+具有目标业务范围的 viewer 只读身份可以调用所有声明为 read 的 Machine 操作，包括开发状态与历史、策略预览、实例检查以及 configuration、runtime 和 local lifecycle 检查。viewer 不能调用 Git 工作区、生命周期写入、实例控制或发布操作。只读结果仍按业务系统和项目范围过滤。
+
 配置监管使用 `machine.lifecycle.inspect`、`machine.lifecycle.create` 和 `machine.lifecycle.transition`。创建任务时明确 `taskId`、`mode=default|custom`、领取截止时间、进展截止时间和总截止时间。任务负责人从当前 Operator 或 Foreman 身份派生，不能在请求中伪造。`handoff` 只能把责任交给同一业务上下文的 Foreman。`approve` 固定 `revision`，`publish` 固定 `releaseId`。任务引用由 Machine 和任务编号计算，交接、失败重试和重新配置都会推进责任 epoch，旧配置回合不能继续写入新配置阶段。重新配置会清理旧 executor/writer，新的 `start` 重新绑定执行者。退役任务进入历史清单。存在配置任务的 Machine 只有在任务为 `published`、修订匹配待发布提交且发布编号未被占用时才能上线。发布版本会携带同一 `configurationTaskRef`，实例检查结果和后续运行回执应沿用该引用。
 
 Web、桌面、Inside、应用 MCP、本机原生应用和其他本机 Machine 能力共用运行时生命周期合同。每个能力记录 `kind`、责任人、generation、配置引用、可选 release 和证据。启动、就绪、降级、阻塞、停止、退役和责任交接都必须核对当前 generation、责任人和截止时间。存在活动 `configurationTask` 时，`machine.runtime.create` 在省略 `configurationRef` 时自动绑定该任务的 `configurationTaskRef`，显式提供的摘要必须一致。`ready` 只在配置引用经过摘要校验且不改变已有摘要时成立，旧 generation 不能恢复或写入新实例。

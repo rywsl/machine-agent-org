@@ -503,7 +503,7 @@ export class MachineDevelopment {
     if(optionsWrite.includes(op))await this.guard();
     const systemId = args.systemId ?? actor.businessSystemId;
     if (!machineIdentifier(systemId)) machineFailure("MACHINE_DEVELOPMENT_INVALID", "需要指定业务系统");
-    if (actor.role === "viewer" && !["machine.dev.list", "machine.dev.status", "machine.lifecycle.inspect"].includes(op)) {
+    if (actor.role === "viewer" && !isMachineDevelopmentRead(op)) {
       machineFailure("MACHINE_DEVELOPMENT_FORBIDDEN", "当前身份不能操作 Git 或上线审批");
     }
     if (op === "machine.dev.create") return this.create(args, actor, systemId);
@@ -679,7 +679,7 @@ export class MachineDevelopment {
       return { machineId, task: { ...next, ref: configurationTaskRef(next) } };
     }
     if (op.startsWith("machine.instance.")) {
-      this.requireForeman(actor);
+      if (op !== "machine.instance.inspect") this.requireForeman(actor);
       if (!this.options.instance || !state.approval || !state.active)
         machineFailure("MACHINE_RUNTIME_UNAVAILABLE","需要已批准且已发布的 Web Machine");
       if (op==="machine.instance.inspect") return this.options.instance(record,false);
@@ -726,7 +726,9 @@ export class MachineDevelopment {
       return record;
     }
     if (op === "machine.dev.decide") return this.decide(record, row, args, actor);
-    if (op.startsWith("machine.policy.")) this.requireForeman(actor);
+    if (op.startsWith("machine.policy.") && !["machine.policy.validate", "machine.policy.simulate", "machine.policy.diff", "machine.policy.explain"].includes(op)) {
+      this.requireForeman(actor);
+    }
     const git = new MachineGit(this.options.root, machineId, this.options.blob, false);
     await git.openVersions(state);
     if (op.startsWith("machine.policy.")) return this.policy(git,record,row,op,args,actor);

@@ -28,7 +28,7 @@ export interface OperatorBindingView {
 
 export interface GraphNode {
   id: string;
-  type: "workarea" | "operator" | "machine";
+  type: "workarea" | "operator" | "machine" | "interactive_interface";
   group: string;
   label: string;
   position: { x: number; y: number };
@@ -66,7 +66,7 @@ export interface GraphEdge {
   id: string;
   source: string;
   target: string;
-  kind: "material" | "condition" | "default" | "aggregate" | string;
+  kind: "material" | "condition" | "default" | "aggregate" | "interactive_interface" | string;
   condition?: string | null;
   status?: string;
   metadata?: Record<string, unknown>;

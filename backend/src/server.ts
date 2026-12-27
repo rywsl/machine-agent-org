@@ -88,6 +88,7 @@ import { cancelForemanPatrolPath, experienceReviewNotSkippable, invalidExperienc
   scheduledPatrolId, scheduledPatrolLimit, scheduledTaskAccessDenied, scheduledTasksPath, skipExperienceReviewPath } from "./scheduled-tasks";
 import { businessResourceRoutes, recoverBusinessResourceWaits } from "./business-resource-grants";
 import { continuationChanged, continuationSource, factoryAdmissionFailure, factoryJoin, invalidContinuation, invalidFactoryJoin, isFactoryJoin } from "./factory-run";
+import type { InteractiveInterfaceProjection } from "./interactive-interface";
 import { factoryTargetUnavailable, type FactoryRunContinuation } from "./factory-run";
 import { prepareProjectSources, type PrepareProjectSources } from "./project-source-mounts";
 import { repositoryReference } from "./project-sources";
@@ -4916,9 +4917,25 @@ function graphProjection(store: SqliteStore, scope: string, workarea: string | n
           ...(unit ? { operatorBinding: operatorBindingView(unit, profiles) } : {}),
         };
       });
+      const interactive = readInteractiveInterfaceProjection(store, workarea);
+      const interfaceNodes = interactive.map((item, offset) => ({
+        id: item.id, type: "interactive_interface" as const, group: selectedSystem.id,
+        label: item.name, position: { x: 780, y: 130 + offset * 180 },
+        status: item.runtime?.observedStatus ?? item.status,
+        metadata: { description: item.description, interfaceId: item.id, binding_count: item.bindings.length,
+          desiredStatus: item.desiredStatus, ...(item.runtime?.runtimeError ? { runtimeError: item.runtime.runtimeError } : {}) },
+      }));
+      const unitNodeById = new Map(nodes.map(node => [String(node.productionUnitId ?? node.id), String(node.id)]));
+      const interfaceEdges = interactive.flatMap(item => item.bindings.flatMap(binding => {
+        const target = unitNodeById.get(binding.productionUnitId);
+        return target ? [{ id: `interactive-interface:${item.id}:${binding.id}`, source: item.id, target,
+          kind: "interactive_interface", status: binding.role === "required" ? (item.runtime?.observedStatus ?? item.status) : "ready",
+          metadata: { virtual: true, interfaceId: item.id, bindingId: binding.id, productionUnitId: binding.productionUnitId,
+            access: binding.access, role: binding.role } }] : [];
+      }));
       return {
-        scope: "workarea", id: workarea, title: selectedSystem.name, nodes,
-        edges: architectureGraph(architecture).edges,
+        scope: "workarea", id: workarea, title: selectedSystem.name, nodes: [...nodes, ...interfaceNodes],
+        edges: [...architectureGraph(architecture).edges, ...interfaceEdges],
         metadata: {
           ...packageProjection(selectedSystem),
           productionArchitecture: architecture,
@@ -5001,7 +5018,22 @@ function graphProjection(store: SqliteStore, scope: string, workarea: string | n
       ...(released ? { graphReleaseId: selectedSystem.metadata.graphReleaseId } : {}),
       ...(inputParameters.length ? { inputParameters } : {}),
     } : undefined;
-    return { scope: "workarea", id: workarea, title: selectedSystem?.name ?? workarea, nodes, edges,
+    const interactive = readInteractiveInterfaceProjection(store, workarea);
+    const interfaceNodes = interactive.map((item, offset) => ({
+      id: item.id, type: "interactive_interface" as const, group: workarea,
+      label: item.name, position: { x: 780, y: 130 + offset * 180 },
+      status: item.runtime?.observedStatus ?? item.status,
+      metadata: { description: item.description, interfaceId: item.id, binding_count: item.bindings.length,
+        desiredStatus: item.desiredStatus, ...(item.runtime?.runtimeError ? { runtimeError: item.runtime.runtimeError } : {}) },
+    }));
+    const interfaceEdges = interactive.flatMap(item => item.bindings.flatMap(binding => {
+      const target = nodes.find(node => node.id === binding.productionUnitId || node.metadata?.productionUnitId === binding.productionUnitId)?.id;
+      return target ? [{ id: `interactive-interface:${item.id}:${binding.id}`, source: item.id, target,
+        kind: "interactive_interface", status: binding.role === "required" ? (item.runtime?.observedStatus ?? item.status) : "ready",
+        metadata: { virtual: true, interfaceId: item.id, bindingId: binding.id, productionUnitId: binding.productionUnitId,
+          access: binding.access, role: binding.role } }] : [];
+    }));
+    return { scope: "workarea", id: workarea, title: selectedSystem?.name ?? workarea, nodes: [...nodes, ...interfaceNodes], edges: [...edges, ...interfaceEdges],
       ...(workareaMetadata ? { metadata: workareaMetadata } : {}) };
   }
   return businessFactoryGraphProjection(store);
@@ -5023,7 +5055,48 @@ function businessFactoryGraphProjection(store: SqliteStore, principal?: AuthPrin
       can_delete: !principal || canMutate(principal, "foreman") && canAccessSystem(principal, system.id),
     },
   }));
-  return { scope: "factory", id: "factory", title: "工厂", nodes, edges: factoryLinkEdges(store.listFactoryLinks(), new Set(nodes.map((node) => node.id))) };
+  const interfaces = readInteractiveInterfaceProjection(store);
+  const interfaceNodes = interfaces.map((item, offset) => ({ id: item.id, type: "interactive_interface" as const, group: "factory",
+    label: item.name, position: { x: 180 + ((systems.length + offset) % 3) * 300, y: 160 + Math.floor((systems.length + offset) / 3) * 200 },
+    status: item.runtime?.observedStatus ?? item.status,
+    metadata: { description: item.description, interfaceId: item.id, binding_count: item.bindings.length,
+      desiredStatus: item.desiredStatus, ...(item.runtime?.runtimeError ? { runtimeError: item.runtime.runtimeError } : {}) } }));
+  const interfaceEdges = interfaces.flatMap(item => item.bindings.map(binding => ({ id: `interactive-interface:${item.id}:${binding.id}`,
+    source: item.id, target: binding.businessSystemId, kind: "interactive_interface", metadata: { virtual: true,
+      interfaceId: item.id, bindingId: binding.id, productionUnitId: binding.productionUnitId, access: binding.access, role: binding.role } })));
+  const ids = new Set([...nodes, ...interfaceNodes].map((node) => node.id));
+  return { scope: "factory", id: "factory", title: "工厂", nodes: [...nodes, ...interfaceNodes],
+    edges: [...factoryLinkEdges(store.listFactoryLinks(), new Set(nodes.map((node) => node.id))), ...interfaceEdges.filter(edge => ids.has(edge.target))] };
+}
+
+function readInteractiveInterfaceProjection(store: SqliteStore, businessSystemId?: string): InteractiveInterfaceProjection[] {
+  try {
+    const where = businessSystemId ? "WHERE b.business_system_id=?" : "";
+    const rows = store.db.query<any>(`SELECT i.id,i.name,i.description,i.status,i.desired_status,i.active_release_id,i.metadata,
+      i.created_at,i.updated_at,b.id AS binding_id,b.business_system_id,b.production_unit_id,b.binding_role,b.access_mode,b.metadata AS binding_metadata,
+      r.generation,r.instance_ref,r.release_id,r.observed_status,r.runtime_error,r.next_wake_at,r.updated_at AS runtime_updated_at
+      FROM interactive_interfaces i JOIN interactive_interface_bindings b ON b.interface_id=i.id
+      LEFT JOIN interactive_interface_runtime r ON r.interface_id=i.id ${where}
+      ORDER BY i.created_at,i.id,b.created_at,b.id`).all(...(businessSystemId ? [businessSystemId] : []));
+    const byId = new Map<string, InteractiveInterfaceProjection>();
+    for (const row of rows) {
+      let item = byId.get(String(row.id));
+      if (!item) {
+        let metadata: Record<string, unknown> = {};
+        try { const parsed = JSON.parse(String(row.metadata ?? "{}")); if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) metadata = parsed; } catch {}
+        item = { id: String(row.id), name: String(row.name), ...(row.description ? { description: String(row.description) } : {}),
+          status: row.status, desiredStatus: row.desired_status, ...(row.active_release_id ? { activeReleaseId: String(row.active_release_id) } : {}), metadata,
+          createdAt: String(row.created_at), updatedAt: String(row.updated_at), bindings: [] } as InteractiveInterfaceProjection;
+        if (row.observed_status) item.runtime = { interfaceId: item.id, generation: Number(row.generation ?? 0), ...(row.instance_ref ? { instanceRef: String(row.instance_ref) } : {}),
+          ...(row.release_id ? { releaseId: String(row.release_id) } : {}), observedStatus: row.observed_status, ...(row.runtime_error ? { runtimeError: String(row.runtime_error) } : {}),
+          ...(row.next_wake_at ? { nextWakeAt: String(row.next_wake_at) } : {}), updatedAt: String(row.runtime_updated_at ?? row.updated_at) };
+        byId.set(item.id, item);
+      }
+      item.bindings.push({ id: String(row.binding_id), interfaceId: item.id, businessSystemId: String(row.business_system_id), productionUnitId: String(row.production_unit_id),
+        role: row.binding_role, access: row.access_mode, metadata: {}, createdAt: String(row.created_at) });
+    }
+    return [...byId.values()];
+  } catch { return []; }
 }
 
 export function validateDag(value: unknown): string | undefined {

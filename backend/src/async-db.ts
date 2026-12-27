@@ -6429,4 +6429,3 @@ export async function openAsyncBusinessStore(storage: AsyncStorageProviders, opt
   const { AsyncProviderStateDatabase } = await import("./state-database");
   return AsyncBusinessStore.open(AsyncProviderStateDatabase.from(storage.state), options);
 }
-

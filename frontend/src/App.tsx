@@ -219,7 +219,7 @@ function defaultGraphPosition(graph: Graph, node: GraphNode, index: number): { x
 
   const groups = [...new Set(graph.nodes.filter((item) => item.type !== "workarea").map((item) => item.group || item.id))];
   const row = Math.max(0, groups.indexOf(node.group || node.id));
-  return { x: node.type === "operator" ? 170 : 470, y: 130 + row * 180 };
+  return { x: node.type === "operator" ? 170 : node.type === "machine" ? 470 : 780, y: 130 + row * 180 };
 }
 
 function makeFlowNodes(graph: Graph, layout: LayoutState): FlowNode[] {
@@ -259,6 +259,7 @@ function edgeColor(kind: string): string {
   if (kind === "condition") return "#8a71e7";
   if (kind === "default") return "#6e8795";
   if (kind === "aggregate") return "#a7b6be";
+  if (kind === "interactive_interface") return "#9b7bb8";
   return "#6390c8";
 }
 function makeFlowEdges(graph: Graph, locale: Locale, openLink: (id: string) => void): Edge[] {
@@ -270,6 +271,7 @@ function makeFlowEdges(graph: Graph, locale: Locale, openLink: (id: string) => v
     const targetNode = nodes.get(edge.target);
     const operatorMachineEdge = !sourceNode?.production && sourceNode?.type === "machine" && targetNode?.type === "operator";
     const directOperatorMachineEdge = operatorMachineEdge || sourceNode?.type === "operator" && targetNode?.type === "machine";
+    const virtualInterfaceEdge = edge.kind === "interactive_interface" || edge.metadata?.virtual === true;
     return {
       id: edge.id,
       source: operatorMachineEdge ? edge.target : edge.source,
@@ -291,7 +293,8 @@ function makeFlowEdges(graph: Graph, locale: Locale, openLink: (id: string) => v
       labelBgStyle: { fill: "var(--bg-surface-strong)", fillOpacity: 0.96, color: "#dce4e8" },
       labelBgPadding: [6, 3],
       labelBgBorderRadius: 5,
-      style: { stroke: color, strokeWidth: factoryLink || edge.kind === "condition" ? 1.8 : 1.45 },
+      style: { stroke: color, strokeWidth: factoryLink || edge.kind === "condition" ? 1.8 : 1.45,
+        ...(virtualInterfaceEdge ? { strokeDasharray: "7 5", opacity: 0.72 } : {}) },
     };
   });
 }
@@ -307,13 +310,15 @@ function GraphNodeCard({ data, selected }: NodeProps<FlowNode>): ReactElement {
     </div>
   );
   const metadata = node.metadata ?? {};
-  const kindLabel = node.type === "workarea" ? tr(locale, "生产单元") : node.type === "operator" ? "Operator" : "Machine";
+  const kindLabel = node.type === "workarea" ? tr(locale, "生产单元") : node.type === "operator" ? "Operator" : node.type === "machine" ? "Machine" : "Interactive interface";
   const secondary =
     node.type === "operator"
       ? display(metadata.project, tr(locale, "职责由 Operator 管理"))
       : node.type === "machine"
         ? display(metadata.project, tr(locale, "开源项目待识别"))
-        : display(metadata.brief, tr(locale, "由现有产线聚合"));
+        : node.type === "interactive_interface"
+          ? display(metadata.description, "Aggregates multiple production units")
+          : display(metadata.brief, tr(locale, "由现有产线聚合"));
   const effectiveHarness = node.operatorBinding?.harnessRuntime ?? metadata.harness;
   const effectiveModel = node.operatorBinding?.effectiveModel ?? node.operatorBinding?.model ?? metadata.model;
   return (
@@ -321,7 +326,7 @@ function GraphNodeCard({ data, selected }: NodeProps<FlowNode>): ReactElement {
       <Handle type="target" position={Position.Left} className="flow-handle" />
       <div className="node-cap">
         <span className={`node-icon ${node.type}`}>
-          {node.type === "workarea" ? "W" : node.type === "operator" ? "O" : "M"}
+          {node.type === "workarea" ? "W" : node.type === "operator" ? "O" : node.type === "machine" ? "M" : "I"}
         </span>
         <span className="node-type">{kindLabel}</span>
         <span className={`status-dot ${statusTone(node.status)}`} />
@@ -337,12 +342,13 @@ function GraphNodeCard({ data, selected }: NodeProps<FlowNode>): ReactElement {
         )}
         {node.type === "machine" && <span>{display(metadata.repo, projectSourceKindLabel(display(metadata.source_kind, tr(locale, "项目来源待识别")), locale))}</span>}
         {node.type === "workarea" && <span>{workareaActivity(metadata, locale)}</span>}
+        {node.type === "interactive_interface" && <span>{display(metadata.binding_count, "interface bindings")}</span>}
       </div>
       <Handle type="source" position={Position.Right} className="flow-handle" />
     </div>
   );
 }
-const nodeTypes = { workarea: GraphNodeCard, operator: GraphNodeCard, machine: GraphNodeCard };
+const nodeTypes = { workarea: GraphNodeCard, operator: GraphNodeCard, machine: GraphNodeCard, interactive_interface: GraphNodeCard };
 
 function ConnectionState({ state, message, locale }: { state: string; message?: string; locale: Locale }): ReactElement {
   return (

@@ -908,7 +908,12 @@ export function createApp(options: BackendAppOptions = {}): BackendApp {
     return prepareProjectSources(project, async (digest) => {
     const uploaded = store.db.query<{ size: number }>("SELECT size FROM intake_uploads WHERE digest=?").get(digest);
     if (uploaded) return { path: await uploads().ensureLocal(digest), size: uploaded.size };
-    }, [storageRoot, databasePath(store.dbPath), databasePath(store.legacyPath)], { sourceCacheRoot: join(storageRoot, "source-cache"), ...sourceOptions });
+    }, [storageRoot, databasePath(store.dbPath), databasePath(store.legacyPath)], {
+      sourceCacheRoot: join(storageRoot, "source-cache"),
+      identityResolver: async (url, identityId) => (await (await management.start()).git()).sourceCredentials(url, identityId),
+      identitySuccess: async (url, identityId) => (await (await management.start()).git()).recordSourceCredential(url, identityId),
+      ...sourceOptions,
+    });
   };
   const prepareMachineSources: PrepareProjectSources = (project, sourceOptions) => {
     const trustedForeman = store.listHarnessProfiles().some((profile) => profile.role === "foreman" && profile.executionMode === "trusted_container" && Boolean(profile.image));
@@ -916,7 +921,12 @@ export function createApp(options: BackendAppOptions = {}): BackendApp {
     return prepareProjectSources(project, async (digest) => {
     const uploaded = store.db.query<{ size: number }>("SELECT size FROM intake_uploads WHERE digest=?").get(digest);
     if (uploaded) return { path: await uploads().ensureLocal(digest), size: uploaded.size };
-    }, [storageRoot, databasePath(store.dbPath), databasePath(store.legacyPath)], { sourceCacheRoot: join(storageRoot, "source-cache"), cloneRepositories: false, strict, ...sourceOptions });
+    }, [storageRoot, databasePath(store.dbPath), databasePath(store.legacyPath)], {
+      sourceCacheRoot: join(storageRoot, "source-cache"), cloneRepositories: false, strict,
+      identityResolver: async (url, identityId) => (await (await management.start()).git()).sourceCredentials(url, identityId),
+      identitySuccess: async (url, identityId) => (await (await management.start()).git()).recordSourceCredential(url, identityId),
+      ...sourceOptions,
+    });
   };
   const foremanMailboxRequests = new WeakSet<Request>();
   const foremanResearch = createForemanResearchGateway({ browser: researchBrowser });

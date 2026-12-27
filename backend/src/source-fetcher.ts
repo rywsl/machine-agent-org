@@ -226,7 +226,9 @@ export class SourceFetcher {
     const temporaryCheckout = join(temporary, "checkout");
     try {
       const attempts = this.options.identityResolver ? await this.options.identityResolver(url, identityId) : [];
-      const candidates = [{ identityId: undefined, env: {} }, ...attempts];
+      // Prefer a registered identity, especially the cached remote match. Anonymous
+      // access remains the final fallback for public repositories.
+      const candidates = [...attempts, { identityId: undefined, env: {} }];
       let lastError: unknown;
       for (const candidate of candidates) {
         rmSync(temporaryCheckout, { recursive: true, force: true, maxRetries: 3 });

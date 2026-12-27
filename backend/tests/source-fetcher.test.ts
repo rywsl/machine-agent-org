@@ -164,9 +164,67 @@ test("source fetcher tries registered Git identities and records the successful 
     });
     const result = await fetcher.fetch(repository);
     expect(result.tool).toBe("git");
-    expect(attempts).toEqual(["anonymous", "Authorization: Basic secret"]);
+    expect(attempts).toEqual(["Authorization: Basic secret"]);
     expect(successes).toEqual(["identity-1"]);
     expect(fetcher.cached(repository)).toEqual(result);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test("source fetcher falls back to anonymous access only after registered identities", async () => {
+  const root = mkdtempSync(join(tmpdir(), "mao-source-identity-fallback-"));
+  const attempts: string[] = [];
+  try {
+    const fetcher = new SourceFetcher({
+      cacheRoot: root,
+      gitExecutable: "git",
+      identityResolver: async () => [{ identityId: "identity-1", env: {
+        GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "http.https://github.com.extraheader",
+        GIT_CONFIG_VALUE_0: "Authorization: Basic secret",
+      } }],
+      runner: async (argv, options) => {
+        if (argv.includes("clone")) {
+          const attempt = options?.env?.GIT_CONFIG_VALUE_0 ?? "anonymous";
+          attempts.push(attempt);
+          return { exitCode: attempt === "anonymous" ? 0 : 1, stdout: new Uint8Array(), stderr: new Uint8Array() };
+        }
+        return { exitCode: 0, stdout: new TextEncoder().encode("c".repeat(40)), stderr: new Uint8Array() };
+      },
+    });
+    await fetcher.fetch(repository);
+    expect(attempts).toEqual(["Authorization: Basic secret", "anonymous"]);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test("project source preparation forwards a manually selected Git identity", async () => {
+  const root = mkdtempSync(join(tmpdir(), "mao-source-manual-identity-"));
+  let selected: string | undefined;
+  try {
+    const fetcher = new SourceFetcher({
+      cacheRoot: root,
+      gitExecutable: "git",
+      identityResolver: async (_url, identityId) => {
+        selected = identityId;
+        return [{ identityId: identityId ?? "unexpected", env: {
+          GIT_CONFIG_COUNT: "1",
+          GIT_CONFIG_KEY_0: "http.https://github.com.extraheader",
+          GIT_CONFIG_VALUE_0: "Authorization: Basic selected",
+        } }];
+      },
+      runner: async (argv) => argv.includes("clone")
+        ? { exitCode: 0, stdout: new Uint8Array(), stderr: new Uint8Array() }
+        : { exitCode: 0, stdout: new TextEncoder().encode("b".repeat(40)), stderr: new Uint8Array() },
+    });
+    const project = {
+      id: "project-manual-identity", name: "Manual identity", metadata: {}, createdAt: "", updatedAt: "", secretRequests: [],
+      sources: [{ id: "source-manual-identity", projectId: "project-manual-identity", kind: "repo_url" as const,
+        repoUrl: repository, metadata: { git_identity_id: "identity-manual" }, createdAt: "" }],
+    };
+    const prepared = await prepareProjectSources(project, () => undefined, [root], {
+      cloneRepositories: true, strict: true, sourceFetcher: fetcher,
+    });
+    expect(selected).toBe("identity-manual");
+    expect(prepared.facts[0]).toMatchObject({ commit: "b".repeat(40), source_tool: "git" });
+    prepared.close();
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 

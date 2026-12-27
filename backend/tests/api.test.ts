@@ -14,6 +14,32 @@ async function jsonResponse(response: Response) {
 }
 
 describe("Bun business backend", () => {
+  test("project sources persist a manually selected Git identity", async () => {
+    const app = createApp({ dbPath: ":memory:", legacyPath: ":memory:", clock: new FakeClock(), dispatchWork: false });
+    try {
+      const project = app.store.createIntake({ name: "Git identity source", repo_url: "https://github.com/acme/project.git", skip_default_units: true });
+      const identityResponse = await app.fetch(new Request("http://localhost/api/v1/git/identities", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ requestId: "project-source-identity", provider: "github", account: "acme", token: "ghp-project-source" }),
+      }));
+      expect(identityResponse.status).toBe(200);
+      const identity = await jsonResponse(identityResponse);
+      const identityId = identity.result.identityId as string;
+      const sourceId = project.sources[0].id;
+      const updatedResponse = await app.fetch(new Request(`http://localhost/api/v1/projects/${project.id}`, {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ sources: [{ id: sourceId, metadata: { git_identity_id: identityId } }] }),
+      }));
+      expect(updatedResponse.status).toBe(200);
+      const updated = await jsonResponse(updatedResponse);
+      expect(updated.sources[0].metadata.git_identity_id).toBe(identityId);
+      const readResponse = await app.fetch(new Request(`http://localhost/api/v1/projects/${project.id}`));
+      expect((await jsonResponse(readResponse)).sources[0].metadata.git_identity_id).toBe(identityId);
+    } finally { await app.shutdown(); }
+  });
+
   test("asset type filters precede SQL counts and pagination across visible projects", async () => {
     const app = createApp({ dbPath: ":memory:", legacyPath: ":memory:", clock: new FakeClock(), dispatchWork: false });
     try {

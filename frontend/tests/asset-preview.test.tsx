@@ -1,7 +1,17 @@
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { getAssetContent } from "../src/api";
 import { AssetContentPreview, StructuredPreview } from "../src/components/AssetPreview";
+
+test("asset context places content preview after material flow", () => {
+  const source = readFileSync(join(import.meta.dir, "../src/App.tsx"), "utf8");
+  const flow = source.indexOf('<section className="asset-lineage"');
+  const preview = source.indexOf('<div className="asset-content-after-lineage">');
+  expect(flow).toBeGreaterThanOrEqual(0);
+  expect(preview).toBeGreaterThan(flow);
+});
 
 test("structured assets open on demand with scoped requests and never accept another record", async () => {
   const original = globalThis.fetch;

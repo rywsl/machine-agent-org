@@ -4365,7 +4365,6 @@ function AssetDrawer({
   return (
     <DetailDrawer title={assetTitle(asset)} eyebrow={tr(locale, "资产上下文")} onClose={onClose}>
       <div className="passive-card-actions">
-        {asset.has_content && <AssetContentPreview key={asset.id} asset={asset} scope={assetScope} title={assetTitle(asset)} locale={locale} />}
         <AskForemanButton
           label={tr(locale, "@引用此{0}向厂长提问", assetRecordLabel(asset, locale))}
           reference={{
@@ -4434,6 +4433,9 @@ function AssetDrawer({
           ))}
         </div>
       </section>
+      {asset.has_content && <div className="asset-content-after-lineage">
+        <AssetContentPreview key={asset.id} asset={asset} scope={assetScope} title={assetTitle(asset)} locale={locale} />
+      </div>}
       {asset.project_source && <ProjectSourceEditor details={asset.project_source} onSaved={onProjectSourceSaved} />}
       {asset.files?.length ? <AssetFiles files={asset.files} relatedAssets={relatedAssets} locale={locale} /> : null}
       <form className="secret-form" onSubmit={submitFeedback}>

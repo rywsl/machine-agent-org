@@ -3733,6 +3733,9 @@ details[open] > .foreman-trace-summary::before { transform: rotate(45deg); }
   padding-top: 14px;
   border-top: 1px solid var(--line-soft);
 }
+.asset-content-after-lineage {
+  margin-top: 12px;
+}
 .asset-flow-track,
 .delivery-file-cards {
   display: flex;

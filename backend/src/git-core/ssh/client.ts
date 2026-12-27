@@ -661,7 +661,7 @@ function x25519Spki(raw: Buffer): Buffer {
 function kexInit(): Buffer {
   const cookie = randomBytes(16);
   const names = [
-    "curve25519-sha256",
+    "curve25519-sha256,diffie-hellman-group14-sha256",
     "ssh-ed25519,rsa-sha2-512,rsa-sha2-256,ssh-rsa",
     "aes128-ctr",
     "aes128-ctr",

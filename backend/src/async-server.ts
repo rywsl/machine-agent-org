@@ -4273,7 +4273,7 @@ export async function startAsyncServer(options: AsyncBusinessAppOptions & { port
   const configured = withClusterNodeDefaults(options);
   const nodeIdentity = new ClusterNodeIdentity(readClusterNodeConfig(configured.env ?? process.env));
   const clusterNodeRegistry = new ClusterNodeRegistry(join(nodeIdentity.config.stateRoot, "cluster", "nodes.sqlite"));
-  const clusterNodeSweep = setInterval(() => { try { clusterNodeRegistry.sweep(); } catch {} }, nodeIdentity.config.heartbeatMs);
+  const clusterNodeSweep = setInterval(() => { try { clusterNodeRegistry.sweep(); } catch { /* The registry may already be closed during shutdown. */ } }, nodeIdentity.config.heartbeatMs);
   (clusterNodeSweep as ReturnType<typeof setInterval> & { unref?: () => void }).unref?.();
   const app = createAsyncApp(configured);
   let draining = false;

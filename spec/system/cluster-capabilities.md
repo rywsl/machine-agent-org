@@ -71,6 +71,14 @@
 - 验收：`backend/tests/cluster-capability-target-directory.test.ts#revoke removes the target and closes its provider`
 - 验收：`backend/tests/cluster-capability-target-directory.test.ts#close shuts down every provider and permanently fences the directory`
 - 验收：`backend/tests/cluster-network-process.test.ts#real Bun MAO processes share CrossDesk desktops and fenced MCP capabilities over HTTP`
+- 验收：`backend/tests/cluster-network-server.test.ts#startServer persists CrossDesk projection and lease across restart`
+- 验收：`backend/tests/cluster-network-server.test.ts#startAsyncServer exposes the same durable CrossDesk node entry`
+- 验收：`backend/tests/cluster-network-server.test.ts#projection source keeps healthy peer and clears after total outage`
+- 验收：`backend/tests/cluster-node-http.test.ts#cluster node HTTP routes protect membership and heartbeat credentials`
+- 验收：`backend/tests/cluster-node-registry.test.ts#cluster node registry protects invite registration, heartbeat and reconnect`
+- 验收：`backend/tests/cluster-node-registry.test.ts#cluster node registry marks heartbeat timeout suspect and rejects stale or split-brain projection claims`
+- 验收：`backend/tests/cluster-node.test.ts#cluster node config resolves identity, state root and peers`
+- 验收：`backend/tests/cluster-node.test.ts#cluster node identity persists lifecycle and defaults project projections`
 
 ## 8. 错误示范与正确示范
 
@@ -79,6 +87,3 @@
 ## 9. 风险与注意事项
 
 目标 resolver 可由宿主通过 `ClusterCapabilityTargetDirectory.asResolver()` 绑定 Machine runtime `ready`、应用生命周期和协议 Provider 的实际可用性。目录在每次 resolve 时复核 projection 的 Machine、runtime、source、revision、generation、lifecycle、catalog digest 和 connection epoch，旧代次不会继续访问 provider。`registryBackedClusterCapabilityResolver` 每次打开 Catalog 都重新读取本机受保护 registry，撤销、过期、代次变化或元数据冲突都会失败关闭。registry 会在 relay 调用前复核 lifecycleRef、runtime 身份、sourceRevision、sourceGeneration、catalogDigest 和 connectionEpoch，不会替目标 resolver 猜测 Machine 状态。
-- 验收：`backend/tests/cluster-network-server.test.ts#startServer persists CrossDesk projection and lease across restart`
-- 验收：`backend/tests/cluster-network-server.test.ts#startAsyncServer exposes the same durable CrossDesk node entry`
-- 验收：`backend/tests/cluster-network-server.test.ts#projection source keeps healthy peer and clears after total outage`

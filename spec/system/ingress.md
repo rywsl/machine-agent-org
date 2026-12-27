@@ -27,6 +27,8 @@
 
 `project_id` 必须属于目标系统。配置 `route`、`secret_ref`、`auth_kind`、`body_limit`、`rate_limit` 和重放窗口。发送方给出 `Content-Length`，Bearer 使用授权头。HMAC-SHA256 在未提供时间戳和 nonce 时签原始正文。只要请求提供 `x-mao-timestamp`、`x-timestamp`、`x-mao-nonce`、`x-nonce` 或 `x-event-id` 中的重放元数据，签名必须覆盖 `timestamp.nonce.` 拼接原始字节，不能回退到 body-only 签名。`x-mao-timestamp` 校验窗口，`x-mao-nonce` 或 `x-event-id` 用于重放检查，`idempotency-key` 或外部事件 ID 用于幂等。
 
+公共 `route` 名称在所有未回收的业务系统中必须唯一。Portable import 遇到现有系统或导入包内部的重名路由会拒绝整个导入事务，避免公共路径误投递到其他业务系统。
+
 首次接受返回 202，包含 `request_id`、`material_ref`、可选 `run_id` 和 `status_url`。成功重复返回 200，`duplicate` 为真。同步保留实际处理状态，异步响应以 `duplicate` 标示重复。
 
 ## 5. 行为
@@ -56,6 +58,7 @@
 - 验收：`backend/tests/ingress.test.ts#async ingress accepts an identical resend after blob publication fails`
 - 验收：`backend/tests/security-boundary.test.ts#local ingress and Webhook writes require the owning system and the appropriate role`
 - 验收：`backend/tests/async-security.test.ts#project-only async principals cannot cross system resources`
+- 验收：`backend/tests/async-portability.test.ts#async import rejects a portable ingress route that conflicts with an active route`
 
 ## 8. 错误示范与正确示范
 

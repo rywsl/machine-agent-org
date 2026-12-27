@@ -166,6 +166,32 @@ test("async import installs file grants and rejects host-bound source references
   }
 });
 
+test("async import rejects a portable ingress route that conflicts with an active route", async () => {
+  const root = mkdtempSync(join(tmpdir(), "mao-async-portability-ingress-conflict-"));
+  const storage = createAsyncStorageProviders({ root, env: env(root) });
+  const store = await openAsyncBusinessStore(storage);
+  try {
+    const existingSystem = await store.createBusinessSystem({ name: "Existing" });
+    const existingProject = await store.createProject({ businessSystemId: existingSystem.id, name: "Existing project" });
+    await store.createIngressRoute({ businessSystemId: existingSystem.id, projectId: existingProject.id, route: "shared-route", sourceKind: "external",
+      authKind: "bearer", secretRef: "vault://existing", bodyLimit: 1024, rateLimit: 10, replayWindowSeconds: 60, enabled: true });
+    const document = {
+      schema: "mao.business-system/1",
+      system: { id: "portable-system", name: "Portable" },
+      projects: [{ id: "portable-project", name: "Portable project", sources: [], secretRequests: [] }],
+      units: [], records: [], conversions: [], runs: [],
+      ingress: [{ id: "portable-route", projectId: "portable-project", route: "shared-route", sourceKind: "external", authKind: "bearer",
+        bodyLimit: 1024, rateLimit: 10, replayWindowSeconds: 60, enabled: true }],
+    };
+    await expect(importAsyncBusinessSystem(store, document)).rejects.toThrow("conflicts with an existing route");
+    expect(await store.listBusinessSystems()).toHaveLength(1);
+  } finally {
+    await store.close();
+    await closeAsyncStorage(storage);
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("async import rolls back state when a later record is invalid", async () => {
   const root = mkdtempSync(join(tmpdir(), "mao-async-portability-rollback-"));
   const storage = createAsyncStorageProviders({ root, env: env(root) });

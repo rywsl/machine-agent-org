@@ -177,10 +177,18 @@ async function importPortableConnectors(
     if (value !== "hmac-sha256" && value !== "bearer") throw new Error("invalid portable connector authentication");
     return value;
   };
+  const importedRoutes = new Set<string>();
   for (const route of ingress) {
     const projectId = typeof route.projectId === "string" ? projectIds.get(route.projectId) : undefined;
     if (!projectId || typeof route.route !== "string" || !/^[a-zA-Z0-9_.-]{1,100}$/.test(route.route)
       || typeof route.sourceKind !== "string" || !route.sourceKind) throw new Error("invalid portable ingress route");
+    if (importedRoutes.has(route.route)) throw new Error("duplicate portable ingress route");
+    const conflict = await db.query(`SELECT 1 FROM ingress_routes AS route
+      WHERE route.route=? AND route.business_system_id<>? AND NOT EXISTS (
+        SELECT 1 FROM business_recycle_bin AS recycle WHERE recycle.business_system_id=route.business_system_id)
+      LIMIT 1`).get(route.route, systemId);
+    if (conflict) throw new Error("portable ingress route conflicts with an existing route");
+    importedRoutes.add(route.route);
     const routeId = store.uuid();
     if (typeof route.id === "string") routes.set(route.id, { id: routeId, project: projectId, originalProject: String(route.projectId) });
     const ref = await bind(projectId, "ingress", routeId, route);

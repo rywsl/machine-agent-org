@@ -135,7 +135,8 @@ async function sha256RegistryFixture(root: string, symlinkTarget?: string): Prom
   const entries = [Buffer.concat([Buffer.from(`100644 station.yaml\0`), Buffer.from(blob, "hex")])];
   if (symlinkTarget !== undefined) {
     const link = await writeObject("blob", Buffer.from(symlinkTarget));
-    entries.push(Buffer.concat([Buffer.from("120000 station-link\0"), Buffer.from(link, "hex")]));
+    // Git orders station-link before station.yaml by filename bytes.
+    entries.unshift(Buffer.concat([Buffer.from("120000 station-link\0"), Buffer.from(link, "hex")]));
   }
   const tree = await writeObject("tree", Buffer.concat(entries));
   const commit = await writeObject("commit", Buffer.from(`tree ${tree}\nauthor Backup Test <backup@example.test> 0 +0000\ncommitter Backup Test <backup@example.test> 0 +0000\n\nSHA-256 Registry fixture\n`));

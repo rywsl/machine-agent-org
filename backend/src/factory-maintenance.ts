@@ -68,7 +68,7 @@ export async function maintenanceProbe(resource: HostResource) {
 }
 
 async function serviceCommand(args: string[], tolerated: number[] = [], env?: Record<string, string | undefined>) {
-  const process = Bun.spawn(args, { stdin: "ignore", stdout: "ignore", stderr: "ignore", timeout: 30_000, env });
+  const process = Bun.spawn(args, {windowsHide: true,  stdin: "ignore", stdout: "ignore", stderr: "ignore", timeout: 30_000, env });
   const code = await process.exited;
   if (code !== 0 && !tolerated.includes(code)) throw new Error("registered-service-command-failed-" + code);
 }
@@ -299,7 +299,7 @@ export async function launchRegisteredRelease(directory: string) {
   if (!state) throw new Error("maintenance-release-not-initialized");
   const active = releaseManifest(release, state.active);
   const authority = readConstitutionAuthority(release.authority, state.before_version ?? 0);
-  const app = Bun.spawn([process.execPath, "run", join(active.directory, "backend", "src", "index.ts")], {
+  const app = Bun.spawn([process.execPath, "run", join(active.directory, "backend", "src", "index.ts")], {windowsHide: true, 
     cwd: active.directory, stdin: "ignore", stdout: "inherit", stderr: "inherit",
     env: { ...process.env, MAO_BUILD_REVISION: active.revision, FACTORY_ROOT: release.factoryRoot,
       MAO_WEB_DIST: join(active.directory, "frontend", "dist"), MAO_CONSTITUTION_AUTHORITY_DIR: release.authority,

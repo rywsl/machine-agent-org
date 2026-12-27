@@ -430,7 +430,7 @@ export class OperatorCoordinator {
       mailbox = openOperatorMailbox((value) => {
         waitingForForeman = this.reportSignal(unit, claimed, value, "script", owner.token, outputIds);
       }, calls);
-      child = Bun.spawn([process.execPath, "--no-env-file", scriptPath], {
+      child = Bun.spawn([process.execPath, "--no-env-file", scriptPath], {windowsHide: true, 
         cwd: root,
         env: {
           HOME: root, USERPROFILE: root, TEMP: root, TMP: root, TMPDIR: root,

@@ -97,6 +97,7 @@ test("planned staging cancels only current unsent pushes while a historical rest
       writeFileSync(receipt,"\uFEFF"+JSON.stringify(proof),"utf16le");
       const child=Bun.spawn([process.execPath,"--no-install","--no-env-file",join(import.meta.dir,"management-cutover.ts"),
         "activate",root,receipt,"--old-writer-isolated","--continuity-verified"],{
+        windowsHide: true,
         cwd:tmp,env:{PATH:process.env.PATH,SYSTEMROOT:process.env.SYSTEMROOT,HOME:tmp,USERPROFILE:tmp,
           FACTORY_ROOT:root,MAO_STORAGE_MODE:"local",BUSINESS_DB_PATH:join(dbRoot,"factory.db")},
         stderr:"pipe",stdout:"pipe",timeout:15_000});

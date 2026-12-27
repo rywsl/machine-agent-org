@@ -28,6 +28,7 @@ async function guest(source: string, handle: (request: CtlRequest) => unknown) {
     await Bun.write(input, JSON.stringify({ input: { amount: 1 }, checkpoint: { next: 3 } }));
     void server.start(10);
     child = Bun.spawn([process.execPath, "--no-env-file", path], {
+      windowsHide: true,
       env: { ...process.env, MAO_OPERATOR_MAILBOX: root, MAO_OPERATOR_SCRIPT_INPUT: input },
       stdout: "pipe", stderr: "pipe",
     });

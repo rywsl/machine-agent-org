@@ -34,7 +34,7 @@ test("the shipped Lean decision table is exactly the one evaluated and dispatche
   // No new toolchain dependency for Bun users. With LEAN_EXE set, fail if the proof or the negative control fails.
   if (!process.env.LEAN_EXE) return;
   const lean = process.env.LEAN_EXE;
-  const result = Bun.spawnSync([lean, "--trust=0", path], { stdout:"pipe", stderr:"pipe" });
+  const result = Bun.spawnSync([lean, "--trust=0", path], {windowsHide: true,  stdout:"pipe", stderr:"pipe" });
   expect(result.exitCode).toBe(0);
   const log = new TextDecoder().decode(result.stdout);
   expect(log).not.toContain("sorryAx");
@@ -44,6 +44,7 @@ test("the shipped Lean decision table is exactly the one evaluated and dispatche
   const changed = proof.replace("[⟨.reconcile, .author, 60⟩]", "[⟨.retry, .author, 0⟩]");
   expect(changed).not.toBe(proof);
   const rejected = Bun.spawnSync([lean, "--trust=0", "--stdin"], {
+    windowsHide: true,
     stdin: new TextEncoder().encode(changed), stdout:"pipe", stderr:"pipe",
   });
   expect(rejected.exitCode).not.toBe(0);
@@ -115,7 +116,7 @@ test("resident startup and stop rules match the Lean table and a stopped restart
   expect(log).not.toContain("sorryAx");
   const broken=proof.replace(".stopped, .absent, .available => ⟨.retire", ".stopped, .absent, .available => ⟨.backoff");
   expect(broken).not.toEqual(proof);
-  const rejected=Bun.spawnSync([lean,"--trust=0","--stdin"],{stdin:new TextEncoder().encode(broken)});
+  const rejected=Bun.spawnSync([lean,"--trust=0","--stdin"],{windowsHide: true, stdin:new TextEncoder().encode(broken)});
   expect(rejected.exitCode).not.toBe(0);
   expect(new TextDecoder().decode(rejected.stdout)).toContain("Intent.stopped");
 });
@@ -145,14 +146,14 @@ test("Lean and runtime agree on all application guards and reject an unsafe reco
   expect(()=>applicationPolicy.decide("approved","managed_off",-1)).toThrow();
   const lean=process.env.LEAN_EXE;
   if(!lean)return;
-  const result=Bun.spawnSync([lean,"--trust=0",path],{stdout:"pipe",stderr:"pipe"});
+  const result=Bun.spawnSync([lean,"--trust=0",path],{windowsHide: true, stdout:"pipe",stderr:"pipe"});
   expect(result.exitCode).toBe(0);
   for(const theorem of ["configure_iff","production_iff","no_replay","bounded"]){
     expect(new TextDecoder().decode(result.stdout)).toContain("'MAO.Application."+theorem+"' does not depend on any axioms");
   }
   const changed=proof.replace("⟨.reconcile, .operator, 15⟩","⟨.operate, .operator, 15⟩");
   expect(changed).not.toBe(proof);
-  const rejected=Bun.spawnSync([lean,"--trust=0","--stdin"],{stdin:new TextEncoder().encode(changed),stdout:"pipe",stderr:"pipe"});
+  const rejected=Bun.spawnSync([lean,"--trust=0","--stdin"],{windowsHide: true, stdin:new TextEncoder().encode(changed),stdout:"pipe",stderr:"pipe"});
   expect(rejected.exitCode).not.toBe(0);
   expect(new TextDecoder().decode(rejected.stdout)).toContain("Signal.uncertain");
 });

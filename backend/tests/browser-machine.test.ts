@@ -852,7 +852,7 @@ if (chrome) test("a temporary Operator program observes a canvas-only change wit
       "--mount","type=bind,source="+join(mailbox.root,"responses")+",target=/factory/operator/responses,readonly",
       "-e","MAO_OPERATOR_MAILBOX=/factory/operator","-e","MAO_PLATFORM_CONTRACT_ROOT=/factory/ctl/platform",
       "-e","READY_FILE=/work/ready.json","-e","RECEIVED_FILE=/work/received","--entrypoint","bun",image,"/work/observer.mjs"] : [process.execPath,program];
-    child=Bun.spawn(argv,{env:{...process.env,MAO_OPERATOR_MAILBOX:mailbox.root,MAO_PLATFORM_CONTRACT_ROOT:client,READY_FILE:ready,RECEIVED_FILE:received},stdout:"ignore",stderr:"ignore"});
+    child=Bun.spawn(argv,{windowsHide: true, env:{...process.env,MAO_OPERATOR_MAILBOX:mailbox.root,MAO_PLATFORM_CONTRACT_ROOT:client,READY_FILE:ready,RECEIVED_FILE:received},stdout:"ignore",stderr:"ignore"});
     await until(()=>existsSync(ready),15000);
     const info=await Bun.file(ready).json() as {id:string;width:number;height:number};
     expect(info.width).toBeGreaterThan(1000);

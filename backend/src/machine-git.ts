@@ -24,7 +24,7 @@ const refName = /^[A-Za-z0-9][A-Za-z0-9_-]{0,62}(?:\/[A-Za-z0-9][A-Za-z0-9_-]{0,
 async function git(args: string[], options: { cwd?: string; input?: string; env?: Record<string, string>; max?: number; allow?: boolean } = {}) {
   const env = Object.fromEntries(["PATH", "Path", "SystemRoot", "WINDIR", "TEMP", "TMP", "TMPDIR"].flatMap(key =>
     process.env[key] ? [[key, process.env[key]!]] : []));
-  const processGit = Bun.spawn([resolveGitExecutable(), "-c", "core.hooksPath=/dev/null", "-c", "core.autocrlf=false", ...args], {
+  const processGit = Bun.spawn([resolveGitExecutable(), "-c", "core.hooksPath=/dev/null", "-c", "core.autocrlf=false", ...args], {windowsHide: true, 
     env: { ...env, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null", GIT_TERMINAL_PROMPT: "0", ...options.env },
     cwd: options.cwd, stdin: options.input === undefined ? "ignore" : Buffer.from(options.input), stdout: "pipe", stderr: "ignore",
   });

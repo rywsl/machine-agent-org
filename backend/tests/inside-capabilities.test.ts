@@ -62,7 +62,7 @@ test("native MCP exposes only the frozen projection and rejects a guest-selected
   try {
     const contract = writePlatformContract(join(mailbox.root,"platform"), "operator");
     const [server] = operatorCapabilityServers(contract,mailbox.root,false,f.session);
-    const child = Bun.spawn([server.command,...server.args], { stdin:"pipe",stdout:"pipe",stderr:"pipe",timeout:10_000,
+    const child = Bun.spawn([server.command,...server.args], {windowsHide: true,  stdin:"pipe",stdout:"pipe",stderr:"pipe",timeout:10_000,
       env:Object.fromEntries(server.env.map(item=>[item.name,item.value])) });
     for (const [index, [method,params]] of ([
       ["initialize",{protocolVersion:"2025-11-25"}],["notifications/initialized",{}],

@@ -54,6 +54,7 @@ async function sendFromGuest(root: string, role: "operator" | "foreman") {
   const path = join(contract, role === "operator" ? "machine.mjs" : "foreman-mailbox.mjs");
   const env = role === "operator" ? { MAO_OPERATOR_MAILBOX: root } : { MAO_FOREMAN_MAILBOX: root };
   const child = Bun.spawn([process.execPath, path, "a2a.send", JSON.stringify(send)], {
+    windowsHide: true,
     env: { ...process.env, ...env }, stdout: "pipe", stderr: "pipe",
   });
   const [status, out, err] = await Promise.all([child.exited, new Response(child.stdout).text(), new Response(child.stderr).text()]);

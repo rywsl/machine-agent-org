@@ -142,7 +142,7 @@ abstract class CliStateProvider implements StateProvider {
     const executable = prefix[0] ?? this.command;
     if (!Bun.which(executable)) throw new ProviderError("PROVIDER_UNAVAILABLE", `${executable} is not installed`, { reason: "command-not-found" });
     try {
-      return outputText(Bun.spawnSync(this.argv(sql), { stdout: "pipe", stderr: "pipe", env: this.environment() }));
+      return outputText(Bun.spawnSync(this.argv(sql), {windowsHide: true,  stdout: "pipe", stderr: "pipe", env: this.environment() }));
     } catch (error) {
       // MySQL has no CREATE INDEX IF NOT EXISTS form. Legacy initialization is
       // intentionally repeatable, so an already-created index is a successful

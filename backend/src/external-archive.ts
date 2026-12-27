@@ -196,7 +196,7 @@ function barrierArguments(raw: unknown): string[] {
 }
 
 async function barrierCommand(args: string[], root: string): Promise<void> {
-  const process = Bun.spawn(args, { cwd: root, stdout: "ignore", stderr: "ignore", timeout: 120_000 });
+  const process = Bun.spawn(args, {windowsHide: true,  cwd: root, stdout: "ignore", stderr: "ignore", timeout: 120_000 });
   if (await process.exited !== 0) throw new Error("business archive write barrier command failed");
 }
 

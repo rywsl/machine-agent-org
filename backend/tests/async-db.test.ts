@@ -24,7 +24,7 @@ test("uses an isolated Bun entrypoint for DeepSeek checkpoint transfer", () => {
       const args = checkpointTransferCommand("image", operation, id).slice(3);
       args[args.length - 3] = root;
       args[args.length - 1] = String(process.getuid!());
-      return Bun.spawnSync([process.execPath, ...args], { cwd: root, stdin: stdin ?? "ignore", stdout: "pipe", stderr: "pipe" });
+      return Bun.spawnSync([process.execPath, ...args], {windowsHide: true,  cwd: root, stdin: stdin ?? "ignore", stdout: "pipe", stderr: "pipe" });
     };
     const bytes = new Uint8Array([0, 255, 0, 10, 128]);
     expect(run("import", bytes).exitCode).toBe(0);

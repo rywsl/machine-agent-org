@@ -36,7 +36,7 @@ class GitArchive {
 
   async git(args: string[], input?: string, init = false) {
     const command = this.command(init ? args : [`--git-dir=${this.directory}`, ...args]);
-    const child = Bun.spawn(command, { cwd: this.root, env: this.env, stdin: input === undefined ? "ignore" : Buffer.from(input),
+    const child = Bun.spawn(command, {windowsHide: true,  cwd: this.root, env: this.env, stdin: input === undefined ? "ignore" : Buffer.from(input),
       stdout: "pipe", stderr: "ignore" });
     const timer = setTimeout(() => child.kill(), operationTimeout);
     try {
@@ -52,7 +52,7 @@ class GitArchive {
 
   objects() {
     const command = this.command([`--git-dir=${this.directory}`, "cat-file", "--batch"]);
-    const child = Bun.spawn(command, { cwd: this.root, env: this.env, stdin: "pipe", stdout: "pipe", stderr: "ignore" });
+    const child = Bun.spawn(command, {windowsHide: true,  cwd: this.root, env: this.env, stdin: "pipe", stdout: "pipe", stderr: "ignore" });
     const stdin = child.stdin;
     if (!stdin) { child.kill(); invalid(); }
     const reader = child.stdout.getReader();

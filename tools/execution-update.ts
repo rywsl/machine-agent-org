@@ -51,6 +51,7 @@ async function bytes(source:string) {
 }
 async function probe(path:string,root:string,address:string,command:"check"|"probe") {
   const child=Bun.spawn([process.execPath,"--no-install","--no-env-file",path,command,address],{
+    windowsHide: true,
     cwd:root,env:{MAO_NODE_ROOT:root,MAO_NODE_CAPABILITIES:process.env.MAO_NODE_CAPABILITIES&&resolve(process.env.MAO_NODE_CAPABILITIES),
       MAO_NODE_CACHE_MIB:process.env.MAO_NODE_CACHE_MIB,
       MAO_NODE_TRANSFER_MIB_PER_SECOND:process.env.MAO_NODE_TRANSFER_MIB_PER_SECOND,

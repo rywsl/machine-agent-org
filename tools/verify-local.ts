@@ -23,7 +23,7 @@ const env = {
   FACTORY_ROOT: factory, HOST: "127.0.0.1", PORT: "0",
 };
 async function run(...args: string[]) {
-  const child = Bun.spawn([bun, ...args], { cwd: root, env, stdout: "inherit", stderr: "inherit" });
+  const child = Bun.spawn([bun, ...args], {windowsHide: true,  cwd: root, env, stdout: "inherit", stderr: "inherit" });
   assert.equal(await child.exited, 0, args.join(" "));
 }
 
@@ -46,12 +46,13 @@ async function checkIsolation(PATH: string) {
     for (const name of ["node","npm","npx","git","podman","docker","kiri","unzip","tar"]) {
       if (Bun.which(name)) throw Error(name + " visible in isolated PATH");
     }
-  `], { cwd: root, env: { ...env, PATH }, stdout: "inherit", stderr: "inherit" });
+  `], {windowsHide: true,  cwd: root, env: { ...env, PATH }, stdout: "inherit", stderr: "inherit" });
   assert.equal(await check.exited, 0, "isolated Bun environment");
 }
 
 async function startup(asyncSql: boolean) {
   const child = Bun.spawn([bun, "--no-install", "tools/start.ts"], {
+    windowsHide: true,
     cwd: checkout, env: { ...env, BUN_CONFIG_REGISTRY: "http://127.0.0.1:1",
       MAO_ASYNC_SQL: asyncSql ? "1" : "0", FACTORY_ROOT: factory + (asyncSql ? "-async" : "") },
     stdout: "pipe", stderr: "inherit", timeout: 180_000,
@@ -111,6 +112,7 @@ try {
     await startup(false);
     await startup(true);
     const check = Bun.spawn([bun, "--no-install", "--no-env-file", "tools/execution-node.ts", "check", "https://manager.invalid"], {
+      windowsHide: true,
       cwd: checkout, env: {...env, BUN_CONFIG_REGISTRY: "http://127.0.0.1:1", MAO_NODE_ROOT: join(temp,"node")},
       timeout: 30_000, stdout: "pipe", stderr: "inherit",
     });
@@ -130,6 +132,7 @@ try {
     const cwd = process.argv.includes("--install") ? checkout : root;
     const live = Bun.spawn([bun, "test", "--no-env-file", "./backend/tests/managed-browser.test.ts",
       "--test-name-pattern", "real local Chrome probes its version"], {
+      windowsHide: true,
       cwd, env: { ...env, PATH, MAO_TEST_CHROME: executable }, stdout: "inherit", stderr: "inherit",
     });
     assert.equal(await live.exited, 0, "real Chrome smoke test");

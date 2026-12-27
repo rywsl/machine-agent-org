@@ -20,7 +20,7 @@ function disposableProject(root: string) {
   const git = (...args: string[]) => {
     const result = Bun.spawnSync(["git", "-c", "core.autocrlf=false", "-c", "core.hooksPath=.git/hooks",
       "-c", "user.name=Witness Fixture", "-c", "user.email=witness@example.invalid", "-c", "commit.gpgsign=false", ...args],
-    { cwd: projectRoot, env, stdout: "pipe", stderr: "pipe" });
+    {windowsHide: true,  cwd: projectRoot, env, stdout: "pipe", stderr: "pipe" });
     if (result.exitCode !== 0) throw new Error("fixture git " + args[0] + " failed: " + new TextDecoder().decode(result.stderr));
     return new TextDecoder().decode(result.stdout).trim();
   };

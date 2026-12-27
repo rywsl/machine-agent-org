@@ -139,7 +139,7 @@ test("management help and examples use all nine prompt locales without changing 
   expect(managementCapabilityDocument({ op }, undefined, "ja-JP", custom).items[0].description).toBe("独立した評価用の説明");
   expect(managementCapabilityDocument({ op }, undefined, "ja-JP")).toEqual(original);
   const result = Bun.spawnSync([process.execPath, "--no-env-file", join(import.meta.dir, "../src/cli.ts"), "management", "help", op],
-    { env: { ...process.env, MAO_LOCALE: "ja_JP.UTF-8" }, stdout: "pipe", stderr: "pipe" });
+    {windowsHide: true,  env: { ...process.env, MAO_LOCALE: "ja_JP.UTF-8" }, stdout: "pipe", stderr: "pipe" });
   expect(result.exitCode).toBe(0);
   expect(JSON.parse(new TextDecoder().decode(result.stdout))).toEqual(original);
 });
@@ -597,7 +597,7 @@ test("the sync HTTP, async HTTP and local CLI expose the same management contrac
     const endpoint = `http://localhost/api/web/management/capabilities?op=${op}`;
     const expected = managementCapabilityDocument({ op });
     for (const app of [sync, asyncApp]) expect(await (await app.fetch(new Request(endpoint))).json()).toEqual(expected);
-    const child = Bun.spawn([process.execPath, "--no-env-file", join(import.meta.dir, "../src/cli.ts"), "management", "help", op], { stdout: "pipe" });
+    const child = Bun.spawn([process.execPath, "--no-env-file", join(import.meta.dir, "../src/cli.ts"), "management", "help", op], {windowsHide: true,  stdout: "pipe" });
     const [result, exit] = await Promise.all([new Response(child.stdout).json(), child.exited]);
     expect(exit).toBe(0);
     expect(result).toEqual(expected);

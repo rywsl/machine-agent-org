@@ -22,6 +22,7 @@ function driverFixture(dir: string) {
   };
   const run = (...args: string[]) => {
     const child = Bun.spawnSync([process.execPath, "--no-env-file", ...args], {
+      windowsHide: true,
       cwd: dir, env: { ...process.env, BUN_CONFIG_REGISTRY: "http://127.0.0.1:1" }, stdout: "pipe", stderr: "pipe", timeout: 30_000,
     });
     if (child.exitCode !== 0) throw new Error(new TextDecoder().decode(child.stderr));
@@ -177,6 +178,7 @@ test("sealed source releases load their own locale catalog, prompts and skill mi
       }
     }
     const run = (...args: string[]) => Bun.spawnSync([process.execPath, "--no-env-file", "--no-install", ...args], {
+      windowsHide: true,
       cwd: slot, env: { ...process.env, MAO_LOCALE: "ja-JP" }, stdout: "pipe", stderr: "pipe",
     });
     const help = run("backend/src/cli.ts", "status", "--help");

@@ -182,7 +182,7 @@ test("runs portable ZCode CLI and ACP probes through the Bun compatibility prelo
     writeFileSync(entry, 'new (require("node:sqlite").DatabaseSync)(":memory:"); console.log(JSON.stringify([process.versions.bun,require("node:sea").isSea()]));');
     writeFileSync(adapter, 'const r=Bun.spawnSync([process.env.ZCODE_NODE,process.env.ZCODE_BIN]); process.stdout.write(r.stdout); process.exitCode=r.exitCode');
     process.env.MAO_ZCODE_CLI_ENTRY = entry;
-    const cli = Bun.spawnSync(zcodeCliPrefix()!, { cwd: root, env: { PATH: root } });
+    const cli = Bun.spawnSync(zcodeCliPrefix()!, {windowsHide: true,  cwd: root, env: { PATH: root } });
     expect(cli.exitCode).toBe(0);
     expect(JSON.parse(new TextDecoder().decode(cli.stdout))).toEqual([Bun.version, false]);
     setActivePlatformSettingsOverride({ acp: { enabled: { zcode: true }, overrides: { zcode: { acpExecutable: adapter } } } });
@@ -222,10 +222,10 @@ test("binds the DeepSeek Bun resolver to the selected runtime and rejects unknow
     const env: Record<string, string> = { PATH: root, DSH_ACP_CACHE_DIR: cache, EXPECTED_DSH: dsh };
     const command = await localHarnessCommand([entry], env);
     expect(env.NODE_PATH).toBe(modules);
-    const child = Bun.spawnSync(command, { cwd: root, env });
+    const child = Bun.spawnSync(command, {windowsHide: true,  cwd: root, env });
     expect(child.exitCode).toBe(0);
     expect(new TextDecoder().decode(child.stdout)).toContain("DeepSeek PTC 启动协议不兼容");
-    const mismatch = Bun.spawnSync(command, { cwd: root, env: { ...env, EXPECTED_DSH: entry } });
+    const mismatch = Bun.spawnSync(command, {windowsHide: true,  cwd: root, env: { ...env, EXPECTED_DSH: entry } });
     expect(mismatch.exitCode).not.toBe(0);
     expect(new TextDecoder().decode(mismatch.stderr)).toContain("DeepSeek Harness 运行包路径不匹配");
     const custom: Record<string, string> = { DSH_PATH: "unused" };
@@ -831,6 +831,7 @@ describe("official Harness boundary", () => {
       expect(fixture.writes[1].params?.mcpServers).toEqual([{ name: "factory", command: process.execPath,
         args: [objectiveWorkerMcpBridge, mcp.root], env: [] }]);
       const child = Bun.spawn([process.execPath, objectiveWorkerMcpBridge, mcp.root], {
+        windowsHide: true,
         cwd: mcp.root, stdin: "pipe", stdout: "pipe", stderr: "pipe", timeout: 10_000,
       });
       child.stdin!.write(frame({ jsonrpc: "2.0", id: 1, method: "initialize" }));

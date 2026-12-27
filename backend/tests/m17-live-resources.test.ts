@@ -15,7 +15,7 @@ test("formal resource inventory pins Git and checks only the product and auth re
     writeFileSync(join(registry, "runtimes/another.yaml"), sourceRuntime.replace("name: fake-agent", "name: another"));
     const git = (...args: string[]) => {
       const result = Bun.spawnSync([resolveGitExecutable(), "-C", registry, "-c", "core.autocrlf=false", "-c", "user.name=Inventory Fixture",
-        "-c", "user.email=witness@example.invalid", "-c", "core.hooksPath=.git/hooks", "-c", "commit.gpgsign=false", ...args], { stdout: "pipe", stderr: "ignore" });
+        "-c", "user.email=witness@example.invalid", "-c", "core.hooksPath=.git/hooks", "-c", "commit.gpgsign=false", ...args], {windowsHide: true,  stdout: "pipe", stderr: "ignore" });
       if (result.exitCode !== 0) throw new Error("fixture Git command failed");
       return result.stdout.toString().trim();
     };

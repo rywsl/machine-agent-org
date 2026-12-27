@@ -126,6 +126,7 @@ test("the mailbox accepts a concrete external dependency without delegating faul
       for (const op of managementCapabilities.keys()) expect(operationPattern.test(op)).toBe(true);
       expect(operationPattern.test("business..wait_external")).toBe(false);
       const child = Bun.spawn([process.execPath, helper, "business.run.wait_external", JSON.stringify(args)], {
+        windowsHide: true,
         env: { ...process.env, MAO_FOREMAN_MAILBOX: mailbox.root }, stdout: "pipe", stderr: "pipe",
       });
       const result = await new Response(child.stdout).json();

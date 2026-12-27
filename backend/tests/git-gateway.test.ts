@@ -451,7 +451,7 @@ test("real Git Smart HTTP round trips refs, merges, bundles and protected revisi
     for(const key of ["PATH","Path","SystemRoot","WINDIR","TEMP","TMP","TMPDIR"])if(process.env[key])env[key]=process.env[key]!;
     const git=async(cwd:string,...args:string[])=>{
       const child=Bun.spawn([resolveGitExecutable(),"-c","core.hooksPath=/dev/null","-c","user.name=Test","-c","user.email=test@factory.invalid",
-        "-c","core.autocrlf=false",...args],{cwd,env,stdout:"pipe",stderr:"pipe",stdin:"ignore"});
+        "-c","core.autocrlf=false",...args],{windowsHide: true, cwd,env,stdout:"pipe",stderr:"pipe",stdin:"ignore"});
       const [out,err,code]=await Promise.all([new Response(child.stdout).text(),new Response(child.stderr).text(),child.exited]);
       if(code!==0)throw new Error(args[0]+": "+err.replaceAll(grant.token,"[redacted]"));
       return out.trim();
@@ -484,7 +484,7 @@ test("real Git Smart HTTP round trips refs, merges, bundles and protected revisi
     if(signer) {
       const path=join(root,"ephemeral-signature");
       const generated=Bun.spawn([signer,"-q","-t","ed25519","-N","","-C","fixture@factory.invalid","-f",path],
-        {env:{PATH:env.PATH??env.Path??"",SystemRoot:env.SystemRoot??"",USERPROFILE:root,HOME:root,TEMP:root,TMP:root},cwd:root,stdin:"ignore",stdout:"ignore",stderr:"ignore"});
+        {windowsHide: true, env:{PATH:env.PATH??env.Path??"",SystemRoot:env.SystemRoot??"",USERPROFILE:root,HOME:root,TEMP:root,TMP:root},cwd:root,stdin:"ignore",stdout:"ignore",stderr:"ignore"});
       expect(await generated.exited).toBe(0);
       await git(dir,"-c","gpg.format=ssh","-c","user.signingkey="+path.replaceAll("\\","/"),"commit","-S","-m","Feature");
     } else await git(dir,"commit","-m","Feature");

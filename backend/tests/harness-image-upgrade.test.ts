@@ -141,7 +141,7 @@ test("the ZCode upgrade launcher verifies archives before extracting the CLI and
       const zcodeRelease = { version, sha512: { arm64: checksum, x64: checksum } };
       writeFileSync(join(directory, "package.json"), JSON.stringify({ zcodeRelease }), "utf8");
       const launcher = Bun.spawn([process.execPath, "--no-env-file", "--preload", "./local.mjs",
-        join(releaseDirectory, "container-launchers.mjs"), "zcode"], { cwd: directory, stdout: "ignore", stderr: "ignore" });
+        join(releaseDirectory, "container-launchers.mjs"), "zcode"], {windowsHide: true,  cwd: directory, stdout: "ignore", stderr: "ignore" });
       expect(await launcher.exited).toBe(checksum === digest ? 0 : 1);
       expect(existsSync(join(directory, "glm", "zcode.cjs"))).toBe(checksum === digest);
       expect(existsSync(join(directory, "config", "provider", "zcode-builtin.json"))).toBe(checksum === digest);

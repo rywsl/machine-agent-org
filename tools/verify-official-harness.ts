@@ -63,7 +63,7 @@ async function withTimeout<T>(promise: Promise<T>, timeoutMs: number, message: s
 }
 
 async function probeVersion(executable: string): Promise<string> {
-  const process = Bun.spawn([executable, "--version"], { stdout: "pipe", stderr: "pipe" });
+  const process = Bun.spawn([executable, "--version"], {windowsHide: true,  stdout: "pipe", stderr: "pipe" });
   const output = await new Response(process.stdout).text();
   const exitCode = await process.exited;
   if (exitCode !== 0) throw new Error("official version command failed");
@@ -104,7 +104,7 @@ async function probeAcp(definition: HarnessDefinition, witness: boolean, recordW
   const command = officialAcpExecutable(definition);
   const childProcess = (definition.id === "deepseek-harness" || definition.id === "antigravity-cli") && Object.keys(providerEnv).length
     ? await spawnOfficialProcess(command, { cwd: process.cwd(), env: providerEnv, stdin: "pipe", stdout: "pipe" })
-    : Bun.spawn(command, { stdin: "pipe", stdout: "pipe", stderr: "pipe" });
+    : Bun.spawn(command, {windowsHide: true,  stdin: "pipe", stdout: "pipe", stderr: "pipe" });
   const workspace = mkdtempSync(join(tmpdir(), "mao-official-harness-"));
   const reader = new LineReader(childProcess.stdout);
   const readNext = () => reader.next(definition.id === "deepseek-harness" ? 120_000 : 30_000);

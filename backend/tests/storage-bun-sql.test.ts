@@ -264,7 +264,7 @@ test("async SQLite waits for an external writer without replaying the transactio
     await Bun.sleep(350);
     db.exec("COMMIT");
     db.close();
-  `, path], { stdout: "pipe", stderr: "inherit" });
+  `, path], {windowsHide: true,  stdout: "pipe", stderr: "inherit" });
   try {
     expect(new TextDecoder().decode((await writer.stdout.getReader().read()).value).trim()).toBe("locked");
     let calls = 0;

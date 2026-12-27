@@ -702,6 +702,7 @@ if (chrome && library && nativeHost && !isolated)
             "isolated visual prototype checks",
           ],
           {
+            windowsHide: true,
             env: { ...process.env, MAO_TEST_RUST_COPY: copy },
             timeout: 52000,
             stdout: "pipe",

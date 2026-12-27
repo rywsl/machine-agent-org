@@ -32,6 +32,7 @@ if(argv[0]==="child") {
     const state=join(root,id);
     await mkdir(state);
     const proc=Bun.spawn([process.execPath,"--no-install","--no-env-file",import.meta.path,"child",id,run],{
+      windowsHide: true,
       env:{...process.env,MAO_DEPLOYMENT_MODE:"ha",MAO_ASYNC_SQL:"1",MAO_STORAGE_MODE:"production",
         MAO_BLOB_PROVIDER:"s3",MAO_SECRET_PROVIDER:"openbao",MAO_EXECUTION_HOST_ID:"control-"+id,MAO_TRUST_TLS_PROXY:"1",
         MAO_AUTH_TOKEN:token,MAO_CSRF_TOKEN:csrf,MAO_S3_CACHE_ROOT:join(state,"cache"),MAO_S3_PREFIX:"acceptance/"+run,

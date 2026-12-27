@@ -215,7 +215,7 @@ test("host CLI freezes Registry contracts and manages durable versioned objectiv
     MAO_VAULT_KEY_PATH: join(root, "vault.key"),
   };
   const run = (argv: string[]) => {
-    const result = Bun.spawnSync(argv, { env, stdout: "pipe", stderr: "pipe" });
+    const result = Bun.spawnSync(argv, {windowsHide: true,  env, stdout: "pipe", stderr: "pipe" });
     expect(new TextDecoder().decode(result.stderr)).toBe("");
     expect(result.exitCode).toBe(0);
     return new TextDecoder().decode(result.stdout).trim();
@@ -242,7 +242,7 @@ test("host CLI freezes Registry contracts and manages durable versioned objectiv
     const configuredValue = "contract-fixture-configured-credential";
     new VaultStore(env.MAO_VAULT_PATH, env.MAO_VAULT_KEY_PATH, undefined, env).put("vault://fixture/contract", configuredValue);
     writeFileSync(file, JSON.stringify({ ...contract(), summary: configuredValue }));
-    const rejected = Bun.spawnSync([Bun.which("bun")!, "run", "backend/src/cli.ts", "asset", "put", file, "--by", "human:author"], { env, stdout: "pipe", stderr: "pipe" });
+    const rejected = Bun.spawnSync([Bun.which("bun")!, "run", "backend/src/cli.ts", "asset", "put", file, "--by", "human:author"], {windowsHide: true,  env, stdout: "pipe", stderr: "pipe" });
     expect(rejected.exitCode).toBe(1);
     expect(new TextDecoder().decode(rejected.stderr)).toContain("资产登记包含已配置的密钥");
     expect(new TextDecoder().decode(rejected.stderr)).not.toContain(configuredValue);
@@ -305,7 +305,7 @@ test("host CLI freezes Registry contracts and manages durable versioned objectiv
     expect(JSON.parse(factory("objective", "resume", activated.id, "--by", "human:owner"))).toMatchObject({ state: "active", next_due_at: activated.next_due_at });
     expect(JSON.parse(factory("objective", "revoke", activated.id, "--reason", "retired", "--by", "human:owner"))).toMatchObject({ state: "revoked", reason: "retired" });
     expect(JSON.parse(factory("objective", "show", activated.id))).toMatchObject({ state: "revoked" });
-    const invalidGrant = Bun.spawnSync([Bun.which("bun")!, "run", "backend/src/cli.ts", "objective", "resume", activated.id, "--by", "human:owner"], { env, stdout: "pipe", stderr: "pipe" });
+    const invalidGrant = Bun.spawnSync([Bun.which("bun")!, "run", "backend/src/cli.ts", "objective", "resume", activated.id, "--by", "human:owner"], {windowsHide: true,  env, stdout: "pipe", stderr: "pipe" });
     expect(invalidGrant.exitCode).toBe(1);
     const persisted = database(env.MAO_SQLITE_DSN);
     try {

@@ -77,7 +77,7 @@ export class GitProjection {
     const child=Bun.spawn([resolveGitExecutable(),"-c","core.hooksPath=/dev/null","-c","core.autocrlf=false",
       "-c","transfer.fsckObjects=true","-c","receive.denyNonFastForwards=true","-c","receive.denyDeletes=true",
       "-c","receive.maxInputSize="+maxBytes,"-c","http.followRedirects=false","-c","credential.useHttpPath=true",
-      "-c","submodule.recurse=false","-c","fetch.recurseSubmodules=false",...args],{
+      "-c","submodule.recurse=false","-c","fetch.recurseSubmodules=false",...args],{windowsHide: true, 
       env:{...env,...options.env},cwd:this.dir,stdin:options.input ? Buffer.from(options.input) : "ignore",stdout:"pipe",stderr:"ignore",
     });
     const abort=()=>{if(child.exitCode===null)child.kill();};

@@ -177,7 +177,7 @@ test("Web Machine controller loss stops owned work and recovery requires the ori
       command:[process.execPath,"--no-env-file","-e","await Bun.write('ready','ready'); await Bun.sleep(10000)"]});
     while (child.alive() && !await Bun.file(marker).exists()) await Bun.sleep(20);
     process.exit(child.alive()?0:1);
-  `],{stdin:"ignore",stdout:"ignore",stderr:"inherit",timeout:8000});
+  `],{windowsHide: true, stdin:"ignore",stdout:"ignore",stderr:"inherit",timeout:8000});
   try {
     expect(await controller.exited).toBe(0);
     const directory = join(parent,readdirSync(parent)[0]);

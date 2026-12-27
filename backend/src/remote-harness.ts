@@ -112,7 +112,7 @@ const localChatProcess: OfficialSpawn = (argv,options) => {
     executable=binary;
   }
   if (!executable || process.platform==="win32" && !/\.exe$/i.test(executable)) return deny();
-  const processHandle=Bun.spawn([executable,...argv.slice(1)],{
+  const processHandle=Bun.spawn([executable,...argv.slice(1)],{windowsHide: true, 
     cwd:options.cwd,env:options.env,stdin:"pipe",stdout:"pipe",stderr:"pipe",
   });
   const stdin=processHandle.stdin;

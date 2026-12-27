@@ -563,7 +563,7 @@ if (cdpChrome && existsSync(cdpChrome)) {
     const endpoint = `http://127.0.0.1:${port}`;
     const external = Bun.spawn([cdpChrome, "--remote-debugging-address=127.0.0.1", `--remote-debugging-port=${port}`,
       `--user-data-dir=${join(root, "external-profile")}`, "--no-first-run", "--no-default-browser-check", "--headless=new", "about:blank"],
-    { stdout: "ignore", stderr: "ignore", stdin: "ignore" });
+    {windowsHide: true,  stdout: "ignore", stderr: "ignore", stdin: "ignore" });
     let browser: ManagedBrowser | undefined;
     try {
       let available = false;

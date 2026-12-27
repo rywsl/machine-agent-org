@@ -26,6 +26,7 @@ test("Operator tooling is discoverable through its real Bun client and fenced to
     const client = join(contract, "machine.mjs");
     const call = async (op: string, args?: Record<string, unknown>, mailboxRoot = mailbox.root) => {
       const child = Bun.spawn([process.execPath, client, op, ...(args ? [JSON.stringify(args)] : [])], {
+        windowsHide: true,
         env: { ...process.env, MAO_OPERATOR_MAILBOX: mailboxRoot }, stdout: "pipe", stderr: "pipe",
       });
       const [status, output, error] = await Promise.all([child.exited, new Response(child.stdout).text(), new Response(child.stderr).text()]);

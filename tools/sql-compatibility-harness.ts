@@ -87,7 +87,7 @@ function withPodmanLegacyPrefix(kind: DatabaseKind, env: NodeJS.ProcessEnv): Nod
   const container = (kind === "postgres" ? env.MAO_POSTGRES_CONTAINER : env.MAO_MYSQL_CONTAINER)?.trim()
     || (kind === "postgres" ? "mao-sql-pg" : "mao-sql-mysql");
   if (!Bun.which(executable)) return env;
-  const probe = Bun.spawnSync([executable, "container", "inspect", container], { stdout: "ignore", stderr: "ignore" });
+  const probe = Bun.spawnSync([executable, "container", "inspect", container], {windowsHide: true,  stdout: "ignore", stderr: "ignore" });
   if (probe.exitCode !== 0) return env;
   const prefix = [executable, "exec"];
   const dsn = kind === "postgres" ? env.MAO_POSTGRES_DSN : env.MAO_MYSQL_DSN;

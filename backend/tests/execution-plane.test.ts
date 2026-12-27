@@ -510,13 +510,13 @@ async function setup(dropResult=false,uploads?:string[],breakAfterStart:boolean|
       TEMP:root,TMP:root,...(cert&&{NODE_EXTRA_CA_CERTS:cert})};
     const tool=join(import.meta.dir,"../../tools/execution-node.ts");
     const pair=Bun.spawn([process.execPath,"--no-env-file",tool,"pair",server.url.origin],
-      {env:{...env,MAO_NODE_INVITATION:invitation},stdin:"ignore",stdout:"pipe",stderr:"inherit"});
+      {windowsHide: true, env:{...env,MAO_NODE_INVITATION:invitation},stdin:"ignore",stdout:"pipe",stderr:"inherit"});
     const identity=await new Response(pair.stdout).text();
     expect(await pair.exited).toBe(0);
     const {hostId}=JSON.parse(identity);
     await admin("hosts/"+hostId+"/approve",{});
     const child=Bun.spawn([process.execPath,"--no-env-file",tool,"run",server.url.origin],
-      {env,stdin:"ignore",stdout:"ignore",stderr:"inherit"});
+      {windowsHide: true, env,stdin:"ignore",stdout:"ignore",stderr:"inherit"});
     children.push(child);
     for(let n=0;n<200&&child.exitCode===null;n++){
       if((await plane.ledger.hosts()).some(item=>item.hostId===hostId&&item.state==="ready")) return {hostId};
@@ -986,13 +986,14 @@ test("node update verifies a Bun bundle, requires drain and preserves its rollba
     const owner=await node.start();
     const tool=join(import.meta.dir,"../../tools/execution-node.ts");
     const candidate=join(root,"candidate.js");
-    const builder=Bun.spawn([process.execPath,"build",tool,"--target","bun","--outfile",candidate],{stdin:"ignore",stdout:"ignore",stderr:"inherit"});
+    const builder=Bun.spawn([process.execPath,"build",tool,"--target","bun","--outfile",candidate],{windowsHide: true, stdin:"ignore",stdout:"ignore",stderr:"inherit"});
     expect(await builder.exited).toBe(0);
     const id=await digestFile(candidate);
     const invoke=async (...args:string[])=>{
       const env={MAO_NODE_ROOT:directory,NODE_EXTRA_CA_CERTS:process.env.MAO_EXECUTION_TEST_CERT,
         PATH:process.env.PATH,SystemRoot:process.env.SystemRoot,TEMP:root,TMP:root};
       const child=Bun.spawn([process.execPath,"--no-env-file",tool,args[0],address,...args.slice(1)],{
+        windowsHide: true,
         env,stdin:"ignore",stdout:"pipe",stderr:"ignore",timeout:30_000,
       });
       const output=await new Response(child.stdout).text();
@@ -2294,7 +2295,7 @@ test("embedded and standalone nodes validate capacity files without importing de
     secret:new LocalSecretProvider(new UnavailableVaultStore()),env,notify:()=>{}});
   const standalone=async()=>{
     const child=Bun.spawn([process.execPath,"--no-env-file",join(import.meta.dir,"../../tools/execution-node.ts"),"check","https://example.test"],
-      {stdin:"ignore",stdout:"ignore",stderr:"ignore",env:{...env,MAO_NODE_ROOT:join(root,"node"),PATH:process.env.PATH,SystemRoot:process.env.SystemRoot}});
+      {windowsHide: true, stdin:"ignore",stdout:"ignore",stderr:"ignore",env:{...env,MAO_NODE_ROOT:join(root,"node"),PATH:process.env.PATH,SystemRoot:process.env.SystemRoot}});
     return await child.exited;
   };
   const management=create();

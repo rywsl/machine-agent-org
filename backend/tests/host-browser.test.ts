@@ -88,7 +88,7 @@ test("browser-login resolves only a local enrolled target, withdraws the profile
     await writeFile(join(root,"identity.json"),JSON.stringify({hostId:"another"}));
     await expect(login(resourceId)).rejects.toThrow();
     const command=Bun.spawn([process.execPath,"--no-env-file",join(import.meta.dir,"../../tools/execution-node.ts"),"browser-login",resourceId],
-      {env:{...process.env,MAO_NODE_ROOT:root},stdout:"pipe",stderr:"pipe"});
+      {windowsHide: true, env:{...process.env,MAO_NODE_ROOT:root},stdout:"pipe",stderr:"pipe"});
     expect(await command.exited).toBe(1);
     const output=await new Response(command.stderr).text();
     expect(output).not.toContain(row.target);

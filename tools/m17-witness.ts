@@ -264,7 +264,7 @@ export function preflightM17Witness(path: string, mode: Mode, now = Date.now()) 
 }
 
 function command(argv: string[], cwd: string, env?: NodeJS.ProcessEnv, timeout = 30_000) {
-  const result = Bun.spawnSync(argv, { cwd, env, stdout: "pipe", stderr: "ignore", timeout });
+  const result = Bun.spawnSync(argv, {windowsHide: true,  cwd, env, stdout: "pipe", stderr: "ignore", timeout });
   if (result.exitCode !== 0) failure("execution", "subprocess", "command-failed");
   return textDecoder.decode(result.stdout).trimEnd();
 }
@@ -519,7 +519,7 @@ function requireLocalTerminalImages(snapshot: Awaited<ReturnType<typeof loadSnap
   }
   for (const image of images) {
     if (typeof image !== "string" || !imagePattern.test(image)) failure("configuration", "deployment_manifest", "terminal-image-not-pinned");
-    const check = Bun.spawnSync(["podman", "image", "inspect", "--format", "{{.Id}}", image], { cwd, env, stdout: "pipe", stderr: "ignore", timeout: 10_000 });
+    const check = Bun.spawnSync(["podman", "image", "inspect", "--format", "{{.Id}}", image], {windowsHide: true,  cwd, env, stdout: "pipe", stderr: "ignore", timeout: 10_000 });
     if (check.exitCode !== 0) failure("resource", "deployment_manifest", "terminal-image-not-preloaded");
   }
 }
@@ -602,6 +602,7 @@ export async function runM17ProtocolWitness(path: string, destination: string) {
         line: terminal.line, contractId: registered.id };
     }
     const server = Bun.spawn([process.execPath, "run", join(sourceRoot, "backend", "src", "index.ts")], {
+      windowsHide: true,
       cwd: sourceRoot, env, stdout: "pipe", stderr: "ignore",
     });
     try {

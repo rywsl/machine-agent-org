@@ -105,7 +105,7 @@ test("DeepSeek PTC launches a Bun child without Node and exchanges multiple priv
       const argv = launch.call(provider);
       assert.equal(argv[0], process.execPath);
       assert.equal(argv.some(arg => /^--(max-old-space-size|experimental-vm)/.test(arg)), false);
-      const denied = Bun.spawnSync(argv, { env: { PATH: process.cwd() }, timeout: 5000 });
+      const denied = Bun.spawnSync(argv, {windowsHide: true,  env: { PATH: process.cwd() }, timeout: 5000 });
       assert.notEqual(denied.exitCode, 0);
       assert.match(denied.stderr.toString(), /DeepSeek PTC/);
       const child = spawn(argv[0], argv.slice(1), {
@@ -129,7 +129,7 @@ test("DeepSeek PTC launches a Bun child without Node and exchanges multiple priv
     `);
     const child = Bun.spawnSync([process.execPath, "--no-env-file", "--no-install",
       process.platform === "win32" ? "--config=NUL" : "--config=/dev/null", "--preload", preload, host],
-    { env: { PATH: root }, cwd: root, timeout: 22000 });
+    {windowsHide: true,  env: { PATH: root }, cwd: root, timeout: 22000 });
     expect(child.stderr.toString()).toBe("");
     expect(child.exitCode).toBe(0);
     expect(child.stdout.toString().trim().split(/\r?\n/)).toEqual(["ordinary output", Bun.version]);

@@ -295,6 +295,7 @@ test("archive CLI shares by default and round trips a selected private scope thr
     for (const key of ["MAO_SQLITE_DSN", "BUSINESS_DB_PATH", "FACTORY_DB_PATH", "MAO_VAULT_PATH", "MAO_VAULT_KEY_PATH"]) delete env[key];
     Object.assign(env, { MAO_STORAGE_MODE: "local", FACTORY_ROOT: sellerRoot, MAO_STATE_PROVIDER: "sqlite", MAO_BLOB_PROVIDER: "local", MAO_SECRET_PROVIDER: "local" });
     const child = Bun.spawnSync([Bun.argv[0], "run", resolve("backend/src/cli.ts"), "archive", ...args], {
+      windowsHide: true,
       env, stdout: "pipe", stderr: "pipe",
     });
     const decoder = new TextDecoder();

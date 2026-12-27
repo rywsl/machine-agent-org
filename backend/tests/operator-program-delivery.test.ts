@@ -351,6 +351,7 @@ test("Operator dispatch exposes Inside services without MCU and preserves the Ma
       await denied("capability.call", {id:"inside.history",surface:"native",input:{id:"a"}}, "ACTION_NOT_AVAILABLE");
       const cli = async (...args:string[]) => {
         const child = Bun.spawn([process.execPath, "--no-env-file", join(contract,"mcp2cli.mjs"), ...args], {
+          windowsHide: true,
           env: { MAO_OPERATOR_MAILBOX:join(contract,"..") }, stdout:"pipe", stderr:"pipe", timeout:10000,
         });
         const result = await new Response(child.stdout).text();

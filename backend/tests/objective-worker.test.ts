@@ -50,7 +50,7 @@ async function exerciseObjective(local: boolean, controllers=false) {
   const phases: string[] = [];
   const apps: ReturnType<typeof createAsyncApp>[] = [];
   const run = (argv: string[]) => {
-    const result = Bun.spawnSync(argv, { env, stdout: "pipe", stderr: "pipe" });
+    const result = Bun.spawnSync(argv, {windowsHide: true,  env, stdout: "pipe", stderr: "pipe" });
     if (result.exitCode !== 0) throw new Error(new TextDecoder().decode(result.stderr));
     return new TextDecoder().decode(result.stdout).trim();
   };

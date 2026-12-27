@@ -51,7 +51,7 @@ export function validateSourceRelease(reg: SourceReleaseRegistration) {
 }
 
 async function command(executable: string, args: string[], cwd: string, timeout: number) {
-  const child = Bun.spawn([executable, ...args], { cwd, stdin: "ignore", stdout: "pipe", stderr: "ignore", timeout });
+  const child = Bun.spawn([executable, ...args], {windowsHide: true,  cwd, stdin: "ignore", stdout: "pipe", stderr: "ignore", timeout });
   const [status, output] = await Promise.all([child.exited, new Response(child.stdout).text()]);
   if (status !== 0) throw new Error("source-release-command-failed-" + status);
   return output.trim();
@@ -76,7 +76,7 @@ async function authorizeSource(reg: SourceReleaseRegistration, revision: string)
 
 export function registeredCandidate(reg: SourceReleaseRegistration) {
   if (!reg.sourceRef) return;
-  const invocation = Bun.spawnSync([reg.git, "--no-replace-objects", "-C", reg.repository, "rev-parse", "--verify", reg.sourceRef + "^{commit}"], {
+  const invocation = Bun.spawnSync([reg.git, "--no-replace-objects", "-C", reg.repository, "rev-parse", "--verify", reg.sourceRef + "^{commit}"], {windowsHide: true, 
     cwd: reg.repository, stdout: "pipe", stderr: "ignore", timeout: 1500,
   });
   const revision = new TextDecoder().decode(invocation.stdout).trim();

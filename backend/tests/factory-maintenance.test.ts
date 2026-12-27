@@ -55,7 +55,7 @@ test("candidate identity and business probes gate publication and confirm rollba
   const gitBinary = Bun.which("git")!;
   const git = (directory: string, ...args: string[]) => {
     const result = Bun.spawnSync([gitBinary, "-C", directory, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "-c", "commit.gpgsign=false", ...args],
-      { stdout: "pipe", stderr: "pipe" });
+      {windowsHide: true,  stdout: "pipe", stderr: "pipe" });
     if (result.exitCode !== 0) throw new Error(new TextDecoder().decode(result.stderr));
     return new TextDecoder().decode(result.stdout).trim();
   };

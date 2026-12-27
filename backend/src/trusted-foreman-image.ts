@@ -71,7 +71,7 @@ export function discoverTrustedForemanImage(env: NodeJS.ProcessEnv = process.env
   if (!candidate) return undefined;
   const executable = env.MAO_PODMAN_EXECUTABLE?.trim() || "podman";
   try {
-    const result = Bun.spawnSync([executable, "image", "inspect", "--format", "{{index .RepoDigests 0}}", candidate], { stdout: "pipe", stderr: "pipe" });
+    const result = Bun.spawnSync([executable, "image", "inspect", "--format", "{{index .RepoDigests 0}}", candidate], {windowsHide: true,  stdout: "pipe", stderr: "pipe" });
     if (result.exitCode !== 0) return undefined;
     const value = new TextDecoder().decode(result.stdout).trim();
     if (pinnedImagePattern.test(value)) return value;

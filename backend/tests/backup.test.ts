@@ -543,7 +543,7 @@ test("Objective CLI waits for the restoring SQLite writer before checking host a
       import {main} from "./backend/src/cli.ts";
       console.log("ready");
       process.exitCode=await main(["objective","resume","paused","--by","human:owner","--root",process.env.FACTORY_ROOT]);
-    `],{cwd:resolve(import.meta.dir,"../.."),env:{SYSTEMROOT:process.env.SYSTEMROOT,HOME:root,USERPROFILE:root,
+    `],{windowsHide: true, cwd:resolve(import.meta.dir,"../.."),env:{SYSTEMROOT:process.env.SYSTEMROOT,HOME:root,USERPROFILE:root,
       TEMP:root,TMP:root,TMPDIR:root,FACTORY_ROOT:root,MAO_STORAGE_MODE:"local",
       MAO_STATE_PROVIDER:"sqlite",MAO_BLOB_PROVIDER:"local",MAO_SECRET_PROVIDER:"local",MAO_SQLITE_DSN:"sqlite://"+file,
       BUSINESS_DB_PATH:file,FACTORY_DB_PATH:file},stdin:"ignore",stdout:"pipe",stderr:"pipe",timeout:20_000});

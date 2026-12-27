@@ -147,7 +147,7 @@ export async function ensureHarnessAdapter(definition: HarnessDefinition, root =
         for (const name of ["package.json", "bun.lock"]) copyFileSync(join(source, name), join(staging, name));
       }
       if (definition.id !== "antigravity-cli") {
-        const child = Bun.spawn([process.execPath, "install", "--frozen-lockfile", "--ignore-scripts", "--registry", registry], {
+        const child = Bun.spawn([process.execPath, "install", "--frozen-lockfile", "--ignore-scripts", "--registry", registry], {windowsHide: true, 
           cwd: staging, stdout: "ignore", stderr: "ignore", timeout: 180_000,
         });
         if (await child.exited !== 0) throw new Error("受管运行包安装失败");

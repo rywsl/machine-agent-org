@@ -129,7 +129,7 @@ export class ChromeSession {
       "--executable", executable ?? "--unset--", "--profile", profile, "--pinned-major", String(pinnedMajor ?? "auto"),
       "--driver", driver, "--cloak-root", options.cloakRoot ?? "--unset--", "--connect-url", options.connectUrl ?? "--unset--",
       ...(native ? [] : ["--headless"]), ...(options.offline ? ["--offline"] : [])],
-    { stdout: "pipe", stderr: "pipe", stdin: "pipe" });
+    {windowsHide: true,  stdout: "pipe", stderr: "pipe", stdin: "pipe" });
     let socket: WebSocket | undefined;
     try {
       const hello = await hostHello(child, clock);
@@ -206,7 +206,7 @@ export class ChromeSession {
       if (!powershell) return;
       const command = "(New-Object -ComObject WScript.Shell).AppActivate(" + (this.chromePid ?? this.child.pid) + ") | Out-Null";
       const activate = Bun.spawn([powershell, "-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", command],
-        {stdout: "ignore", stderr: "ignore", timeout: 2500});
+        {windowsHide: true, stdout: "ignore", stderr: "ignore", timeout: 2500});
       await activate.exited;
     }
   }

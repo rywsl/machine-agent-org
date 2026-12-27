@@ -49,7 +49,7 @@ if (command==="check") {
   const path=command==="run"?await activeWorker(root):undefined;
   if (path) {
     const child=Bun.spawn([process.execPath,"--no-install","--no-env-file",path,"serve",address],
-      {stdin:"ignore",stdout:"inherit",stderr:"inherit"});
+      {windowsHide: true, stdin:"ignore",stdout:"inherit",stderr:"inherit"});
     for(const sig of ["SIGTERM","SIGINT"]) process.once(sig,()=>child.kill());
     process.exit(await child.exited);
   }

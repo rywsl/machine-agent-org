@@ -629,6 +629,7 @@ test("Operator MCU SDK exposes the declared methods and keeps interrupt reachabl
       console.log(JSON.stringify([await execution, ...rest]));
     `);
     child = Bun.spawn([process.execPath, "--no-env-file", path], {
+      windowsHide: true,
       env: { ...process.env, MAO_OPERATOR_MAILBOX: box.root }, stdout: "pipe", stderr: "pipe",
     });
     const [exit, out, err] = await Promise.all([child.exited, new Response(child.stdout).text(), new Response(child.stderr).text()]);

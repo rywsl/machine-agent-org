@@ -49,7 +49,7 @@ test("an Operator writes independent skills, verifies Bun use on real business o
       const artifactPath = join(options.platformContractRoot!, ...file.split("/"));
       expect(await Bun.file(artifactPath).text()).toBe(src);
       // Execute only the test's own fixture.
-      const bun = Bun.spawn([process.execPath, artifactPath, JSON.stringify({ name: "睿" })], { stdout: "pipe" });
+      const bun = Bun.spawn([process.execPath, artifactPath, JSON.stringify({ name: "睿" })], {windowsHide: true,  stdout: "pipe" });
       expect((await new Response(bun.stdout).text()).trim()).toBe("睿");
       expect(await bun.exited).toBe(0);
       evidence.push(command(0, "bun /factory/ctl/platform/" + file));
@@ -215,7 +215,7 @@ test("local and container Operators share verified script bundles and promote on
     const stage = join(root, "mounted");
     await skills.stage(stage, local, false);
     const entry = join(stage, "operator-skills", "report", "main.ts");
-    const child = Bun.spawn([process.execPath, "--no-env-file", entry], { stdout: "pipe" });
+    const child = Bun.spawn([process.execPath, "--no-env-file", entry], {windowsHide: true,  stdout: "pipe" });
     expect(await new Response(child.stdout).text()).toBe("1\n");
     expect(await child.exited).toBe(0);
     expect((await skills.scriptBundle(next, draft, "main.ts")).files).toHaveLength(3);
@@ -336,7 +336,7 @@ test("a read-only helper can earn promotion through the mounted Bun entry but it
       await skills.stage(stage, selected, false);
       expect((await skills.scriptBundle(trial, versionId)).entry).toBe("extract.ts");
       const entry = join(stage, "operator-skills", "extract", name);
-      const child = Bun.spawn([process.execPath, "--no-env-file", entry], { stdout: "pipe" });
+      const child = Bun.spawn([process.execPath, "--no-env-file", entry], {windowsHide: true,  stdout: "pipe" });
       expect(await child.exited).toBe(0);
       await skills.observe(trial, selected, { type: "tool.finished", raw: { type: "item.completed",
         item: { type: "command_execution", command: 'bun "' + entry + '"', exit_code: 0 } } }, stage);

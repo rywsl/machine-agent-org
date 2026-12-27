@@ -71,7 +71,7 @@ async function npmRelease(fetcher: DockerHubMirrorFetcher, registry: string, nam
 // forward a developer's npm config, model credentials or lifecycle scripts.
 async function lockPackages(directory: string, registry: string, packages: Awaited<ReturnType<typeof npmRelease>>[]) {
   const child = Bun.spawn([process.execPath, "--no-env-file", "install", "--lockfile-only", "--ignore-scripts",
-    "--save-text-lockfile", "--registry", registry], {
+    "--save-text-lockfile", "--registry", registry], {windowsHide: true, 
     cwd: directory, stdout: "ignore", stderr: "ignore", timeout: 180_000,
     env: { HOME: directory, USERPROFILE: directory, SystemRoot: process.env.SystemRoot,
       BUN_INSTALL_CACHE_DIR: join(directory, "cache"), PATH: process.env.PATH },

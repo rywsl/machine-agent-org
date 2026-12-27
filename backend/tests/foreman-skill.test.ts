@@ -226,6 +226,7 @@ test("the Foreman mailbox helper uses the exact id/op protocol and reads its rec
   try {
     const helper = join(import.meta.dir, "../src/foreman-mailbox-client.mjs");
     const child = Bun.spawn([process.execPath, helper, "foreman.diagnostics.get", "{}"], {
+      windowsHide: true,
       env: { ...process.env, MAO_FOREMAN_MAILBOX: mailbox.root }, stdout: "pipe", stderr: "pipe",
     });
     const [stdout, stderr, exit] = await Promise.all([

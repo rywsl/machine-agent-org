@@ -64,7 +64,7 @@ test("host evidence assets keep real Job, Gate and Bean references in one immuta
     vault.put("vault://fixture/witness", fixtureSecret);
     const assetPath = join(root, "asset.json");
     const cli = (...args: string[]) => {
-      const result = Bun.spawnSync([Bun.argv[0]!, "run", "backend/src/cli.ts", ...args], { env, stdout: "pipe", stderr: "pipe" });
+      const result = Bun.spawnSync([Bun.argv[0]!, "run", "backend/src/cli.ts", ...args], {windowsHide: true,  env, stdout: "pipe", stderr: "pipe" });
       return { code: result.exitCode, output: new TextDecoder().decode(result.stdout), error: new TextDecoder().decode(result.stderr) };
     };
     writeFileSync(assetPath, JSON.stringify({ ...explicit, summary: fixtureSecret }));

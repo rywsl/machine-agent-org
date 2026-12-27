@@ -182,6 +182,7 @@ test("factoryctl service checks the configured origin at every redirect", { time
   } });
   const run = async (action: string, args: string[]) => {
     const child = Bun.spawn([Bun.argv[0], join(import.meta.dir, "../src/legacy/factoryctl.ts"), "service", action, ...args], {
+      windowsHide: true,
       env: { ...process.env, FACTORY_SERVICE_BASE_URL: supplier.url.href },
       stdout: "pipe", stderr: "ignore",
     });

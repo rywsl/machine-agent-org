@@ -26,6 +26,7 @@ try {
   for (let i=0; i<=count; i++) {
     const home = join(tmp, String(i));
     const run = Bun.spawnSync([process.execPath, "--no-env-file", "--no-install", "-e", script], {
+      windowsHide: true,
       cwd: root, timeout: 60_000, stdout: "pipe", stderr: "pipe",
       env: { ...Object.fromEntries(Object.entries(process.env).filter(([key]) => /^(systemroot|windir|comspec|pathext|lang|tmp|temp)$/i.test(key))),
         HOME:home, USERPROFILE:home, LOCALAPPDATA:home, APPDATA:home, FACTORY_ROOT:home, PATH:"", BUN_CONFIG_REGISTRY:"http://127.0.0.1:1" },

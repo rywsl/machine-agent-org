@@ -141,6 +141,8 @@ import { createHarnessUpgrade, harnessUpgradePath, upgradedImage, upgradedImageK
 import { discoverModelCatalog, harnessInterfaceForRuntime, modelHarnessCandidates, normalizeHarnessInterface, type HarnessInterfaceType } from "./harness-interfaces";
 import { apiMessageHeader, apiMessageKey } from "../../shared/api-messages";
 import { ClusterNodeIdentity, readClusterNodeConfig, withClusterNodeDefaults } from "./cluster-node";
+import { clusterNodeApiPath, handleClusterNodeApi } from "./cluster-node-http";
+import { ClusterNodeRegistry } from "./cluster-node-registry";
 
 function defaultHeaders(): Record<string, string> {
   return { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" };
@@ -5329,6 +5331,9 @@ function scopedEventVisible(principal: AuthPrincipal, store: EventLookups, event
 export function startServer(options: BackendAppOptions & { port?: number; hostname?: string } = {}) {
   const configured = withClusterNodeDefaults(options);
   const nodeIdentity = new ClusterNodeIdentity(readClusterNodeConfig(configured.env ?? process.env));
+  const clusterNodeRegistry = new ClusterNodeRegistry(join(nodeIdentity.config.stateRoot, "cluster", "nodes.sqlite"));
+  const clusterNodeSweep = setInterval(() => { try { clusterNodeRegistry.sweep(); } catch {} }, nodeIdentity.config.heartbeatMs);
+  (clusterNodeSweep as ReturnType<typeof setInterval> & { unref?: () => void }).unref?.();
   const app = createApp(configured);
   let draining = false;
   let gatewayReady: Promise<void> = Promise.resolve();
@@ -5348,6 +5353,7 @@ export function startServer(options: BackendAppOptions & { port?: number; hostna
       websocket: viewerWebSocket,
       async fetch(request, server) {
         if (draining) return new Response(null, {status:503, headers:{connection:"close"}});
+        if (clusterNodeApiPath.test(new URL(request.url).pathname)) return handleClusterNodeApi(request, clusterNodeRegistry, configured.env ?? process.env);
         if (new URL(request.url).pathname === "/api/v1/cluster/node" && request.method === "GET") return Response.json(nodeIdentity.record, { headers: { "cache-control": "no-store" } });
         await gatewayReady;
         if(new URL(request.url).pathname==="/readyz") await app.management.start();
@@ -5401,7 +5407,9 @@ export function startServer(options: BackendAppOptions & { port?: number; hostna
         clearInterval(faultRecovery);
         draining = true;
         await cleanup;
-        try { nodeIdentity.stop();
+        try { clearInterval(clusterNodeSweep);
+        nodeIdentity.stop();
+        clusterNodeRegistry.close();
       await app.shutdown(); } finally {
           // Let Bun flush the final SSE chunk before retiring idle keep-alive connections.
           await new Promise(resolve => setTimeout(resolve, 0));

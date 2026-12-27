@@ -43,3 +43,4 @@ if (import.meta.main) {
 
 export * from "./cluster-node-registry";
 export * from "./cluster-node";
+export * from "./cluster-node-http";

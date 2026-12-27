@@ -148,6 +148,8 @@ import { publicForemanEventData } from "./foreman-tool-diagnostics";
 import { discoverModelCatalog, harnessInterfaceForRuntime, modelHarnessCandidates, normalizeHarnessInterface, type HarnessInterfaceType } from "./harness-interfaces";
 import { apiMessageHeader, apiMessageKey } from "../../shared/api-messages";
 import { ClusterNodeIdentity, readClusterNodeConfig, withClusterNodeDefaults } from "./cluster-node";
+import { clusterNodeApiPath, handleClusterNodeApi } from "./cluster-node-http";
+import { ClusterNodeRegistry } from "./cluster-node-registry";
 
 const headers = { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" };
 const response = (value: unknown, status = 200): Response => {
@@ -4270,6 +4272,9 @@ export function createAsyncApp(options: AsyncBusinessAppOptions = {}): AsyncBusi
 export async function startAsyncServer(options: AsyncBusinessAppOptions & { port?: number; hostname?: string } = {}): Promise<AsyncServer> {
   const configured = withClusterNodeDefaults(options);
   const nodeIdentity = new ClusterNodeIdentity(readClusterNodeConfig(configured.env ?? process.env));
+  const clusterNodeRegistry = new ClusterNodeRegistry(join(nodeIdentity.config.stateRoot, "cluster", "nodes.sqlite"));
+  const clusterNodeSweep = setInterval(() => { try { clusterNodeRegistry.sweep(); } catch {} }, nodeIdentity.config.heartbeatMs);
+  (clusterNodeSweep as ReturnType<typeof setInterval> & { unref?: () => void }).unref?.();
   const app = createAsyncApp(configured);
   let draining = false;
   const [store] = await Promise.all([app.store, app.legacy]);
@@ -4286,6 +4291,7 @@ export async function startAsyncServer(options: AsyncBusinessAppOptions & { port
     websocket: viewerWebSocket,
     async fetch(request, server) {
       if (draining) return new Response(null, {status:503, headers:{connection:"close"}});
+        if (clusterNodeApiPath.test(new URL(request.url).pathname)) return handleClusterNodeApi(request, clusterNodeRegistry, configured.env ?? process.env);
         if (new URL(request.url).pathname === "/api/v1/cluster/node" && request.method === "GET") return Response.json(nodeIdentity.record, { headers: { "cache-control": "no-store" } });
       await gatewayReady;
       const proxied = await web.gateway.handleManagement(request,server);
@@ -4303,7 +4309,9 @@ export async function startAsyncServer(options: AsyncBusinessAppOptions & { port
     },
   });
   gatewayReady = web.attach(server.port);
-  try { await gatewayReady; } catch (error) { await server.stop(true); nodeIdentity.stop();
+  try { await gatewayReady; } catch (error) { await server.stop(true); clearInterval(clusterNodeSweep);
+        nodeIdentity.stop();
+        clusterNodeRegistry.close();
       await app.shutdown(); throw error; }
   let cleanup: Promise<void> | undefined;
   const recycleTimer = setInterval(() => {
@@ -4322,7 +4330,9 @@ export async function startAsyncServer(options: AsyncBusinessAppOptions & { port
     clearInterval(recycleTimer);
     draining = true;
     await cleanup;
-    try { nodeIdentity.stop();
+    try { clearInterval(clusterNodeSweep);
+        nodeIdentity.stop();
+        clusterNodeRegistry.close();
       await app.shutdown(); } finally {
       await new Promise(resolve => setTimeout(resolve, 0));
       await server.stop(true);

@@ -20,11 +20,14 @@ import { AsyncProviderStateDatabase, type AsyncStateDatabase, type StateDatabase
 import { BunSqliteStateProvider } from "./storage-bun-sql";
 import { ClusterCapabilityRegistry, handleClusterCapabilityApi, type ClusterCapabilityProjectionResolver, type ClusterCapabilityTargetResolver } from "./capabilities/cluster";
 import { registryBackedClusterCapabilityResolver } from "./capabilities/cluster-resolver";
+import type { GitConnectionsOptions } from "./git-connections";
 
 type Configuration = {
   releaseStore?:()=>Promise<SqliteStore|AsyncBusinessStore>;
   database:()=>Promise<AsyncStateDatabase>; ownsDatabase?:boolean; root:string; blob:BlobProvider; secret:SecretProvider;
   ledger?:()=>CommandLedger; env:NodeJS.ProcessEnv; notify:(id:string)=>void;
+  /** Explicit TypeScript Git credential and SSH transport wiring. Undefined is fail-closed. */
+  gitConnectionsOptions?: GitConnectionsOptions;
   onMachineHostFailure?:(machineId:string, reason:string)=>Promise<void>|void;
   /** Host-owned resolver for reviewed cross-MAO capability projections. */
   clusterCapabilityTargetResolver?: ClusterCapabilityTargetResolver;
@@ -151,7 +154,9 @@ export class ManagementPlane {
       await resources.open();
       await ledger.recoverEffects();
       let gateway:Promise<import("./git-gateway").GitGateway>|undefined;
-      const git=()=>gateway??=import("./git-gateway").then(module=>module.createGitGateway(db,blob,secret,root,ledger,resources,undefined,plane))
+      const git=()=>gateway??=import("./git-gateway").then(module=>module.createGitGateway(
+        db,blob,secret,root,ledger,resources,undefined,plane,this.options.gitConnectionsOptions,
+      ))
         .catch(error=>{gateway=undefined;throw error;});
       const syncGit=async()=>{
         if(!gateway && db.dialect==="sqlite" && !await db.query("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='management_git_repositories'").get())return;

@@ -155,6 +155,7 @@ import { ClusterNodeIdentity, publicClusterNodeRecord, readClusterNodeConfig, wi
 import { ensureDesktopMachineLifecycle, resolveDesktopMachineId } from "./desktop-machine";
 import { clusterNodeApiPath, handleClusterNodeApi } from "./cluster-node-http";
 import { ClusterNodeRegistry } from "./cluster-node-registry";
+import type { GitConnectionsOptions } from "./git-connections";
 import { GitRepository } from "./git-core";
 
 const headers = { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" };
@@ -352,6 +353,8 @@ export type AsyncBusinessAppOptions = AsyncStorageFactoryOptions & Pick<ArchiveR
   clusterCapabilityTargetResolver?: ClusterCapabilityTargetResolver;
   /** Optional Machine/provider directory used to build the target resolver. */
   clusterCapabilityTargetDirectory?: ClusterCapabilityTargetDirectory;
+  /** Explicit TypeScript Git credential and SSH transport wiring. Undefined is fail-closed. */
+  gitConnectionsOptions?: GitConnectionsOptions;
   desktopPeers?: RemoteDesktopRegistration[];
   /** Optional cluster scope for bootstrapping protected CrossDesk desktop projections. */
   desktopProjectionClusterId?: string;
@@ -575,6 +578,7 @@ export function createAsyncApp(options: AsyncBusinessAppOptions = {}): AsyncBusi
   const management:ManagementPlane = new ManagementPlane({releaseStore:async()=>storePromise,root:asyncRoot, blob:storage.blob,secret:storage.secret,env,
     database:async()=>{await legacyPromise;return authority.db;}, ledger:()=>authority,
     notify:id=>{void Promise.all([storePromise,dispatchersPromise]).then(([store,d])=>dispatch("foreman",id,store,d)).catch(()=>undefined);},
+    gitConnectionsOptions: options.gitConnectionsOptions,
     onMachineHostFailure, clusterCapabilityTargetResolver: options.clusterCapabilityTargetResolver
       ?? options.clusterCapabilityTargetDirectory?.asResolver(),
   });

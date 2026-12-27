@@ -149,6 +149,7 @@ import { ClusterNodeIdentity, publicClusterNodeRecord, readClusterNodeConfig, wi
 import { ensureDesktopMachineLifecycle, resolveDesktopMachineId } from "./desktop-machine";
 import { clusterNodeApiPath, handleClusterNodeApi } from "./cluster-node-http";
 import { ClusterNodeRegistry } from "./cluster-node-registry";
+import type { GitConnectionsOptions } from "./git-connections";
 
 function defaultHeaders(): Record<string, string> {
   return { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" };
@@ -498,6 +499,8 @@ interface BackendAppOptions {
   clusterCapabilityTargetResolver?: ClusterCapabilityTargetResolver;
   /** Optional Machine/provider directory used to build the target resolver. */
   clusterCapabilityTargetDirectory?: ClusterCapabilityTargetDirectory;
+  /** Explicit TypeScript Git credential and SSH transport wiring. Undefined is fail-closed. */
+  gitConnectionsOptions?: GitConnectionsOptions;
   desktopPeers?: RemoteDesktopRegistration[];
   /** Optional cluster scope for bootstrapping protected CrossDesk desktop projections. */
   desktopProjectionClusterId?: string;
@@ -593,6 +596,7 @@ export function createApp(options: BackendAppOptions = {}): BackendApp {
   };
   const management = new ManagementPlane({releaseStore:async()=>store,root:storageRoot,blob:storage.blob,secret:storage.secret,env:process.env,
     ownsDatabase:true,database:async()=>managementDatabase(unfencedStore),notify:id=>dispatchForemanIfConfigured(id),
+    gitConnectionsOptions: options.gitConnectionsOptions,
     onMachineHostFailure, clusterCapabilityTargetResolver: options.clusterCapabilityTargetResolver
       ?? options.clusterCapabilityTargetDirectory?.asResolver(),
   });

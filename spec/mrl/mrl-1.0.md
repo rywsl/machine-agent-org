@@ -1315,6 +1315,7 @@ set until its soundness and elaboration stages are accepted.
 | MRL-TACTIC-ASSUMPTION | proof tactics | No local hypothesis matches the target proposition |
 | MRL-TACTIC-INTRO | proof tactics | `intro` was used with a non-Pi target or missing continuation |
 | MRL-TACTIC-APPLY | proof tactics | `apply` has no single premise or its conclusion does not match the target |
+| MRL-TACTIC-CONSTRUCTOR | proof tactics | `constructor` does not target the built-in `And` or has invalid subproofs |
 
 阶段：**静态** = 编译期（解析、静态检查、规则程序的装配），**运行期** = 求值期。“警告”不使编译失败，其余都是错误。
 

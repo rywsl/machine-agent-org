@@ -207,7 +207,8 @@ language syntax.
 
 `backend/mrl/tactics.ts` provides a checked tactic front-end for the dependent
 proof kernel. It accepts only `rfl`, `assumption`, `exact TERM`, bounded
-`apply NAME; ...`, and `intro NAME; ...` sequences. `apply` consumes exactly
+`apply NAME; ...`, `constructor; LEFT; RIGHT` for the built-in `And`, and
+`intro NAME; ...` sequences. `apply` consumes exactly
 one Pi premise so its continuation remains a single deterministic subgoal.
 Each generated proof term is immediately passed to
 the existing proof-term checker, so tactic execution cannot bypass dependent

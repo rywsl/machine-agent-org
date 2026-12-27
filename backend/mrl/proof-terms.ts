@@ -22,6 +22,8 @@ import {
 
 export type ProofTerm =
   | { kind: "var"; name: string }
+  /** A checked dependent term used as a type-level application argument. */
+  | { kind: "term"; term: DTerm }
   | { kind: "lam"; param: string; paramType: DTerm; body: ProofTerm }
   | { kind: "app"; fn: ProofTerm; arg: ProofTerm }
   | { kind: "rfl" }
@@ -117,6 +119,23 @@ export const equalityType: DTerm = {
 export const proofPrelude: DependentGlobals = new Map([
   ...dependentPrelude,
   ["Eq", equalityType],
+  ["And", {
+    kind: "pi", param: "A", paramType: sort(0),
+    body: { kind: "pi", param: "B", paramType: sort(0), body: sort(0) },
+  }],
+  ["AndIntro", {
+    kind: "pi", param: "A", paramType: sort(0),
+    body: {
+      kind: "pi", param: "B", paramType: sort(0),
+      body: {
+        kind: "pi", param: "left", paramType: variable("A"),
+        body: {
+          kind: "pi", param: "right", paramType: variable("B"),
+          body: { kind: "app", fn: { kind: "app", fn: variable("And"), arg: variable("A") }, arg: variable("B") },
+        },
+      },
+    },
+  }],
 ]);
 
 function flattenApplication(term: DTerm): { head: DTerm; args: DTerm[] } {
@@ -176,6 +195,7 @@ function inferProofType(
     if (!type) return proofError("MRL-PROOF-UNBOUND", `unbound proof variable ${proof.name}`);
     return type;
   }
+  if (proof.kind === "term") return inferDependentType(proof.term, context, globals);
   if (proof.kind === "rfl") {
     if (!expectedHint) return proofError("MRL-PROOF-ELABORATION", "rfl requires an expected equality proposition");
     const equality = equalityParts(expectedHint, globals);
@@ -198,7 +218,14 @@ function inferProofType(
     const fnType = normalizeDependent(inferProofType(proof.fn, context, globals));
     if (fnType.kind !== "pi") return proofError("MRL-PROOF-APPLY", "proof application target is not a Pi type");
     checkProofTerm(proof.arg, fnType.paramType, context, globals);
-    return substituteDependent(fnType.body, fnType.param, inferProofType(proof.arg, context, globals, fnType.paramType));
+    // Dependent application substitutes the argument value, rather than its
+    // type. A proof term can be converted to the kernel's term language for
+    // variables, applications, lambdas and explicit `term` nodes. `rfl` has
+    // no standalone term representation, so retain the historical type-level
+    // fallback for non-dependent premises where only its inferred type is
+    // available.
+    const argumentValue = proofTermAsDependent(proof.arg) ?? inferProofType(proof.arg, context, globals, fnType.paramType);
+    return substituteDependent(fnType.body, fnType.param, argumentValue);
   }
   const equalityTypeTerm = inferProofType(proof.equality, context, globals);
   const equality = equalityParts(equalityTypeTerm, globals);
@@ -223,12 +250,31 @@ function inferProofType(
   return apply(proof.motive, equality.right);
 }
 
+function proofTermAsDependent(proof: ProofTerm): DTerm | undefined {
+  if (proof.kind === "term") return proof.term;
+  if (proof.kind === "var") return variable(proof.name);
+  if (proof.kind === "app") {
+    const fn = proofTermAsDependent(proof.fn);
+    const arg = proofTermAsDependent(proof.arg);
+    return fn && arg ? { kind: "app", fn, arg } : undefined;
+  }
+  if (proof.kind === "lam") {
+    const body = proofTermAsDependent(proof.body);
+    return body ? { kind: "lam", param: proof.param, paramType: proof.paramType, body } : undefined;
+  }
+  return undefined;
+}
+
 export function checkProofTerm(
   proof: ProofTerm,
   expected: DTerm,
   context: DependentContext = new Map(),
   globals: DependentGlobals = proofPrelude,
 ): void {
+  if (proof.kind === "term") {
+    checkDependentTerm(proof.term, expected, context, globals);
+    return;
+  }
   if (proof.kind === "rfl") {
     const actual = inferProofType(proof, context, globals, expected);
     if (!dependentEqual(actual, expected)) return proofError("MRL-PROOF-TYPE", "proof term type does not match the proposition");

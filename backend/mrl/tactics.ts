@@ -5,7 +5,8 @@
  * Every generated term is passed through `checkProofTerm`, so this module
  * does not add an untrusted proof escape hatch. The supported script is
  * deliberately small and deterministic: `rfl`, `assumption`, `exact TERM`,
- * `apply NAME; ...`, and `intro NAME; ...`. `apply` is bounded to one
+ * `apply NAME; ...`, `constructor; LEFT; RIGHT`, and `intro NAME; ...`.
+ * `apply` is bounded to one
  * premise, which keeps the script linear and makes every generated term
  * explicit.
  */
@@ -40,6 +41,16 @@ function assumption(expected: DTerm, context: DependentContext): ProofTerm {
     if (dependentEqual(type, expected)) return { kind: "var", name };
   }
   return fail("MRL-TACTIC-ASSUMPTION", "no local assumption matches the target proposition");
+}
+
+function applicationParts(term: DTerm): { head: DTerm; args: DTerm[] } {
+  const args: DTerm[] = [];
+  let current = term;
+  while (current.kind === "app") {
+    args.unshift(current.arg);
+    current = current.fn;
+  }
+  return { head: current, args };
 }
 
 function run(parts: string[], expected: DTerm, context: DependentContext, globals: DependentGlobals): ProofTerm {
@@ -78,6 +89,26 @@ function run(parts: string[], expected: DTerm, context: DependentContext, global
       if (error instanceof MrlKernelError) return fail("MRL-TACTIC-APPLY", `proof ${name} conclusion does not match the target`);
       throw error;
     }
+    return proof;
+  }
+  if (head === "constructor") {
+    if (rest.length !== 2) return fail("MRL-TACTIC-CONSTRUCTOR", "constructor requires exactly two sub-tactics");
+    const target = applicationParts(normalizeDependent(expected));
+    if (target.head.kind !== "var" || target.head.name !== "And" || target.args.length !== 2)
+      return fail("MRL-TACTIC-CONSTRUCTOR", "constructor supports only an And target");
+    const [leftTarget, rightTarget] = target.args;
+    const left = run([rest[0]!], leftTarget!, context, globals);
+    const right = run([rest[1]!], rightTarget!, context, globals);
+    const proof: ProofTerm = {
+      kind: "app", fn: {
+        kind: "app", fn: {
+          kind: "app", fn: {
+            kind: "app", fn: { kind: "var", name: "AndIntro" }, arg: { kind: "term", term: leftTarget! },
+          }, arg: { kind: "term", term: rightTarget! },
+        }, arg: left,
+      }, arg: right,
+    };
+    checkProofTerm(proof, expected, context, globals);
     return proof;
   }
   if (head.startsWith("intro ")) {

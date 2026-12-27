@@ -127,6 +127,7 @@
 | `backend/mrl/proof-terms.test.ts` | MRL Kernel Stage 4 proof-term/elaborator vertical slice 的变量、lambda、应用、`rfl`、`Eq.rec`、theorem API 与稳定失败诊断 |
 | `backend/mrl/tactics.test.ts` | MRL Kernel Stage 10 受检查 tactic 前端的 `rfl`、`exact`、`assumption`、`intro`、错误隔离与 dependent module 原子接纳 |
 | `backend/mrl/tactics-apply.test.ts` | MRL Kernel Stage 10 `apply` 单前提生成、结论 fencing、多前提拒绝与稳定错误码 |
+| `backend/mrl/tactics-constructor.test.ts` | MRL Kernel Stage 10 内置 `And` constructor 双子证明、前提 fencing 和非目标拒绝 |
 | `backend/mrl/universe.test.ts` | MRL Kernel Stage 6 universe arithmetic 的显式 level、`max` 归一化、累积排序与参数上下文验证 |
 | `backend/mrl/lexer.test.ts` | MRL source lexer 的 ASCII whitespace、非法字符、数字边界和字符串转义拒绝 |
 | `backend/tests/crossdesk-device-registry.test.ts` | CrossDesk 一次性设备引导凭据、平台范围、持久登记、撤销和重启恢复、设备令牌一次性回执、心跳续租、活动投影绑定的租约、确定性冲突仲裁、投影删除/过期时的租约清理、自动撤销租约的 `lease_revoked` 事件、事务化控制面事件台账、过期 sweep、事件游标与令牌不泄漏 |

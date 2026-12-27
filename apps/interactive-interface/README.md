@@ -51,5 +51,4 @@ are read from the MAO control plane. Any future app-owned durable state must be
 stored in its separate PostgreSQL schema and reconciled with the control plane
 using the interface and binding identifiers returned by the bridge.
 
-
 The baseline surface is intentionally empty when no authored manifest is published. It does not choose a business layout, navigation, profile, wording or control model. Authors define the presentation for the concrete user task. If the task is unclear, ask focused questions before changing the surface.

@@ -80,9 +80,12 @@ import { businessResourceSignal, listBusinessResourceGrants, readBoundBusinessSe
 import { foremanFaultEvidence, operatorTerminalDelta, operatorVisibleText, scriptMachineCall } from "./run-work-log";
 import type { ResearchBrowserRuntime } from "./research-browser";
 import type { A2AClient } from "./a2a-client";
+import type { ClusterCapabilityProjectionResolver } from "./capabilities/cluster";
 
 export interface AsyncCoordinatorOptions extends RemoteHarnessOptions {
   applications?:import("./capabilities/application").ApplicationHost;
+  /** Resolver for reviewed capabilities projected from another MAO node. */
+  clusterCapabilityResolver?: ClusterCapabilityProjectionResolver;
   authoredMachines?: AuthoredMachineRuntime;
   machineDevelopment?: MachineDevelopment;
   machineGateway?: Pick<MachineWebPlatform, "settings" | "configure">;
@@ -1176,7 +1179,7 @@ export class AsyncOperatorCoordinator {
       const machineOutputs = new Set(claimed.outputs);
       const taskContext: OperatorTaskContext = { files: mounted?.files, script:true };
       const assignment = await operatorDispatchTask(this.options.authoredMachines, store, unit, claimed, taskContext);
-      inside = taskContext.inside = await prepareInside({ applications:this.options.applications, synchronous:false, root:this.options.factoryRoot,store,operator:unit,
+      inside = taskContext.inside = await prepareInside({ applications:this.options.applications, clusterResolver:this.options.clusterCapabilityResolver, synchronous:false, root:this.options.factoryRoot,store,operator:unit,
         attempt:claimed,primaryMachineId:assignment.primaryMachineId,native:false,script:true,
         ...(this.options.machineDevelopment && assignment.primaryMachineId && { runtime: { machineId: assignment.primaryMachineId,
           transition: (type, details) => this.options.machineDevelopment!.transitionRuntimeLifecycle(assignment.primaryMachineId!, type, details),
@@ -1483,7 +1486,7 @@ export class AsyncOperatorCoordinator {
         await skills.stage(platformContractRoot, selectedSkills, Boolean(profile.image));
       }
       const assigned = await operatorDispatchTask(this.options.authoredMachines, store, unit, claimed, taskContext);
-      inside = taskContext.inside = await prepareInside({ applications:this.options.applications, synchronous: false, root: this.options.factoryRoot, store, operator: unit, attempt: claimed,
+      inside = taskContext.inside = await prepareInside({ applications:this.options.applications, clusterResolver:this.options.clusterCapabilityResolver, synchronous: false, root: this.options.factoryRoot, store, operator: unit, attempt: claimed,
         primaryMachineId: assigned.primaryMachineId, native: transport instanceof AcpTransport && !!platformContractRoot,
         ...(this.options.machineDevelopment && assigned.primaryMachineId && { runtime: { machineId: assigned.primaryMachineId,
           transition: (type, details) => this.options.machineDevelopment!.transitionRuntimeLifecycle(assigned.primaryMachineId!, type, details),

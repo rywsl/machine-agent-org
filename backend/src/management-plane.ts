@@ -18,7 +18,8 @@ import { ResourceManager } from "./management-resources";
 import type { BlobProvider, SecretProvider } from "./providers";
 import { AsyncProviderStateDatabase, type AsyncStateDatabase, type StateDatabase } from "./state-database";
 import { BunSqliteStateProvider } from "./storage-bun-sql";
-import { ClusterCapabilityRegistry, handleClusterCapabilityApi, type ClusterCapabilityTargetResolver } from "./capabilities/cluster";
+import { ClusterCapabilityRegistry, handleClusterCapabilityApi, type ClusterCapabilityProjectionResolver, type ClusterCapabilityTargetResolver } from "./capabilities/cluster";
+import { registryBackedClusterCapabilityResolver } from "./capabilities/cluster-resolver";
 
 type Configuration = {
   releaseStore?:()=>Promise<SqliteStore|AsyncBusinessStore>;
@@ -117,6 +118,7 @@ export class ManagementPlane {
   private fetching?:Promise<void>;
   private stopped=false;
   private closing?:Promise<void>;
+  private clusterResolver?:ClusterCapabilityProjectionResolver;
   constructor(private options:Configuration) {
     const mode=options.env.MAO_DEPLOYMENT_MODE??"local";
     if(mode!=="distributed" && mode!=="ha" && mode!=="local") rejectManagement("MANAGEMENT_MODE_INVALID");
@@ -164,6 +166,14 @@ export class ManagementPlane {
   start() {
     if(this.stopped) rejectManagement("MANAGEMENT_CLOSED");
     return this.pending??=this.initialize().catch(error=>{this.pending=undefined;throw error;});
+  }
+  /** Resolve a reviewed cluster projection from the local protected registry.
+   * The registry is consulted for every request so revocation, expiry and
+   * connection-epoch changes are observed without keeping relay credentials in
+   * a Source manifest or in a long-lived catalog. */
+  async resolveClusterCapabilityProjection(projection: import("./capabilities/common").ClusterCapabilityProjectionRef) {
+    const resolver = this.clusterResolver ?? (this.clusterResolver = registryBackedClusterCapabilityResolver(async () => (await this.start()).capabilities));
+    return resolver(projection);
   }
   close() {
     this.stopped=true;

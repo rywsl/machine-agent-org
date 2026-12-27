@@ -5,6 +5,7 @@ import { crossDeskDeviceApiPath, handleCrossDeskDeviceApi } from "./crossdesk-de
 import { hostRelease } from "./crossdesk-release";
 import { CrossDeskDeviceBootstrapLease, CrossDeskDeviceLease, crossDeskDeviceHeartbeat, type CrossDeskDeviceBootstrap, type CrossDeskDeviceRegistration } from "./crossdesk-device-lease";
 import { crossDeskProjectionSources, type CrossDeskProjectionPeer } from "./crossdesk-device-source";
+import type { ClusterCapabilityProjectionResolver, ClusterCapabilityTargetResolver } from "./capabilities/cluster";
 import { A2ARegistry } from "./a2a-directory";
 import { a2aAdmin, a2aAdminRoute, a2aPublic, a2aPublicRoute } from "./a2a-http";
 import { readOperatorPrograms } from "./operator-program";
@@ -334,6 +335,10 @@ export type AsyncBusinessAppOptions = AsyncStorageFactoryOptions & Pick<ArchiveR
   perceptionRuntime?: import("./perception-runtime").PerceptionRuntime;
   desktopRuntime?: import("./crossdesk-local").DesktopRuntimeFactory;
   desktopApplications?: import("./capabilities/application").ApplicationResolver;
+  /** Resolver used when a reviewed capability projection is consumed by Inside. */
+  clusterCapabilityResolver?: ClusterCapabilityProjectionResolver;
+  /** Host-owned resolver used when this MAO serves a projected capability relay. */
+  clusterCapabilityTargetResolver?: ClusterCapabilityTargetResolver;
   desktopPeers?: RemoteDesktopRegistration[];
   /** Optional cluster scope for bootstrapping protected CrossDesk desktop projections. */
   desktopProjectionClusterId?: string;
@@ -548,8 +553,10 @@ export function createAsyncApp(options: AsyncBusinessAppOptions = {}): AsyncBusi
   const management:ManagementPlane = new ManagementPlane({releaseStore:async()=>storePromise,root:asyncRoot, blob:storage.blob,secret:storage.secret,env,
     database:async()=>{await legacyPromise;return authority.db;}, ledger:()=>authority,
     notify:id=>{void Promise.all([storePromise,dispatchersPromise]).then(([store,d])=>dispatch("foreman",id,store,d)).catch(()=>undefined);},
-    onMachineHostFailure,
+    onMachineHostFailure, clusterCapabilityTargetResolver: options.clusterCapabilityTargetResolver,
   });
+  const clusterCapabilityResolver = options.clusterCapabilityResolver
+    ?? ((projection: import("./capabilities/common").ClusterCapabilityProjectionRef) => management.resolveClusterCapabilityProjection(projection));
   machineWeb = storePromise.then(store => new MachineWebPlatform({authority:async()=> (await management.start()).ledger,root:asyncRoot,store,blob:storage.blob,
     env:options.env,provider:() => runtime}));
   desktop.setRuntimeLifecycleHook(async (type, details) => {
@@ -691,6 +698,7 @@ export function createAsyncApp(options: AsyncBusinessAppOptions = {}): AsyncBusi
   });
   const dispatchersPromise: Promise<AsyncDispatchers> = Promise.all([storePromise, kernelPromise, machineWeb]).then(([store, kernel, web]) => options.dispatchers ?? createAsyncDispatchers({
     applications,
+    clusterCapabilityResolver,
     a2a: a2a.client,
     skills: new OperatorSkills(store.db, storage.blob, () => store.clock.now().toISOString()),
     machineDevelopment:web.development,

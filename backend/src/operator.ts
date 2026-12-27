@@ -42,6 +42,7 @@ import { randomUuid } from "./legacy/foundation";
 import { businessResourceSignal, isBusinessCredentialName, listBusinessResourceGrants, readBoundBusinessSecrets, type BusinessResourceBinding } from "./business-resource-grants";
 import type { ResearchBrowserRuntime } from "./research-browser";
 import type { A2AClient } from "./a2a-client";
+import type { ClusterCapabilityProjectionResolver } from "./capabilities/cluster";
 
 import { hasTable } from "./legacy/schema";
 import { operatorRoute, runRemoteOperator } from "./remote-operator";
@@ -49,6 +50,8 @@ import type { RemoteHarnessOptions } from "./remote-harness";
 
 export interface OperatorCoordinatorOptions extends RemoteHarnessOptions {
   applications?:import("./capabilities/application").ApplicationHost;
+  /** Resolver for reviewed capabilities projected from another MAO node. */
+  clusterCapabilityResolver?: ClusterCapabilityProjectionResolver;
   store: SqliteStore;
   authoredMachines?: AuthoredMachineRuntime;
   machineDevelopment?: MachineDevelopment;
@@ -378,7 +381,7 @@ export class OperatorCoordinator {
       const staged = await inputStage?.prepareInputs(grants, { native: true });
       const taskContext: OperatorTaskContext = { files: staged?.files, script: true };
       const assignment = await operatorDispatchTask(this.options.authoredMachines, this.options.store, unit, claimed, taskContext);
-      inside = taskContext.inside = await prepareInside({ applications:this.options.applications, synchronous:true, root:this.options.factoryRoot,store:this.options.store,operator:unit,
+      inside = taskContext.inside = await prepareInside({ applications:this.options.applications, clusterResolver:this.options.clusterCapabilityResolver, synchronous:true, root:this.options.factoryRoot,store:this.options.store,operator:unit,
         attempt:claimed,primaryMachineId:assignment.primaryMachineId,native:false,script:true,
         ...(this.options.machineDevelopment && assignment.primaryMachineId && { runtime: { machineId: assignment.primaryMachineId,
           transition: (type, details) => this.options.machineDevelopment!.transitionRuntimeLifecycle(assignment.primaryMachineId!, type, details),
@@ -729,7 +732,7 @@ export class OperatorCoordinator {
       const materialInputs = inputStage ? await turn.wait(inputStage.prepareInputs(grants, { native: !profile.image })) : undefined;
       taskContext.files = materialInputs?.files;
       const assigned = await operatorDispatchTask(this.options.authoredMachines, this.options.store, unit, claimed, taskContext);
-      inside = taskContext.inside = await prepareInside({ applications:this.options.applications, synchronous: true, root: this.options.factoryRoot, store: this.options.store, operator: unit,
+      inside = taskContext.inside = await prepareInside({ applications:this.options.applications, clusterResolver:this.options.clusterCapabilityResolver, synchronous: true, root: this.options.factoryRoot, store: this.options.store, operator: unit,
         attempt: claimed, primaryMachineId: assigned.primaryMachineId, native: !!(useAcp && !remote && operatorMailbox && platformContractRoot),
         ...(this.options.machineDevelopment && assigned.primaryMachineId && { runtime: { machineId: assigned.primaryMachineId,
           transition: (type, details) => this.options.machineDevelopment!.transitionRuntimeLifecycle(assigned.primaryMachineId!, type, details),

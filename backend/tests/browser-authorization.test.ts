@@ -25,6 +25,7 @@ import { browserMailboxInbox, openForemanMailbox } from "../src/foreman-mailbox"
 import { request as mailboxRequest } from "../src/legacy/factoryctl";
 import { FactoryError } from "../src/legacy/errors";
 import type { DesktopControl } from "../src/crossdesk-local";
+import { DesktopSharingHub } from "../src/desktop-sharing";
 
 const origin = "http://127.0.0.1:36170";
 const callback = origin + "/api/v1/browser/oauth/callback";
@@ -163,8 +164,10 @@ test("desktop select route confirms the host-owned window selection", async () =
     select: async () => { selected++; },
     enable: async () => {},
     disable: async () => {},
-  } as unknown as DesktopControl;
-  const workbench = new BrowserWorkbench(f.chrome, f.store, f.vault, () => {}, { localTest: true, desktop });
+  } satisfies DesktopControl;
+  const hub = new DesktopSharingHub();
+  hub.add({ id: "local", desktop });
+  const workbench = new BrowserWorkbench(f.chrome, f.store, f.vault, () => {}, { localTest: true, desktop: hub });
   const access: Parameters<BrowserWorkbench["handle"]>[1] = { admin: true, mailbox: false, canProject: () => true };
   try {
     const response = await workbench.handle(new Request(origin + "/api/v1/browser/desktop/select", {
@@ -198,7 +201,7 @@ test("desktop select route keeps the workbench in selecting while the host hotke
     select: async () => { selected++; },
     enable: async () => {},
     disable: async () => {},
-  } as unknown as DesktopControl;
+  } satisfies DesktopControl;
   const workbench = new BrowserWorkbench(f.chrome, f.store, f.vault, () => {}, { localTest: true, desktop });
   const access: Parameters<BrowserWorkbench["handle"]>[1] = { admin: true, mailbox: false, canProject: () => true };
   try {
@@ -231,7 +234,7 @@ test("desktop select route maps a pending host selection to a retryable conflict
     select: async () => { throw new FactoryError("CROSSDESK_WINDOW_SELECTION_REQUIRED", "pending"); },
     enable: async () => {},
     disable: async () => {},
-  } as unknown as DesktopControl;
+  } satisfies DesktopControl;
   const workbench = new BrowserWorkbench(f.chrome, f.store, f.vault, () => {}, { localTest: true, desktop });
   const access: Parameters<BrowserWorkbench["handle"]>[1] = { admin: true, mailbox: false, canProject: () => true };
   try {

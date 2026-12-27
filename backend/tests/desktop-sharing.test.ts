@@ -46,6 +46,28 @@ test("desktop sharing hub exposes every registered desktop and routes explicit t
   expect(hub.tabs()).toEqual([]);
 });
 
+test("window confirmation targets only the local host and preserves the viewed remote tab", async () => {
+  const hub = new DesktopSharingHub();
+  const local = fake("windows");
+  const remote = fake("linux");
+  const calls: string[] = [];
+  local.select = async () => { calls.push("local"); };
+  remote.select = async () => { calls.push("remote"); };
+  hub.add({ id: "local", desktop: local });
+  hub.add({ id: "peer", endpoint: "https://node.example.invalid/relay", desktop: remote });
+  expect(hub.selectTab("::mao-desktop", "linux")).toBe(remote);
+  expect(calls).toEqual([]);
+  await hub.select();
+  expect(calls).toEqual(["local"]);
+  expect(hub.tab()?.id).toBe("linux");
+  hub.remove("local");
+  await expect(hub.select()).rejects.toThrow("本机桌面不可用");
+  hub.add({ id: "local", endpoint: "https://node.example.invalid/relay", desktop: remote });
+  await expect(hub.select()).rejects.toThrow("本机桌面不可用");
+  expect(calls).toEqual(["local"]);
+  await hub.disable();
+});
+
 test("desktop sharing hub preserves remote partial success and surfaces local enable failure", async () => {
   const hub = new DesktopSharingHub();
   let remoteAttempted = false;
@@ -645,13 +667,14 @@ test("workbench state publishes every platform desktop and keeps the viewer read
   const tabs=states.find(item=>item.type==="state")?.workspace?.tabs;
   expect(tabs.map((item:any)=>item.id)).toEqual(["Windows","macOS","Linux"]);
   expect(tabs.map((item:any)=>item.title)).toEqual(["Windows","macOS","Linux"]);
-  const desktop=tabs[0];
+  const desktop=tabs[1];
   viewer.receive(JSON.stringify({type:"view",account:desktop.accountId,tab:desktop.id,width:640,height:480,scale:1,generation:1}));
   await new Promise(resolve=>setTimeout(resolve,10));
   expect(frames.length).toBeGreaterThan(0);
+  expect(hub.tab()?.id).toBe("macOS");
   viewer.receive(JSON.stringify({type:"ack",generation:1}));
   await new Promise(resolve=>setTimeout(resolve,5));
-  const offer=states.find(item=>item.type==="control" && item.path?.endsWith("/tabs/Windows"));
+  const offer=states.find(item=>item.type==="control" && item.path?.endsWith("/tabs/macOS"));
   expect(offer).toMatchObject({owner:"free"});
   viewer.receive(JSON.stringify({type:"command",id:1,generation:1,path:offer.path+"/input",body:{token:"missing",input:{type:"text",text:"blocked"}}}));
   await new Promise(resolve=>setTimeout(resolve,5));

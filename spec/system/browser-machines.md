@@ -85,6 +85,7 @@
 - 实现：`backend/src/async-server.ts#createAsyncApp`
 - 实现：`backend/src/browser-card-actions.ts#BrowserCardActions`
 - 实现：`backend/src/browser-socket.ts#WorkbenchSockets`
+- 实现：`backend/src/browser-socket.ts#WorkbenchViewer`
 - 实现：`backend/src/browser-authorization.ts#BrowserAuthorizations`
 - 实现：`backend/src/browser-session-health.ts#browserHealthSchema`
 - 实现：`backend/src/browser-session-health.ts#browserHealthOperation`
@@ -101,6 +102,7 @@
 - 实现：`backend/src/crossdesk-mcu.ts#crossDeskMcu`
 - 实现：`backend/src/crossdesk-mcu.ts#mergeDesktopControls`
 - 实现：`backend/src/crossdesk-local.ts#LocalDesktop`
+- 实现：`backend/src/crossdesk-local.ts#DesktopControl`
 - 实现：`backend/src/crossdesk-local.ts#desktopPlatformTitle`
 - 实现：`backend/src/crossdesk-local.ts#startCrossDesk`
 - 实现：`backend/src/crossdesk-local.ts#desktopBitmap`
@@ -243,6 +245,8 @@ Machine 监管器按固定周期巡检配置任务和统一运行生命周期的
 
 本机宿主接入注册回执时必须把 `deviceId`、`authToken` 和心跳 API 地址交给 `CrossDeskDeviceLease`。令牌只保存在宿主进程内存中。`LocalDesktop` 启动并完成首帧后先发送一次心跳，首个心跳失败会阻止桌面进入 `ready` 并进入 `degrade`。启用期间默认每 10 秒续租一次，后续心跳失败会立即通知 Machine 监管器并把运行生命周期降为 `degraded`，同时保留租约客户端在下一次脉冲重试，避免在未知设备状态下继续把运行时报告为 `ready`。恢复心跳不会自行把已降级生命周期提升回 `ready`，必须由监管器按当前配置和新代次重新启动并确认。设备被撤销时停止续租并关闭本机桌面。桌面停用、进程关闭或更换回执时清理计时器。未提供注册回执时不启动心跳客户端，保持本机兼容模式。
 
+管理员请求 `POST /api/v1/browser/desktop/select` 时，`DesktopSharingHub.select()` 只调用本机登记的窗口确认方法。缺少本机登记或该登记指向远端时拒绝请求。工作台观看桌面时使用 `selectTab(account, tab)` 路由画面和控制，切换标签不会触发窗口确认。确认本机窗口也不会切换正在观看的标签。
+
 ### 5.3 本机浏览器
 
 - 工作台、研究会话和打印默认使用 `rebrowser`。先检查显式指定的程序或 `MAO_CHROME_EXECUTABLE`，再查找系统安装的 Chrome、Chromium 和 MAO 已缓存的 Chrome for Testing。指定的路径无效时直接报告错误。浏览器程序默认使用本机安装版本，账号使用 MAO 独立档案，不读取或改写个人 Chrome 默认档案。
@@ -377,6 +381,9 @@ MAO 持有标签页、租约和长期经验。同步和异步仓储共用 `ui_ex
 
 - 验收：`backend/tests/crossdesk-local.test.ts#desktop installation is opt-in, coalesced, pinned to the platform and cancelled by revocation`
 - 验收：`backend/tests/crossdesk-local.test.ts#desktop selection stays pending until the parent confirms the foreground window`
+- 验收：`backend/tests/browser-authorization.test.ts#desktop select route confirms the host-owned window selection`
+- 验收：`backend/tests/desktop-sharing.test.ts#window confirmation targets only the local host and preserves the viewed remote tab`
+- 验收：`backend/tests/desktop-sharing.test.ts#workbench state publishes every platform desktop and keeps the viewer read-only until takeover`
 - 验收：`backend/tests/crossdesk-local.test.ts#a desktop-only workbench streams a real frame format, gates input on source confirmation and pauses on viewer loss`
 - 验收：`backend/tests/crossdesk-local.test.ts#desktop takeover invalidates the old MCU source and requires a new observation before agent input`
 - 验收：`backend/tests/desktop-sharing.test.ts#remote application observations reuse local control geometry validation`

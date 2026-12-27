@@ -41,7 +41,7 @@ export type DesktopControl = {
   status():string;
   tab():DesktopTab|undefined;
   tabs?():DesktopTab[];
-  select?(account:string,tab:string):DesktopControl;
+  selectTab?(account:string,tab:string):DesktopControl;
   matches(account:string,tab:string):boolean;
   controlStatus(account?:string,tab?:string):string;
   frame():Promise<DesktopFrame>;

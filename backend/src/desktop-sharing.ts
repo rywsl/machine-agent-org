@@ -387,7 +387,14 @@ export class DesktopSharingHub implements DesktopControl {
     throw new Error("桌面操作不支持");
   }
 
-  select(account:string,tab:string) {
+  /** Confirm the host window independently of the tab being viewed. */
+  async select() {
+    const local = this.entries.get("local");
+    if (!local || local.endpoint !== undefined || !local.desktop.select) throw new Error("本机桌面不可用");
+    await local.desktop.select();
+  }
+
+  selectTab(account:string,tab:string) {
     const match = this.list().find(({desktop}) => desktop.matches(account,tab));
     if (!match) throw new Error("桌面目标不存在");
     this.selected=match.id;
@@ -414,14 +421,14 @@ export class DesktopSharingHub implements DesktopControl {
     if (!target) return Promise.reject(new Error("桌面连接不可用"));
     return target.frame();
   }
-  checkHumanControl(account:string,tab:string,token:string) { return this.select(account,tab).checkHumanControl(account,tab,token); }
-  async claim(account:string,tab:string,current:()=>Promise<boolean>) { return this.select(account,tab).claim(account,tab,current); }
-  renew(account:string,tab:string,token:string) { return this.select(account,tab).renew(account,tab,token); }
+  checkHumanControl(account:string,tab:string,token:string) { return this.selectTab(account,tab).checkHumanControl(account,tab,token); }
+  async claim(account:string,tab:string,current:()=>Promise<boolean>) { return this.selectTab(account,tab).claim(account,tab,current); }
+  renew(account:string,tab:string,token:string) { return this.selectTab(account,tab).renew(account,tab,token); }
   async finishControl(account:string,tab:string,token:string,mode:"pause"|"clear"|"handback",current?:()=>Promise<boolean>) {
-    return this.select(account,tab).finishControl(account,tab,token,mode,current);
+    return this.selectTab(account,tab).finishControl(account,tab,token,mode,current);
   }
   async input(account:string,tab:string,token:string,value:BrowserInput,current:()=>Promise<boolean>) {
-    return this.select(account,tab).input(account,tab,token,value,current);
+    return this.selectTab(account,tab).input(account,tab,token,value,current);
   }
   // A disconnected peer must not prevent the local desktop or healthy peers
   // from becoming available in a clustered MAO workbench. The local target is

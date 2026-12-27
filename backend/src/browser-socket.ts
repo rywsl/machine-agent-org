@@ -439,7 +439,7 @@ export class WorkbenchViewer {
   private async project(account: string, tab: string, viewport: Viewport, generation: number, controller: AbortController) {
     this.generation=generation;
     if (!this.scope && this.desktop?.matches(account,tab)) {
-      this.desktop.select?.(account,tab);
+      this.desktop.selectTab?.(account,tab);
       while (!controller.signal.aborted && this.desktop.matches(account,tab)) {
         if (!this.inFlight && !this.latest && (this.socket?.getBufferedAmount() ?? Infinity) < 512*1024) {
           const image = await this.desktop.frame();

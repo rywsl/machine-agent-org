@@ -32,6 +32,8 @@ Operator 可以把提取、去重和保存断点的稳定步骤沉淀到自己�
 
 ## 本机桌面控制
 
+工作台有多个桌面时，「开始选择窗口」和「完成选择」只作用于本机。切换桌面标签会改变正在观看的画面，确认本机窗口后仍可继续查看原来的远端桌面。
+
 服务端首次准备本机桌面时会在后台幂等创建隐藏的平台 desktop Machine，并准备统一运行生命周期。配置 `MAO_DESKTOP_MACHINE_ID` 时使用指定标识，未配置时使用稳定的 `desktop.local`。本机桌面默认采用懒启动，只有管理员在设置中点击开启或调用 `POST /api/v1/browser/desktop` 显式开启时，才准备发行配置、校验并启动 CrossDesk Host。MAO 启动时不会请求组件、生成本地开发清单、启动 Host 或采集画面。需要在服务启动时恢复时，显式设置 `MAO_DESKTOP_AUTOSTART=1`，设置为 `0` 保持懒启动。管理员关闭开关后，后续启动仍保持关闭，除非显式启用自动启动。宿主完成下载和校验后，工作台显示当前平台的桌面标签。初始只能观看，点击「接管」后才允许输入，结束时选择交还或结束控制。Windows Host 不再弹出旧式授权窗口，管理员在 MAO Web 点击「开始选择窗口」，切换到目标窗口并按 `Ctrl+Shift+F10`，再回到 MAO 点击「完成选择」。Host 在本机进程内复核窗口、进程、线程和创建时间。Windows 按 Ctrl+Shift+F12 可在本机直接停止共享。macOS 需要 Screen Recording 和 Accessibility 权限，Linux 使用可用的 X11、Wayland Portal 或 AT-SPI 后端。启动失败会保留可重试的桌面状态和 Machine 生命周期记录。
 
 远端 CrossDesk 的 frame 和 application observation 继续使用与本机相同的控件 role、坐标范围、enabled 和 checkbox 结构校验。应用观察返回的 `applicationEpoch` 必须与请求代次一致，输入派发不能把当前代次回退。多 peer 集群目录在单个节点暂时失联时可短暂复用最近回执，默认超过 30 秒后会从可选桌面中移除旧回执。

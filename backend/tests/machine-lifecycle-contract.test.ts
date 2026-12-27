@@ -180,6 +180,8 @@ test("MRL recovery events are executable and remain generation fenced", () => {
   runtime = transitionMachineRuntimeLifecycle(runtime, { type: "timeout", actor: owner, expectedGeneration: 0, reason: "watchdog_deadline", at: times.progressBy });
   expect(runtime.status).toBe("blocked");
   expect(runtime.evidence.at(-1)).toMatchObject({ type: "timeout", reason: "watchdog_deadline" });
+  runtime = transitionMachineRuntimeLifecycle(runtime, { type: "failure", actor: owner, expectedGeneration: 0, reason: "late_review", at: "2026-12-26T02:00:00.000Z" });
+  expect(runtime.status).toBe("blocked");
   expect(() => transitionMachineRuntimeLifecycle(runtime, { type: "unknown_effect", actor: owner, expectedGeneration: 1, reason: "stale", at: times.progressBy })).toThrow();
 });
 

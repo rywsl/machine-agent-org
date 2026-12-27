@@ -184,7 +184,8 @@ export function transitionConfigurationTask(task: ConfigurationTask, event: Conf
   if (!next) invalid("transition");
   const at = event.at ?? task.nextWakeAt;
   if (Date.parse(at) < Date.parse(task.nextWakeAt)) invalid("event_before_next_wake");
-  if (Date.parse(at) > Date.parse(task.totalDeadline)) invalid("deadline_exceeded");
+  if (Date.parse(at) > Date.parse(task.totalDeadline)
+    && !["failure", "timeout", "unknown_effect"].includes(event.type)) invalid("deadline_exceeded");
   const evidence = [...task.evidence, { type: event.type, at, actor: { ...event.actor }, ...( "reason" in event && event.reason && { reason: event.reason }) }];
   if (event.type === "handoff") {
     // Published and retired tasks are terminal from the configuration
@@ -260,7 +261,8 @@ export function transitionMachineRuntimeLifecycle(record: MachineRuntimeLifecycl
   if (!next) invalid("runtime_transition");
   const at = event.at ?? record.nextWakeAt;
   if (Date.parse(at) < Date.parse(record.nextWakeAt)) invalid("runtime_event_before_next_wake");
-  if (Date.parse(at) > Date.parse(record.totalDeadline)) invalid("runtime_deadline_exceeded");
+  if (Date.parse(at) > Date.parse(record.totalDeadline)
+    && !["failure", "timeout", "unknown_effect"].includes(event.type)) invalid("runtime_deadline_exceeded");
   if (event.type === "ready" && !/^sha256:[0-9a-f]{64}$/.test(event.configurationRef)) invalid("runtime_configuration_ref");
   if (event.type === "ready" && record.configurationRef && event.configurationRef !== record.configurationRef) invalid("runtime_configuration_mismatch");
   if (event.type === "ready" && event.bindingDigest !== undefined && !/^sha256:[0-9a-f]{64}$/.test(event.bindingDigest)) invalid("runtime_binding_digest");

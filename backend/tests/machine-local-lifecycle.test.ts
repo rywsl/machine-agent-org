@@ -79,5 +79,7 @@ test("local watchdog recovery events are executable and generation fenced", () =
   record = transitionLocalMachineLifecycle(record, { type: "unknown_effect", actor: foreman, expectedGeneration: 1, reason: "watchdog_unknown", at: times.step });
   expect(record.status).toBe("failed");
   expect(record.evidence.at(-1)).toMatchObject({ type: "unknown_effect", reason: "watchdog_unknown" });
+  record = transitionLocalMachineLifecycle(record, { type: "timeout", actor: foreman, expectedGeneration: 1, reason: "late_review", at: "2026-12-27T02:00:00.000Z" });
+  expect(record.status).toBe("failed");
   expect(() => transitionLocalMachineLifecycle(record, { type: "timeout", actor: foreman, expectedGeneration: 0, reason: "stale", at: times.step })).toThrow();
 });

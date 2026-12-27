@@ -110,7 +110,9 @@ export function transitionLocalMachineLifecycle(record: LocalMachineLifecycle, e
     || !instant(event.at ?? record.nextWakeAt)) invalid("event_fields");
   if (!sameOwner(record.owner, event.actor)) invalid("actor_not_accountable");
   const at = event.at ?? record.nextWakeAt;
-  checkWindow(record.nextWakeAt, record.totalDeadline, at);
+  if (Date.parse(at) < Date.parse(record.nextWakeAt)) invalid("event_before_next_wake");
+  if (Date.parse(at) > Date.parse(record.totalDeadline)
+    && !["failure", "timeout", "unknown_effect"].includes(event.type)) invalid("deadline_exceeded");
   const next = transitions[record.status][event.type];
   if (!next) invalid("transition");
   if (event.type === "handoff") {

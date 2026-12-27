@@ -3,7 +3,7 @@ import { join } from "node:path";
 import type { GitRemote, GitSshSigner, SshHostKeyPolicy } from "../../git-credentials";
 import { sshErrorCodes, SshTransportError } from "./errors";
 import { requireHostKey, type SshHostKey } from "./host-key";
-import { TcpSshSessionFactory, type SshExecDuplexOptions, type SshExecDuplexResult } from "./client";
+import { TcpSshSessionFactory, type SshExecDuplexOptions, type SshExecDuplexResult, type SshSession as ClientSshSession } from "./client";
 import { parseAdvertisement, type GitAdvertisement } from "../protocol/advertisement";
 import { buildReceivePackRequest, buildUploadPackRequest, parseReportStatus, parseUploadPackResponse } from "../protocol/smart-http";
 import { decodePktLines, encodePktLine, pktDelimiter, pktFlush, pktResponseEnd, PktLineDecoder, type PktLine } from "../protocol/pkt-line";
@@ -21,14 +21,10 @@ export function sshGitExecCommand(command: SshExecCommand, repositoryPath: strin
   return command + " '" + repositoryPath.replace(/'/g, "'\\''") + "'";
 }
 
-export type SshSession = {
-  exec(command: string, signal?: AbortSignal): Promise<Uint8Array>;
-  execDuplex?(command: string, options?: SshExecDuplexOptions): Promise<SshExecDuplexResult>;
-  close(): Promise<void>;
-};
+export type SshTransportSession = ClientSshSession;
 
 export interface SshSessionFactory {
-  connect(remote: GitRemote, signer: GitSshSigner, hostKeyPolicy: SshHostKeyPolicy, signal?: AbortSignal): Promise<SshSession>;
+  connect(remote: GitRemote, signer: GitSshSigner, hostKeyPolicy: SshHostKeyPolicy, signal?: AbortSignal): Promise<SshTransportSession>;
 }
 
 export type SshGitTransportOptions = { factory?: SshSessionFactory; tcp?: boolean };
@@ -96,7 +92,7 @@ function defaultRef(advertisement: GitAdvertisement): GitAdvertisement["refs"][n
 function protocolError(message: string): never { throw new SshTransportError(sshErrorCodes.protocol, message); }
 
 async function interactiveAdvertisement(
-  session: SshSession,
+  session: SshTransportSession,
   command: SshExecCommand,
   repositoryPath: string,
   requestFactory: (advertisement: GitAdvertisement) => Uint8Array | undefined | Promise<Uint8Array | undefined>,
@@ -197,9 +193,10 @@ export class SshGitTransport {
         if (!selected) protocolError("SSH Git remote has no branch refs");
         const format = formatForAdvertisement(advertisement);
         const wanted = advertisement.refs.filter(ref => ref.name.startsWith("refs/heads/"));
+        const capabilities = new Set([...advertisement.capabilities].map(value => value.split("=", 1)[0]!));
         return buildUploadPackRequest({
           wants: (wanted.length ? wanted : [selected]).map(ref => ref.oid),
-          capabilities: ["multi_ack_detailed", "side-band-64k", "ofs-delta"],
+          capabilities: ["multi_ack_detailed", "side-band-64k", "ofs-delta"].filter(value => capabilities.has(value)),
           objectFormat: format,
         });
       }, signal);
@@ -249,6 +246,8 @@ export class SshGitTransport {
     repository: GitRepository, ref: string, commit: string, expected: string | null, signal?: AbortSignal): Promise<SshGitPushResult> {
     const format = repository.format().name as GitObjectFormatName;
     if (!/^refs\/heads\/[A-Za-z0-9][A-Za-z0-9._/-]*$/.test(ref)) throw new SshTransportError(sshErrorCodes.protocol, "GIT_REF_INVALID");
+    const oidPattern = new RegExp(`^[0-9a-f]{${format === "sha256" ? 64 : 40}}$`, "i");
+    if (!oidPattern.test(commit) || expected !== null && !oidPattern.test(expected)) throw new SshTransportError(sshErrorCodes.protocol, "GIT_REF_INVALID");
     const session = await this.factory().connect(remote, signer, hostKeyPolicy, signal);
     try {
       const result = await interactiveAdvertisement(session, "git-receive-pack", remote.repositoryPath, async advertisement => {

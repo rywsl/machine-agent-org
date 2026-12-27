@@ -20,7 +20,7 @@ const lifecycleRef = "sha256:" + "a".repeat(64);
 const catalogDigest = "sha256:" + "b".repeat(64);
 const input = { type: "object", properties: { value: { type: "string" } }, required: ["value"], additionalProperties: false };
 
-function targetProvider(calls: { inspect: number; update: number; failUpdate?: boolean }): Provider {
+function targetProvider(calls: { inspect: number; update: number; failUpdate?: boolean; updateGate?: Promise<void> }): Provider {
   return {
     actions: [
       {
@@ -30,6 +30,7 @@ function targetProvider(calls: { inspect: number; update: number; failUpdate?: b
       {
         name: "update", description: "write", input, binding: { effect: "write" },
         invoke: async args => {
+          if (calls.updateGate) await calls.updateGate;
           if (calls.failUpdate) throw new Error("remote transport lost");
           return { updated: args.value, sequence: ++calls.update };
         },
@@ -45,7 +46,7 @@ function targetProvider(calls: { inspect: number; update: number; failUpdate?: b
 async function fixture(protocol: "mcp" | "openapi" | "graphql") {
   const clock = new FakeClock(new Date("2026-12-27T00:00:00Z"));
   const db = AsyncProviderStateDatabase.from(new BunSqliteStateProvider({ dsn: "sqlite://:memory:" }));
-  const calls: { inspect: number; update: number; failUpdate?: boolean } = { inspect: 0, update: 0 };
+  const calls: { inspect: number; update: number; failUpdate?: boolean; updateGate?: Promise<void> } = { inspect: 0, update: 0 };
   const provider = targetProvider(calls);
   const registry = await new ClusterCapabilityRegistry(db, clock, async () => provider).open();
   const registration = await registry.register({
@@ -232,6 +233,38 @@ test("cluster reconciliation promotes a crash-window pending write after lease f
   } finally { await f.db.close(); }
 });
 
+test("late in-flight relay completion cannot overwrite a reconciled receipt after lease fencing", async () => {
+  const f = await fixture("mcp");
+  try {
+    const projection = f.registration.projection;
+    const catalog = await f.registry.relay({ operation: "catalog", ...projection, authToken: f.registration.authToken }) as any;
+    const revision = catalog.actions.find((item: any) => item.name === "update").revision;
+    const lease = await f.registry.acquireLease(projection.projectionId, { holderId: "operator-a", kind: "agent", ttlMs: 5_000 });
+    let release!: () => void;
+    f.calls.updateGate = new Promise<void>(resolve => { release = resolve; });
+    const requestId = "late-completion-after-reconcile";
+    const input = { value: "original" };
+    const inputDigest = sha256(JSON.stringify({ actionId: "update", input }));
+    const relay = f.registry.relay({ operation: "call" as const, ...projection, authToken: f.registration.authToken, actionId: "update", surface: "cli" as const,
+      input, revision, requestId, lease: { ...lease.lease, token: lease.token } });
+    await new Promise(resolve => setTimeout(resolve, 0));
+    f.clock.advance(6);
+    const reconciled = { updated: "reconciled", sequence: 99 };
+    const evidence = { sourceId: projection.sourceId, machineId: projection.machineId, actionId: "update", inputDigest,
+      sourceGeneration: projection.sourceGeneration, connectionEpoch: projection.connectionEpoch, resultDigest: valueDigest(reconciled) };
+    const receipt = await f.registry.reconcile({ ...projection, authToken: f.registration.authToken, requestId, actionId: "update", input,
+      reconciliationId: "reconcile-late-completion", reconcilerId: "foreman-1", state: "returned", result: reconciled, evidence });
+    expect(receipt).toMatchObject({ state: "returned", result: reconciled });
+    release();
+    await expect(relay).resolves.toEqual(reconciled);
+    const row = await f.db.query<{ status: string; result_json: string | null }>(
+      "SELECT status,result_json FROM cluster_capability_relay_calls WHERE projection_id=? AND request_id=?",
+    ).get(projection.projectionId, requestId);
+    expect(row?.status).toBe("completed");
+    expect(row?.result_json ? JSON.parse(row.result_json) : null).toEqual(reconciled);
+  } finally { await f.db.close(); }
+});
+
 test("cluster relay schema migration adds reconciliation and fencing columns to an old ledger", async () => {
   const db = AsyncProviderStateDatabase.from(new BunSqliteStateProvider({ dsn: "sqlite://:memory:" }));
   try {
@@ -378,6 +411,25 @@ test("cluster relay renews a short write lease during a long target call", async
     await expect(catalog.invoke("remote.update", "cli", { value: "slow" }, revision, "request-slow")).resolves.toMatchObject({ updated: "slow" });
     expect(renewals).toBeGreaterThan(0);
     await catalog.close();
+  } finally { await f.db.close(); }
+});
+
+test("cluster lease renew and release are fenced by holder, epoch and token", async () => {
+  const f = await fixture("mcp");
+  try {
+    const first = await f.registry.acquireLease(f.registration.projection.projectionId, { holderId: "cas-agent", ttlMs: 5_000 });
+    const second = await f.registry.acquireLease(f.registration.projection.projectionId, { holderId: "cas-agent", ttlMs: 5_000 });
+    expect(second.lease.epoch).toBe(first.lease.epoch + 1);
+    await expect(f.registry.renewLease(f.registration.projection.projectionId, {
+      holderId: first.lease.holderId, epoch: first.lease.epoch, token: first.token, ttlMs: 5_000,
+    })).rejects.toMatchObject({ code: "CLUSTER_CAPABILITY_LEASE_STALE" });
+    await expect(f.registry.releaseLease(f.registration.projection.projectionId, {
+      holderId: first.lease.holderId, epoch: first.lease.epoch, token: first.token,
+    })).rejects.toMatchObject({ code: "CLUSTER_CAPABILITY_LEASE_STALE" });
+    const current = await f.db.query<{ epoch: number; holder_id: string }>(
+      "SELECT epoch,holder_id FROM cluster_capability_leases WHERE projection_id=?",
+    ).get(f.registration.projection.projectionId);
+    expect(current).toMatchObject({ epoch: second.lease.epoch, holder_id: "cas-agent" });
   } finally { await f.db.close(); }
 });
 

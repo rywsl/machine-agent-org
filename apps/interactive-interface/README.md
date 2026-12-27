@@ -52,3 +52,11 @@ stored in its separate PostgreSQL schema and reconciled with the control plane
 using the interface and binding identifiers returned by the bridge.
 
 The baseline surface is intentionally empty when no authored manifest is published. It does not choose a business layout, navigation, profile, wording or control model. Authors define the presentation for the concrete user task. If the task is unclear, ask focused questions before changing the surface.
+
+## User-facing deployment address
+
+An authored release may declare an explicit absolute `publicEndpoint` in its
+runtime manifest when a gateway or port mapping makes that address reachable by
+users. The supervisor's loopback health endpoint remains internal and is never
+used as a browser URL. Non-loopback HTTP addresses are rejected. Without an
+explicit public endpoint, the control plane does not invent a link.

@@ -60,6 +60,12 @@ Foreman 在该 Operator 的 `metadata.capabilityPlan` 中配置 `{"editor.inspec
 
 在平台契约目录内运行 `bun --no-env-file mcp2cli.mjs list`、`describe editor.history` 或 `editor.history --id doc1`。资源和提示词可分别使用 `resource list`、`resource read memo://example`、`resource subscribe memo://example`、`prompt list` 和 `prompt get summarize --input '{"text":"hello"}'`。也可以传 `--input` 加 JSON 对象或 `--stdin`。只使用随工位下发的邮箱。MCP stdio 使用绝对路径的 argv 替代 url。OpenAPI 使用 protocol 为 openapi、url 和内嵌 spec，支持 JSON 请求体和简单路径、查询参数。GraphQL 使用 graphql 和 url，支持内省、标量参数及白名单 fields。
 
+### mcp2cli 的并发与对账
+
+同一个 `requestId` 只能绑定一个 `surface` 和一个 revision。多 MAO 节点启用集群仲裁时，所有节点都必须使用同一受保护仲裁器。claim 先取得分布式 token，再写入本地 lease。只有一个节点会成为 winner，其他节点应保留 `MCP2CLI_LEASE_HELD`，不能自行重试写入外部应用。续租、返回、unknown、过期回收和进程恢复都带着 token 与 epoch，旧节点的回执不能覆盖新代次。
+
+收到 `unknown`、`LEASE_EXPIRED` 或 `MCP2CLI_RECONCILIATION_REQUIRED` 时，先用已登记的只读查询核对外部效果，再调用 `reconcile`。对账完成后 operation 进入终态，重复调用只允许回放同一回执。不要通过新的 `requestId` 或更换 surface 绕过未知效果，也不要在仲裁器拒绝后手动补发。
+
 MRL 除了解析和求值外还提供可执行的闭环证明检查。运行 `bun run mrl prove policy.mrl --facts @facts.json --responsibility responsibility --decision candidate --terminal admit --json`。检查会确认输出关系是闭合且可达的、没有静态警告、责任人唯一、每个阶段只有一个下一步动作且期限有限。零期限只允许用于显式声明的终态动作。缺少关系、空结果或歧义结果都会失败关闭。该检查是有界运行时验证，不能替代发布授权和业务效果核验。
 
 写入前用 `--dry-run` 核对 inputDigest 和 revision。由管理员在相应绑定的 approvals 数组中单独登记唯一 id、operation、unitRunId、attempt、inputDigest、revision。超时或 EFFECT_UNKNOWN 时先核对实际业务结果，不能通过更换操作号补发。当前只支持管理员提供的受信任服务，stdio 程序以本机用户权限运行。

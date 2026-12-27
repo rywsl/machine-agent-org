@@ -27,6 +27,7 @@ test("reports native Git probes, process launches and credential environment inj
       'const env = { GIT_SSH_COMMAND: "ssh -i key" };',
       'const manager = "credential.helper=manager";',
       'const executable = reg.git;',
+      'const lfs = "git lfs install";',
     ].join("\n"),
   }, (root) => {
     expect(nativeGitPolicyProblems(root)).toEqual([
@@ -37,6 +38,7 @@ test("reports native Git probes, process launches and credential environment inj
       "backend/src/git.ts:4 git-env 生产代码禁止通过 Git 环境变量注入外部凭据或工具",
       "backend/src/git.ts:5 credential-manager 生产代码禁止依赖 Git Credential Manager",
       "backend/src/git.ts:6 git-config-executable 生产配置禁止保存 Git 可执行文件路径",
+      "backend/src/git.ts:7 git-command-string 生产代码禁止把 Git CLI 命令作为运行时实现",
     ]);
   });
 });

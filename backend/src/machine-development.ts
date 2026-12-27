@@ -743,7 +743,7 @@ export class MachineDevelopment {
       const metadata = {
         type: "local_metadata",
         desired: args.desired === undefined ? "stopped" : args.desired,
-        ...(script && { script: { id: detail(script.id, 192, "脚本编号无效"), author: lifecycleContext({ role: script.authorRole === "foreman" ? "foreman" : "operator", id: detail(script.author, 192, "脚本作者无效") }, detail(script.context ?? args.context, 192, "脚本上下文无效"), machineId), context: detail(script.context ?? args.context, 192, "脚本上下文无效"), commandDigest: detail(script.commandDigest, 192, "脚本摘要无效") } }),
+        ...(script && { script: { id: detail(script.id, 192, "脚本编号无效"), author: lifecycleContext({ role: script.authorRole === "foreman" ? "foreman" : "operator", id: detail(script.author, 192, "脚本作者无效") }, detail(script.context ?? args.context, 192, "脚本上下文无效"), machineId), context: detail(script.context ?? args.context, 192, "脚本上下文无效"), commandDigest: localScriptCommandDigest(script.commandDigest) } }),
       } as Record<string, unknown>;
       if (metadata.desired !== "running" && metadata.desired !== "stopped") machineFailure("MACHINE_CONFIGURATION_INVALID", "本机生命周期目标状态无效");
       const runtime = createMachineRuntimeLifecycle({
@@ -1452,6 +1452,12 @@ function localRuntimeConfigurationRef(sourceRef: string): string {
   return /^sha256:[0-9a-f]{64}$/.test(raw)
     ? raw
     : digestBytes(canonicalBytes(["mao.machine-local-configuration/1", sourceRef]));
+}
+
+function localScriptCommandDigest(value: unknown): string {
+  const digest = detail(value, 192, "脚本摘要无效");
+  if (!/^sha256:[0-9a-f]{64}$/.test(digest)) machineFailure("MACHINE_CONFIGURATION_INVALID", "脚本摘要无效");
+  return digest;
 }
 
 function capabilityRuntimeConfigurationRef(machineId: string, kind: MachineCapabilityKind): string {

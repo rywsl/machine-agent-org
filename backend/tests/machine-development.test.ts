@@ -725,6 +725,34 @@ test("unified local runtime keeps script author in the MRL receipt", async () =>
   }
 });
 
+test("unified local runtime rejects a non-sha256 script command digest", async () => {
+  const root = mkdtempSync(join(tmpdir(), "mao-local-runtime-script-digest-"));
+  const store = new SqliteStore(":memory:", ":memory:");
+  const blob = new LocalBlobProvider(join(root, "cas"));
+  try {
+    const system = store.createBusinessSystem({ name: "Local script digest" });
+    const foreman: MachineActor = { role: "foreman", id: "foreman-local-digest", businessSystemId: system.id };
+    const service = new MachineDevelopment({ root, store, blob });
+    const created = await service.execute("machine.dev.create", { systemId: system.id, name: "Digest Machine" }, foreman) as MachineDevelopmentRecord;
+    await expect(service.execute("machine.local.create", {
+      systemId: system.id,
+      machineId: created.machineId,
+      lifecycleId: "local-script-digest-1",
+      totalDeadline: new Date(Date.now() + 60_000).toISOString(),
+      script: {
+        id: "script-digest-1",
+        author: "operator-digest",
+        authorRole: "operator",
+        context: "operator:digest",
+        commandDigest: "not-a-digest",
+      },
+    }, foreman)).rejects.toHaveProperty("code", "MACHINE_CONFIGURATION_INVALID");
+  } finally {
+    store.close();
+    await rm(root, { recursive: true, force: true, maxRetries: 3 });
+  }
+});
+
 test("capability runtimes migrate legacy Machines, fence generations and keep kinds isolated", async () => {
   const root = mkdtempSync(join(tmpdir(), "mao-capability-runtime-lifecycle-"));
   const store = new SqliteStore(":memory:", ":memory:");

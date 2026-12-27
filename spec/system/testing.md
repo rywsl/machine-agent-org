@@ -191,7 +191,7 @@
 | `backend/tests/git-sha256-http.test.ts` | SHA-256 Smart HTTP advertisement、fetch/push OID 协商和 64 字节 ref 命令。 |
 | `backend/tests/git-ssh-tcp.test.ts` | native-free SSH TCP KEX、加密/MAC、publickey auth、session exec 和 host-key policy fixture。 |
 | `backend/tests/git-ssh-git-transport.test.ts` | SSH upload-pack/receive-pack duplex advertisement、pack fetch、receive-pack report-status、远端引用观察和 push 结果校验。 |
-| `backend/tests/git-connections-ssh.test.ts` | 未绑定主机的 deploy-key direct SSH connection 通过 GitConnections 进入 TypeScript transport，并拒绝无效 fetch 结果。 |
+| `backend/tests/git-connections-ssh.test.ts` | 未绑定主机的 deploy-key direct SSH connection 通过 GitConnections 进入 TypeScript transport，覆盖 fetch 拒绝边界、push、远端 observe 和 reconcile 语义。 |
 | `backend/tests/capability-resolution.test.ts` | 同步和异步 SANDBOX_GRANT_UNSUPPORTED capability resolution 的结构化动作、运行恢复和无镜像权限边界 |
 | `backend/tests/constitution-action.test.ts` | 同步和异步 Constitution 修改申请卡片、结构化选项和治理边界，不直接写入 Registry |
 | `backend/tests/constitution-governance.test.ts` | 核对默认正文、修改方案与完整草案的厂长对话、发起人、原子签批、生效基线及历史记录迁移 |

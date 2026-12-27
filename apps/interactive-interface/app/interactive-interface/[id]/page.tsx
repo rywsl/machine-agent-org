@@ -8,8 +8,7 @@ export const dynamic = "force-dynamic";
 
 function fallbackSnapshot(interfaceId: string): InteractiveInterfaceSnapshot {
   return {
-    interfaceId, name: "交互界面暂不可用", description: "尚未连接到控制面，当前没有可用的生产状态",
-    lifecycle: "starting", observed: "starting", generation: "local-preview",
+    interfaceId, name: "", lifecycle: "starting", observed: "starting", generation: "local-preview",
     bindings: [], state: {}, updatedAt: new Date().toISOString(),
   };
 }

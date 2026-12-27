@@ -1,174 +1,47 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
 import type { InteractiveInterfaceOperation, InteractiveInterfaceSnapshot } from "@/types/contracts";
 
-export function statusText(status: InteractiveInterfaceSnapshot["observed"]): string {
-  return ({ starting: "启动中", ready: "就绪", degraded: "降级", blocked: "阻塞", stopping: "停止中", stopped: "已停止" })[status] ?? "状态未知";
+export type InterfacePresentationProfile = "assistant" | "voice" | "backoffice" | "dashboard" | "custom";
+export type InterfaceUiAction = { id: string; label: string; description?: string; operation: string; args?: Record<string, unknown>; bindingId?: string };
+export type InterfaceUiSection = { id: string; title?: string; text?: string; value?: unknown; content?: unknown; items?: unknown[] };
+export type InterfaceUiManifest = { profile: InterfacePresentationProfile; title?: string; description?: string; content?: unknown; sections: InterfaceUiSection[]; actions: InterfaceUiAction[]; context: { status?: boolean; live?: boolean; dependencies?: boolean; receipt?: boolean } };
+type UiObject = Record<string, unknown>;
+const object = (value: unknown): value is UiObject => Boolean(value && typeof value === "object" && !Array.isArray(value));
+const text = (value: unknown): string | undefined => typeof value === "string" && value.trim() ? value : undefined;
+
+export function statusText(status: InteractiveInterfaceSnapshot["observed"]): string { return ({ starting: "启动中", ready: "就绪", degraded: "降级", blocked: "阻塞", stopping: "停止中", stopped: "已停止" })[status] ?? "状态未知"; }
+export function dependencyHealthText(health: InteractiveInterfaceSnapshot["bindings"][number]["health"]): string { return ({ ready: "就绪", degraded: "降级", blocked: "阻塞", stale: "已过期", rebind_required: "需要重新绑定" })[health]; }
+export function operationStateText(state: string | undefined): string { return ({ accepted: "已接受，等待回执", returned: "已完成", failed: "失败", unknown: "结果未知，需要对账", cancelled: "已取消", pending: "等待处理", queued: "已排队，等待处理" } as Record<string, string>)[state ?? ""] ?? "已提交"; }
+export function operationFeedback(response: { state?: string; receiptId?: string; error?: string; errorCode?: string; code?: string; message?: string }): string { const parts = [operationStateText(response.state)]; if (response.receiptId) parts.push(`回执 ${response.receiptId}`); if (response.errorCode || response.code) parts.push(`错误 ${response.errorCode ?? response.code}`); if (response.message && !response.state) parts.push(response.message); return parts.join(" · "); }
+
+function presentationProfile(value: unknown): InterfacePresentationProfile { return value === "assistant" || value === "voice" || value === "backoffice" || value === "dashboard" || value === "custom" ? value : "custom"; }
+function parseSection(value: unknown, index: number): InterfaceUiSection | undefined { if (!object(value)) return undefined; const id = text(value.id) ?? `section-${index + 1}`; return { id, ...(text(value.title) ? { title: text(value.title) } : {}), ...(text(value.text) ? { text: text(value.text) } : {}), ...(Object.hasOwn(value, "value") ? { value: value.value } : {}), ...(Object.hasOwn(value, "content") ? { content: value.content } : {}), ...(Array.isArray(value.items) ? { items: value.items } : {}) }; }
+function parseAction(value: unknown, index: number): InterfaceUiAction | undefined { if (!object(value)) return undefined; const operation = text(value.operation); const label = text(value.label) ?? text(value.title); if (!operation || !label) return undefined; return { id: text(value.id) ?? `action-${index + 1}`, label, operation, ...(text(value.description) ? { description: text(value.description) } : {}), ...(object(value.args) ? { args: value.args } : {}), ...(text(value.bindingId) ? { bindingId: text(value.bindingId) } : {}) }; }
+
+export function readInterfaceUiManifest(state: Record<string, unknown>): InterfaceUiManifest {
+  const candidate = [state.uiManifest, state.ui, state.manifest].find(object); const raw = candidate ?? (Object.hasOwn(state, "content") ? { content: state.content } : {}); const context = object(raw.context) ? raw.context : {};
+  return { profile: presentationProfile(raw.profile), ...(text(raw.title) ? { title: text(raw.title) } : {}), ...(text(raw.description) ? { description: text(raw.description) } : {}), ...(Object.hasOwn(raw, "content") ? { content: raw.content } : {}), sections: Array.isArray(raw.sections) ? raw.sections.map(parseSection).filter((item): item is InterfaceUiSection => Boolean(item)) : [], actions: Array.isArray(raw.actions) ? raw.actions.map(parseAction).filter((item): item is InterfaceUiAction => Boolean(item)) : [], context: { ...(context.status === true ? { status: true } : {}), ...(context.live === true ? { live: true } : {}), ...(context.dependencies === true ? { dependencies: true } : {}), ...(context.receipt === true ? { receipt: true } : {}) } };
 }
 
-function statusClass(status: InteractiveInterfaceSnapshot["observed"]): string {
-  return status === "ready" ? "status-ready" : status === "degraded" ? "status-degraded" : status === "blocked" ? "status-blocked" : "";
+function renderValue(value: unknown, key: string, depth = 0): ReactNode { if (value === null || value === undefined) return null; if (typeof value === "string" || typeof value === "number" || typeof value === "boolean") return <span key={key}>{String(value)}</span>; if (depth >= 3) return null; if (Array.isArray(value)) return <ul key={key} className="published-list">{value.slice(0, 64).map((item, index) => <li key={`${key}-${index}`}>{renderValue(item, `${key}-${index}`, depth + 1)}</li>)}</ul>; if (object(value)) return <dl key={key} className="published-definition">{Object.entries(value).slice(0, 64).map(([name, item]) => <div key={`${key}-${name}`}><dt>{name}</dt><dd>{renderValue(item, `${key}-${name}`, depth + 1)}</dd></div>)}</dl>; return <span key={key}>{String(value)}</span>; }
+
+function PublishedContent({ manifest, onAction, busy, snapshot }: { manifest: InterfaceUiManifest; onAction: (action: InterfaceUiAction) => void; busy: boolean; snapshot: InteractiveInterfaceSnapshot }) {
+  const sections = [...manifest.sections]; if (!sections.length && manifest.content !== undefined) sections.push({ id: "content", content: manifest.content });
+  return <>{sections.length ? <div className="published-sections" data-slot="sections">{sections.map(section => <article className="published-section" key={section.id} data-section-id={section.id}>{section.title && <h2>{section.title}</h2>}{section.text && <p>{section.text}</p>}{section.value !== undefined && <div>{renderValue(section.value, `${section.id}-value`)}</div>}{section.content !== undefined && <div>{renderValue(section.content, `${section.id}-content`)}</div>}{section.items && <div>{renderValue(section.items, `${section.id}-items`)}</div>}</article>)}</div> : <div className="published-empty" data-slot-empty="true" />}{manifest.actions.length > 0 && <div className="published-actions" data-slot="actions">{manifest.actions.map(action => { const binding = action.bindingId ? snapshot.bindings.find(item => item.bindingId === action.bindingId) : undefined; return <article className="published-action" key={action.id}><div><strong>{action.label}</strong>{action.description && <small>{action.description}</small>}</div><button type="button" aria-busy={busy} disabled={busy || Boolean(binding && binding.health !== "ready")} onClick={() => onAction(action)}>{action.label}</button></article>; })}</div>}</>;
 }
 
-export function dependencyHealthText(health: InteractiveInterfaceSnapshot["bindings"][number]["health"]): string {
-  return ({ ready: "就绪", degraded: "降级", blocked: "阻塞", stale: "已过期", rebind_required: "需要重新绑定" })[health];
-}
-
-export function operationStateText(state: string | undefined): string {
-  return ({
-    accepted: "已接受，等待 Machine 回执",
-    returned: "已完成",
-    failed: "失败",
-    unknown: "结果未知，需要对账",
-    cancelled: "已取消",
-    pending: "等待处理",
-    queued: "已排队，等待处理",
-  } as Record<string, string>)[state ?? ""] ?? "已提交";
-}
-
-type OperationResponse = {
-  state?: string;
-  receiptId?: string;
-  error?: string;
-  errorCode?: string;
-  code?: string;
-  message?: string;
-};
-
-export function operationFeedback(response: OperationResponse): string {
-  const parts = [operationStateText(response.state)];
-  if (response.receiptId) parts.push(`回执 ${response.receiptId}`);
-  if (response.errorCode || response.code) parts.push(`错误 ${response.errorCode ?? response.code}`);
-  if (response.message && !response.state) parts.push(response.message);
-  return parts.join(" · ");
-}
-
-export function InteractiveInterfaceDashboard({
-  initialSnapshot,
-  loadError,
-}: {
-  initialSnapshot: InteractiveInterfaceSnapshot;
-  loadError?: string;
-}) {
-  const [snapshot, setSnapshot] = useState(initialSnapshot);
-  const [operationState, setOperationState] = useState<string>();
-  const [liveState, setLiveState] = useState("等待实时状态");
-  const [busy, setBusy] = useState(false);
-  const interfaceId = initialSnapshot.interfaceId;
-
-  const refreshSnapshot = useCallback(async (): Promise<InteractiveInterfaceSnapshot> => {
-    const response = await fetch(`/api/interactive-interfaces/${encodeURIComponent(interfaceId)}/snapshot`, {
-      cache: "no-store",
-      headers: { accept: "application/json" },
-    });
-    const body = await response.json().catch(() => null) as InteractiveInterfaceSnapshot | { message?: string } | null;
-    if (!response.ok || !body || !("interfaceId" in body)) {
-      throw new Error(body && "message" in body && body.message ? body.message : "状态刷新失败");
-    }
-    setSnapshot(body);
-    return body;
-  }, [interfaceId]);
-
-  useEffect(() => {
-    if (loadError) {
-      setLiveState("实时状态未连接");
-      return;
-    }
-    const source = new EventSource(`/api/interactive-interfaces/${encodeURIComponent(interfaceId)}/events`);
-    const onEvent = (event: MessageEvent<string>) => {
-      try {
-        const value = JSON.parse(event.data) as { interfaceId?: string; acceptedAt?: string; type?: string };
-        if (value.interfaceId && value.interfaceId !== interfaceId) return;
-        void refreshSnapshot()
-          .then(() => setLiveState(value.type ? `已收到 ${value.type}` : "实时状态已更新"))
-          .catch(() => {
-            setLiveState("状态已变更，但刷新快照失败");
-            setSnapshot(current => ({ ...current, updatedAt: value.acceptedAt ?? new Date().toISOString() }));
-          });
-      } catch {
-        setLiveState("实时状态事件格式无效");
-      }
-    };
-    const onError = () => setLiveState("状态流暂时断开，正在等待重连");
-    source.addEventListener("mao.event", onEvent as EventListener);
-    source.addEventListener("error", onError);
-    return () => {
-      source.removeEventListener("mao.event", onEvent as EventListener);
-      source.removeEventListener("error", onError);
-      source.close();
-    };
-  }, [interfaceId, loadError, refreshSnapshot]);
-
-  const execute = async (operation: InteractiveInterfaceOperation) => {
-    setBusy(true); setOperationState("提交中");
-    try {
-      const response = await fetch(`/api/interactive-interfaces/${encodeURIComponent(snapshot.interfaceId)}/operations`, {
-        method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(operation),
-      });
-      const body = await response.json() as OperationResponse;
-      setOperationState(operationFeedback(body));
-      try {
-        await refreshSnapshot();
-      } catch {
-        setLiveState("操作已返回，但状态刷新失败");
-      }
-    } catch (error) {
-      setOperationState(error instanceof Error ? error.message : "操作失败");
-    } finally { setBusy(false); }
-  };
-  const readyCount = snapshot.bindings.filter(binding => binding.health === "ready").length;
-  const blockedCount = snapshot.bindings.filter(binding => binding.health === "blocked" || binding.health === "rebind_required").length;
-  return (
-    <div className="shell">
-      <aside className="sidebar">
-        <div className="brand"><span className="brand-mark">I</span><span>交互界面</span></div>
-        <nav className="nav" aria-label="交互界面导航">
-          <a href="#overview" aria-current="page">总览</a>
-          <a href="#production-units">生产单元</a>
-          <a href="#operations">操作</a>
-        </nav>
-      </aside>
-      <main className="main">
-        <header className="topbar" id="overview">
-          <div><span className="eyebrow">interactive interface</span><h1>{snapshot.name}</h1><p className="muted">{snapshot.description ?? "聚合多个生产单元的用户前台"}</p></div>
-          <div className="status-stack"><span className={`status ${statusClass(snapshot.observed)}`}><span className="status-dot" />{statusText(snapshot.observed)}</span><span className="muted live-state" role="status">{liveState}</span></div>
-        </header>
-        {loadError && <p className="error" role="status">控制面暂不可用。{loadError}</p>}
-        <section className="grid summary-grid" aria-label="交互界面摘要">
-          <div className="card metric"><span className="muted">关联生产单元</span><strong>{snapshot.bindings.length}</strong></div>
-          <div className="card metric"><span className="muted">正常依赖</span><strong>{readyCount}</strong></div>
-          <div className="card metric"><span className="muted">需要处理</span><strong>{blockedCount}</strong></div>
-          <div className="card metric"><span className="muted">运行代次</span><strong style={{ fontSize: 15 }}>{snapshot.generation}</strong></div>
-        </section>
-        <section className="grid content-grid">
-          <div className="card" id="production-units">
-            <div className="card-heading"><h2>生产单元</h2><span className="pill">{new Date(snapshot.updatedAt).toLocaleString("zh-CN")}</span></div>
-            {snapshot.bindings.length === 0 ? <div className="empty">暂无关联生产单元</div> : <div className="binding-list">{snapshot.bindings.map(binding => (
-              <div className="binding" key={binding.bindingId}>
-                <div><div className="binding-name">{binding.productionUnitName}</div><div className="binding-meta">{binding.businessSystemId} · Machine {binding.machineName} · {binding.required ? "必需" : "可选"} · {binding.apiRevision ?? "current"}</div></div>
-                <span className={`status ${binding.health === "ready" ? "status-ready" : binding.health === "blocked" || binding.health === "rebind_required" || binding.health === "stale" ? "status-blocked" : "status-degraded"}`}><span className="status-dot" />{dependencyHealthText(binding.health)}</span>
-                {binding.health === "ready" && binding.apiRevision && <button
-                  type="button"
-                  className="binding-action"
-                  disabled={busy || binding.access !== "control"}
-                  aria-label={`提交 ${binding.productionUnitName} 的控制意图，Machine ${binding.machineName}，交互界面代次 ${snapshot.generation}，API ${binding.apiRevision}`}
-                  title={`影响生产单元 ${binding.productionUnitName} · Machine ${binding.machineName} · 交互界面代次 ${snapshot.generation} · API ${binding.apiRevision}`}
-                  onClick={() => execute({ operation: "interface.control", requestId: crypto.randomUUID(), bindingId: binding.bindingId, productionUnitId: binding.productionUnitId, machineId: binding.machineId, ...(binding.instanceRef && { instanceRef: binding.instanceRef }), apiRevision: binding.apiRevision!, args: { source: "interactive-interface" } })}
-                >提交 {binding.productionUnitName} 控制意图</button>}
-              </div>
-            ))}</div>}
-          </div>
-          <div className="card" id="operations">
-            <div className="card-heading"><h2>可用操作</h2></div>
-            <div className="action-list">
-              <div className="action"><span>刷新聚合状态<small>读取当前生产单元和依赖状态</small></span><button type="button" disabled={busy} onClick={() => execute({ operation: "refresh", requestId: crypto.randomUUID() })}>读取</button></div>
-              <div className="action"><span>请求健康检查<small>只读检查，不改变生产事实</small></span><button type="button" disabled={busy} onClick={() => execute({ operation: "health.check", requestId: crypto.randomUUID() })}>读取</button></div>
-            </div>
-            {operationState && <p className="muted" role="status" style={{ marginBottom: 0 }}>{operationState}</p>}
-          </div>
-        </section>
-      </main>
-    </div>
-  );
+export function InteractiveInterfaceDashboard({ initialSnapshot, loadError }: { initialSnapshot: InteractiveInterfaceSnapshot; loadError?: string }) {
+  const [snapshot, setSnapshot] = useState(initialSnapshot); const [operationState, setOperationState] = useState<string>(); const [liveState, setLiveState] = useState("等待实时状态"); const [busy, setBusy] = useState(false); const interfaceId = initialSnapshot.interfaceId; const manifest = readInterfaceUiManifest(snapshot.state);
+  const refreshSnapshot = useCallback(async (): Promise<InteractiveInterfaceSnapshot> => { const response = await fetch(`/api/interactive-interfaces/${encodeURIComponent(interfaceId)}/snapshot`, { cache: "no-store", headers: { accept: "application/json" } }); const body = await response.json().catch(() => null) as InteractiveInterfaceSnapshot | { message?: string } | null; if (!response.ok || !body || !("interfaceId" in body)) throw new Error(body && "message" in body && body.message ? body.message : "状态刷新失败"); setSnapshot(body); return body; }, [interfaceId]);
+  useEffect(() => { if (loadError) { setLiveState("实时状态未连接"); return; } const source = new EventSource(`/api/interactive-interfaces/${encodeURIComponent(interfaceId)}/events`); const onEvent = (event: MessageEvent<string>) => { try { const value = JSON.parse(event.data) as { interfaceId?: string; type?: string }; if (value.interfaceId && value.interfaceId !== interfaceId) return; void refreshSnapshot().then(() => setLiveState(value.type ? `已收到 ${value.type}` : "实时状态已更新")).catch(() => setLiveState("状态已变更，但刷新快照失败")); } catch { setLiveState("实时状态事件格式无效"); } }; const onError = () => setLiveState("状态流暂时断开，正在等待重连"); source.addEventListener("mao.event", onEvent as EventListener); source.addEventListener("error", onError); return () => { source.removeEventListener("mao.event", onEvent as EventListener); source.removeEventListener("error", onError); source.close(); }; }, [interfaceId, loadError, refreshSnapshot]);
+  const execute = async (operation: InteractiveInterfaceOperation) => { setBusy(true); setOperationState("提交中"); try { const response = await fetch(`/api/interactive-interfaces/${encodeURIComponent(snapshot.interfaceId)}/operations`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(operation) }); const body = await response.json(); setOperationState(operationFeedback(body)); try { await refreshSnapshot(); } catch { setLiveState("操作已返回，但状态刷新失败"); } } catch (error) { setOperationState(error instanceof Error ? error.message : "操作失败"); } finally { setBusy(false); } };
+  const executeAction = (action: InterfaceUiAction) => { const binding = action.bindingId ? snapshot.bindings.find(item => item.bindingId === action.bindingId) : undefined; void execute({ operation: action.operation, requestId: crypto.randomUUID(), ...(action.args ? { args: action.args } : {}), ...(binding && { bindingId: binding.bindingId, productionUnitId: binding.productionUnitId, machineId: binding.machineId, ...(binding.instanceRef && { instanceRef: binding.instanceRef }), ...(binding.apiRevision && { apiRevision: binding.apiRevision }) }) }); };
+  const showContext = manifest.context.status === true || manifest.context.live === true || manifest.context.dependencies === true || manifest.context.receipt === true;
+  return <div className={`interface-surface profile-${manifest.profile}`} data-interface-id={snapshot.interfaceId} data-presentation-profile={manifest.profile} data-interface-observed={snapshot.observed}>
+    <main className="interface-content"><PublishedContent manifest={manifest} onAction={executeAction} busy={busy} snapshot={snapshot} /></main>
+    {showContext && <aside className="interface-context" data-system-context="true">{manifest.context.live && <span className="muted" role="status" data-context-live={liveState}>{liveState}</span>}{manifest.context.status && <span className="context-detail" data-context-status={snapshot.observed}>{statusText(snapshot.observed)}</span>}{manifest.context.dependencies && <span className="context-detail" data-context-dependency-count={snapshot.bindings.length} />}{manifest.context.receipt && operationState && <span className="context-detail" role="status" data-context-receipt={operationState}>{operationState}</span>}</aside>}
+    {loadError && <p role="status" data-system-error="true" />}
+  </div>;
 }

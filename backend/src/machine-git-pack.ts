@@ -153,7 +153,10 @@ export function readGitBundle(input: Uint8Array, gatewayRef?:(ref:string)=>boole
     if (version === "# v3 git bundle" && line === "@object-format=sha1") continue;
     const [id,ref,...extra] = line.split(" ");
     if (!/^[a-f0-9]{40}$/.test(id) || !ref || !(gatewayRef??validRef)(ref) || extra.length || refs.has(ref)) invalidGit();
-    if(ref.startsWith(publishedPrefix)&&ref!==publishedPrefix+id)invalidGit();
+    // Machine bundles use the release-id ref convention. Callers that provide
+    // a broader ref validator, such as Registry backup, must retain ordinary
+    // Git refs without applying Machine-specific naming rules.
+    if(!gatewayRef && ref.startsWith(publishedPrefix)&&ref!==publishedPrefix+id)invalidGit();
     refs.set(ref,id);
   }
   if (!refs.size) invalidGit();

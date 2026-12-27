@@ -520,6 +520,8 @@ export class SqliteStore {
     `);
     this.db.exec(factoryRunInputSchema);
     this.db.exec(interactiveInterfaceSchema);
+    this.addColumnIfMissing("interactive_interface_runtime", "endpoint", "TEXT");
+    this.addColumnIfMissing("interactive_interface_runtime", "port", "INTEGER");
     if ((this.db.dialect ?? "sqlite") === "sqlite") {
       for (const statement of sqliteEventIndexes) this.db.exec(statement);
     }
@@ -3952,7 +3954,7 @@ export class SqliteStore {
       VALUES (?,?,?,?,?,?,?)`).run(receiptId, action.correlation_id ?? `corr:${actionId}`, actionId, outcome, json(result), reason ?? null, at);
     const status: ActionRequestStatus = action.fault_status && reason !== "operator-fault-verified"
       ? action.fault_status === "waiting_human" ? "waiting_human" : "open"
-      : outcome === "applied" ? "applied" : outcome === "returned" ? "resolved" : outcome === "no_change" ? "waiting_human" : "failed";
+      : outcome === "accepted" ? "accepted" : outcome === "applied" ? "applied" : outcome === "returned" ? "resolved" : outcome === "no_change" ? "waiting_human" : outcome === "unknown" ? "unknown" : "failed";
     this.db.query("UPDATE action_requests SET status=?,updated_at=? WHERE id=?").run(status, at, actionId);
     return this.actionReceiptFromRow(this.db.query("SELECT * FROM action_receipts WHERE action_id=?").get(actionId));
   }

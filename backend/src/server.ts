@@ -1424,6 +1424,12 @@ export function createApp(options: BackendAppOptions = {}): BackendApp {
     recoverLocalRepairs(store.db, store.timestamp(), message => store.enqueueForemanTalk(message).envelope.id);
     for (const event of store.recoverScheduledTasks()) events.notifyCommitted(event);
     store.reconcileCapabilityResolutionCards();
+    runInBackground(recoverInteractiveInterfaceActions(store.db, async input => machineWeb.invokeInteractiveInterface({
+      machineId: input.machineId, interfaceId: input.interfaceId, bindingId: input.bindingId,
+      productionUnitId: input.productionUnitId, ...(input.instanceRef && { instanceRef: input.instanceRef }),
+      apiRevision: input.apiRevision, requestId: input.requestId, operation: input.operation, args: input.args,
+      actor: { id: input.actor.id, role: input.actor.role },
+    }), () => store.timestamp(), (type, data) => { events.publish(type, data); }).then(() => undefined));
     if (hasForeman()) {
       for (const id of store.listQueuedForemanMessageIds()) runInBackground(foreman.dispatch(id));
     } else {
@@ -1444,7 +1450,7 @@ export function createApp(options: BackendAppOptions = {}): BackendApp {
     if (a2aPublicRoute(url.pathname)) return a2aPublic(request, a2a);
     if (url.pathname === browserCallbackPath) return browserWorkbench.callback(request);
     if (archiveRoutesAvailable && isArchiveRoute(url.pathname)) return archiveRequest(request);
-    if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: { ...defaultHeaders(), "access-control-allow-methods": "GET,POST,PUT,DELETE,OPTIONS", "access-control-allow-headers": "authorization,content-type,last-event-id,x-mao-csrf" } });
+    if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: { ...defaultHeaders(), "access-control-allow-methods": "GET,POST,PUT,DELETE,OPTIONS", "access-control-allow-headers": "authorization,content-type,last-event-id,x-mao-csrf,x-mao-machine-callback-token" } });
     const factoryLinksPath = url.pathname === "/api/v1/factory/links" || url.pathname === "/api/v1/factory/links/disconnect";
     const authoredMachinePath = url.pathname.match(/^\/api\/v1\/business-systems\/([^/]+)\/machines\/authored$/);
     const browserMachinePath = url.pathname.match(/^\/api\/v1\/business-systems\/([^/]+)\/machines\/browser(?:\/([^/]+)\/rollback)?$/);
@@ -1461,12 +1467,62 @@ export function createApp(options: BackendAppOptions = {}): BackendApp {
     // bypass the normal MAO Bearer guard. The handler authenticates these
     // requests with the one-time registration token or the device auth token.
     const crossdeskRegistration = request.method === "POST" && /\/crossdesk\/devices\/(?:register|heartbeat|projection\/self(?:\/revoke)?|lease\/(?:acquire|renew|release))$/.test(url.pathname);
-    if (url.pathname.startsWith("/api/") && !publicIngress && !crossdeskRegistration && !trustedMailbox && (!principal || !authorizedRequest(request))) return response({ code: "AUTH_REQUIRED", message: "需要本地身份或 Bearer token" }, 401);
+    const interactiveInterfaceReceiptPath = url.pathname.match(/^\/api\/v1\/interactive-interfaces\/([^/]+)\/receipts$/);
+    const machineCallbackToken = process.env.MAO_MACHINE_CALLBACK_TOKEN?.trim();
+    const machineCallback = Boolean(interactiveInterfaceReceiptPath && machineCallbackToken && request.headers.get("x-mao-machine-callback-token") === machineCallbackToken);
+    if (url.pathname.startsWith("/api/") && !publicIngress && !crossdeskRegistration && !trustedMailbox && !machineCallback && (!principal || !authorizedRequest(request))) return response({ code: "AUTH_REQUIRED", message: "需要本地身份或 Bearer token" }, 401);
     if (a2aAdminRoute(url.pathname)) return a2aAdmin(request, a2a, !foremanMailboxRequests.has(request) && principal?.role === "admin");
     if (managementPath.test(new URL(request.url).pathname)) return management.admin(request, !foremanMailboxRequests.has(request) && principal?.role === "admin");
     if (principal && !foremanMailboxRequests.has(request) && machineWebApiPath.test(url.pathname)) {
       return handleMachineWebApi(request,machineWeb,{role:principal.role,subject:managementActor(request,principal.role),
         system:id => canAccessSystem(principal,id)});
+    }
+    if (interactiveInterfaceReceiptPath && (principal || machineCallback)) {
+      if (request.method !== "POST") return response({ code: "METHOD_NOT_ALLOWED" }, 405);
+      const interfaceId = decodeURIComponent(interactiveInterfaceReceiptPath[1]!);
+      const body = await readJson(request);
+      const requestId = typeof body.requestId === "string" ? body.requestId : "";
+      const outcome = body.outcome;
+      if (!requestId || !["applied", "returned", "no_change", "failed", "unknown"].includes(String(outcome))) {
+        return response({ code: "INTERACTIVE_INTERFACE_RECEIPT_INVALID" }, 400);
+      }
+      const action = await getInteractiveInterfaceActionRecord(store.db, requestId);
+      if (!action?.input) return response({ code: "INTERACTIVE_INTERFACE_ACTION_NOT_FOUND" }, 404);
+      const input = action.input;
+      const fields: Array<[string, unknown, unknown]> = [
+        ["interfaceId", interfaceId, input.interfaceId],
+        ["bindingId", body.bindingId, input.bindingId],
+        ["productionUnitId", body.productionUnitId, input.productionUnitId],
+        ["machineId", body.machineId, input.machineId],
+        ["requestId", requestId, input.requestId],
+        ["apiRevision", body.apiRevision, input.apiRevision],
+      ];
+      if (input.instanceRef !== undefined || body.instanceRef !== undefined) fields.push(["instanceRef", body.instanceRef, input.instanceRef]);
+      if (fields.some(([, received, expected]) => typeof received !== "string" || received !== expected)) {
+        return response({ code: "INTERACTIVE_INTERFACE_RECEIPT_MISMATCH" }, 409);
+      }
+      const projection = store.getInteractiveInterface(interfaceId);
+      const binding = projection?.bindings.find(item => item.id === input.bindingId && item.productionUnitId === input.productionUnitId);
+      if (!projection || !binding) return response({ code: "INTERACTIVE_INTERFACE_BINDING_NOT_FOUND" }, 404);
+      if (!machineCallback && principal && !["admin", "foreman"].includes(principal.role)) return response({ code: "FORBIDDEN_ROLE" }, 403);
+      if (!machineCallback && principal && !canAccessSystem(principal, binding.businessSystemId)) return response({ code: "FORBIDDEN_SCOPE" }, 403);
+      const machineState = await machineWeb.interactiveInterfaceState(input.machineId);
+      if (!machineState || machineState.observed !== "ready" || (input.instanceRef && machineState.instanceRef !== input.instanceRef)
+        || (input.apiRevision !== "current" && machineState.releaseId !== input.apiRevision)) {
+        return response({ code: "INTERACTIVE_INTERFACE_RECEIPT_STALE" }, 409);
+      }
+      const finalOutcomes = new Set(["applied", "returned", "no_change", "failed", "unknown"]);
+      if (action.receipt && finalOutcomes.has(action.receipt.outcome)) {
+        if (action.receipt.outcome !== outcome) return response({ code: "INTERACTIVE_INTERFACE_RECEIPT_CONFLICT" }, 409);
+        return response({ requestId, actionId: action.id, status: action.status, outcome: action.receipt.outcome, result: action.receipt.result ?? {}, ...(action.receipt.reason && { reason: action.receipt.reason }) });
+      }
+      const result = body.result && typeof body.result === "object" && !Array.isArray(body.result) ? body.result as Record<string, unknown> : {};
+      const receipt = await recordInteractiveInterfaceActionReceipt(store.db, requestId, outcome as "applied" | "returned" | "no_change" | "failed" | "unknown", result,
+        store.timestamp(), typeof body.reason === "string" ? body.reason.slice(0, 512) : undefined);
+      events.publish("interactive-interface.operation.receipt", { interfaceId, bindingId: input.bindingId, productionUnitId: input.productionUnitId,
+        machineId: input.machineId, ...(input.instanceRef && { instanceRef: input.instanceRef }), apiRevision: input.apiRevision, requestId,
+        outcome, ...(receipt && { status: receipt.status }) });
+      return response({ requestId, actionId: action.id, status: receipt?.status ?? "unknown", outcome, result });
     }
     const interactiveInterfacePath = url.pathname.match(/^\/api\/v1\/interactive-interfaces\/([^/]+)\/(snapshot|operations|events)$/);
     if (interactiveInterfacePath && principal) {
@@ -1528,7 +1584,7 @@ export function createApp(options: BackendAppOptions = {}): BackendApp {
             now: () => store.timestamp(),
             publish: (type, data) => { events.publish(type, data); },
             dispatch: async input => {
-              await enqueueInteractiveInterfaceAction(store.db, input, store.timestamp());
+              await persistInteractiveInterfaceAction(store.db, input, "claimed", store.timestamp());
               try {
                 const result = await machineWeb.invokeInteractiveInterface({
                   machineId: input.machineId,
@@ -1542,11 +1598,16 @@ export function createApp(options: BackendAppOptions = {}): BackendApp {
                   args: input.args,
                   actor: { id: input.actor.id, role: input.actor.role },
                 });
-                if (result.state === "returned") await recordInteractiveInterfaceActionReceipt(store.db, input.requestId, "returned", { result: result.result }, store.timestamp(), undefined);
+                if (result.state === "returned") {
+                  await recordInteractiveInterfaceActionReceipt(store.db, input.requestId, "returned", { result: result.result }, store.timestamp(), undefined);
+                } else {
+                  await recordInteractiveInterfaceActionReceipt(store.db, input.requestId, "accepted", { result: result.result }, store.timestamp(), undefined);
+                }
                 return result;
               } catch (error) {
                 const code = error instanceof FactoryError ? error.code : "MACHINE_OPERATION_UNKNOWN";
-                if (code === "MACHINE_UNAVAILABLE" || code === "MACHINE_INSTANCE_STALE") {
+                if (code === "MACHINE_UNAVAILABLE" || code === "MACHINE_INSTANCE_STALE" || code === "MACHINE_API_STALE") {
+                  await requeueInteractiveInterfaceAction(store.db, input.requestId, store.timestamp());
                   return await enqueueInteractiveInterfaceAction(store.db, input, store.timestamp());
                 }
                 await recordInteractiveInterfaceActionReceipt(store.db, input.requestId, code === "MACHINE_OPERATION_UNKNOWN" || code === "MACHINE_TIMEOUT" ? "unknown" : "failed", {}, store.timestamp(), code);

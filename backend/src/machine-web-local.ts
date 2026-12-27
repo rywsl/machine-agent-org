@@ -81,7 +81,7 @@ function localCommand({ runtime }: MachinePublishCandidate, files: ReadonlyMap<s
 }
 
 export async function startLocalWebMachine(candidate: MachinePublishCandidate, directory: string, source: string,
-  files: ReadonlyMap<string, Uint8Array>, launch: LocalLaunch, database?: Record<string, string>) {
+  files: ReadonlyMap<string, Uint8Array>, launch: LocalLaunch, database?: Record<string, string>, controlPlaneEnv?: Partial<Pick<NodeJS.ProcessEnv, "MAO_CONTROL_PLANE_URL" | "MAO_MACHINE_CALLBACK_TOKEN">>) {
   const command = localCommand(candidate, files);
   const imageDigest = digestBytes(canonicalBytes(["mao.local-bun/1", candidate.sourceRef, candidate.runtime]));
   if (candidate.expectedImageDigest && candidate.expectedImageDigest !== imageDigest) {
@@ -94,7 +94,10 @@ export async function startLocalWebMachine(candidate: MachinePublishCandidate, d
   await writeFile(startup, preload, { encoding: "utf8", mode: 0o600 });
   const child = startOwnedLocal({ ...launch, cwd:source,
     command:[process.execPath, "--no-env-file", "--no-install", "--preload=" + startup, ...command],
-    env: { ...env, ...database, HOST: "127.0.0.1", HOSTNAME: "127.0.0.1", PORT: "0", MACHINE_BASE_PATH: machineBasePath(candidate.scope), MAO_INSTANCE_PROOF: proof },
+    env: { ...env, ...database, HOST: "127.0.0.1", HOSTNAME: "127.0.0.1", PORT: "0", MACHINE_BASE_PATH: machineBasePath(candidate.scope), MAO_INSTANCE_PROOF: proof,
+      ...(controlPlaneEnv?.MAO_CONTROL_PLANE_URL && { MAO_CONTROL_PLANE_URL: controlPlaneEnv.MAO_CONTROL_PLANE_URL }),
+      ...(controlPlaneEnv?.MAO_MACHINE_CALLBACK_TOKEN && { MAO_MACHINE_CALLBACK_TOKEN: controlPlaneEnv.MAO_MACHINE_CALLBACK_TOKEN }),
+    },
   });
   const alive = child.alive;
   const authorizeUpstream = (headers: Headers) => {

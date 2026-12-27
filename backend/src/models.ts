@@ -222,14 +222,14 @@ export interface ForemanEnvelope {
   runtimeBlock?: { count: number; firstAt: string; lastAt: string; executionMode: "native_host" | "trusted_container" };
 }
 
-export type ActionRequestStatus = "open" | "applied" | "resolved" | "waiting_human" | "failed" | "cancelled";
-export type ActionReceiptOutcome = "applied" | "returned" | "no_change" | "failed";
+export type ActionRequestStatus = "open" | "accepted" | "claimed" | "applied" | "resolved" | "waiting_human" | "failed" | "unknown" | "cancelled";
+export type ActionReceiptOutcome = "accepted" | "applied" | "returned" | "no_change" | "failed" | "unknown";
 
 /** Durable recovery handle for a capability or resource action. */
 export interface ActionRequest {
   id: string;
   correlationId: string;
-  source: "operator_signal" | "foreman" | "system";
+  source: "operator_signal" | "foreman" | "interactive_interface" | "system";
   sourceId: string;
   runId?: string;
   unitRunId?: string;

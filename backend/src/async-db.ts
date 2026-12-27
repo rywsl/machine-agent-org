@@ -656,6 +656,8 @@ export class AsyncBusinessStore {
       `ALTER TABLE human_action_cards ADD COLUMN claim_expires_at ${legacyColumnType}`,
       `ALTER TABLE action_requests ADD COLUMN correlation_id ${legacyColumnType}`,
       `ALTER TABLE action_receipts ADD COLUMN correlation_id ${legacyColumnType}`,
+      `ALTER TABLE interactive_interface_runtime ADD COLUMN endpoint ${legacyColumnType}`,
+      "ALTER TABLE interactive_interface_runtime ADD COLUMN port INTEGER",
       `ALTER TABLE async_harness_profiles ADD COLUMN interface_type ${this.dbDialect === "mysql" ? "VARCHAR(32)" : "TEXT"} NOT NULL DEFAULT 'openai'`,
       "ALTER TABLE async_harness_profiles ADD COLUMN image_origin VARCHAR(16)",
       `ALTER TABLE async_harness_profiles ADD COLUMN harness_access ${this.dbDialect === "mysql" ? "VARCHAR(32)" : "TEXT"} NOT NULL DEFAULT 'standard'`,
@@ -5559,7 +5561,7 @@ export class AsyncBusinessStore {
     }
     const status: ActionRequestStatus = action.fault_status && reason !== "operator-fault-verified"
       ? action.fault_status === "waiting_human" ? "waiting_human" : "open"
-      : outcome === "applied" ? "applied" : outcome === "returned" ? "resolved" : outcome === "no_change" ? "waiting_human" : "failed";
+      : outcome === "accepted" ? "accepted" : outcome === "applied" ? "applied" : outcome === "returned" ? "resolved" : outcome === "no_change" ? "waiting_human" : outcome === "unknown" ? "unknown" : "failed";
     await transaction.query("UPDATE action_requests SET status=?,updated_at=? WHERE id=?").run(status, at, actionId);
     return this.actionReceiptFromRow(await transaction.query("SELECT * FROM action_receipts WHERE action_id=?").get(actionId));
   }

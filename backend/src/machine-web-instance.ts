@@ -28,6 +28,7 @@ async function healthy(url: string, authorize?: WebInstance["authorizeUpstream"]
 
 export function startMachineWebInstance(options: {
   provider: () => ContainerProvider; blob: BlobProvider; postgres: MachinePostgres; root: string; probeClock?:Clock;
+  env?: NodeJS.ProcessEnv;
 }): StartWebInstance {
   const clock=options.probeClock??new SystemClock();
   const elapsedMs=()=>clock.monotonic()*1000;
@@ -93,7 +94,7 @@ export function startMachineWebInstance(options: {
       if (!await current()) throw new FactoryError("MACHINE_DEVELOPMENT_CONFLICT","启动授权已变更");
       if (local) {
         if (scope.postgres) database = await options.postgres.connect({ businessSystemId, machineId }, scope.postgres);
-        const worker = await startLocalWebMachine(candidate, workspace, source, files, launch, database && localMachineDatabase(database));
+        const worker = await startLocalWebMachine(candidate, workspace, source, files, launch, database && localMachineDatabase(database), options.env);
         sandbox = worker;
         return await waitForHealth(worker, worker.imageDigest, worker.authorizeUpstream);
       }
@@ -119,7 +120,10 @@ export function startMachineWebInstance(options: {
       sandbox = await provider.open({ name, image, network:"none",
         servicePort:runtime.internalPort, useImageCommand:hasImageEntry, cpus:1, memoryMb:384, pids:96,
         mounts:hasImageEntry ? [] : [{source, target:"/app", readonly:true}], workdir:hasImageEntry ? undefined : "/app",
-        env:{ PORT:String(runtime.internalPort), MACHINE_BASE_PATH:machineBasePath(scope), ...database?.env },
+        env:{ PORT:String(runtime.internalPort), MACHINE_BASE_PATH:machineBasePath(scope), ...database?.env,
+          ...(options.env?.MAO_CONTROL_PLANE_URL && { MAO_CONTROL_PLANE_URL: options.env.MAO_CONTROL_PLANE_URL }),
+          ...(options.env?.MAO_MACHINE_CALLBACK_TOKEN && { MAO_MACHINE_CALLBACK_TOKEN: options.env.MAO_MACHINE_CALLBACK_TOKEN }),
+        },
         tcpForward:database?.tcpForward,
         command:runtime.command ?? (hasImageEntry ? undefined : ["bun", "--no-env-file", "run", runtime.entrypoint ?? "main.ts"]),
       });

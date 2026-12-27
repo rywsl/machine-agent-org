@@ -1,16 +1,17 @@
 import { expect, test } from "bun:test";
 import { createServer } from "node:net";
-import { generateKeyPairSync, randomUUID, sign } from "node:crypto";
+import { generateKeyPairSync, randomUUID, sign, verify } from "node:crypto";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { parseGitRemote } from "../src/git-credentials";
-import { sshFingerprint } from "../src/git-ssh-policy";
+import { loadDeployKeySigner, parseGitRemote } from "../src/git-credentials";
+import { openGitSshCredential, sshFingerprint } from "../src/git-ssh-policy";
 import { GitProjection } from "../src/git-projection";
 import { loadRepository } from "../src/git-gateway";
 import { GitRepository } from "../src/git-core/repository";
 import { encodeAdvertisement, encodePktLine, encodeSideBand, parseReceivePackCommands, parseUploadPackRequest, pktFlush } from "../src/git-core/protocol";
 import { readSshString, sshString, sshU32 } from "../src/git-core/ssh/wire";
+import { createSshAgentChannelFromEnvironment } from "../src/git-core/ssh/agent";
 import { createApp } from "../src/server";
 import { createAsyncApp } from "../src/async-server";
 import type { ManagementPlane } from "../src/management-plane";
@@ -178,7 +179,8 @@ test("async application restricts the local SSH agent to live grants and caches 
     });
   });
   const app = createAsyncApp({ root, env: { MAO_STORAGE_MODE: "local", FACTORY_ROOT: root,
-    MAO_SQLITE_DSN: "sqlite://:memory:", MAO_GIT_SSH_AGENT_PATH: path } });
+    MAO_SQLITE_DSN: "sqlite://:memory:", ...(process.platform === "win32"
+      ? { MAO_GIT_SSH_AGENT_PATH: path } : { SSH_AUTH_SOCK: path }) } });
   try {
     await new Promise<void>((resolve, reject) => { agent.once("error", reject); agent.listen(path, resolve); });
     const send = requests(app.management);
@@ -252,5 +254,70 @@ test("SSH remote validation rejects ambiguous paths before URL normalization", (
       "team/repo;inject", "team/%2f", "team/-option", "team/repo.git "]) {
       expect(parseGitRemote(prefix + path)).toBeUndefined();
     }
+  }
+});
+
+test("SSH agent policy accepts only explicit local endpoints and reports unavailability", async () => {
+  const remote = parseGitRemote("ssh://git@example.invalid/team/repo.git")!;
+  const pin = { host: remote.host, port: remote.port, algorithm: "ssh-ed25519" as const, fingerprint: sshFingerprint(Buffer.from("host")) };
+  const identity = { identityId: "test", fingerprint: sshFingerprint(Buffer.from("user")) };
+  const root = await mkdtemp(join(tmpdir(), "mao-agent-"));
+  const options = { root, remote, login: "ssh-agent" as const, identity, pin, authorize: async () => {} };
+  try {
+    for (const path of ["agent.sock", "\\\\remote\\pipe\\agent", "//remote/agent", "/bad\nagent",
+      process.platform === "win32" ? "/tmp/agent.sock" : "\\\\.\\pipe\\agent"]) {
+      expect(() => createSshAgentChannelFromEnvironment({ path })).toThrow("SSH agent endpoint is unavailable");
+      await expect(openGitSshCredential({ ...options, agentPath: path })).rejects.toMatchObject({ code: "GIT_SSH_AGENT_UNAVAILABLE" });
+    }
+    await expect(openGitSshCredential(options)).rejects.toMatchObject({ code: "GIT_SSH_AGENT_UNAVAILABLE" });
+    const missing = process.platform === "win32" ? "\\\\.\\pipe\\mao-missing-" + randomUUID() : join(root, "missing.sock");
+    await expect(openGitSshCredential({ ...options, agentPath: missing })).rejects.toMatchObject({ code: "GIT_SSH_AGENT_UNAVAILABLE" });
+  } finally {
+    await rm(root, { recursive: true, force: true, maxRetries: 4 });
+  }
+});
+
+test("RSA SHA-2 and P-256 deploy keys sign once per pinned host verification", async () => {
+  const root = await mkdtemp(join(tmpdir(), "mao-deploy-"));
+  const remote = parseGitRemote("ssh://git@example.invalid/team/repo.git")!;
+  const hostKey = publicBlob(generateKeyPairSync("ed25519").publicKey);
+  const pin = { host: remote.host, port: remote.port, algorithm: "ssh-ed25519" as const, fingerprint: sshFingerprint(hostKey) };
+  const data = Buffer.from("SSH user authentication fixture");
+  try {
+    await mkdir(join(root, "git-keys"), { mode: 0o700 });
+    const keys = [generateKeyPairSync("rsa", { modulusLength: 2048 }), generateKeyPairSync("ec", { namedCurve: "prime256v1" })];
+    for (const pair of keys) {
+      const pem = pair.privateKey.export({ format: "pem", type: "pkcs8" });
+      await writeFile(join(root, "git-keys", repoId + ".key"), pem, { mode: 0o600 });
+      const local = loadDeployKeySigner(root, repoId);
+      const identity = { identityId: "test", fingerprint: sshFingerprint(local.publicKeyBlob) };
+      await local.close();
+      const { signer, hostKeyPolicy } = await openGitSshCredential({ root, repoId, remote, login: "deploy-key",
+        identity, pin, authorize: async () => {} });
+      const rsa = pair.publicKey.asymmetricKeyType === "rsa";
+      expect(signer.algorithmNames).toEqual(rsa ? ["rsa-sha2-512", "rsa-sha2-256"] : ["ecdsa-sha2-nistp256"]);
+      const approve = () => hostKeyPolicy.allowed(remote.host, remote.port, pin.algorithm, hostKey);
+      await approve();
+      await expect(signer.sign(data, "ssh-rsa")).rejects.toMatchObject({ code: "GIT_LOGIN_REQUIRED" });
+      for (const algorithm of signer.algorithmNames) {
+        await approve();
+        const signature = Buffer.from(await signer.sign(data, algorithm));
+        if (rsa) expect(verify(algorithm.endsWith("512") ? "RSA-SHA512" : "RSA-SHA256", data, pair.publicKey, signature)).toBe(true);
+        else {
+          const r = readSshString(signature, 0);
+          const s = readSshString(signature, r.next);
+          expect(s.next).toBe(signature.length);
+          const field = (n: Buffer) => Buffer.concat([Buffer.alloc(32), n]).subarray(-32);
+          expect(verify("SHA256", data, { key: pair.publicKey, dsaEncoding: "ieee-p1363" },
+            Buffer.concat([field(r.value), field(s.value)]))).toBe(true);
+        }
+        await expect(signer.sign(data, algorithm)).rejects.toMatchObject({ code: "GIT_LOGIN_REQUIRED" });
+      }
+      await approve();
+      await signer.close();
+      await expect(signer.sign(data, signer.algorithmNames[0])).rejects.toMatchObject({ code: "GIT_LOGIN_REQUIRED" });
+    }
+  } finally {
+    await rm(root, { recursive: true, force: true, maxRetries: 4 });
   }
 });

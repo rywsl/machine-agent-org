@@ -84,10 +84,17 @@ export class SocketSshAgentChannel implements SshAgentChannel {
   async close(): Promise<void> { this.closed = true; }
 }
 
+export function localSshAgentChannel(path: string | undefined, options: Omit<SocketSshAgentChannelOptions, "path"> = {}): SocketSshAgentChannel {
+  if (!path || /[\0\r\n]/.test(path) || (process.platform === "win32"
+    ? !/^\\\\\.\\pipe\\[A-Za-z0-9][A-Za-z0-9_.-]*$/i.test(path) : !/^\/[^/]/.test(path))) {
+    throw new SshTransportError(sshErrorCodes.agentUnavailable, "SSH agent endpoint is unavailable");
+  }
+  return new SocketSshAgentChannel({ ...options, path });
+}
+
 export function createSshAgentChannelFromEnvironment(options: Omit<SocketSshAgentChannelOptions, "path"> & { path?: string } = {}): SocketSshAgentChannel {
-  const path = options.path ?? process.env.SSH_AUTH_SOCK;
-  if (!path) throw new SshTransportError(sshErrorCodes.agentUnavailable, "SSH agent endpoint is unavailable");
-  return new SocketSshAgentChannel({ path, timeoutMs: options.timeoutMs, maxResponseBytes: options.maxResponseBytes });
+  const path = options.path ?? process.env.MAO_GIT_SSH_AGENT_PATH ?? (process.platform === "win32" ? undefined : process.env.SSH_AUTH_SOCK);
+  return localSshAgentChannel(path, options);
 }
 
 function wire(value: Uint8Array | string) {

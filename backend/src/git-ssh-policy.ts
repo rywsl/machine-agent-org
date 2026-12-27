@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { loadDeployKeySigner, loadSshAgentSigner, type GitRemote, type GitSshSigner, type SshHostKeyPolicy } from "./git-credentials";
-import { SshAgentClient, SocketSshAgentChannel } from "./git-core/ssh/agent";
+import { localSshAgentChannel, SshAgentClient } from "./git-core/ssh/agent";
 import { sshErrorCodes, SshTransportError } from "./git-core/ssh/errors";
 import { rejectManagement } from "./management-command";
 
@@ -66,11 +66,8 @@ async function loadSigner(options: Options, identity: GitSshIdentity): Promise<G
         ? "GIT_DEPLOY_KEY_LOCKED" : "GIT_DEPLOY_KEY_INVALID");
     }
   }
-  const path = options.agentPath;
-  if (options.login !== "ssh-agent" || !path || /[\0\r\n]/.test(path) || (process.platform === "win32"
-    ? !/^\\\\\.\\pipe\\[A-Za-z0-9][A-Za-z0-9_.-]*$/i.test(path) : !/^\/[^/]/.test(path)))
-    throw new SshTransportError(sshErrorCodes.agentUnavailable, "SSH agent endpoint is unavailable");
-  const agent = new SshAgentClient(new SocketSshAgentChannel({ path }));
+  if (options.login !== "ssh-agent") rejectManagement("GIT_LOGIN_INVALID");
+  const agent = new SshAgentClient(localSshAgentChannel(options.agentPath));
   try {
     return await loadSshAgentSigner(agent, identity.fingerprint);
   } catch (error) {

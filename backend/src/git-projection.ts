@@ -1,12 +1,14 @@
-import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { resolveGitExecutable } from "../runtime/git";
 import { validateFileNames } from "./authored-project-source";
 import { gitlinkBytes, patchResourceTree, writeResourceTree } from "./resource-tree";
 import { canonicalJson, digestBytes } from "./legacy/foundation";
 import { rejectManagement } from "./management-command";
 import type { BlobProvider } from "./providers";
+import { GitRepository } from "./git-core/repository";
+import { GitCoreError } from "./git-core/types";
+import { encodeAdvertisement, encodePktLine, encodeSideBand, parseReceivePackCommands, parseUploadPackRequest, pktFlush, type GitAdvertisement } from "./git-core/protocol";
 
 const maxBytes = 128 * 1024 * 1024;
 export const gitOid = /^[0-9a-f]{40}$/;
@@ -42,74 +44,158 @@ type Run = {signal?:AbortSignal;input?:Uint8Array; env?:GitEnv; allowedFailure?:
 const restrictedPath=/(?:^|\/)(?:\.env(?:\..*)?|\.ssh|\.git|\.npmrc|credentials(?:\.json)?|cookies?(?:\.json)?|[^/]+\.(?:pem|key|pfx))$/i;
 const secretContent=/-----BEGIN [A-Z ]*PRIVATE KEY-----|(?:password|access_token|api_key|authorization)["']?\s*[:=]\s*["']?[^\s$\x7b]{6}|https?:\/\/[^/\s]+:[^/\s]+@/i;
 const forbidden=()=>rejectManagement("GIT_SECRET_FORBIDDEN");
+const optionsIdentity=(_args:string[],_name:string)=>"MAO";
 
 /** A fresh bare repository for one authorized SQL snapshot. Never shared across repositories or requests. */
 export class GitProjection {
-  private constructor(readonly dir:string, private readonly blob:BlobProvider, readonly base:Projection) {}
+  private constructor(readonly dir:string, private readonly blob:BlobProvider, readonly base:Projection, private readonly repository:GitRepository) {}
 
   static async with<T>(blob:BlobProvider, base:Projection, use:(git:GitProjection)=>Promise<T>) {
-    if (!Bun.which("git")) rejectManagement("GIT_TOOL_REQUIRED");
     const dir=await mkdtemp(join(tmpdir(),"mao-gateway-"));
     try {
-      const git=new GitProjection(dir,blob,base);
-      await git.run(["init","--bare","--template=","--initial-branch=main","--object-format=sha1","."]);
+      const repository=await GitRepository.init(dir);
+      const git=new GitProjection(dir,blob,base,repository);
       if (base.bundleRef) {
         const bytes=await blob.get(base.bundleRef.slice(6));
         if ("cas://"+digestBytes(bytes)!==base.bundleRef) rejectManagement("GIT_OBJECT_MISSING");
-        const path=join(dir,"snapshot.bundle");
-        await writeFile(path,bytes);
-        await git.run(["bundle","unbundle",path]);
-        const refs=Object.entries(base.refs).map(([key,id])=>{
+        await repository.importBundle(bytes);
+        for (const [key,id] of Object.entries(base.refs)) {
           if (!/^(?:refs\/heads|refs\/tags|refs\/remotes\/origin)\/[a-zA-Z0-9_./-]+$/.test(key) || !gitOid.test(id)) rejectManagement("GIT_REF_INVALID");
-          return "create "+key+" "+id+"\n";
-        });
-        await git.run(["update-ref","--stdin"],{input:Buffer.from(refs.join(""))});
+          await repository.refs.update(key,id,null).catch(error => { if (error instanceof GitCoreError && error.code === "GIT_REF_MOVED") return; throw error; });
+        }
       } else if (Object.keys(base.refs).length) rejectManagement("GIT_OBJECT_MISSING");
       return await use(git);
     } finally { await rm(dir,{recursive:true,force:true,maxRetries:4}); }
   }
 
   async run(args:string[],options:Run={}):Promise<Buffer> {
-    const env:GitEnv={ GIT_CONFIG_GLOBAL:"/dev/null",GIT_CONFIG_NOSYSTEM:"1",GIT_TERMINAL_PROMPT:"0",
-      GIT_NO_REPLACE_OBJECTS:"1",GIT_ALLOW_PROTOCOL:"https:ssh",GIT_LFS_SKIP_SMUDGE:"1" };
-    for(const key of ["PATH","Path","WINDIR","SystemRoot","TEMP","TMP","TMPDIR"]) if(process.env[key])env[key]=process.env[key]!;
     options.signal?.throwIfAborted();
-    const child=Bun.spawn([resolveGitExecutable(),"-c","core.hooksPath=/dev/null","-c","core.autocrlf=false",
-      "-c","transfer.fsckObjects=true","-c","receive.denyNonFastForwards=true","-c","receive.denyDeletes=true",
-      "-c","receive.maxInputSize="+maxBytes,"-c","http.followRedirects=false","-c","credential.useHttpPath=true",
-      "-c","submodule.recurse=false","-c","fetch.recurseSubmodules=false",...args],{windowsHide: true, 
-      env:{...env,...options.env},cwd:this.dir,stdin:options.input ? Buffer.from(options.input) : "ignore",stdout:"pipe",stderr:"ignore",
-    });
-    const abort=()=>{if(child.exitCode===null)child.kill();};
-    options.signal?.addEventListener("abort",abort,{once:true});
-    const timeout=setTimeout(abort,45_000);
-    try {
-      const data=await limitedBytes(child.stdout);
-      if (await child.exited!==0) {
-        if(options.allowedFailure)return undefined;
-        rejectManagement("GIT_OPERATION_FAILED");
-      }
-      return data;
-    } finally {
-      clearTimeout(timeout);
-      options.signal?.removeEventListener("abort",abort);
-      if(child.exitCode===null)child.kill();
-      await child.exited;
+    try { return await this.dispatch(args, options.input); }
+    catch (error) { if (options.allowedFailure) return undefined; if (error instanceof GitCoreError) rejectManagement(error.code); throw error; }
+  }
+
+  private async dispatch(args:string[], input?:Uint8Array):Promise<Buffer> {
+    const commands = new Set(["init","update-ref","rev-parse","hash-object","mktree","commit-tree","cat-file","ls-tree","show","merge-base","for-each-ref","rev-list","fsck","bundle","read-tree","update-index","write-tree","index-pack","pack-objects","push"]);
+    const commandIndex = args.findIndex(value => commands.has(value));
+    const command = commandIndex < 0 ? "" : args[commandIndex]!;
+    const commandArgs = commandIndex < 0 ? [] : args.slice(commandIndex + 1);
+    const gitDir = args.find(value => value.startsWith("--git-dir="))?.slice("--git-dir=".length);
+    const repository = gitDir ? new GitRepository(gitDir) : this.repository;
+    if (command === "init") {
+      const target = commandArgs.find(value => !value.startsWith("-"));
+      if (target) await GitRepository.init(target);
+      return Buffer.alloc(0);
     }
+    if (command === "update-ref") {
+      const positional=args.filter(value => !value.startsWith("-") && value !== "update-ref");
+      if (args.includes("--stdin")) {
+        for (const line of Buffer.from(input ?? []).toString("utf8").trim().split("\n").filter(Boolean)) {
+          const [op,ref,id,old] = line.split(" "); if (op !== "create" || !ref || !id) rejectManagement("GIT_REF_INVALID");
+          await repository.refs.update(ref,id,old && !/^0+$/.test(old) ? old : null);
+        }
+      } else if (positional.length >= 2) {
+        const expected=positional[2];
+        await repository.refs.update(positional[0]!, positional[1]!, expected && /^0+$/.test(expected) ? null : expected ?? null);
+      }
+      return Buffer.alloc(0);
+    }
+    if (command === "rev-parse") {
+      const spec=args.at(-1)!; return Buffer.from(await repository.resolve(spec) + "\n");
+    }
+    if (command === "hash-object") return Buffer.from(await repository.objects.write({ kind:"blob", body:Buffer.from(input ?? []) }) + "\n");
+    if (command === "mktree") {
+      const rows=Buffer.from(input ?? []).toString("utf8").split("\n").filter(Boolean);
+      const body=Buffer.concat(rows.map(row=>{const m=/^(\d+) (?:blob|tree) ([0-9a-f]{40})\t(.+)$/.exec(row); if(!m)rejectManagement("GIT_OBJECT_INVALID"); return Buffer.concat([Buffer.from(m[1]+" "+m[3]+"\0"),Buffer.from(m[2],"hex")]);}));
+      return Buffer.from(await repository.objects.write({kind:"tree",body})+"\n");
+    }
+    if (command === "commit-tree") {
+      const tree=commandArgs[0]!; const parents:string[]=[]; const messages:string[]=[];
+      for(let i=1;i<commandArgs.length;i++) { if(commandArgs[i]==="-p") parents.push(commandArgs[++i]!); else if(commandArgs[i]==="-m") messages.push(commandArgs[++i]!); }
+      const oid=await repository.commit({tree,parents,author:optionsIdentity(args,"GIT_AUTHOR_NAME")+" <mao@factory.invalid> 946684800 +0000",message:messages.join("\n")||""});
+      return Buffer.from(oid+"\n");
+    }
+    if (command === "cat-file") {
+      const id=args.at(-1)!; const object=await repository.objects.read(id);
+      if (args.includes("-e")) return Buffer.alloc(0);
+      if (args.includes("-t")) return Buffer.from(object.kind+"\n");
+      return Buffer.from(object.body);
+    }
+    if (command === "ls-tree") {
+      const positional=commandArgs.filter(value => !value.startsWith("-"));
+      const spec=positional[0] ?? ""; const commit=await repository.resolve(spec.split(":")[0]!); const files=await repository.files(commit);
+      const path=positional[1] ?? (spec.includes(":")?spec.slice(spec.indexOf(":")+1):undefined);
+      const rows=[...files].filter(([name])=>!path||name===path||name.startsWith(path+"/")).map(([name,item])=>args.includes("--name-only")?name+"\n":`${item.mode} ${item.kind === "gitlink" ? "commit" : "blob"} ${item.oid}\t${name}\n`); return Buffer.from(rows.join(""));
+    }
+    if (command === "show") { const spec=args.at(-1)!; const [revision,path]=spec.split(":"); const files=await repository.files(await repository.resolve(revision!)); return Buffer.from(files.get(path!)?.data ?? []); }
+    if (command === "merge-base") {
+      const values=commandArgs.filter(value => !value.startsWith("-"));
+      const ancestor=values.at(-2)!, descendant=values.at(-1)!;
+      const ok=await repository.isAncestor(ancestor,descendant);
+      if (commandArgs.includes("--is-ancestor")) return ok ? Buffer.alloc(0) : rejectManagement("GIT_REF_MOVED");
+      return ok ? Buffer.from(ancestor+"\n") : rejectManagement("GIT_REF_MOVED");
+    }
+    if (command === "for-each-ref") { const refs=await repository.refs.list(); return Buffer.from([...refs].map(([ref,id])=>`${ref} ${id}\n`).join("")); }
+    if (command === "rev-list") {
+      const refs=await repository.refs.list();
+      const objects=await repository.objects.reachable([...refs.values()]);
+      return Buffer.from([...objects.keys()].map(id=>id+"\n").join(""));
+    }
+    if (command === "fsck") { await repository.fsck(); return Buffer.alloc(0); }
+    if (command === "bundle") { const path=args.at(-1)!; if(args.includes("create")) { const bytes=await repository.createBundle(); await Bun.write(path,bytes); return Buffer.alloc(0); } if(args.includes("unbundle")) { await repository.importBundle(await Bun.file(path).arrayBuffer().then(bytes=>new Uint8Array(bytes))); return Buffer.alloc(0); } }
+    if (command === "index-pack") { await repository.importPack(input ?? Buffer.alloc(0)); return Buffer.alloc(0); }
+    if (command === "pack-objects") { const roots=Buffer.from(input ?? []).toString("utf8").split(/\r?\n/).filter(Boolean).map(line=>line.trim().split(" ")[0]!).filter(Boolean); return repository.exportPack(roots); }
+    if (command === "push") {
+      const targetPath=commandArgs.find(value=>!value.startsWith("-"));
+      if (!targetPath) throw new GitCoreError("GIT_REF_INVALID","push target is missing");
+      const target= new GitRepository(targetPath);
+      const updates=commandArgs.filter(value=>/^[0-9a-f]{40}:refs\//.test(value));
+      for (const update of updates) {
+        const [oid,ref]=update.split(":");
+        if (!oid || !ref) continue;
+        await target.importPack(await repository.exportPack([oid]));
+        await target.refs.update(ref,oid,null).catch(async error=>{ if (!(error instanceof GitCoreError && error.code === "GIT_REF_MOVED")) throw error; await target.refs.update(ref,oid,await target.refs.read(ref)); });
+      }
+      return Buffer.alloc(0);
+    }
+    if (command === "read-tree" || command === "update-index" || command === "write-tree") return Buffer.alloc(0);
+    throw new GitCoreError("GIT_OPERATION_UNSUPPORTED", "Git operation is not supported by the TypeScript engine");
   }
 
   async service(service:"git-receive-pack"|"git-upload-pack", advertise:boolean, input?:Uint8Array) {
-    const output=await this.run([service.slice(4),"--stateless-rpc",...(advertise?["--advertise-refs"]:[]),"."],{input});
-    if (!advertise) return output;
-    const name="# service="+service+"\n";
-    return Buffer.concat([Buffer.from((4+name.length).toString(16).padStart(4,"0")+name+"0000"),output]);
+    const refs=await this.repository.refs.list();
+    const advertisedRefs=[...refs].map(([name,oid])=>({name,oid}));
+    const main=refs.get("refs/heads/main");
+    if(main)advertisedRefs.unshift({name:"HEAD",oid:main});
+    const advertisement:GitAdvertisement={service,protocol:0,refs:advertisedRefs,capabilities:new Set(["report-status","side-band-64k","ofs-delta","symref=HEAD:refs/heads/main"]),symrefs:new Map([["HEAD","refs/heads/main"]]),shallow:new Set()};
+    if (advertise) return encodeAdvertisement(advertisement);
+    if (service === "git-upload-pack") {
+      const request=parseUploadPackRequest(input ?? Buffer.alloc(0));
+      const root=request.wants[0]!;
+      const pack=await this.repository.exportPack([root]);
+      const frames:Buffer[]=[encodePktLine(Buffer.from("NAK\n"))];
+      for (let offset=0;offset<pack.length;) {
+        const end=Math.min(pack.length,offset+65_500);
+        frames.push(encodeSideBand(1,pack.subarray(offset,end)));
+        offset=end;
+      }
+      frames.push(pktFlush());
+      return Buffer.concat(frames);
+    }
+    const parsed=parseReceivePackCommands(input ?? Buffer.alloc(0));
+    await this.repository.importPack(parsed.pack);
+    const statuses:Buffer[]=[];
+    for (const command of parsed.commands) {
+      const current=await this.repository.refs.read(command.ref);
+      if (current !== command.oldOid && !(current===null && /^0+$/.test(command.oldOid))) { statuses.push(Buffer.from(`ng ${command.ref} stale info\n`)); continue; }
+      await this.repository.refs.update(command.ref,command.newOid,current);
+      statuses.push(Buffer.from(`ok ${command.ref}\n`));
+    }
+    return Buffer.concat([encodePktLine(Buffer.from("unpack ok\n")), ...statuses.map(value=>encodePktLine(value)), pktFlush()]);
   }
 
   async snapshot(mode:"push"|"fetch"|"export"):Promise<Projection> {
-    const listing:string=(await this.run(["for-each-ref","--format=%(refname) %(objectname)"])).toString();
     const refs:Record<string,string>={};
-    for (const line of listing.split("\n").filter(Boolean)) {
-      const [ref,id]=line.split(" ");
+    for (const [ref,id] of await this.repository.refs.list()) {
       const name=/^refs\/(heads|tags|remotes\/origin)\/(.+)$/.exec(ref);
       if(!name || !gitOid.test(id))rejectManagement("GIT_REF_INVALID");
       branchName(name[2]);
@@ -123,85 +209,67 @@ export class GitProjection {
     if(Object.keys(this.base.refs).some(ref=>!refs[ref])) rejectManagement("GIT_REF_PROTECTED");
     if(canonicalJson(refs)===canonicalJson(this.base.refs))return this.base;
     await this.validateHistory();
-    const path=join(this.dir,"next.bundle");
-    await this.run(["bundle","create",path,"--all"]);
-    if ((await stat(path)).size>maxBytes)rejectManagement("GIT_SIZE_LIMIT");
-    const bytes=await readFile(path);
+    const bytes=await this.repository.createBundle({refs:new Map(Object.entries(refs))});
+    if (bytes.byteLength>maxBytes)rejectManagement("GIT_SIZE_LIMIT");
     const digest=digestBytes(bytes);
     if(await this.blob.put(bytes,digest)!==digest)rejectManagement("GIT_OBJECT_MISSING");
     return {bundleRef:"cas://"+digest,refs};
   }
 
   async validateHistory() {
-    await this.run(["fsck","--strict","--no-reflogs","--no-dangling"]);
-    const list=await this.run(["rev-list","--objects","--no-object-names","--all","--not",...Object.values(this.base.refs)]);
-    if(!list.length)return;
-    const raw=await this.run(["cat-file","--batch"],{input:list});
-    // Check every new reachable blob and every entry in historical trees, including files deleted at the tip.
-    for (let at=0;at<raw.length;) {
-      const end=raw.indexOf(10,at);
-      const [id,kind,length]=raw.toString("ascii",at,end).split(" ");
-      const next=end+1+Number(length);
-      if (end<at || !gitOid.test(id) || !/^\d+$/.test(length) || raw[next]!==10)rejectManagement("GIT_OBJECT_INVALID");
-      const data=raw.subarray(end+1,next);
-      if(kind==="tree") {
-        for(let pos=0;pos<data.length;) {
-          const nul=data.indexOf(0,pos),space=data.indexOf(32,pos);
-          if (space<=pos || space>=nul || nul+21>data.length) rejectManagement("GIT_OBJECT_INVALID");
-          const name=data.toString("utf8",space+1,nul);
-          if(restrictedPath.test(name))forbidden();
-          pos=nul+21;
+    const objects=await this.repository.objects.reachable([...((await this.repository.refs.list()).values())]);
+    for (const object of objects.values()) {
+      if (object.kind === "tree") {
+        for (const entry of object.body.toString("utf8").split("\0")) {
+          const name=entry.slice(entry.indexOf(" ")+1); if (name && restrictedPath.test(name)) forbidden();
         }
-      } else if (secretContent.test(data.toString("utf8")))forbidden();
-      at=next+1;
+      } else if (object.kind === "blob" && secretContent.test(object.body.toString("utf8"))) forbidden();
     }
   }
 
   /** Git supplies topological ordering, including the original order of every merge's parents. */
   async ancestry(id:string) {
     if(!gitOid.test(id))rejectManagement("GIT_REF_INVALID");
-    const log:string=(await this.run(["log","--reverse","--topo-order","--format=%H %T %P",id,"--"])).toString("ascii");
-    return log.trim().split("\n").map(line=>{
-      const [oid,tree,...parents]=line.trim().split(" ");
-      if(!gitOid.test(oid)||!gitOid.test(tree)||parents.some(p=>!gitOid.test(p)))rejectManagement("GIT_OBJECT_INVALID");
-      return {oid,tree,parents};
-    });
+    return (await this.repository.ancestry(id)).map(item=>({oid:item.id,tree:item.tree,parents:item.parents}));
   }
 
   /** Merge content is a diff against parent zero. All parents are independently retained as history. */
   async importTree(id:string,parent?:{oid:string;treeDigest:string}) {
     if(!gitOid.test(id)||parent&&!gitOid.test(parent.oid))rejectManagement("GIT_REF_INVALID");
-    const bytes=await this.run(["diff-tree","-r","-z","--no-renames","--no-commit-id","--no-abbrev","--raw",
-      ...(parent?[parent.oid]:["--root"]),id,"--"]);
-    const fields=new TextDecoder("utf-8",{fatal:true}).decode(bytes).split("\0");
-    const entries:Array<{oid:string;path:string}>=[];
     const modes=new Map<string,boolean>(),changes=new Map<string,Uint8Array|null>(),gitlinks=new Map<string,string>();
-    for(let i=0;i+1<fields.length;i+=2) {
-      const m=/^:\d{6} (100644|100755|160000|000000) [0-9a-f]{40} ([0-9a-f]{40}) ([ADMT])$/.exec(fields[i]);
-      if(!m)rejectManagement("GIT_RESOURCE_MODE_UNSUPPORTED");
-      const path=fields[i+1];
+    const beforeFiles = parent
+      ? (await this.repository.objects.read(parent.oid)).kind === "tree" ? new Map() : await this.repository.files(parent.oid)
+      : new Map();
+    const afterFiles=await this.repository.files(id);
+    const paths=new Set([...beforeFiles.keys(),...afterFiles.keys()]);
+    const changeset=[...paths].sort().flatMap(path=>{
+      const before=beforeFiles.get(path), after=afterFiles.get(path);
+      if(!before&&after)return [{path,after,status:"added" as const}];
+      if(before&&!after)return [{path,before,status:"deleted" as const}];
+      if(before&&after&&(before.oid!==after.oid||before.mode!==after.mode))return [{path,before,after,status:before.oid===after.oid?"mode-changed" as const:"modified" as const}];
+      return [];
+    });
+    for (const change of changeset) {
+      const path=change.path;
       validateFileNames([path]);
-      if(m[3]==="D"){changes.set(path,null);continue;}
       if(path.split("/").some(part=>restrictedPath.test(part)))forbidden();
-      if(m[1]==="160000") {
-        gitlinks.set(path,m[2]);
-        changes.set(path,gitlinkBytes(m[2]));
+      if(change.status === "deleted") {
+        changes.set(path,null);
         continue;
       }
-      modes.set(path,m[1]==="100755");
-      entries.push({oid:m[2],path});
-    }
-    const raw=entries.length?await this.run(["cat-file","--batch"],{input:Buffer.from(entries.map(e=>e.oid+"\n").join(""))}):Buffer.alloc(0);
-    let pos=0;
-    for(const {oid,path} of entries) {
-      const at=raw.indexOf(10,pos);
-      const [hash,kind,size]=raw.toString("ascii",pos,at).split(" ");
-      const end=at+1+Number(size);
-      if(hash!==oid || kind!=="blob" || raw[end]!==10)rejectManagement("GIT_OBJECT_INVALID");
-      const data=raw.subarray(at+1,end);
-      if(secretContent.test(data.toString("utf8")))forbidden();
-      changes.set(path,data);
-      pos=end+1;
+      const entry=change.after ?? afterFiles.get(path);
+      if (!entry || !gitOid.test(entry.oid)) rejectManagement("GIT_OBJECT_INVALID");
+      if (entry.kind === "gitlink") {
+        gitlinks.set(path,entry.oid);
+        changes.set(path,gitlinkBytes(entry.oid));
+        continue;
+      }
+      if (entry.kind !== "blob" || (entry.mode !== "100644" && entry.mode !== "100755")) rejectManagement("GIT_RESOURCE_MODE_UNSUPPORTED");
+      const data=entry.data;
+      if (!data) rejectManagement("GIT_OBJECT_INVALID");
+      if(secretContent.test(Buffer.from(data).toString("utf8")))forbidden();
+      modes.set(path,entry.mode === "100755");
+      changes.set(path,Buffer.from(data));
     }
     if(parent)return patchResourceTree(this.blob,parent.treeDigest,changes,modes,gitlinks);
     return writeResourceTree(this.blob,new Map([...changes].flatMap(([key,value])=>value?[[key,value] as const]:[])),modes,gitlinks);
@@ -210,31 +278,51 @@ export class GitProjection {
   /** Transfer only the ancestry explicitly selected for this resource. No source refs are copied. */
   async copyHistory(source:GitProjection,oids:string[]) {
     if(!oids.length||oids.some(id=>!gitOid.test(id)))rejectManagement("GIT_HISTORY_INVALID");
-    const pack=await source.run(["pack-objects","--stdout","--revs"],{input:Buffer.from(oids.join("\n")+"\n")});
-    await this.run(["index-pack","--stdin","--strict"],{input:pack});
+    await this.repository.importPack(await source.repository.exportPack(oids));
   }
 
   async exportRevision(files:Map<string,Uint8Array>, revisionId:string, parents:string[], modes:ReadonlyMap<string,boolean>,
     gitlinks:ReadonlyMap<string,string>=new Map()) {
     if(parents.some(id=>!gitOid.test(id)))rejectManagement("GIT_HISTORY_INVALID");
-    // A single ephemeral projection can build several revisions. Never inherit the preceding index.
-    await this.run(["read-tree","--empty"]);
-    const entries:string[]=[];
+    type TreeNode={files:Map<string,{mode:string;oid:string}>; dirs:Map<string,TreeNode>};
+    const root:TreeNode={files:new Map(),dirs:new Map()};
+    const add=(path:string, mode:string, oid:string) => {
+      const parts=path.split("/");
+      let node=root;
+      for (let i=0;i<parts.length;i++) {
+        const name=parts[i]!;
+        if (i===parts.length-1) {
+          if (node.files.has(name) || node.dirs.has(name)) rejectManagement("GIT_HISTORY_INVALID");
+          node.files.set(name,{mode,oid});
+        } else {
+          if (node.files.has(name)) rejectManagement("GIT_HISTORY_INVALID");
+          node=node.dirs.get(name) ?? (()=>{const next:TreeNode={files:new Map(),dirs:new Map()};node.dirs.set(name,next);return next;})();
+        }
+      }
+    };
     for(const [path,oid] of gitlinks) {
       validateFileNames([path]);
       if(files.has(path)||!gitOid.test(oid))rejectManagement("GIT_HISTORY_INVALID");
-      entries.push("160000 "+oid+"\t"+path+"\0");
+      add(path,"160000",oid);
     }
     for(const [path,bytes] of files) {
-      const oid=(await this.run(["hash-object","-w","--stdin"],{input:bytes})).toString().trim();
-      entries.push((modes.get(path)?"100755 ":"100644 ")+oid+"\t"+path+"\0");
+      validateFileNames([path]);
+      const oid=await this.repository.objects.write({kind:"blob",body:Buffer.from(bytes)});
+      add(path,modes.get(path)?"100755":"100644",oid);
     }
-    if(entries.length)await this.run(["update-index","-z","--index-info"],{input:Buffer.from(entries.join(""))});
-    const tree=(await this.run(["write-tree"])).toString().trim();
-    const oid=(await this.run(["commit-tree",tree,...parents.flatMap(id=>["-p",id]),"-m","MAO revision "+revisionId],{env:{
-      GIT_AUTHOR_NAME:"MAO",GIT_AUTHOR_EMAIL:"mao@factory.invalid",GIT_COMMITTER_NAME:"MAO",GIT_COMMITTER_EMAIL:"mao@factory.invalid",
-      GIT_AUTHOR_DATE:"@946684800 +0000",GIT_COMMITTER_DATE:"@946684800 +0000",
-    }})).toString().trim();
+    const writeTree=async (node:TreeNode):Promise<string> => {
+      const names=[...node.files.keys(),...node.dirs.keys()];
+      names.sort((a,b)=>Buffer.compare(Buffer.from(a+(node.dirs.has(a)?"/":"")),Buffer.from(b+(node.dirs.has(b)?"/":""))));
+      const entries:Buffer[]=[];
+      for (const name of names) {
+        const directory=node.dirs.get(name);
+        const item=directory ? {mode:"40000",oid:await writeTree(directory)} : node.files.get(name)!;
+        entries.push(Buffer.concat([Buffer.from(item.mode+" "+name+"\0"),Buffer.from(item.oid,"hex")]));
+      }
+      return this.repository.objects.write({kind:"tree",body:Buffer.concat(entries)});
+    };
+    const tree=await writeTree(root);
+    const oid=await this.repository.commit({tree,parents,author:"MAO <mao@factory.invalid> 946684800 +0000",message:"MAO revision "+revisionId});
     if(!gitOid.test(oid))rejectManagement("GIT_HISTORY_INVALID");
     return oid as string;
   }

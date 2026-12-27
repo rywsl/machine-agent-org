@@ -132,12 +132,12 @@
 | `backend/tests/cluster-capability-target-directory.test.ts` | 本地 active Machine/runtime/source provider 目录注册、撤销/过期投影拒绝、完整投影身份围栏、ready fail-closed、代际替换、撤销、shutdown 和 provider 清理 |
 | `backend/tests/crossdesk-lifecycle-registration.test.ts` | 同步与异步服务在缺少 `MAO_DESKTOP_MACHINE_ID` 时拒绝启用本机 CrossDesk，验证桌面不会绕过统一 Machine 生命周期监管器 |
 | `backend/tests/external-app-process.test.ts` | 独立外部应用进程的 CrossDesk 配置、应用故障、CrossDesk 修复、MCP 恢复、丢失客户端回执后的 effect evidence/reconcile，以及进程重启后 generation 变化、旧回执阻断和新实例空状态对账 |
-| `backend/tests/mcp2cli-ledger.test.ts` | mcp2cli 持久台账的 requestId 与 surface 幂等、并发 claim、late-claim 过期租约回收、server clock skew 拒绝、事务状态转换、事件 counter、schema version、provisional recovery、对账证据身份、独立 machine/operator/foreman 授权回调、MCP/OpenAPI/GraphQL 统一 Catalog bridge、真实 Catalog 写 action 的台账接线与回放，以及 reviewed CrossDesk application 写调用的 requestId 回放和 unknown/reconcile fencing |
+| `backend/tests/mcp2cli-ledger.test.ts` | mcp2cli 持久台账的 requestId 与 surface 幂等、并发 claim、跨节点仲裁 token/epoch fencing、late-claim 过期租约回收、server clock skew 拒绝、事务状态转换、事件 counter、schema version、provisional recovery、对账证据身份、独立 machine/operator/foreman 授权回调、MCP/OpenAPI/GraphQL 统一 Catalog bridge、真实 Catalog 写 action 的台账接线与回放，以及 reviewed CrossDesk application 写调用的 requestId 回放和 unknown/reconcile fencing |
 | `backend/tests/mcp2cli-cli.test.ts` | mcp2cli CLI 的持久台账 begin/claim/return/get/events 命令、unknown effect 与 reconcile 回执，以及参数冲突和租约校验 |
 | `backend/mrl/kernel.test.ts` | MRL Kernel Stage 1 的模块/import、inductive、typed definition、归约、结构递归边界、函数签名应用类型检查、theorem equality 类型检查、`by decide` Bool 边界、dependent proof bridge 和文本 proof-term bridge 验证 |
 | `backend/mrl/dependent.test.ts` | MRL Kernel Stage 3 依赖类型 vertical slice 的多级 Universe、Pi 层级、lambda、应用、beta 归约、捕获避免和非法 universe 拒绝 |
 | `backend/mrl/dependent-module.test.ts` | Stage 3 依赖类型模块声明、定义与 theorem proof-term 检查、原子失败、导入顺序、缺失/循环/越界模块拒绝 |
-| `backend/mrl/inductive.test.ts` | MRL Kernel Stage 5/8 的 Nat/Bool 构造器、字段类型声明验证、模式覆盖接入、嵌套子模式、分支绑定、直接递归归纳假设、显式 dependent motive 和受限归纳消去验证 |
+| `backend/mrl/inductive.test.ts` | MRL Kernel Stage 5/8 的 Nat/Bool 构造器、字段类型声明验证、参数/索引族构造器结果和 typeArgs 检查、模式覆盖接入、嵌套子模式、分支绑定、直接递归归纳假设、显式 dependent motive 和受限归纳消去验证 |
 | `backend/mrl/implicit.test.ts` | MRL Kernel Stage 6 的隐式参数推断、预期结果约束、类型类实例解析、缺失/歧义实例与稳定边界诊断 |
 | `backend/mrl/pattern-coverage.test.ts` | MRL Kernel Stage 7 的有限构造器覆盖、嵌套模式、冗余分支、构造器元数和递归深度边界 |
 | `backend/mrl/proof-terms.test.ts` | MRL Kernel Stage 4 proof-term/elaborator vertical slice 的变量、lambda、应用、`rfl`、`Eq.rec`、theorem API 与稳定失败诊断 |
@@ -151,7 +151,7 @@
 | `backend/tests/crossdesk-device-route.test.ts` | 同步和异步 MAO HTTP 路由允许设备令牌完成注册、自身桌面投影和 lease acquire/renew/release，不把设备请求误判为缺少 MAO Bearer；同步 relay-projections 与 browser desktop relay 验证管理员 Bearer、投影脱敏和目标中继行为；事件查询验证管理员 Bearer、游标分页与凭据不泄漏，同时拒绝伪造凭据 |
 | `backend/tests/crossdesk-device-lease.test.ts` | 宿主持有注册回执的内存心跳客户端、首个心跳失败阻止 LocalDesktop ready、撤销停止续租、传输重试、可选 projection/self 自注册、桌面 Machine 绑定 fencing 和桌面停用清理 |
 | `backend/tests/crossdesk-application-catalog.test.ts` | 受控主机通过 CrossDesk pipe 发现受限 application MCP tools/resources/prompts，校验应用身份、代次、目录边界并通过同一传输调用 |
-| `backend/tests/desktop-sharing.test.ts` | 多桌面目录登记与按目标路由、远端桌面只读观看、显式接管、输入和交还、工作台三平台 desktop tab 投影、投影 reconcile、重复标识与同一 Machine surface 冲突拒绝（含本机/静态桌面冲突）、relay 凭据轮换时连接代次推进并撤销旧写租约、旧帧回放退休和坏节点隔离、按 Machine 解析本机或集群应用 MCP catalog/provider、拒绝歧义 Machine 路由、按 requestId 区分远端写者，并验证远端 application observe/dispatch 修复代次及 resources/prompts 读取 |
+| `backend/tests/desktop-sharing.test.ts` | 多桌面目录登记与按目标路由、远端桌面只读观看、显式接管、输入和交还、工作台三平台 desktop tab 投影、投影 reconcile、重复标识与同一 Machine surface 冲突拒绝（含本机/静态桌面冲突）、relay 凭据轮换时连接代次推进并撤销旧写租约、旧帧回放退休和坏节点隔离、按 Machine 解析本机或集群应用 MCP catalog/provider、拒绝歧义 Machine 路由、按 requestId 区分远端写者、节点心跳失效时撤销桌面投影并验证恢复后的旧租约围栏，并验证远端 application observe/dispatch 修复代次及 resources/prompts 读取 |
 | `backend/tests/machine-lifecycle-contract.test.ts` | 配置任务的 default/custom 生命周期、运行能力生命周期、责任交接、配置摘要一致性、代次和截止期限，以及逾期监管判定 |
 | `backend/tests/machine-local-lifecycle.test.ts` | 本地 Machine 的统一 create/start/stop/restart/remove 生命周期、配置持久化、状态围栏和异常恢复 |
 | `backend/tests/managed-browser.test.ts` | 托管 Chrome 默认关闭，复用已安装版本，持久化账号并校验目标地址。离线核对绑定输入在异步查找后复查文档和控制权。验证 CloakBrowser 外置驱动配置、127.0.0.1 CDP URL 校验和单账号限制。无头验收自动启动临时独立 CDP Chrome，验证连接、导航、断开后 Chrome 继续运行。真实 Chrome 还覆盖正式 Chrome 定位与版本固定、普通浏览无头桌面指纹（`navigator.webdriver`、User-Agent、屏幕/窗口关系）、headed 授权探针指纹、国内/国外下载镜像选择、登录、弹出标签页、高分屏截图、连续投影及断开后的页面操作、账号隔离与重启恢复；`MAO_TEST_ZHIHU=1` 时实时验收所选驱动打开知乎问题页的正常内容 |

@@ -35,7 +35,7 @@
 1. 连接地址必须为 HTTPS 或本机回环 HTTP，投影凭据只出现在内部 relay listing。
 2. 来源修订、来源代次、生命周期引用、中继地址或表面变化会推进 `connectionEpoch` 并清理旧租约。
 3. 一个投影同一时间只有一个活动写租约。旧 epoch、错误 holder 或错误 token 均被拒绝。
-4. 撤销和心跳过期会清理租约并写入事件。事件可按集群或投影游标读取。
+4. 节点撤销和心跳过期由同一个集群成员边界联动处理。节点撤销会终止该节点拥有的 CrossDesk 桌面投影、能力投影和写租约，旧凭据不能继续中继。节点心跳过期会把桌面投影标记为 revoked、能力投影标记为 expired，并清理租约。节点恢复后必须重新登记投影，重新登记会推进 connection epoch，旧 relay、旧桌面写租约和旧来源引用继续失败关闭。上述变化均写入各自事件台账，事件可按集群或投影游标读取。
 5. Relay 在每次目录、调用、资源或提示词请求前复核 projection、source revision、source generation、catalog digest、lifecycleRef 和 connection epoch。写调用必须持有当前能力租约。
    写调用获得的租约由 HTTP 和进程内 relay client 在长调用期间自动续期。续期失败会停止自动提交并把外部效果标为待核对，禁止盲目重放。
 6. 写调用按 `projectionId + requestId` 保存目标节点回执。已完成请求只返回原结果，未确定请求返回 reconciliation-required，禁止自动重放。
@@ -60,6 +60,7 @@
 - 验收：`backend/tests/cluster-capability-relay.test.ts#cluster projection relays graphql through the unified Catalog`
 - 验收：`backend/tests/cluster-capability-relay.test.ts#cluster relay fences catalog digest, connection epoch and write lease`
 - 验收：`backend/tests/cluster-capability-relay.test.ts#HTTP cluster relay covers catalog, lease lifecycle and stale or revoked fencing`
+- 验收：`backend/tests/cluster-capability-relay.test.ts#node heartbeat loss expires capability projections and reconnect advances epoch`
 - 验收：`backend/tests/cluster-capability-resolver.test.ts#registry-backed resolver traverses a local two-node relay for tools, resources and prompts`
 - 验收：`backend/tests/cluster-capability-resolver.test.ts#registry-backed resolver fails closed on stale and revoked projections`
 - 验收：`backend/tests/cluster-capability-target-directory.test.ts#target directory fails closed for an unregistered projection`

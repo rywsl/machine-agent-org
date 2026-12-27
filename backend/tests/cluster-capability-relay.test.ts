@@ -124,6 +124,33 @@ test("cluster relay fences catalog digest, connection epoch and write lease", as
   } finally { await f.db.close(); }
 });
 
+test("node heartbeat loss expires capability projections and reconnect advances epoch", async () => {
+  const f = await fixture("mcp");
+  try {
+    const before = f.registration.projection;
+    await expect(f.registry.relay({
+      operation: "catalog", projectionId: before.projectionId, clusterId: before.clusterId, nodeId: before.nodeId,
+      machineId: before.machineId, runtimeId: before.runtimeId, sourceId: before.sourceId, sourceRevision: before.sourceRevision,
+      sourceGeneration: before.sourceGeneration, catalogDigest: before.catalogDigest, lifecycleRef: before.lifecycleRef,
+      connectionEpoch: before.connectionEpoch, authToken: f.registration.authToken,
+    })).resolves.toBeDefined();
+    await expect(f.registry.expireByNode(before.nodeId)).resolves.toMatchObject({ projections: 1 });
+    await expect(f.registry.relay({
+      operation: "catalog", projectionId: before.projectionId, clusterId: before.clusterId, nodeId: before.nodeId,
+      machineId: before.machineId, runtimeId: before.runtimeId, sourceId: before.sourceId, sourceRevision: before.sourceRevision,
+      sourceGeneration: before.sourceGeneration, catalogDigest: before.catalogDigest, lifecycleRef: before.lifecycleRef,
+      connectionEpoch: before.connectionEpoch, authToken: f.registration.authToken,
+    })).rejects.toHaveProperty("code", "CLUSTER_CAPABILITY_NOT_FOUND");
+    const reconnected = await f.registry.register({
+      projectionId: before.projectionId, clusterId: before.clusterId, nodeId: before.nodeId, machineId: before.machineId,
+      runtimeId: before.runtimeId, sourceId: before.sourceId, protocol: before.protocol, sourceRevision: before.sourceRevision,
+      sourceGeneration: before.sourceGeneration, catalogDigest: before.catalogDigest, lifecycleRef: before.lifecycleRef,
+      endpoint: "https://node.example.invalid/api/v1/capabilities/relay", authToken: f.registration.authToken,
+    });
+    expect(reconnected.projection.connectionEpoch).toBe(before.connectionEpoch + 1);
+  } finally { await f.db.close(); }
+});
+
 test("cluster relay renews a short write lease during a long target call", async () => {
   const f = await fixture("mcp");
   try {

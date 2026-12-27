@@ -7,10 +7,11 @@ import { DesktopSharingHub } from "../src/desktop-sharing";
 import { httpClusterCapabilityRelayClient, type ClusterCapabilityRelayRegistration } from "../src/capabilities/cluster";
 
 type Child = { process: ReturnType<typeof Bun.spawn>; info: any };
-async function start(root: string, nodeId: string, prior?: any, mode = "sync"): Promise<Child> {
+async function start(root: string, nodeId: string, prior?: any, mode = "sync", selfRegister = false): Promise<Child> {
   const child = Bun.spawn([process.execPath, "--no-env-file", join(import.meta.dir, "cluster-network-server.fixture.ts")], {
     cwd: process.cwd(), stdin: "ignore", stdout: "pipe", stderr: "pipe",
-    env: { ...process.env, MAO_CLUSTER_ADMIN_TOKEN: "admin-token", MAO_CLUSTER_SERVER_ROOT: root, MAO_CLUSTER_SERVER_NODE: nodeId, MAO_CLUSTER_SERVER_CLUSTER: "server-cluster", MAO_CLUSTER_SERVER_MODE: mode,
+    env: { ...process.env, MAO_CLUSTER_ADMIN_TOKEN: "admin-token", MAO_STATE_ROOT: root, MAO_NODE_ID: nodeId, MAO_CLUSTER_ID: "server-cluster", MAO_CLUSTER_SERVER_ROOT: root, MAO_CLUSTER_SERVER_NODE: nodeId, MAO_CLUSTER_SERVER_CLUSTER: "server-cluster", MAO_CLUSTER_SERVER_MODE: mode,
+      ...(selfRegister ? { MAO_CLUSTER_SERVER_SELF_REGISTER: "1" } : {}),
       ...(prior ? { MAO_CLUSTER_SERVER_DEVICE_ID: prior.deviceId, MAO_CLUSTER_SERVER_DEVICE_TOKEN: prior.authToken, MAO_CLUSTER_SERVER_RELAY_TOKEN: prior.relayToken, MAO_CLUSTER_SERVER_PORT: String(new URL(prior.endpoint).port) } : {}) },
     ...(process.platform === "win32" ? { windowsHide: true } : {}),
   });
@@ -108,6 +109,33 @@ test("real server membership routes register heartbeat list and revoke a second 
     const after = await fetch(`${first.info.endpoint}/api/v1/cluster/nodes?clusterId=server-cluster`, { headers: { authorization: "Bearer admin-token" } });
     expect((await after.json()).nodes.some((node: any) => node.nodeId === "node-b" && node.status === "revoked")).toBe(true);
   } finally { if (first) await stop(first); if (second) await stop(second); await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 25 }); }
+});
+
+test("production node revoke fails closed for its desktop and capability projections", { timeout: 60_000 }, async () => {
+  const root = await mkdtemp(join(tmpdir(), "mao-server-node-revoke-")); let child: Child | undefined;
+  try {
+    child = await start(root, "node-revoke", undefined, "sync", true);
+    const headers = { authorization: "Bearer admin-token", "content-type": "application/json" };
+    const beforeDesktop = await fetch(`${child.info.endpoint}/api/v1/crossdesk/devices/relay-projections?clusterId=${child.info.clusterId}`, {
+      headers: { authorization: `Bearer ${child.info.relayToken}` },
+    });
+    expect((await beforeDesktop.json()).projections).toHaveLength(1);
+    const revoked = await fetch(`${child.info.endpoint}/api/v1/cluster/nodes/revoke`, { method: "POST", headers,
+      body: JSON.stringify({ nodeId: "node-revoke", reason: "acceptance" }) });
+    expect(revoked.status).toBe(200);
+    const afterDesktop = await fetch(`${child.info.endpoint}/api/v1/crossdesk/devices/relay-projections?clusterId=${child.info.clusterId}`, {
+      headers: { authorization: `Bearer ${child.info.relayToken}` },
+    });
+    expect((await afterDesktop.json()).projections).toHaveLength(0);
+    const capability = child.info.capability as ClusterCapabilityRelayRegistration;
+    const response = await fetch(capability.endpoint, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${capability.token}` },
+      body: JSON.stringify({ operation: "catalog", projectionId: capability.projectionId, clusterId: capability.clusterId, nodeId: capability.nodeId,
+        machineId: capability.machineId, runtimeId: capability.runtimeId, sourceId: capability.sourceId, sourceRevision: capability.sourceRevision,
+        sourceGeneration: capability.sourceGeneration, catalogDigest: capability.catalogDigest, lifecycleRef: capability.lifecycleRef,
+        connectionEpoch: capability.connectionEpoch }) });
+    expect(response.status).toBe(409);
+    expect(await response.json()).toMatchObject({ code: "CLUSTER_CAPABILITY_NOT_FOUND" });
+  } finally { if (child) await stop(child); await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 25 }); }
 });
 
 test("production MAO processes expose fenced capability relay over HTTP", { timeout: 60_000 }, async () => {

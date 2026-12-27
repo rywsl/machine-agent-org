@@ -175,6 +175,12 @@ export class ManagementPlane {
     const resolver = this.clusterResolver ?? (this.clusterResolver = registryBackedClusterCapabilityResolver(async () => (await this.start()).capabilities));
     return resolver(projection);
   }
+  async expireClusterCapabilitiesByNode(nodeId: string, reason = "cluster_node_unavailable") {
+    return (await this.start()).capabilities.expireByNode(nodeId, reason);
+  }
+  async revokeClusterCapabilitiesByNode(nodeId: string, reason = "cluster_node_revoked") {
+    return (await this.start()).capabilities.revokeByNode(nodeId, reason);
+  }
   close() {
     this.stopped=true;
     return this.closing??=(async()=>{

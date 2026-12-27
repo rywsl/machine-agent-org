@@ -189,9 +189,9 @@ export class ClusterCapabilityRegistry {
     let result!: ClusterCapabilityProjection;
     await this.db.transaction(async tx => {
       const previous = await tx.query<ProjectionRow>("SELECT * FROM cluster_capability_projections WHERE projection_id=?").get(projectionId);
-      const changed = previous && JSON.stringify([previous.cluster_id, previous.node_id, previous.machine_id, previous.runtime_id, previous.source_id, previous.protocol,
+      const changed = previous && (previous.status !== "active" || JSON.stringify([previous.cluster_id, previous.node_id, previous.machine_id, previous.runtime_id, previous.source_id, previous.protocol,
         previous.source_revision, previous.source_generation, previous.catalog_digest, previous.lifecycle_ref, previous.surfaces_json, previous.endpoint])
-        !== JSON.stringify([clusterId, nodeId, machineId, runtimeId, sourceId, input.protocol, sourceRevision, sourceGeneration, catalogDigest, input.lifecycleRef, JSON.stringify(nextSurfaces), relayEndpoint]);
+        !== JSON.stringify([clusterId, nodeId, machineId, runtimeId, sourceId, input.protocol, sourceRevision, sourceGeneration, catalogDigest, input.lifecycleRef, JSON.stringify(nextSurfaces), relayEndpoint]));
       const epoch = Number(previous?.connection_epoch ?? 0) + (previous ? (changed ? 1 : 0) : 1);
       if (previous && changed) await tx.query("DELETE FROM cluster_capability_leases WHERE projection_id=?").run(projectionId);
       await tx.query(`INSERT INTO cluster_capability_projections
@@ -227,6 +227,25 @@ export class ClusterCapabilityRegistry {
       await tx.query("DELETE FROM cluster_capability_leases WHERE projection_id=?").run(projectionId);
       await this.event({ kind: "projection_revoked", projectionId, clusterId: row.cluster_id, nodeId: row.node_id, machineId: row.machine_id, runtimeId: row.runtime_id, sourceId: row.source_id, at }, tx); });
     return true;
+  }
+  /** Expire every capability projection owned by a suspect cluster node while
+   * preserving the registration row for audited reconnect and epoch fencing. */
+  async expireByNode(nodeId: string, reason = "cluster_node_unavailable") {
+    const rows = await this.db.query<ProjectionRow>("SELECT * FROM cluster_capability_projections WHERE node_id=? AND status='active'").all(nodeId);
+    const at = this.clock.now().toISOString();
+    for (const row of rows) await this.db.transaction(async tx => {
+      await tx.query("UPDATE cluster_capability_projections SET status='expired',updated_at=?,lease_expires_at=NULL WHERE projection_id=? AND status='active'").run(at, row.projection_id);
+      await tx.query("DELETE FROM cluster_capability_leases WHERE projection_id=?").run(row.projection_id);
+      await this.event({ kind: "projection_expired", projectionId: row.projection_id, clusterId: row.cluster_id, nodeId: row.node_id,
+        machineId: row.machine_id, runtimeId: row.runtime_id, sourceId: row.source_id, at }, tx);
+    });
+    return { projections: rows.length, reason };
+  }
+  /** Terminally revoke every capability projection owned by a node. */
+  async revokeByNode(nodeId: string, reason = "cluster_node_revoked") {
+    const rows = await this.db.query<ProjectionRow>("SELECT * FROM cluster_capability_projections WHERE node_id=? AND status<>'revoked'").all(nodeId);
+    for (const row of rows) await this.revoke(row.projection_id);
+    return { projections: rows.length, reason };
   }
   async list(clusterId?: string) {
     if (clusterId !== undefined) id(clusterId, "clusterId"); await this.sweep();

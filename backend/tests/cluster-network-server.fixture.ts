@@ -59,6 +59,22 @@ if (existing?.status === "active" && deviceToken) {
 }
 desktopHub.add({ id: deviceId, deviceId, nodeId, machineId: `machine.${nodeId}`, surfaceId: `desktop.${nodeId}`, title: nodeId, platform: "linux", desktop: desktopControl(nodeId) });
 const endpoint = `http://127.0.0.1:${app.server.port}`;
+// Register the process in its own production membership registry so this
+// fixture exercises the same node lifecycle as a real MAO worker.
+const membershipHeaders = { authorization: "Bearer admin-token", "content-type": "application/json" };
+if (process.env.MAO_CLUSTER_SERVER_SELF_REGISTER === "1") {
+  const membershipList = await fetch(`${endpoint}/api/v1/cluster/nodes?clusterId=${encodeURIComponent(clusterId)}`, { headers: { authorization: "Bearer admin-token" } });
+  const existingMembership = membershipList.ok ? ((await membershipList.json()) as { nodes?: Array<{ nodeId: string; status: string }> }).nodes?.find(item => item.nodeId === nodeId) : undefined;
+  if (!existingMembership || existingMembership.status === "revoked") {
+  const membershipInvite = await fetch(`${endpoint}/api/v1/cluster/nodes/invite`, { method: "POST", headers: membershipHeaders,
+    body: JSON.stringify({ clusterId, expiresAt: new Date(Date.now() + 3600000).toISOString(), allowedNodeId: nodeId }) });
+  if (!membershipInvite.ok) throw new Error(`cluster node invite failed: ${membershipInvite.status} ${await membershipInvite.text()}`);
+  const membershipInviteValue = await membershipInvite.json() as { token: string };
+  const membershipRegistration = await fetch(`${endpoint}/api/v1/cluster/nodes/register`, { method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ inviteToken: membershipInviteValue.token, nodeId, endpoint, ...(existingMembership?.status === "revoked" ? { incarnation: 2 } : {}) }) });
+  if (!membershipRegistration.ok) throw new Error(`cluster node registration failed: ${membershipRegistration.status} ${await membershipRegistration.text()}`);
+  }
+}
 devices.upsertDesktopProjectionSelf(deviceId, authToken, { nodeId, machineId: `machine.${nodeId}`, surfaceId: `desktop.${nodeId}`, title: nodeId, platform: "linux", endpoint: `${endpoint}/api/v1/browser/desktop/relay`, token: relayToken });
 const capabilityResponse = await fetch(`${endpoint}/api/v1/capabilities/register`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({
   projectionId: `capability:${nodeId}`, clusterId, nodeId, machineId: `machine.${nodeId}`, runtimeId: `runtime.${nodeId}`, sourceId: `source.${nodeId}`, protocol: "mcp",

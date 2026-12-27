@@ -131,7 +131,7 @@ export class ClusterNodeRegistry {
       this.db.query("UPDATE cluster_nodes SET status='suspect' WHERE node_id=? AND status='active'").run(row.node_id);
       this.event({ kind: "node_suspect", clusterId: row.cluster_id, nodeId: row.node_id, at, reason: "heartbeat_timeout" });
     }
-    return { suspect: rows.length };
+    return { suspect: rows.length, nodes: rows.map(row => this.get(row.node_id)!).filter(Boolean) };
   }
   get(nodeId: string): ClusterNode | undefined {
     const row = this.db.query<NodeRow>("SELECT * FROM cluster_nodes WHERE node_id=?").get(nodeId);

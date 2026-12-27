@@ -162,6 +162,27 @@ test("cluster application calls acquire the target durable agent lease", async (
   }
 });
 
+test("node heartbeat loss revokes desktop projections and reconnect fences old leases", () => {
+  const clock = new FakeClock(new Date("2026-12-26T00:00:00Z"));
+  const registry = new CrossDeskDeviceRegistry(":memory:", clock);
+  try {
+    const registration = registry.register(registry.issue({ clusterId: "cluster-a", expiresAt: "2026-12-27T00:00:00Z" }).token, { platform: "linux", arch: "x64" });
+    registry.upsertDesktopProjection(registration.device.deviceId, {
+      nodeId: "node-a", machineId: "machine-a", surfaceId: "desktop-a", title: "Linux", platform: "linux",
+      endpoint: "https://node.example.invalid/relay", token: "relay-secret",
+    });
+    const lease = registry.acquireDesktopLease(registration.device.deviceId, { machineId: "machine-a", surfaceId: "desktop-a", holderId: "agent-a", kind: "agent" });
+    expect(registry.revokeProjectionsByNode("node-a")).toMatchObject({ projections: 1 });
+    expect(registry.getDesktopProjection(registration.device.deviceId)?.status).toBe("revoked");
+    expect(() => registry.renewDesktopLease(registration.device.deviceId, { machineId: "machine-a", surfaceId: "desktop-a", holderId: "agent-a", epoch: lease.lease.epoch, token: lease.token })).toThrow();
+    const restored = registry.upsertDesktopProjection(registration.device.deviceId, {
+      nodeId: "node-a", machineId: "machine-a", surfaceId: "desktop-a", title: "Linux", platform: "linux",
+      endpoint: "https://node.example.invalid/relay", token: "relay-secret-2",
+    });
+    expect(restored.connectionEpoch).toBe(2);
+  } finally { registry.close(); }
+});
+
 test("Machine-scoped application catalog resolves local and clustered desktops without exposing relay details", async () => {
   const hub = new DesktopSharingHub();
   const target = fake("remote");

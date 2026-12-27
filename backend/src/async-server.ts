@@ -4273,9 +4273,23 @@ export async function startAsyncServer(options: AsyncBusinessAppOptions & { port
   const configured = withClusterNodeDefaults(options);
   const nodeIdentity = new ClusterNodeIdentity(readClusterNodeConfig(configured.env ?? process.env));
   const clusterNodeRegistry = new ClusterNodeRegistry(join(nodeIdentity.config.stateRoot, "cluster", "nodes.sqlite"));
-  const clusterNodeSweep = setInterval(() => { try { clusterNodeRegistry.sweep(); } catch { /* The registry may already be closed during shutdown. */ } }, nodeIdentity.config.heartbeatMs);
-  (clusterNodeSweep as ReturnType<typeof setInterval> & { unref?: () => void }).unref?.();
   const app = createAsyncApp(configured);
+  const syncClusterNodeFailure = async (nodeId: string, terminal: boolean, reason: string) => {
+    try {
+      if (terminal) {
+        app.crossdeskDevices.revokeProjectionsByNode(nodeId, reason);
+        await app.management.revokeClusterCapabilitiesByNode(nodeId, reason);
+      } else {
+        app.crossdeskDevices.revokeProjectionsByNode(nodeId, reason);
+        await app.management.expireClusterCapabilitiesByNode(nodeId, reason);
+      }
+    } catch { /* A shutting down or fenced registry must fail closed on its next read. */ }
+  };
+  const clusterNodeSweep = setInterval(() => { try {
+    const result = clusterNodeRegistry.sweep();
+    for (const node of result.nodes) void syncClusterNodeFailure(node.nodeId, false, "heartbeat_timeout");
+  } catch { /* The registry may already be closed during shutdown. */ } }, nodeIdentity.config.heartbeatMs);
+  (clusterNodeSweep as ReturnType<typeof setInterval> & { unref?: () => void }).unref?.();
   let draining = false;
   const [store] = await Promise.all([app.store, app.legacy]);
   await app.management.start();
@@ -4291,7 +4305,9 @@ export async function startAsyncServer(options: AsyncBusinessAppOptions & { port
     websocket: viewerWebSocket,
     async fetch(request, server) {
       if (draining) return new Response(null, {status:503, headers:{connection:"close"}});
-        if (clusterNodeApiPath.test(new URL(request.url).pathname)) return handleClusterNodeApi(request, clusterNodeRegistry, configured.env ?? process.env);
+        if (clusterNodeApiPath.test(new URL(request.url).pathname)) return handleClusterNodeApi(request, clusterNodeRegistry, configured.env ?? process.env, {
+          onNodeRevoked: (nodeId, reason) => syncClusterNodeFailure(nodeId, true, reason),
+        });
         if (new URL(request.url).pathname === "/api/v1/cluster/node" && request.method === "GET") return Response.json(nodeIdentity.record, { headers: { "cache-control": "no-store" } });
       await gatewayReady;
       const proxied = await web.gateway.handleManagement(request,server);

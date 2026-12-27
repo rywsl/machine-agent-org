@@ -8,7 +8,8 @@ const authorizedAdmin = (request: Request, env: NodeJS.ProcessEnv) => {
   return Boolean(token && request.headers.get("authorization") === `Bearer ${token}`);
 };
 export const clusterNodeApiPath = /^\/api\/(?:v1|async)\/cluster\/nodes(?:\/(invite|register|heartbeat|revoke|rotate|events))?$/;
-export async function handleClusterNodeApi(request: Request, registry: ClusterNodeRegistry, env: NodeJS.ProcessEnv = process.env) {
+export async function handleClusterNodeApi(request: Request, registry: ClusterNodeRegistry, env: NodeJS.ProcessEnv = process.env,
+  hooks: { onNodeRevoked?: (nodeId: string, reason: string) => Promise<void> | void } = {}) {
   const url = new URL(request.url), match = clusterNodeApiPath.exec(url.pathname);
   if (!match) return json({ code: "NOT_FOUND" }, 404);
   const op = match[1];
@@ -30,7 +31,8 @@ export async function handleClusterNodeApi(request: Request, registry: ClusterNo
     }
     if (op === "revoke") {
       if (!authorizedAdmin(request, env)) return json({ code: "FORBIDDEN_ROLE" }, 403);
-      const value = body as Record<string, unknown>; registry.revoke(String(value.nodeId ?? ""), String(value.reason ?? "revoked")); return json({ ok: true });
+      const value = body as Record<string, unknown>; const nodeId = String(value.nodeId ?? ""), reason = String(value.reason ?? "revoked");
+      registry.revoke(nodeId, reason); await hooks.onNodeRevoked?.(nodeId, reason); return json({ ok: true });
     }
     if (op === "rotate") {
       const value = body as Record<string, unknown>; return json(registry.rotateCredential(String(value.nodeId ?? ""), String(value.authToken ?? value.token ?? "")));

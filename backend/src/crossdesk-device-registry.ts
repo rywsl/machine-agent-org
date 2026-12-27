@@ -222,6 +222,23 @@ export class CrossDeskDeviceRegistry {
       this.recordEvent({kind:"device_revoked",clusterId:row.cluster_id,deviceId,at:now});
     }).immediate();
   }
+  /** Fail closed for every desktop projection owned by a node whose cluster
+   * heartbeat has expired. The device remains registered so a healthy node can
+   * re-register a fresh projection after it reconnects. */
+  revokeProjectionsByNode(nodeId:string, reason = "cluster_node_unavailable") {
+    const now=this.clock.now().toISOString();
+    let count=0;
+    this.db.transaction(()=>{
+      const rows=this.db.query<any>("SELECT cluster_id,device_id,machine_id,surface_id FROM crossdesk_desktop_projections WHERE node_id=? AND status='active'").all(nodeId);
+      for (const row of rows) {
+        this.revokeLeases("device_id=?",[row.device_id],now);
+        this.db.query("UPDATE crossdesk_desktop_projections SET status='revoked',updated_at=?,lease_expires_at=NULL WHERE device_id=? AND status='active'").run(now,row.device_id);
+        this.recordEvent({kind:"projection_expired",clusterId:row.cluster_id,deviceId:row.device_id,machineId:row.machine_id,surfaceId:row.surface_id,at:now});
+        count++;
+      }
+    }).immediate();
+    return { projections:count, reason };
+  }
   /** Register the authenticated relay details used for clustered desktop discovery. */
   upsertDesktopProjection(deviceId:string,input:{nodeId:string;machineId:string;surfaceId:string;title:string;platform:string;endpoint:string;token:string;lastSeen?:string}):CrossDeskDesktopProjection {
     const device=this.get(deviceId);

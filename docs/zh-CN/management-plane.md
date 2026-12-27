@@ -122,7 +122,7 @@ Git、浏览器和 Harness 均需主机所有者先登记，再由管理员授�
 
 「绑定资源」允许通过「查看 · 状态」调用原主机。浏览器只返回登录标记核对状态，Git 只返回指定分支的提交 OID。读取分支不表示拥有写权限。远程纯文本对话的配置和范围见[远程 Harness](remote-harness.md)。
 
-在执行节点身份目录中为仓库登记 `git.json`，以资源 ID 作为键。下例的主机和业务 ID 需换成实际值，管理端使用同一资源 ID、业务范围和动作 `git.read` 进行授权。修改后重新启动该节点。
+在执行节点身份目录中为仓库登记 `git.json`，以资源 ID 作为键。下例仅允许检查分支。替换主机和业务 ID、远端地址、服务器和登录公钥指纹，在节点运行账号下准备好 SSH Agent。可在节点设置 `MAO_GIT_SSH_AGENT_PATH`，或在规则中用 `agentPath` 指定端点。Unix 系统还可使用 `SSH_AUTH_SOCK`。Windows 必须显式设置本机管道，例如 `"agentPath": "\\\\.\\pipe\\openssh-ssh-agent"`。初次配置后重新启动节点，管理端使用同一资源 ID、业务范围和动作 `git.read` 进行授权。
 
 ```json
 {
@@ -133,12 +133,20 @@ Git、浏览器和 Harness 均需主机所有者先登记，再由管理员授�
     "login": "ssh-agent",
     "account": "git",
     "url": "ssh://git@example.org/team/project.git",
-    "branch": "main"
+    "branch": "main",
+    "action": "git.read",
+    "pin": {
+      "host": "example.org",
+      "port": 22,
+      "algorithm": "ssh-ed25519",
+      "fingerprint": "SHA256:<服务器公钥指纹>"
+    },
+    "identity": { "identityId": "project-reader", "fingerprint": "SHA256:<登录公钥指纹>" }
   }
 }
 ```
 
-也可以使用 `manager` 配合 HTTPS 和已登录的本机账号。SSH 只使用本机已加载的 Agent 身份和已受信的主机密钥。主机受托检查不开放远端任意命令。出站拉取和推送可单独[授权登录主机](git-history.md#在登录主机上授权)。
+HTTPS 检查可用 `login: "token"` 和节点本地保险箱中的 PAT。旧 `manager` 登录需要迁移。受托检查不开放远端任意命令。出站拉取和推送需单独[授权登录主机](git-history.md#在登录主机上授权)，Deploy Key 只用于这两种动作。
 
 ## 分阶段验收与复验入口
 

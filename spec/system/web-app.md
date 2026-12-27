@@ -19,6 +19,7 @@ Web App 让用户在一个工厂中接入项目、与厂长协作、编辑与运
 - 实现：`frontend/src/components/HostBindings.tsx#browserTaskTitle`
 - 实现：`frontend/src/components/RecoveryInbox.tsx#reviewAction`
 - 实现：`frontend/src/components/GitConnections.tsx#GitConnections`
+- 实现：`frontend/src/components/GitConnections.tsx#gitMigrationOptions`
 - 实现：`frontend/src/components/HostBindings.tsx#bindingScope`
 - 实现：`frontend/src/components/ForemanSessions.tsx#conflictActions`
 - 实现：`frontend/src/components/ForemanSessions.tsx#delta`
@@ -200,7 +201,11 @@ Bun 服务提供编译后的 Web 页面和 HTTP API。`factory web` 固定绑定
 
 管理员在设置中开启[外部 Agent 连接](a2a.md)申请或主动添加连接。待核验申请弹窗显示首条消息、卡片自述与凭据指纹。选择稍后可从设置恢复处理，批准时默认仅交流。展开已连接条目可以检查授权、评价并撤销。
 
-主机授权区只在远程执行已启用时显示。浏览器、Git 与 Harness 的账号下拉列表只提供就绪主机在所选业务范围和动作下登记的资源。选定范围失效时立即清空选择，重新选择前禁止保存绑定和设为主业务空间。原范围恢复后仍需手动选择。保存和替换主机均绑定目标设备的当前登记版本。未登记或失效的登录不能通过手填资源编号启用。Machine 的 GPU 预留通过管理 API 设置。替换主机检查原绑定版本，仅允许已经撤销的普通授权。账号列表区分具名会话、工位执行和工位浏览器的具体动作，选定后同步显示授权动作。Git 设置登记独立的 GitHub/GitLab 身份，源码访问按当前远端自动尝试并缓存成功匹配，项目来源可手动指定身份。配对主机的 Git Credential Manager、SSH Agent 和 Deploy Key 授权继续遵守主机、中心和分支围栏。Git 客户端令牌与出站登录分开操作，敏感输入不会进入持久化前端状态。裁决区读取两个不可变修订的目录，按文件展开文本差异。外部 Git 分支竞争只可保留、要求修改或升级人工，裁决不触发推送。业务发布和历史回滚同时校验业务图与资源摘要。管理入口的待核对事项区分 Git 远端核验、Webhook 收据、浏览器表单提交和工位恢复，默认不重新排队。
+主机授权区只在远程执行已启用时显示。浏览器、Git 与 Harness 的账号下拉列表只提供就绪主机在所选业务范围和动作下登记的资源。选定范围失效时立即清空选择，重新选择前禁止保存绑定和设为主业务空间。原范围恢复后仍需手动选择。保存和替换主机均绑定目标设备的当前登记版本。未登记或失效的登录不能通过手填资源编号启用。Machine 的 GPU 预留通过管理 API 设置。替换主机检查原绑定版本，仅允许已经撤销的普通授权。账号列表区分具名会话、工位执行和工位浏览器的具体动作，选定后同步显示授权动作。
+
+「Git 身份」独立登记 GitHub 或 GitLab 身份，无需填写仓库。源码访问按当前远端自动尝试并缓存成功匹配，项目来源可手动指定身份。旧 Git Credential Manager 连接只提供迁移和断开操作。直连迁移选择同一 HTTPS 主机和端口的已登记身份。配对连接迁移选择原节点、业务范围、分支及动作下有效的 PAT 授权，授权失效时禁止自动改用控制面凭据。配对主机的 PAT、SSH Agent 和 Deploy Key 均须通过节点策略和管理授权检查。内部客户端令牌与出站登录独立管理，敏感输入不会进入持久化前端状态。详见[Git 网关与主机授权](machine-development.md)。
+
+裁决区读取两个不可变修订的目录，按文件展开文本差异。外部 Git 分支竞争只可保留、要求修改或升级人工，裁决不触发推送。业务发布和历史回滚同时校验业务图与资源摘要。管理入口的待核对事项区分 Git 远端核验、Webhook 收据、浏览器表单提交和工位恢复，默认不重新排队。
 
 界面语言和提示词语言可分别选择简体中文、英语、日语、韩语、法语、德语、西班牙语、巴西葡萄牙语和俄语。设置页用两组原名选项。语言标识、指南目录和删除确认模板由 `shared/locales.ts` 统一登记。浏览器内有效的明确选择优先于平台默认值，缺省使用简体中文。可管理平台设置的账号修改界面语言时同步更新平台默认值，未取得平台设置的受限账号只切换当前浏览器，不能借此修改提示词语言。
 
@@ -334,7 +339,7 @@ Bun 服务提供编译后的 Web 页面和 HTTP API。`factory web` 固定绑定
 前端用例 `frontend/tests/foreman-draft.test.ts` 中的 `browser reconciliation names the submitting unit and action and never offers a replay` 验证中英文工位动作、原始请求登记与核对表单。
 
 - 验收：`backend/tests/web-runtime-settings.test.ts#host selectors show the approved Operator action and do not fall back after a Git grant disappears`
-- 验收：`backend/tests/web-runtime-settings.test.ts#Git settings register a repository and isolate revoked client tokens from remote login`
+- 验收：`backend/tests/web-runtime-settings.test.ts#Git settings register an identity and isolate revoked client tokens from remote login`
 - 验收：`backend/tests/web-runtime-settings.test.ts#named sessions switch drafts and stream only the selected inbox`
 - 验收：`backend/tests/web-runtime-settings.test.ts#Foreman conflict review claims and decides the selected candidate through the management API`
 

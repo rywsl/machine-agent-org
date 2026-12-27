@@ -146,7 +146,9 @@ $env:MAO_CHROME_CDP_URL = 'http://127.0.0.1:9222'
 - 正在工作的 Operator 会进入独立的 Operator 页面。每个 Operator 使用一个终端式标签，只显示当前仍在运行的 Operator，空闲、暂停、等待资源或已结束的 Operator 不显示。终端内容来自服务端安全工作日志。CrossDesk 也使用与浏览器相同的页面框架。页面图标左侧的 `@` 会把当前 Operator、浏览器或 CrossDesk 页面上下文附加给厂长。
 
 - 浏览器工作台和登录授权页会按原比例居中显示完整画面。窗口较宽时左右留边，较高时上下留边。二维码保持正方形。点击或滚动留白处不会操作网页。
-- Machine 自带源码版本管理可在没有 Git 的环境运行。未装 Git 时，厂长执行轮可下载已登记的公开 GitHub 仓库归档。私有源、其他 Git 主机或外部 Registry 操作可能需要 Git 和相应授权。
+- MAO 使用内置 TypeScript Git 获取项目来源、管理 Machine 历史、访问 Registry、备份和恢复。控制面和执行节点无需安装 Git、Git LFS、SSH 客户端或凭据助手。普通 `repo_url` 通过 HTTPS Smart HTTP 获取，失败时不会改下载 ZIP。厂长在本机执行轮中可单独下载本项目已登记的公开 GitHub 归档，限没有缓存且未指定身份的来源。
+- 升级时可从 MAO 服务配置中移除原有 Git 路径、`GIT_EXEC_PATH`、`GIT_CONFIG_*`、`GIT_SSH`、`GIT_SSH_COMMAND` 和凭据助手设置。查询 `GET /api/v1/git/repositories` 时读取 `gitEngine`，内置引擎值为 `typescript`。旧字段 `gitAvailable` 已移除。选择 SSH Agent 的主机仍须提供本机 Agent 端点。
+- 节点报告的 `capability.git-core`、`capability.git-http` 和 `capability.git-ssh` 表示已安装相应功能。要验证账号和远端访问权限，请实际执行一次拉取。
 - 稀疏编辑时用 `deletedPaths` 明确删除旧文件。文件与同名目录互换时，需列出被替换的文件或旧目录下全部文件。Git 导入、导出和送审保留可执行位。Linux 和 macOS 工作区能提交执行位变更，Windows 工作区沿用基线。Windows 上可用 `git update-index --chmod=+x 文件名` 在推送前明确设置执行位。
 - 开发 Machine 时，`machine.dev.checkout` 的 `paths` 可限定检出路径。提交只更新工作区中的文件，删除文件须在 `deletedPaths` 中逐项列出。连续提交时将上次返回的草稿提交作为 `expectedHead`。如遇竞争，请保留候选提交号供厂长审查。迁移旧工厂前请连同 `machine-git` 目录一起备份。
 - 维护切换会在恢复副本中转换归档和空仓的 Machine，保留业务状态。若旧仓缺失、提交无效、CAS 校验失败或冻结后表数据变化，禁止激活。请重新核对原始备份，保持工厂停写并重新生成收据。
@@ -155,7 +157,7 @@ $env:MAO_CHROME_CDP_URL = 'http://127.0.0.1:9222'
 - 迁移取消当前冻结代次中尚未领取的 Git 推送。切换后请重新核对远端并授权。历史备份或已派发的未决推送仍需先核对结果。
 - 激活共享存储时保留完整的第二版迁移收据和目标保险箱中的迁移校验条目。保持目标数据库地址、对象存储端点、桶和前缀、保险箱地址及挂载点一致。激活会重新读取所有迁移对象并核对保险箱内容，请预留读取时间和流量，在整个维护窗口内禁止其他服务更改这些数据。核对失败时保持停写，检查配置和恢复材料。只有第一版跨存储迁移报告时，请从原冻结工厂重新迁移至空目标。原地维护和旧本机转换仍可使用第一版收据。
 - 在设置的「运行环境」展开「Git 身份」。登记 GitHub 或 GitLab 账号和 Personal Access Token。GitLab 可以填写自托管域名，账号可留空。Agent 访问具体远端时会自动尝试匹配身份，成功后缓存远端与身份的对应关系。项目来源编辑器可以手动选择已登记身份。
-- 要在持有登录的主机上访问 Git，先由主机所有者登记账号和指定仓库的分支，再到「运行环境 → 绑定资源」授权该业务。配对主机的 Git Credential Manager、SSH Agent 和 Deploy Key 仍按执行位置、分支和动作授权，拉取与推送分别核对。原授权失效时请刷新并重新选择，系统不会自动改用管理主机。
+- 管理员可以[配置控制面直连 SSH](git-history.md#控制面直连-ssh)，指定服务器指纹和可用的登录公钥。要使用[配对主机的登录](git-history.md#在登录主机上授权)，先由主机所有者在节点登记 PAT、SSH Agent 或 Deploy Key，再到「运行环境 → 绑定资源」按业务、分支和动作授权。原授权失效时不会自动改用管理主机。旧 Git Credential Manager 连接需要[迁移或断开](git-history.md#迁移旧的-git-credential-manager-连接)。
 - 内部 Git 网关仍提供兼容 Git Smart HTTP 的 `/git/<仓库>.git`，用于机器开发和内部仓库交付。管理员可通过 `/api/v1/git/repositories` 创建内部仓库，并通过 `/api/v1/git/tokens` 签发客户端令牌。这个内部仓库能力与 GitHub、GitLab 身份登记分开。客户端令牌只返回一次，默认只读且一天后过期，请勿将令牌写入 URL。详细字段见 [Git 网关接口](../../spec/system/machine-development.md)。
 - 通过受信管理入口配置 GitHub App 或 GitLab OAuth。前者按指定安装和单个仓库签发令牌。后者使用公共应用和 PKCE，在 GitLab 登记回调路径 `/git/oauth/仓库名/callback`，在发起授权的同一浏览器完成登录。集群中需将回调和后续 Git 操作送到登记登录的控制主机。若刷新结果待确认，重新授权后再继续。
 - 将 Git 分支交给 Machine 时，先用 `/api/v1/git/import` 导入到 `machine:<Machine ID>`，再用 `/api/v1/git/promote` 提交返回的修订号和最新共享提交号。送审按完整目录比对，Git 中缺少的原文件将列为删除项。厂长需单独审批代码、核对入口授权并发布。普通 Git 推送不会改变已部署版本。

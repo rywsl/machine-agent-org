@@ -595,6 +595,15 @@ export function createApp(options: BackendAppOptions = {}): BackendApp {
     void (machineId ? onMachineHostFailure(machineId, "crossdesk_device_revoked") : Promise.resolve())
       .finally(() => { void desktop.disable(true); });
   };
+  const onCrossDeskDeviceError = (error: unknown, initial = false) => {
+    // Initial failure is already converted into the startup `degrade` event by
+    // LocalDesktop.start(). A later pulse failure must still fence the Machine
+    // lifecycle, otherwise the runtime can remain `ready` after its device
+    // lease is no longer known to be active. Keep retrying the lease in place.
+    if (initial || (error instanceof FactoryError && error.code === "CROSSDESK_DEVICE_NOT_FOUND")) return;
+    const machineId = process.env.MAO_DESKTOP_MACHINE_ID;
+    void (machineId ? onMachineHostFailure(machineId, "crossdesk_device_heartbeat_failed") : Promise.resolve());
+  };
   if (options.crossdeskDeviceRegistration) {
     const registration = options.crossdeskDeviceRegistration;
     desktop.setDeviceLease(new CrossDeskDeviceLease({
@@ -602,12 +611,13 @@ export function createApp(options: BackendAppOptions = {}): BackendApp {
       authToken: registration.authToken,
       intervalMs: registration.intervalMs,
       heartbeat: crossDeskDeviceHeartbeat(registration.endpoint, registration.deviceId, registration.authToken),
+      onError: onCrossDeskDeviceError,
       onRevoked: onCrossDeskDeviceRevoked,
     }));
   }
   else if (options.crossdeskDeviceBootstrap) {
     const machineId = process.env.MAO_DESKTOP_MACHINE_ID;
-    desktop.setDeviceLease(new CrossDeskDeviceBootstrapLease({ ...options.crossdeskDeviceBootstrap, ...(machineId && { expectedMachineId: machineId }) }, globalThis.fetch, onCrossDeskDeviceRevoked));
+    desktop.setDeviceLease(new CrossDeskDeviceBootstrapLease({ ...options.crossdeskDeviceBootstrap, ...(machineId && { expectedMachineId: machineId }) }, globalThis.fetch, onCrossDeskDeviceRevoked, onCrossDeskDeviceError));
   }
   const desktopHub = new DesktopSharingHub({ registry: crossdeskDevices });
   desktopHub.add({id:"local",machineId:process.env.MAO_DESKTOP_MACHINE_ID,surfaceId:"desktop.local",desktop});

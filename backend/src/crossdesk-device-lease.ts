@@ -32,7 +32,8 @@ export type CrossDeskDeviceLeaseOptions = {
   authToken: string;
   heartbeat: () => Promise<CrossDeskDeviceHeartbeatResult | unknown>;
   intervalMs?: number;
-  onError?: (error: unknown) => void;
+  /** Report a failed pulse. `initial` is true only for the readiness-gating pulse. */
+  onError?: (error: unknown, initial?: boolean) => void;
   /** Called once when the registry permanently rejects this device. */
   onRevoked?: (error: unknown) => void;
 };
@@ -140,6 +141,7 @@ export class CrossDeskDeviceBootstrapLease {
     private readonly bootstrap: CrossDeskDeviceBootstrap,
     private readonly fetcher: typeof fetch = fetch,
     private readonly onRevoked?: (error: unknown) => void,
+    private readonly onError?: (error: unknown, initial?: boolean) => void,
   ) {}
   async start() {
     if (!this.current) {
@@ -152,6 +154,7 @@ export class CrossDeskDeviceBootstrapLease {
         intervalMs: registration.intervalMs,
         heartbeat: crossDeskDeviceHeartbeat(registration.endpoint, registration.deviceId, registration.authToken, this.fetcher),
         onRevoked: this.onRevoked,
+        onError: this.onError,
       });
     }
     await this.current.start();
@@ -170,7 +173,7 @@ export class CrossDeskDeviceLease {
   private readonly authToken: string;
   private readonly heartbeat: CrossDeskDeviceLeaseOptions["heartbeat"];
   private readonly intervalMs: number;
-  private readonly onError?: (error: unknown) => void;
+  private readonly onError?: (error: unknown, initial?: boolean) => void;
   private readonly onRevoked?: (error: unknown) => void;
   private timer?: ReturnType<typeof setInterval>;
   private running = false;
@@ -231,7 +234,7 @@ export class CrossDeskDeviceLease {
         this.stop();
         this.onRevoked?.(error);
       }
-      this.onError?.(error);
+      this.onError?.(error, initial);
       if (initial) {
         this.stop();
         throw error;

@@ -21,6 +21,29 @@ test("CrossDesk device lease sends an authenticated heartbeat and retries transi
   expect(errors).toEqual([]);
 });
 
+test("a transient heartbeat failure reports the failure while retaining the retrying lease", async () => {
+  let attempts = 0;
+  const failures: Array<{ error: unknown; initial?: boolean }> = [];
+  const lease = new CrossDeskDeviceLease({
+    deviceId: "desktop:transient", authToken: "t".repeat(32), intervalMs: 1000,
+    heartbeat: async () => {
+      attempts++;
+      if (attempts === 1) return { status: "active" };
+      if (attempts === 2) throw new Error("temporary network outage");
+      return { status: "active" };
+    },
+    onError: (error, initial) => failures.push({ error, initial }),
+  });
+  await lease.start();
+  await lease.heartbeatNow();
+  expect(lease.active()).toBe(true);
+  expect(failures).toHaveLength(1);
+  expect(failures[0]!.initial).toBe(false);
+  await lease.heartbeatNow();
+  expect(lease.active()).toBe(true);
+  lease.stop();
+});
+
 test("initial device heartbeat failure prevents LocalDesktop readiness and stops the lease", async () => {
   let leaseStarts = 0;
   let leaseStops = 0;

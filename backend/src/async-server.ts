@@ -469,6 +469,14 @@ export function createAsyncApp(options: AsyncBusinessAppOptions = {}): AsyncBusi
     void (machineId ? onMachineHostFailure(machineId, "crossdesk_device_revoked") : Promise.resolve())
       .finally(() => { void desktop.disable(true); });
   };
+  const onCrossDeskDeviceError = (error: unknown, initial = false) => {
+    // Startup failures are handled by LocalDesktop.start(). Once the desktop
+    // is ready, a failed pulse must fence its Machine runtime immediately
+    // while the lease keeps retrying on the next interval.
+    if (initial || (error instanceof FactoryError && error.code === "CROSSDESK_DEVICE_NOT_FOUND")) return;
+    const machineId = (options.env ?? process.env).MAO_DESKTOP_MACHINE_ID;
+    void (machineId ? onMachineHostFailure(machineId, "crossdesk_device_heartbeat_failed") : Promise.resolve());
+  };
   if (options.crossdeskDeviceRegistration) {
     const registration = options.crossdeskDeviceRegistration;
     desktop.setDeviceLease(new CrossDeskDeviceLease({
@@ -476,12 +484,13 @@ export function createAsyncApp(options: AsyncBusinessAppOptions = {}): AsyncBusi
       authToken: registration.authToken,
       intervalMs: registration.intervalMs,
       heartbeat: crossDeskDeviceHeartbeat(registration.endpoint, registration.deviceId, registration.authToken),
+      onError: onCrossDeskDeviceError,
       onRevoked: onCrossDeskDeviceRevoked,
     }));
   }
   else if (options.crossdeskDeviceBootstrap) {
     const machineId = (options.env ?? process.env).MAO_DESKTOP_MACHINE_ID;
-    desktop.setDeviceLease(new CrossDeskDeviceBootstrapLease({ ...options.crossdeskDeviceBootstrap, ...(machineId && { expectedMachineId: machineId }) }, globalThis.fetch, onCrossDeskDeviceRevoked));
+    desktop.setDeviceLease(new CrossDeskDeviceBootstrapLease({ ...options.crossdeskDeviceBootstrap, ...(machineId && { expectedMachineId: machineId }) }, globalThis.fetch, onCrossDeskDeviceRevoked, onCrossDeskDeviceError));
   }
   const desktopHub = new DesktopSharingHub({ registry: crossdeskDevices });
   desktopHub.add({id:"local",machineId:(options.env ?? process.env).MAO_DESKTOP_MACHINE_ID,surfaceId:"desktop.local",desktop});

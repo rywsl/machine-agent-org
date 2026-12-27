@@ -18,8 +18,9 @@ test("release signing generates an Ed25519 self-signed envelope and verifies its
 test("release signing is invariant to file input order and rejects tampering or a wrong key", () => {
   const first = generateReleaseSigningKeyPair();
   const second = generateReleaseSigningKeyPair();
-  const a = buildReleaseManifest({ releaseId: "mao", version: "1", files: [{ path: "z.txt", digest: "sha256:" + "c".repeat(64), size: 1 }, { path: "a.txt", digest: "sha256:" + "d".repeat(64), size: 2 }] });
-  const b = buildReleaseManifest({ releaseId: "mao", version: "1", files: [{ path: "a.txt", digest: "sha256:" + "d".repeat(64), size: 2 }, { path: "z.txt", digest: "sha256:" + "c".repeat(64), size: 1 }] });
+  const createdAt = "2026-12-27T00:00:00.000Z";
+  const a = buildReleaseManifest({ releaseId: "mao", version: "1", createdAt, files: [{ path: "z.txt", digest: "sha256:" + "c".repeat(64), size: 1 }, { path: "a.txt", digest: "sha256:" + "d".repeat(64), size: 2 }] });
+  const b = buildReleaseManifest({ releaseId: "mao", version: "1", createdAt, files: [{ path: "a.txt", digest: "sha256:" + "d".repeat(64), size: 2 }, { path: "z.txt", digest: "sha256:" + "c".repeat(64), size: 1 }] });
   expect(releaseManifestDigest(a)).toBe(releaseManifestDigest(b));
   const signed = signReleaseManifest(a, first.privateKey);
   expect(() => verifyReleaseManifest({ ...signed, manifest: { ...signed.manifest, version: "2" } }, first.publicKey)).toThrow("digest-mismatch");

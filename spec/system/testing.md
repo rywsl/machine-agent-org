@@ -24,6 +24,9 @@
 - 实现：`tools/mrl-conformance.ts#runMrlConformance`
 - 实现：`tools/test-windows.ts#testProcessWindowPolicy`
 - 实现：`tools/external-acceptance-paths.ts#unmarkedExternalCommandTests`
+- 实现：`tools/native-git-policy.ts#nativeGitPolicyProblems`
+- 实现：`tools/verify-native-git-free.ts#nativeFreeEnvironment`
+- 实现：`tools/verify-native-git-free.ts#spawnNativeFree`
 - 实现：`tools/acceptance-paths.ts#exactBunTestPath`
 - 入口：`tools/external-acceptance.ts`
 
@@ -43,7 +46,7 @@
 
 1. 检查组件、手册、MRL 诊断与标准库、Factory Profile 输入关系、测试清单。根目录只保留英文首页 `README.md`，各翻译版位于 `docs/README_<语言代码>.md`。所有首页都检查本地链接和 Bun 版本。按目录收集验收文件，使用仓库根相对的显式文件路径交给 Bun，避免按名称筛选命中 `output` 内的旧副本。不从文档中拼接待执行命令。
 2. 默认分片只运行自包含验收，合并 JUnit，检查绑定用例真实通过，不定位、下载或启动浏览器，也不连接 CrossDesk、Lean、Git、容器、WSL、数据库服务或在线模型。直接启动 Git 等外部命令的测试必须带 `@external-acceptance-file` 标记，由静态门禁拒绝未标记的测试。带有该标记的文件由 `bun run acceptance:external` 单独运行，命令只复用已提供的外部环境，不负责下载或安装。Windows 测试子进程默认隐藏独立控制台窗口，CrossDesk 原生窗口夹具仍保持可见。`test-windows` 的静态门禁会拒绝测试源码中未明确设置 `windowsHide: true` 的 Node `child_process` 调用，也会拒绝 `MAO_CROSSDESK_TEST_WINDOW` 或 `MAO_CROSSDESK_TEST_HOST` 仿真进程的可见 Bun 子进程调用，包括先保存到局部变量再启动的间接调用。测试派生的 Bun 子进程会自动预加载同一门禁，因此嵌套 worker 不能绕过隐藏规则，防止新增测试绕过策略并避免 Windows 终端窗口反复弹出。验收分片中每个用例默认限时 15 秒，以容纳并行归档与恢复的磁盘开销。用例显式指定的时限优先。`tests/fakes` 提供转录、校验器与上游替身。Machine 产物验收覆盖直接写入被拒、授权、来源证明、重试及私有修订。
-3. 完整校验还执行 `bun test ./tools/`、MRL 一致性数据与内核规则触发检查、后端类型检查、Web 回归、前端类型和发布构建。工具目录含文档与代码策略回归、SQLite 兼容性和缺失 PostgreSQL 配置时的拒绝测试。新增标准函数、诊断或规则必须同步更新语言资料与覆盖证据。
+3. 完整校验还执行 `bun test ./tools/`、MRL 一致性数据与内核规则触发检查、后端类型检查、Web 回归、前端类型和发布构建。工具目录含文档与代码策略回归、SQLite 兼容性和缺失 PostgreSQL 配置时的拒绝测试。`native-git-policy` 在每次活动规范和验收检查中扫描 `backend/src`、`backend/runtime` 与 `deploy`，拒绝原生 Git、SSH、Credential Manager、可执行路径和镜像包依赖。`verify-native-git-free` 提供空 PATH、清除 `GIT_*` 配置并拦截 Git/SSH 可执行文件的 smoke-test 启动器。新增标准函数、诊断或规则必须同步更新语言资料与覆盖证据。
 4. 异步业务迁移检查引用重映射、文件授权、失败回滚、凭据重新配置与历史运行隔离。真实 SQL 环境另见[兼容性验收](sql-compatibility.md)。
 5. `bun run test:harness-matrix` 执行离线 ACP 矩阵。标准验收按 `ACP/运行时/角色/组/场景` 核对 JUnit，每个组合须恰好成功一次。清单和运行时注册表不匹配、缺项、重复或跳过均阻止通过。
 6. 两工位交付用例按下游任务声明的容器路径匹配暂存文件，核对实际字节。在支持本地挂载的环境还检查启动命令将同一文件只读挂到该路径。
@@ -181,6 +184,9 @@
 | `backend/tests/git-identities.test.ts` | GitHub/GitLab PAT 身份的保险箱引用、GitLab 自托管域名、空账号、远端匹配缓存、手动身份优先级、撤销和公开投影脱敏。 |
 | `backend/tests/git-core.test.ts` | 纯 TypeScript Git 仓库对象、提交、HEAD、refs CAS、祖先判断、树差异、归档和 fsck。 |
 | `backend/tests/git-protocol.test.ts` | Git pkt-line、side-band、advertisement、upload-pack、receive-pack 和 report-status 协议编码、解码及错误边界。 |
+| `backend/tests/git-ssh.test.ts` | SSH Agent 签名、主机密钥固定、SSH 包编码和 Git SSH transport 的安全边界与错误处理。 |
+| `tools/native-git-policy.test.ts` | 生产目录原生 Git/SSH 探测、进程启动、凭据环境、Credential Manager、可执行路径和容器包依赖的静态门禁。 |
+| `tools/verify-native-git-free.test.ts` | 空 PATH、Git/SSH 环境清理、禁止可执行文件拦截和无原生依赖子进程 smoke。 |
 | `backend/tests/git-ssh.test.ts` | SSH 数据包往返、主机密钥固定、注入式 SSH agent 身份签名，以及 Git SSH 命令和不支持传输的稳定错误。 |
 | `backend/tests/capability-resolution.test.ts` | 同步和异步 SANDBOX_GRANT_UNSUPPORTED capability resolution 的结构化动作、运行恢复和无镜像权限边界 |
 | `backend/tests/constitution-action.test.ts` | 同步和异步 Constitution 修改申请卡片、结构化选项和治理边界，不直接写入 Registry |

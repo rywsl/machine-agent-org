@@ -10,6 +10,7 @@ import { acceptanceProblems, acceptanceRoots, activePolicyProblems, inspectSpeci
 import { listFiles } from "../backend/mrl/factory/paths";
 import { misplacedExternalAcceptanceMarkers, unmarkedExternalCommandTests } from "./external-acceptance-paths";
 import { withoutExternalTestEnvironment } from "./test-environment";
+import { nativeGitPolicyProblems } from "./native-git-policy";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const decoder = new TextDecoder();
@@ -166,6 +167,7 @@ async function checkPolicies(docsOnly: boolean) {
     ...spec.problems,
     ...misplacedExternalAcceptanceMarkers(root).map(file => `外部验收标记位于非验收目录 ${file}`),
     ...unmarkedExternalCommandTests(root).map(file => `默认验收包含未标记的外部命令 ${file}`),
+    ...nativeGitPolicyProblems(root),
     ...(docsOnly ? [] : await activePolicyProblems(api, root)),
   ]);
   return spec;

@@ -35,7 +35,7 @@ function sshIdentityRetryable(error:unknown):boolean {
 
 type SshAuthMaterial = Extract<GitAuthMaterial,{kind:"ssh-key"|"ssh-agent"}>;
 type ResolvedSshCredential = { material:SshAuthMaterial; signer:GitSshSigner; hostKeyPolicy:SshHostKeyPolicy };
-type DirectSshTransport = {
+export type GitDirectSshTransport = {
   fetch(remote:GitRemote,signer:GitSshSigner,hostKeyPolicy:SshHostKeyPolicy,cacheRoot:string,signal?:AbortSignal):Promise<GitRemoteTransportResult>;
   observe(remote:GitRemote,signer:GitSshSigner,hostKeyPolicy:SshHostKeyPolicy,ref:string,signal?:AbortSignal):Promise<string|null>;
   push(remote:GitRemote,signer:GitSshSigner,hostKeyPolicy:SshHostKeyPolicy,repository:GitRepository,ref:string,commit:string,expected:string|null,signal?:AbortSignal):Promise<{remoteOid:string;ref:string;status:"ok"}>;
@@ -46,7 +46,7 @@ export type GitConnectionsOptions = {
   /** Called only after a complete fetch or push effect succeeds. */
   recordSshIdentity?: (remote:GitRemote,identityId:string)=>Promise<void>;
   /** Injectable transport for fixtures and platform-specific connectors. */
-  sshTransport?: DirectSshTransport;
+  sshTransport?: GitDirectSshTransport;
 };
 
 /**
@@ -83,13 +83,13 @@ export class GitConnections {
   readonly authorization:GitAuthorization;
   private readonly sshAuthResolver?:GitConnectionsOptions["sshAuthResolver"];
   private readonly recordSshIdentity?:GitConnectionsOptions["recordSshIdentity"];
-  private readonly sshTransport:DirectSshTransport;
+  private readonly sshTransport:GitDirectSshTransport;
   constructor(private readonly gateway:GitGateway,private readonly secret:SecretProvider,root:string,http?:GitHttp,options:GitConnectionsOptions = {}) {
     this.host=fingerprint([process.env.MAO_EXECUTION_HOST_ID??hostname(),root]);
     this.authorization=new GitAuthorization(gateway,secret,this.host,http);
     this.sshAuthResolver=options.sshAuthResolver;
     this.recordSshIdentity=options.recordSshIdentity;
-    this.sshTransport=options.sshTransport ?? new SshGitTransport({tcp:true}) as unknown as DirectSshTransport;
+    this.sshTransport=options.sshTransport ?? new SshGitTransport({tcp:true}) as unknown as GitDirectSshTransport;
   }
 
   private async check(db:DB,repo:Repository,expected:Connection,write=false,locked=false) {
@@ -171,7 +171,7 @@ export class GitConnections {
     return {remote,credentials:resolved};
   }
 
-  private ensureSshTransport():DirectSshTransport {
+  private ensureSshTransport():GitDirectSshTransport {
     if(typeof this.sshTransport.fetch!=="function" || typeof this.sshTransport.observe!=="function" || typeof this.sshTransport.push!=="function")
       rejectManagement("GIT_TRANSPORT_UNSUPPORTED");
     return this.sshTransport;

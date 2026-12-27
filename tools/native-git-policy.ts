@@ -20,8 +20,8 @@ const rules: readonly Rule[] = [
   { name: "git-env", pattern: /\bGIT_(?:CONFIG_COUNT|CONFIG_KEY_\d+|CONFIG_VALUE_\d+|SSH_COMMAND|EXEC_PATH|SSH)\b/, message: "生产代码禁止通过 Git 环境变量注入外部凭据或工具" },
   { name: 'credential-manager', pattern: /credential\.helper\s*=\s*["'`]?manager|git-credential-manager/i, message: '生产代码禁止依赖 Git Credential Manager' },
   { name: "git-config-executable", pattern: /\bgitExecutable\b|\breg\.git\b/, message: "生产配置禁止保存 Git 可执行文件路径" },
-  { name: "git-command-string", pattern: /(?:["'`]git["'`][,)]\s*["'`](?:clone|archive|fetch|push|upload-pack|receive-pack|rev-parse|commit-tree|update-index|read-tree|pack-objects|index-pack)["'`]|\bgit\s+(?:clone|archive|fetch|push|upload-pack|receive-pack|rev-parse|commit-tree|update-index|read-tree|pack-objects|index-pack)\b)/i, message: "生产代码禁止把 Git CLI 命令作为运行时实现" },
-  { name: "git-package", pattern: /\b(?:git-lfs|openssh-client)\b|\b(?:apt-get|apk)\s+[^\n]*\bgit\b/i, message: "生产镜像禁止把 Git、Git LFS 或 openssh-client 作为运行时依赖" },
+  { name: "git-command-string", pattern: /(?:["'`]git["'`][,)]\s*["'`](?:clone|archive|fetch|push|upload-pack|receive-pack|rev-parse|commit-tree|update-index|read-tree|pack-objects|index-pack|lfs)["'`]|\bgit\s+(?:clone|archive|fetch|push|upload-pack|receive-pack|rev-parse|commit-tree|update-index|read-tree|pack-objects|index-pack|lfs)\b)/i, message: "生产代码禁止把 Git CLI 命令作为运行时实现" },
+  { name: "git-package", pattern: /\b(?:git|git-lfs|openssh-client)\b/i, message: "生产镜像禁止把 Git、Git LFS 或 openssh-client 作为运行时依赖" },
 ];
 
 function scanFiles(root: string): string[] {
@@ -39,6 +39,7 @@ export function nativeGitPolicyProblems(root: string): string[] {
     const lines = readFileSync(file, "utf8").split(/\r?\n/);
     for (const [index, line] of lines.entries()) {
       for (const rule of rules) {
+        if (rule.name === "git-package" && !/\.Containerfile$/i.test(path)) continue;
         if (rule.pattern.test(line)) problems.push(`${path}:${index + 1} ${rule.name} ${rule.message}`);
       }
     }

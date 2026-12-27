@@ -1270,11 +1270,16 @@ set until its soundness and elaboration stages are accepted.
 | MRL-DEP-MODULE-IMPORT | dependent module resolution | A dependent module import is missing, cyclic, outside the resolver root, or not yet admitted |
 | MRL-IND-DECL | inductive kernel declaration | An inductive declaration is malformed |
 | MRL-IND-DUP | inductive kernel declaration | An inductive or constructor name is duplicated |
+| MRL-IND-PARAM | inductive kernel declaration | An indexed inductive parameter is missing a valid unique name |
+| MRL-IND-INDEX | inductive kernel declaration | An indexed inductive index is missing a valid unique name or conflicts with another binder |
+| MRL-IND-RESULT | inductive kernel declaration | An indexed constructor has no valid result family application |
 | MRL-IND-FIELD | inductive kernel declaration | An inductive field type is malformed, references an unknown type, or is not universe-valued |
 | MRL-IND-POSITIVITY | inductive kernel declaration | A recursive inductive name occurs in a negative constructor-field position |
 | MRL-IND-UNBOUND | inductive kernel check | An inductive term contains an unbound name |
 | MRL-IND-CONSTRUCTOR | inductive kernel check | A constructor name is unknown |
 | MRL-IND-ARITY | inductive kernel check | A constructor argument count is invalid |
+| MRL-IND-TYPEARGS | inductive kernel check | Constructor parameter or index arguments are missing or have the wrong dependent type |
+| MRL-IND-TERM | inductive kernel check | A family argument or constructor expression cannot be represented as a dependent term |
 | MRL-IND-TYPE | inductive kernel check | An inductive term or constructor field has an invalid type |
 | MRL-IND-SCRUTINEE | inductive kernel check | An eliminator scrutinee is not a known inductive value |
 | MRL-IND-PATTERN | inductive kernel check | An eliminator pattern is invalid |
@@ -1282,6 +1287,7 @@ set until its soundness and elaboration stages are accepted.
 | MRL-IND-BRANCH | inductive kernel check | Inductive branches have incompatible types |
 | MRL-IND-IH | inductive kernel check | An induction hypothesis binder is invalid or used outside induction |
 | MRL-IND-MOTIVE | inductive kernel check | An induction has no non-recursive branch from which to establish its result type, or its explicit dependent motive is not a function from the eliminated inductive to a universe-valued type |
+| MRL-IND-TERM | inductive kernel check | A dependent family argument or motive contains an unsupported inductive term |
 | MRL-IND-FUEL | inductive kernel normalization | Inductive normalization exceeded its bounded fuel |
 | MRL-PROOF-ELABORATION | proof elaborator | A proof term needs an expected proposition or cannot be elaborated |
 | MRL-PROOF-UNBOUND | proof elaborator | A proof variable is not present in the proof context |

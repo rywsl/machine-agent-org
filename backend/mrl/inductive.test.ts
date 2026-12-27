@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { parseDependentTerm } from "./dependent";
+import type { DTerm } from "./dependent";
 import { MrlKernelError } from "./kernel";
 import { boolDeclaration, InductiveKernel, natDeclaration, type InductiveCase, type InductiveDeclaration, type InductiveTerm } from "./inductive";
 
@@ -175,4 +176,118 @@ test("match and induction use nested bounded pattern coverage", () => {
     value: { kind: "ctor", name: "some", args: [{ kind: "ctor", name: "true", args: [] }] },
     cases: complete.slice(0, 2),
   })).toThrow(/non-exhaustive/);
+});
+
+const app = (fn: DTerm, arg: DTerm): DTerm => ({ kind: "app", fn, arg });
+const family = (name: string, ...args: DTerm[]): DTerm => args.reduce<DTerm>(app, { kind: "var", name });
+
+test("indexed Vec constructors check parameter and index arguments and return family results", () => {
+  const alpha = { kind: "var", name: "α" } as DTerm;
+  const n = { kind: "var", name: "n" } as DTerm;
+  const vec: InductiveDeclaration = {
+    name: "Vec",
+    parameters: [{ name: "α", type: { kind: "sort", level: 0 } }],
+    indices: [{ name: "n", type: { kind: "var", name: "Nat" } }],
+    constructors: [
+      { name: "vnil", fields: [], result: family("Vec", alpha, { kind: "var", name: "zero" }) },
+      {
+        name: "vcons",
+        fields: [
+          { name: "head", type: alpha },
+          { name: "tail", type: family("Vec", alpha, n) },
+        ],
+        result: family("Vec", alpha, app({ kind: "var", name: "succ" }, n)),
+      },
+    ],
+  };
+  const kernel = new InductiveKernel([natDeclaration, boolDeclaration, vec]);
+  const nil = { kind: "ctor", name: "vnil", args: [], typeArgs: [{ kind: "var", name: "Nat" }, { kind: "ctor", name: "zero", args: [] }] } as InductiveTerm;
+  const nilType = kernel.infer(nil);
+  expect(nilType).toEqual(family("Vec", { kind: "var", name: "Nat" }, { kind: "var", name: "zero" }));
+  const tail = { kind: "var", name: "tail" } as InductiveTerm;
+  const cons = { kind: "ctor", name: "vcons", typeArgs: [{ kind: "var", name: "Nat" }, { kind: "var", name: "n" }], args: [zero, tail] } as InductiveTerm;
+  expect(kernel.infer(cons, new Map([
+    ["n", { kind: "var", name: "Nat" }],
+    ["tail", family("Vec", { kind: "var", name: "Nat" }, n)],
+  ]))).toEqual(family("Vec", { kind: "var", name: "Nat" }, app({ kind: "var", name: "succ" }, n)));
+  expect(() => kernel.infer({ ...nil, typeArgs: [{ kind: "ctor", name: "zero", args: [] }, { kind: "ctor", name: "zero", args: [] }] })).toThrow(/type argument/);
+  expect(() => kernel.infer({ ...nil, typeArgs: [{ kind: "var", name: "Nat" }, { kind: "ctor", name: "true", args: [] }] })).toThrow(/type argument/);
+});
+
+test("indexed match instantiates branch field types from the scrutinee family", () => {
+  const alpha = { kind: "var", name: "α" } as DTerm;
+  const n = { kind: "var", name: "n" } as DTerm;
+  const vec: InductiveDeclaration = {
+    name: "Vec2",
+    parameters: [{ name: "α", type: { kind: "sort", level: 0 } }],
+    indices: [{ name: "n", type: { kind: "var", name: "Nat" } }],
+    constructors: [
+      { name: "empty2", fields: [], result: family("Vec2", alpha, { kind: "var", name: "zero" }) },
+      { name: "push2", fields: [{ name: "head", type: alpha }, { name: "tail", type: family("Vec2", alpha, n) }], result: family("Vec2", alpha, app({ kind: "var", name: "succ" }, n)) },
+    ],
+  };
+  const kernel = new InductiveKernel([natDeclaration, boolDeclaration, vec]);
+  const scrutineeType = family("Vec2", { kind: "var", name: "Nat" }, app({ kind: "var", name: "succ" }, { kind: "var", name: "zero" }));
+  const term: InductiveTerm = { kind: "match", scrutinee: { kind: "var", name: "v" }, cases: [
+    { pattern: { constructor: "empty2", binders: [] }, body: zero },
+    { pattern: { constructor: "push2", binders: ["head", "tail"] }, body: { kind: "var", name: "head" } },
+  ] };
+  expect(kernel.infer(term, new Map([["v", scrutineeType]]))).toEqual({ kind: "var", name: "Nat" });
+});
+
+test("indexed dependent induction checks the motive at constructor results", () => {
+  const alpha = { kind: "var", name: "α" } as DTerm;
+  const n = { kind: "var", name: "n" } as DTerm;
+  const vec: InductiveDeclaration = {
+    name: "Vec3",
+    parameters: [{ name: "α", type: { kind: "sort", level: 0 } }],
+    indices: [{ name: "n", type: { kind: "var", name: "Nat" } }],
+    constructors: [
+      { name: "nil3", fields: [], result: family("Vec3", alpha, { kind: "var", name: "zero" }) },
+      { name: "cons3", fields: [{ name: "head", type: alpha }, { name: "tail", type: family("Vec3", alpha, n) }], result: family("Vec3", alpha, app({ kind: "var", name: "succ" }, n)) },
+    ],
+  };
+  const kernel = new InductiveKernel([natDeclaration, boolDeclaration, vec]);
+  const scrutineeType = family("Vec3", { kind: "var", name: "Nat" }, n);
+  const motive = { kind: "lam", param: "v", paramType: scrutineeType, body: { kind: "var", name: "Bool" } } as DTerm;
+  const term: InductiveTerm = { kind: "induction", value: { kind: "var", name: "v" }, motive, cases: [
+    { pattern: { constructor: "nil3", binders: [] }, body: { kind: "ctor", name: "true", args: [] } },
+    { pattern: { constructor: "cons3", binders: ["head", "tail"], inductionBinders: ["ih"] }, body: { kind: "var", name: "ih" } },
+  ] };
+  expect(kernel.infer(term, new Map([["v", scrutineeType], ["n", { kind: "var", name: "Nat" }]]))).toEqual({ kind: "var", name: "Bool" });
+});
+
+test("indexed inductives check family arguments and constructor result indices", () => {
+  const app = (fn: any, arg: any) => ({ kind: "app", fn, arg });
+  const variable = (name: string) => ({ kind: "var", name } as const);
+  const vector: InductiveDeclaration = {
+    name: "Vec",
+    parameters: [{ name: "A", type: { kind: "sort", level: 0 } }],
+    indices: [{ name: "n", type: variable("Nat") }],
+    constructors: [
+      { name: "vnil", fields: [], result: app(app(variable("Vec"), variable("A")), variable("zero")) },
+      {
+        name: "vcons",
+        fields: [
+          { name: "head", type: variable("A") },
+          { name: "tail", type: app(app(variable("Vec"), variable("A")), variable("n")) },
+        ],
+        result: app(app(variable("Vec"), variable("A")), app(variable("succ"), variable("n"))),
+      },
+    ],
+  };
+  const kernel = new InductiveKernel();
+  kernel.add(vector);
+  const boolType = variable("Bool");
+  const zeroValue: InductiveTerm = { kind: "ctor", name: "zero", args: [] };
+  const nil: InductiveTerm = { kind: "ctor", name: "vnil", args: [], typeArgs: [boolType, zeroValue] };
+  expect(kernel.infer(nil)).toEqual(app(app(variable("Vec"), boolType), variable("zero")));
+  expect(kernel.infer({
+    kind: "ctor",
+    name: "vcons",
+    typeArgs: [boolType, zeroValue],
+    args: [{ kind: "ctor", name: "true", args: [] }, nil],
+  })).toEqual(app(app(variable("Vec"), boolType), app(variable("succ"), variable("zero"))));
+  expect(() => kernel.infer({ kind: "ctor", name: "vnil", args: [], typeArgs: [boolType] })).toThrow(/expects 2/);
+  expect(() => kernel.infer({ kind: "ctor", name: "vnil", args: [], typeArgs: [boolType, { kind: "ctor", name: "true", args: [] }] })).toThrow(/wrong type/);
 });

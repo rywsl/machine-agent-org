@@ -135,8 +135,13 @@ function useTabInput(path: string, onError: (message: string) => void, link:Work
   }, [link, locale]);
 
   const change = async () => {
-    if (changing.current || !offer || offer.path !== path || document.hidden) return;
     const held = lease.current;
+    // A control offer can disappear during a state refresh while the browser
+    // still holds a valid human lease. Keep handback available in that window
+    // so a viewer is never stranded with write access until the socket times
+    // out or the page loses focus.
+    if (changing.current || document.hidden || (!held && (!offer || offer.path !== path))) return;
+    if (!held && offer?.path !== path) return;
     const epoch = link.epoch;
     changing.current = true;
     setPhase(held ? "returning" : "taking");
@@ -146,6 +151,7 @@ function useTabInput(path: string, onError: (message: string) => void, link:Work
         await link.command(path + "/handback", {token: held.token}, held.generation);
         if (lease.current === held) lease.current = undefined;
       } else {
+        if (!offer) return;
         const response = await link.command<{token:string}>(path + "/takeover",
           { challenge: offer.challenge, dialogId: offer.dialog }, offer.generation);
         if (epoch === link.epoch && changing.current && !document.hidden && response.token) {
@@ -409,7 +415,7 @@ export function ChromeWorkbench({authorizationId,onClose}:{authorizationId?:stri
         : offer?.owner==="human" ? tr(locale,"他人正在操作") : offer?.owner==="agent" || offer?.owner==="script"
         ? tr(locale,"仅观看 · Agent 正在操作") : tr(locale,"仅观看")}</span>
       <button type="button" className={controlled ? "secondary-button" : "primary-button"}
-        disabled={busy || !offer || (!controlled && offer.owner==="human")} onClick={()=>void change()}>
+        disabled={busy || (!controlled && (!offer || offer.owner==="human"))} onClick={()=>void change()}>
         {controlled ? returnToAgent ? tr(locale,"交还 Agent") : tr(locale,"结束控制") : activePath ? tr(locale,"接管") : tr(locale,"接管浏览器")}
       </button>
     </div>}

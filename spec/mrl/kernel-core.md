@@ -165,8 +165,18 @@ checker requires a function from the eliminated inductive to a universe-valued
 result and checks each constructor branch against that motive instantiated at
 the constructor pattern. Direct recursive fields receive an induction
 hypothesis at the same instantiated motive. This remains a small dependent
-elimination slice. It does not infer motives, support indexed families,
-generate general recursors, or provide Lean4 dependent eliminator semantics.
+elimination slice. It does not infer motives, generate general recursors, or
+provide Lean4 dependent eliminator semantics.
+
+The current declaration surface also accepts a finite indexed-family slice.
+`parameters` describe uniform family arguments and `indices` describe the
+varying result arguments. Each indexed constructor must provide a `result`
+family application, and constructor terms must provide checked `typeArgs` in
+parameter/index order. Field types and result indices are substituted before
+checking constructor arguments and branch binders. The implementation checks
+family arity and dependent type equality, but it does not infer omitted
+indices, compile equality constraints, or support general dependent pattern
+elaboration.
 
 `InductiveKernel.addMutual` registers a mutually recursive group atomically.
 Constructor field types may refer to any declaration in the same group, and

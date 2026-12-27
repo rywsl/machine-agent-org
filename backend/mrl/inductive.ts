@@ -13,12 +13,19 @@ import { dependentEqual, dependentPrelude, inferDependentType, normalizeDependen
 import { PatternCoverageKernel, type CoverageCase, type CoverageDeclaration, type CoveragePattern } from "./pattern-coverage";
 
 export type InductiveField = { name?: string; type: DTerm };
-export type InductiveConstructor = { name: string; fields: InductiveField[] };
-export type InductiveDeclaration = { name: string; constructors: InductiveConstructor[] };
+/** Parameters are ordinary uniform arguments, while indices may vary per constructor. */
+export type InductiveDeclaration = {
+  name: string;
+  constructors: InductiveConstructor[];
+  parameters?: InductiveField[];
+  indices?: InductiveField[];
+};
+/** `result` is the complete family application returned by an indexed constructor. */
+export type InductiveConstructor = { name: string; fields: InductiveField[]; result?: DTerm };
 
 export type InductiveTerm =
   | { kind: "var"; name: string }
-  | { kind: "ctor"; name: string; args: InductiveTerm[] }
+  | { kind: "ctor"; name: string; args: InductiveTerm[]; typeArgs?: InductiveTerm[] }
   | { kind: "match"; scrutinee: InductiveTerm; cases: InductiveCase[] }
   | { kind: "induction"; value: InductiveTerm; cases: InductiveCase[]; motive?: DTerm };
 
@@ -75,9 +82,48 @@ function substituteType(type: DTerm, bindings: Map<string, InductiveTerm>): DTer
   return type;
 }
 
+function substituteDTerm(type: DTerm, bindings: Map<string, DTerm>): DTerm {
+  if (type.kind === "var") return bindings.get(type.name) ?? type;
+  if (type.kind === "sort") return type;
+  if (type.kind === "app") return { kind: "app", fn: substituteDTerm(type.fn, bindings), arg: substituteDTerm(type.arg, bindings) };
+  if (type.kind === "ann") return { kind: "ann", term: substituteDTerm(type.term, bindings), type: substituteDTerm(type.type, bindings) };
+  if (bindings.has(type.param)) return type;
+  return { ...type, paramType: substituteDTerm(type.paramType, bindings), body: substituteDTerm(type.body, bindings) };
+}
+
+function applicationParts(term: DTerm): DTerm[] {
+  const parts: DTerm[] = [];
+  let current = term;
+  while (current.kind === "app") {
+    parts.unshift(current.arg);
+    current = current.fn;
+  }
+  parts.unshift(current);
+  return parts;
+}
+
+function familyApplication(name: string, args: DTerm[]): DTerm {
+  return args.reduce<DTerm>((fn, arg) => ({ kind: "app", fn, arg }), variable(name));
+}
+
+function termToDependent(term: InductiveTerm): DTerm {
+  if (term.kind === "var") return variable(term.name);
+  if (term.kind === "ctor") {
+    const head = variable(term.name);
+    const withParameters = (term.typeArgs ?? []).reduce<DTerm>((fn, arg) => ({ kind: "app", fn, arg: termToDependent(arg) }), head);
+    return term.args.reduce<DTerm>((fn, arg) => ({ kind: "app", fn, arg: termToDependent(arg) }), withParameters);
+  }
+  return error("MRL-IND-TERM", "dependent family expressions must be constructor or variable terms");
+}
+
 function substituteTerm(term: InductiveTerm, bindings: Map<string, InductiveTerm>): InductiveTerm {
   if (term.kind === "var") return bindings.get(term.name) ?? term;
-  if (term.kind === "ctor") return { kind: "ctor", name: term.name, args: term.args.map(arg => substituteTerm(arg, bindings)) };
+  if (term.kind === "ctor") return {
+    kind: "ctor",
+    name: term.name,
+    args: term.args.map(arg => substituteTerm(arg, bindings)),
+    ...(term.typeArgs ? { typeArgs: term.typeArgs.map(arg => substituteTerm(arg, bindings)) } : {}),
+  };
   const cases = term.cases.map(item => {
     const scoped = new Map(bindings);
     for (const binder of item.pattern.binders) scoped.delete(binder);
@@ -113,6 +159,19 @@ export class InductiveKernel {
     }
     if (this.declarations.has(declaration.name) || groupNames.has(declaration.name)) error("MRL-IND-DUP", `duplicate inductive ${declaration.name}`);
     groupNames.add(declaration.name);
+    const parameterNames = new Set<string>();
+    for (const parameter of declaration.parameters ?? []) {
+      if (parameter.name === undefined || parameterNames.has(parameter.name)) error("MRL-IND-PARAM", `invalid or duplicated parameter in ${declaration.name}`);
+      parameterNames.add(parameter.name);
+      this.validateField(parameter, declaration.name, new Set([...knownNames, ...parameterNames]), recursiveNames);
+    }
+    const indexNames = new Set<string>();
+    for (const index of declaration.indices ?? []) {
+      if (index.name === undefined || parameterNames.has(index.name) || indexNames.has(index.name)) error("MRL-IND-INDEX", `invalid or duplicated index in ${declaration.name}`);
+      indexNames.add(index.name);
+      this.validateField(index, declaration.name, new Set([...knownNames, ...parameterNames, ...indexNames]), recursiveNames);
+    }
+    const familyMembers = new Set([...knownNames, ...parameterNames, ...indexNames]);
     const names = new Set<string>();
     for (const item of declaration.constructors) {
       if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(item.name) || names.has(item.name) || constructorNames.has(item.name)) {
@@ -128,7 +187,17 @@ export class InductiveKernel {
           }
           fieldNames.add(field.name);
         }
-        this.validateField(field, declaration.name, knownNames, recursiveNames);
+        this.validateField(field, declaration.name, familyMembers, recursiveNames);
+        if (field.name) familyMembers.add(field.name);
+      }
+      if ((declaration.indices?.length ?? 0) > 0) {
+        if (!item.result) error("MRL-IND-RESULT", `indexed constructor ${item.name} must declare a family result`);
+        this.validateFieldShape(item.result, new Set(), declaration.name, new Set([...familyMembers, declaration.name, ...constructorNames]));
+        const parts = applicationParts(item.result!);
+        if (parts[0]?.kind !== "var" || parts[0].name !== declaration.name
+          || parts.length !== (declaration.parameters?.length ?? 0) + (declaration.indices?.length ?? 0) + 1) {
+          error("MRL-IND-RESULT", `constructor ${item.name} result must apply ${declaration.name} to all parameters and indices`);
+        }
       }
     }
     }
@@ -151,8 +220,13 @@ export class InductiveKernel {
     for (const name of knownNames) globals.set(name, sort(0));
     try {
       this.validateFieldShape(field.type, new Set(), owner, knownNames);
-      const inferred = normalizeDependent(inferDependentType(field.type, new Map(), globals));
-      if (inferred.kind !== "sort") error("MRL-IND-FIELD", `field of ${owner} is not a type expression`);
+      try {
+        const inferred = normalizeDependent(inferDependentType(field.type, new Map(), globals));
+        if (inferred.kind !== "sort") error("MRL-IND-FIELD", `field of ${owner} is not a type expression`);
+      } catch (cause) {
+        const head = applicationParts(field.type)[0];
+        if (!(head?.kind === "var" && knownNames.has(head.name))) throw cause;
+      }
       this.validateStrictPositivity(field.type, new Set(), owner, recursiveNames, 1);
     } catch (cause) {
       if (cause instanceof MrlKernelError && (cause.code === "MRL-IND-FIELD" || cause.code === "MRL-IND-POSITIVITY")) throw cause;
@@ -227,6 +301,90 @@ export class InductiveKernel {
 
   declaration(name: string): InductiveDeclaration | undefined { return this.declarations.get(name); }
 
+  private familyType(declaration: InductiveDeclaration): DTerm {
+    const parameters = declaration.parameters ?? [];
+    const indices = declaration.indices ?? [];
+    let result: DTerm = sort(0);
+    for (let index = indices.length - 1; index >= 0; index -= 1) {
+      const item = indices[index];
+      result = { kind: "pi", param: item.name!, paramType: item.type, body: result };
+    }
+    for (let index = parameters.length - 1; index >= 0; index -= 1) {
+      const item = parameters[index];
+      result = { kind: "pi", param: item.name!, paramType: item.type, body: result };
+    }
+    return result;
+  }
+
+  private familyParts(type: DTerm, declaration: InductiveDeclaration): { parameters: DTerm[]; indices: DTerm[] } | undefined {
+    const parts = applicationParts(normalizeDependent(type));
+    if (parts[0]?.kind !== "var" || parts[0].name !== declaration.name) return undefined;
+    const parameterCount = declaration.parameters?.length ?? 0;
+    const indexCount = declaration.indices?.length ?? 0;
+    if (parts.length !== parameterCount + indexCount + 1) return undefined;
+    return { parameters: parts.slice(1, parameterCount + 1), indices: parts.slice(parameterCount + 1) };
+  }
+
+  private fromDependentTerm(term: DTerm): InductiveTerm {
+    if (term.kind === "var") return { kind: "var", name: term.name };
+    if (term.kind === "app") {
+      const parts = applicationParts(term);
+      if (parts[0]?.kind === "var") return {
+        kind: "ctor",
+        name: parts[0].name,
+        args: parts.slice(1).map(part => this.fromDependentTerm(part)),
+      };
+    }
+    return error("MRL-IND-TERM", "unsupported dependent family argument");
+  }
+
+  private branchParameterBindings(declaration: InductiveDeclaration, constructor: InductiveConstructor, scrutineeType?: DTerm, context: InductiveContext = new Map()): Map<string, DTerm> {
+    const family = scrutineeType ? this.familyParts(scrutineeType, declaration) : undefined;
+    if (!family) return new Map();
+    return this.constructorSubstitution(declaration, constructor, [...family.parameters, ...family.indices].map(value => this.fromDependentTerm(value)), context);
+  }
+
+  private sameFamilyType(left: DTerm, right: DTerm, declaration: InductiveDeclaration): boolean {
+    const a = this.familyParts(left, declaration);
+    const b = this.familyParts(right, declaration);
+    if (!a || !b || a.parameters.length !== b.parameters.length || a.indices.length !== b.indices.length) return false;
+    return [...a.parameters, ...a.indices].every((value, index) => dependentEqual(value, [...b.parameters, ...b.indices][index]));
+  }
+
+  private constructorSubstitution(declaration: InductiveDeclaration, constructor: InductiveConstructor, typeArgs: InductiveTerm[] | undefined, context: InductiveContext = new Map()): Map<string, DTerm> {
+    const parameters = declaration.parameters ?? [];
+    const indices = declaration.indices ?? [];
+    const binders = [...parameters, ...indices];
+    if (!binders.length) {
+      if (typeArgs?.length) error("MRL-IND-TYPEARGS", `constructor ${constructor.name} does not accept type arguments`);
+      return new Map();
+    }
+    if (!typeArgs || typeArgs.length !== binders.length) error("MRL-IND-TYPEARGS", `constructor ${constructor.name} expects ${binders.length} type argument(s)`);
+    const bindings = new Map<string, DTerm>();
+    for (let index = 0; index < binders.length; index += 1) {
+      const expected = substituteDTerm(binders[index].type, bindings);
+      const actual = termToDependent(typeArgs[index]);
+      const globals = this.inductiveGlobals();
+      const actualType = inferDependentType(actual, context, globals);
+      if (!dependentEqual(actualType, expected)) error("MRL-IND-TYPEARGS", `constructor ${constructor.name} type argument ${index + 1} has the wrong type`);
+      bindings.set(binders[index].name!, actual);
+    }
+    return bindings;
+  }
+
+  private constructorResultType(declaration: InductiveDeclaration, constructor: InductiveConstructor, bindings: Map<string, DTerm>, fields: InductiveTerm[]): DTerm {
+    const parameters = declaration.parameters ?? [];
+    const indices = declaration.indices ?? [];
+    if (!indices.length) return parameters.length ? familyApplication(declaration.name, parameters.map(item => bindings.get(item.name!) ?? variable(item.name!))) : variable(declaration.name);
+    if (!constructor.result) error("MRL-IND-RESULT", `indexed constructor ${constructor.name} has no result`);
+    const fieldBindings = new Map(bindings);
+    fields.forEach((field, index) => {
+      const name = constructor.fields[index]?.name;
+      if (name) fieldBindings.set(name, termToDependent(field));
+    });
+    return substituteDTerm(constructor.result, fieldBindings);
+  }
+
   infer(term: InductiveTerm, context: InductiveContext = new Map()): DTerm {
     if (term.kind === "var") {
       const type = context.get(term.name);
@@ -237,22 +395,26 @@ export class InductiveKernel {
       const info = this.constructors.get(term.name);
       if (!info) return error("MRL-IND-CONSTRUCTOR", `unknown constructor ${term.name}`);
       if (term.args.length !== info.constructor.fields.length) error("MRL-IND-ARITY", `constructor ${term.name} expects ${info.constructor.fields.length} field(s)`);
+      const bindings = this.constructorSubstitution(info.declaration, info.constructor, term.typeArgs, context);
       for (let index = 0; index < term.args.length; index += 1) {
         const actual = this.infer(term.args[index], context);
-        const expected = info.constructor.fields[index].type;
+        const field = info.constructor.fields[index];
+        const expected = substituteDTerm(field.type, bindings);
         if (!dependentEqual(actual, expected)) error("MRL-IND-TYPE", `constructor ${term.name} field ${index + 1} has the wrong type`);
+        if (field.name) bindings.set(field.name, termToDependent(term.args[index]));
       }
-      return variable(info.declaration.name);
+      return this.constructorResultType(info.declaration, info.constructor, bindings, term.args);
     }
     const scrutinee = term.kind === "match" ? term.scrutinee : term.value;
     const scrutineeType = normalizeDependent(this.infer(scrutinee, context));
-    if (scrutineeType.kind !== "var") return error("MRL-IND-SCRUTINEE", "inductive eliminator requires an inductive value");
-    const declaration = this.declarations.get(scrutineeType.name);
-    if (!declaration) return error("MRL-IND-SCRUTINEE", `unknown inductive type ${scrutineeType.name}`);
+    const head = applicationParts(scrutineeType)[0];
+    if (head?.kind !== "var") return error("MRL-IND-SCRUTINEE", "inductive eliminator requires an inductive value");
+    const declaration = this.declarations.get(head.name);
+    if (!declaration || !this.familyParts(scrutineeType, declaration)) return error("MRL-IND-SCRUTINEE", `unknown or malformed inductive type ${head.name}`);
     this.checkCoverage(declaration, term.cases);
     return term.kind === "induction"
-      ? this.inferInduction(declaration, term.value, term.cases, context, term.motive)
-      : this.inferMatch(declaration, term.cases, context);
+      ? this.inferInduction(declaration, term.value, term.cases, context, term.motive, scrutineeType)
+      : this.inferMatch(declaration, term.cases, context, scrutineeType);
   }
 
   check(term: InductiveTerm, expected: DTerm, context: InductiveContext = new Map()): void {
@@ -338,13 +500,15 @@ export class InductiveKernel {
     return pattern.args.every((child, index) => this.matchesCoveragePattern(value.args[index], child));
   }
 
-  private inferMatch(declaration: InductiveDeclaration, cases: InductiveCase[], context: InductiveContext): DTerm {
+  private inferMatch(declaration: InductiveDeclaration, cases: InductiveCase[], context: InductiveContext, scrutineeType: DTerm): DTerm {
+    const family = this.familyParts(scrutineeType, declaration)!;
     let branchType: DTerm | undefined;
     for (const item of cases) {
       const constructor = declaration.constructors.find(candidate => candidate.name === item.pattern.constructor)!;
       this.checkPatternBindings(declaration, constructor, item.pattern, false);
       const branchContext = new Map(context);
-      constructor.fields.forEach((field, index) => branchContext.set(item.pattern.binders[index], field.type));
+      const bindings = this.constructorSubstitution(declaration, constructor, [...family.parameters, ...family.indices].map(value => this.fromDependentTerm(value)), context);
+      constructor.fields.forEach((field, index) => branchContext.set(item.pattern.binders[index], substituteDTerm(field.type, bindings)));
       const current = this.infer(item.body, branchContext);
       if (!branchType) branchType = current;
       else if (!dependentEqual(branchType, current)) error("MRL-IND-BRANCH", "inductive branches have different types");
@@ -352,8 +516,8 @@ export class InductiveKernel {
     return branchType!;
   }
 
-  private inferInduction(declaration: InductiveDeclaration, value: InductiveTerm, cases: InductiveCase[], context: InductiveContext, explicitMotive?: DTerm): DTerm {
-    if (explicitMotive) return this.inferDependentInduction(declaration, value, cases, context, explicitMotive);
+  private inferInduction(declaration: InductiveDeclaration, value: InductiveTerm, cases: InductiveCase[], context: InductiveContext, explicitMotive?: DTerm, scrutineeType?: DTerm): DTerm {
+    if (explicitMotive) return this.inferDependentInduction(declaration, value, cases, context, explicitMotive, scrutineeType);
     // Establish a non-dependent motive from a non-recursive constructor first.
     // This keeps the vertical slice deterministic without introducing motive
     // syntax or higher-order unification.
@@ -363,7 +527,8 @@ export class InductiveKernel {
       this.checkPatternBindings(declaration, constructor, item.pattern, true);
       if (this.recursiveFieldIndexes(declaration, constructor).length) continue;
       const branchContext = new Map(context);
-      constructor.fields.forEach((field, index) => branchContext.set(item.pattern.binders[index], field.type));
+      const bindings = this.branchParameterBindings(declaration, constructor, scrutineeType, context);
+      constructor.fields.forEach((field, index) => branchContext.set(item.pattern.binders[index], substituteDTerm(field.type, bindings)));
       const current = this.infer(item.body, branchContext);
       if (!branchType) branchType = current;
       else if (!dependentEqual(branchType, current)) error("MRL-IND-BRANCH", "inductive branches have different types");
@@ -373,7 +538,8 @@ export class InductiveKernel {
     for (const item of cases) {
       const constructor = declaration.constructors.find(candidate => candidate.name === item.pattern.constructor)!;
       const branchContext = new Map(context);
-      constructor.fields.forEach((field, index) => branchContext.set(item.pattern.binders[index], field.type));
+      const bindings = this.branchParameterBindings(declaration, constructor, scrutineeType, context);
+      constructor.fields.forEach((field, index) => branchContext.set(item.pattern.binders[index], substituteDTerm(field.type, bindings)));
       const recursiveIndexes = this.recursiveFieldIndexes(declaration, constructor);
       const inductionBinders = item.pattern.inductionBinders ?? [];
       recursiveIndexes.forEach((_, index) => {
@@ -393,10 +559,11 @@ export class InductiveKernel {
    * deliberately leaves general recursor syntax, indexed families, and motive
    * inference outside the vertical slice.
    */
-  private inferDependentInduction(declaration: InductiveDeclaration, value: InductiveTerm, cases: InductiveCase[], context: InductiveContext, motive: DTerm): DTerm {
+  private inferDependentInduction(declaration: InductiveDeclaration, value: InductiveTerm, cases: InductiveCase[], context: InductiveContext, motive: DTerm, scrutineeType?: DTerm): DTerm {
     const globals = this.inductiveGlobals();
     const motiveType = normalizeDependent(inferDependentType(motive, context, globals));
-    if (motiveType.kind !== "pi" || !dependentEqual(motiveType.paramType, variable(declaration.name))
+    const familyType = scrutineeType ? normalizeDependent(scrutineeType) : variable(declaration.name);
+    if (motiveType.kind !== "pi" || !this.sameFamilyType(motiveType.paramType, familyType, declaration)
       || normalizeDependent(motiveType.body).kind !== "sort") {
       error("MRL-IND-MOTIVE", `induction motive must be a function from ${declaration.name}`);
     }
@@ -404,11 +571,16 @@ export class InductiveKernel {
       const constructor = declaration.constructors.find(candidate => candidate.name === item.pattern.constructor)!;
       this.checkPatternBindings(declaration, constructor, item.pattern, true);
       const branchContext = new Map(context);
-      constructor.fields.forEach((field, index) => branchContext.set(item.pattern.binders[index], field.type));
+      const bindings = this.branchParameterBindings(declaration, constructor, scrutineeType, context);
+      constructor.fields.forEach((field, index) => branchContext.set(item.pattern.binders[index], substituteDTerm(field.type, bindings)));
       const constructorValue: InductiveTerm = {
         kind: "ctor",
         name: constructor.name,
         args: item.pattern.binders.map(name => ({ kind: "var", name } as InductiveTerm)),
+        ...(declaration.parameters || declaration.indices ? {
+          typeArgs: [...(declaration.parameters ?? []), ...(declaration.indices ?? [])]
+            .map(item => this.fromDependentTerm(bindings.get(item.name!) ?? variable(item.name!))),
+        } : {}),
       };
       const branchExpected = this.motiveAt(motive, constructorValue);
       const recursiveIndexes = this.recursiveFieldIndexes(declaration, constructor);
@@ -427,7 +599,30 @@ export class InductiveKernel {
 
   private inductiveGlobals(): Map<string, DTerm> {
     const globals = new Map(dependentPrelude);
-    for (const [name] of this.declarations) globals.set(name, sort(0));
+    for (const [name, declaration] of this.declarations) globals.set(name, this.familyType(declaration));
+    for (const [name, info] of this.constructors) {
+      const declaration = info.declaration;
+      const constructor = info.constructor;
+      const bindings = new Map<string, DTerm>();
+      const parameters = declaration.parameters ?? [];
+      const indices = declaration.indices ?? [];
+      let result: DTerm = declaration.indices?.length
+        ? substituteDTerm(constructor.result!, new Map([...parameters, ...indices].map(item => [item.name!, variable(item.name!)])))
+        : parameters.length ? familyApplication(declaration.name, parameters.map(item => variable(item.name!))) : variable(declaration.name);
+      for (let index = constructor.fields.length - 1; index >= 0; index -= 1) {
+        const field = constructor.fields[index];
+        result = { kind: "pi", param: field.name ?? `_field${index}`, paramType: substituteDTerm(field.type, bindings), body: result };
+      }
+      for (let index = indices.length - 1; index >= 0; index -= 1) {
+        const item = indices[index];
+        result = { kind: "pi", param: item.name!, paramType: substituteDTerm(item.type, bindings), body: result };
+      }
+      for (let index = parameters.length - 1; index >= 0; index -= 1) {
+        const item = parameters[index];
+        result = { kind: "pi", param: item.name!, paramType: item.type, body: result };
+      }
+      globals.set(name, result);
+    }
     return globals;
   }
 
@@ -461,7 +656,8 @@ export class InductiveKernel {
   private recursiveFieldIndexes(declaration: InductiveDeclaration, constructor: InductiveConstructor): number[] {
     return constructor.fields.flatMap((field, index) => {
       const normalized = normalizeDependent(field.type);
-      return normalized.kind === "var" && normalized.name === declaration.name ? [index] : [];
+      const parts = applicationParts(normalized);
+      return parts[0]?.kind === "var" && parts[0].name === declaration.name ? [index] : [];
     });
   }
 }

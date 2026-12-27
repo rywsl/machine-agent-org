@@ -1,5 +1,6 @@
-import { createHash, createPublicKey, verify as cryptoVerify, timingSafeEqual, type KeyObject } from "node:crypto";
+import { createHash, createPublicKey, verify as cryptoVerify, type KeyObject } from "node:crypto";
 import type { CommitObject } from "./types";
+import { readSshString, readSshU32, sshMpint, sshString } from "./ssh/wire";
 
 export type GitSignaturePolicy = {
   required?: boolean;
@@ -11,6 +12,8 @@ export type GitSignatureResult = {
   status: "valid" | "unsigned" | "unsupported" | "invalid";
   format?: "sshsig" | "gpgsig";
   algorithm?: string;
+  /** SHA-256 of the trusted public key's DER-encoded SubjectPublicKeyInfo. */
+  keyFingerprint?: string;
   reason?: string;
 };
 
@@ -18,73 +21,119 @@ export interface GitSignatureVerifier {
   verify(commit: Pick<CommitObject, "body" | "headers">, policy?: GitSignaturePolicy): Promise<GitSignatureResult>;
 }
 
-function wireString(value: Uint8Array): Buffer {
-  const result = Buffer.alloc(4 + value.byteLength);
-  result.writeUInt32BE(value.byteLength, 0);
-  Buffer.from(value).copy(result, 4);
-  return result;
-}
-
-function readWireString(value: Buffer, offset: number): { value: Buffer; next: number } {
-  if (offset + 4 > value.length) throw new Error("truncated SSH signature");
-  const length = value.readUInt32BE(offset);
-  const start = offset + 4;
-  const end = start + length;
-  if (end > value.length) throw new Error("truncated SSH signature");
-  return { value: value.subarray(start, end), next: end };
-}
-
-function signatureHeaderValue(commit: Pick<CommitObject, "body" | "headers">, name: "sshsig" | "gpgsig") {
-  const header = commit.headers.find(([key]) => key === name)?.[1];
-  if (header) return header;
-  const boundary = commit.body.indexOf(Buffer.from("\n\n"));
-  if (boundary < 0) return undefined;
-  const lines = commit.body.subarray(0, boundary).toString("utf8").split("\n");
-  const values: string[] = [];
-  let active = false;
-  for (const line of lines) {
-    if (line.startsWith(name + " ")) {
-      values.push(line.slice(name.length + 1)); active = true;
-    } else if (active && line.startsWith(" ")) values.push(line.slice(1));
-    else active = false;
-  }
-  return values.length ? values.join("\n") : undefined;
-}
-
-function unsignedCommitBody(body: Buffer): Buffer {
+// Read the raw object once. Re-encoding the other headers as UTF-8 would
+// change the signed bytes for commits with a different declared encoding.
+function extractSignature(body: Buffer) {
   const boundary = body.indexOf(Buffer.from("\n\n"));
-  if (boundary < 0) return body;
-  const lines = body.subarray(0, boundary).toString("utf8").split("\n");
-  const output: string[] = [];
-  let skip = false;
-  for (const line of lines) {
-    if (/^(?:gpgsig|sshsig) /.test(line)) { skip = true; continue; }
-    if (skip && line.startsWith(" ")) continue;
-    skip = false; output.push(line);
+  if (boundary < 0) throw new Error("missing Git commit header boundary");
+  let signature: { name: string; value: string; unsigned: Buffer } | undefined;
+  for (let offset = 0; offset < boundary;) {
+    const end = body.indexOf(10, offset);
+    const field = body.subarray(offset, Math.min(end, offset + 14)).toString("latin1");
+    const match = /^(gpgsig-sha256|gpgsig|sshsig) /.exec(field);
+    if (!match) { offset = end + 1; continue; }
+    if (signature) throw new Error("ambiguous Git signatures");
+    const start = offset;
+    offset = end + 1;
+    while (offset < boundary && body[offset] === 32) offset = body.indexOf(10, offset) + 1;
+    if (offset - start > 1024 * 1024) throw new Error("Git signature is too large");
+    const value = body.subarray(start + match[0].length, offset - 1).toString("latin1").replace(/\n /g, "\n");
+    signature = { name: match[1]!, value, unsigned: Buffer.concat([body.subarray(0, start), body.subarray(offset)]) };
   }
-  return Buffer.concat([Buffer.from(output.join("\n")), Buffer.from("\n\n"), body.subarray(boundary + 2)]);
+  return signature;
 }
 
-function decodeSshSignature(value: string): { algorithm: string; signature: Buffer; namespace: Buffer; reserved: Buffer; hashAlgorithm: string } {
-  const base64 = value.replace(/-----BEGIN SSH SIGNATURE-----/g, "").replace(/-----END SSH SIGNATURE-----/g, "").replace(/\s+/g, "");
-  const wire = Buffer.from(base64, "base64");
-  if (wire.subarray(0, 6).toString("ascii") !== "SSHSIG") throw new Error("invalid SSH signature magic");
-  let offset = 6;
-  const namespace = readWireString(wire, offset); offset = namespace.next;
-  const reserved = readWireString(wire, offset); offset = reserved.next;
-  const hashAlgorithm = readWireString(wire, offset); offset = hashAlgorithm.next;
-  const signatureBlob = readWireString(wire, offset).value;
-  const algorithm = readWireString(signatureBlob, 0);
-  const signature = readWireString(signatureBlob, algorithm.next);
-  if (signature.next !== signatureBlob.length) throw new Error("trailing SSH signature data");
-  return { algorithm: algorithm.value.toString("ascii"), signature: signature.value, namespace: namespace.value, reserved: reserved.value, hashAlgorithm: hashAlgorithm.value.toString("ascii") };
+function decodeBase64(text: string): Buffer {
+  const bytes = Buffer.from(text, "base64");
+  if (!bytes.length || bytes.toString("base64") !== text) throw new Error("invalid signature base64");
+  return bytes;
 }
 
-function sshSignedData(namespace: Buffer, reserved: Buffer, hashAlgorithm: string, commit: Buffer): Buffer {
-  const normalized = hashAlgorithm.toLowerCase();
-  if (normalized !== "sha256" && normalized !== "sha512") throw new Error("unsupported SSH signature digest");
-  const digest = normalized === "sha256" ? createHash("sha256").update(commit).digest() : createHash("sha512").update(commit).digest();
-  return Buffer.concat([Buffer.from("SSHSIG"), wireString(namespace), wireString(reserved), wireString(Buffer.from(normalized)), wireString(digest)]);
+function checkWithTrustedKeys(
+  policy: GitSignaturePolicy, format: "sshsig" | "gpgsig", algorithm: string, verify: (key: KeyObject) => boolean,
+): GitSignatureResult {
+  if (policy.allowedAlgorithms && !policy.allowedAlgorithms.includes(algorithm)) {
+    return { status: "unsupported", format, algorithm, reason: "algorithm is not allowed" };
+  }
+  if (!policy.publicKeys?.length) return { status: "unsupported", format, algorithm, reason: "no public key policy" };
+  for (const material of policy.publicKeys) {
+    try {
+      const key = typeof material === "string" ? createPublicKey(material) : material;
+      if (key.type !== "public" || !verify(key)) continue;
+      const der = key.export({ type: "spki", format: "der" });
+      const keyFingerprint = createHash("sha256").update(der).digest("hex");
+      return { status: "valid", format, algorithm, keyFingerprint };
+    } catch { /* A malformed or inapplicable key cannot grant trust. */ }
+  }
+  return { status: "invalid", format, algorithm, reason: "signature verification failed" };
+}
+
+// Compare the complete canonical OpenSSH public-key blob, including its
+// algorithm, against the configured key. The embedded key never grants trust.
+function sshPublicBlob(key: KeyObject, algorithm: string): Buffer | undefined {
+  const jwk = key.export({ format: "jwk" });
+  if (algorithm === "ssh-ed25519" && jwk.kty === "OKP" && jwk.crv === "Ed25519" && jwk.x) {
+    return Buffer.concat([sshString(algorithm), sshString(Buffer.from(jwk.x, "base64url"))]);
+  }
+  if (algorithm === "ecdsa-sha2-nistp256" && jwk.kty === "EC" && jwk.crv === "P-256" && jwk.x && jwk.y) {
+    const point = Buffer.concat([Buffer.from([4]), Buffer.from(jwk.x, "base64url"), Buffer.from(jwk.y, "base64url")]);
+    return Buffer.concat([sshString(algorithm), sshString("nistp256"), sshString(point)]);
+  }
+  if (algorithm.startsWith("rsa-sha2-") && key.asymmetricKeyType === "rsa" && jwk.e && jwk.n) {
+    return Buffer.concat([sshString("ssh-rsa"), sshMpint(Buffer.from(jwk.e, "base64url")), sshMpint(Buffer.from(jwk.n, "base64url"))]);
+  }
+  return undefined;
+}
+
+function leftPad(bytes: Buffer, width: number): Buffer {
+  if (bytes.length > width) throw new Error("oversized signature integer");
+  return Buffer.concat([Buffer.alloc(width - bytes.length), bytes]);
+}
+
+function sshP256Signature(bytes: Buffer) {
+  const r = readSshString(bytes, 0);
+  const s = readSshString(bytes, r.next);
+  if (s.next !== bytes.length) throw new Error("trailing ECDSA signature data");
+  return Buffer.concat([r.value, s.value].map(part => {
+    if (!part.length || part[0] >= 128 || (part[0] === 0 && !(part[1] & 128))) throw new Error("invalid ECDSA mpint");
+    return leftPad(part[0] === 0 ? part.subarray(1) : part, 32);
+  }));
+}
+
+function sshSignature(value: string, commit: Buffer, policy: GitSignaturePolicy): GitSignatureResult {
+  const armor = /^-----BEGIN SSH SIGNATURE-----\r?\n([A-Za-z0-9+/=\r\n]+)\r?\n-----END SSH SIGNATURE-----$/.exec(value.trim());
+  if (!armor) throw new Error("invalid SSH signature armor");
+  const wire = decodeBase64(armor[1]!.replace(/[\r\n]/g, ""));
+  if (!wire.subarray(0, 6).equals(Buffer.from("SSHSIG"))) throw new Error("invalid SSH signature magic");
+  const version = readSshU32(wire, 6);
+  if (version.value !== 1) return { status: "unsupported", format: "sshsig", reason: "unsupported SSH signature version" };
+  const publicBlob = readSshString(wire, version.next);
+  const namespace = readSshString(wire, publicBlob.next);
+  const reserved = readSshString(wire, namespace.next);
+  const hash = readSshString(wire, reserved.next);
+  const blob = readSshString(wire, hash.next);
+  if (blob.next !== wire.length || !namespace.value.equals(Buffer.from("git")) || reserved.value.length) {
+    throw new Error("invalid Git SSH signature envelope");
+  }
+  const hashName = hash.value.toString("latin1");
+  if (hashName !== "sha256" && hashName !== "sha512") return { status: "unsupported", format: "sshsig", reason: "unsupported SSH signature digest" };
+  const name = readSshString(blob.value, 0);
+  const signature = readSshString(blob.value, name.next);
+  if (signature.next !== blob.value.length) throw new Error("trailing SSH signature data");
+  const algorithm = name.value.toString("latin1");
+  if (!["ssh-ed25519", "ecdsa-sha2-nistp256", "rsa-sha2-256", "rsa-sha2-512"].includes(algorithm)) {
+    return { status: "unsupported", format: "sshsig", reason: "unsupported SSH signature algorithm" };
+  }
+  const digest = createHash(hashName).update(commit).digest();
+  const data = Buffer.concat([Buffer.from("SSHSIG"), wire.subarray(publicBlob.next, hash.next), sshString(digest)]);
+  return checkWithTrustedKeys(policy, "sshsig", algorithm, key => {
+    if (!sshPublicBlob(key, algorithm)?.equals(publicBlob.value)) return false;
+    if (algorithm === "ssh-ed25519") return cryptoVerify(null, data, key, signature.value);
+    if (algorithm === "ecdsa-sha2-nistp256") {
+      return cryptoVerify("sha256", data, { key, dsaEncoding: "ieee-p1363" }, sshP256Signature(signature.value));
+    }
+    return cryptoVerify(algorithm === "rsa-sha2-512" ? "sha512" : "sha256", data, key, signature.value);
+  });
 }
 
 const openPgpHashAlgorithms: Record<number, { name: string; node: string }> = {
@@ -240,27 +289,27 @@ function openPgpSignature(value: string, commit: Buffer, keys: readonly (string 
 
 class DefaultGitSignatureVerifier implements GitSignatureVerifier {
   async verify(commit: Pick<CommitObject, "body" | "headers">, policy: GitSignaturePolicy = {}): Promise<GitSignatureResult> {
-    const sshsig = signatureHeaderValue(commit, "sshsig");
-    const gpgsig = signatureHeaderValue(commit, "gpgsig");
-    if (!sshsig && !gpgsig) return policy.required ? { status: "invalid", reason: "GIT_SIGNATURE_REQUIRED" } : { status: "unsigned" };
-    if (sshsig) {
-      let parsed: ReturnType<typeof decodeSshSignature>;
-      try { parsed = decodeSshSignature(sshsig); } catch (error) { return { status: "invalid", format: "sshsig", reason: error instanceof Error ? error.message : "invalid SSH signature" }; }
-      if (policy.allowedAlgorithms && !policy.allowedAlgorithms.includes(parsed.algorithm)) return { status: "unsupported", format: "sshsig", algorithm: parsed.algorithm, reason: "algorithm is not allowed" };
-      const keys = policy.publicKeys ?? [];
-      if (!keys.length) return { status: "unsupported", format: "sshsig", algorithm: parsed.algorithm, reason: "no public key policy" };
-      let keyError = false;
-      for (const material of keys) {
-        try {
-          const key = typeof material === "string" ? createPublicKey(material) : material;
-          const digest = parsed.algorithm === "rsa-sha2-512" ? "RSA-SHA512" : parsed.algorithm === "rsa-sha2-256" ? "RSA-SHA256" : parsed.algorithm.startsWith("ecdsa-") ? "SHA256" : null;
-          const valid = cryptoVerify(digest, sshSignedData(parsed.namespace, parsed.reserved, parsed.hashAlgorithm, unsignedCommitBody(Buffer.from(commit.body))), key, parsed.signature);
-          if (valid) return { status: "valid", format: "sshsig", algorithm: parsed.algorithm };
-        } catch { keyError = true; }
+    let format: GitSignatureResult["format"];
+    try {
+      const signature = extractSignature(commit.body);
+      const headers = commit.headers.filter(([key]) => key === "sshsig" || key === "gpgsig" || key === "gpgsig-sha256");
+      if (headers.length && (headers.length !== 1 || headers[0]![0] !== signature?.name || headers[0]![1] !== signature?.value)) {
+        throw new Error("inconsistent Git signature headers");
       }
-      return { status: keyError ? "invalid" : "invalid", format: "sshsig", algorithm: parsed.algorithm, reason: "signature verification failed" };
+      if (!signature) return policy.required ? { status: "invalid", reason: "GIT_SIGNATURE_REQUIRED" } : { status: "unsigned" };
+      const { name, value, unsigned } = signature;
+      if (name === "sshsig" || value.startsWith("-----BEGIN SSH SIGNATURE-----")) {
+        format = "sshsig";
+        return sshSignature(value, unsigned, policy);
+      }
+      format = "gpgsig";
+      if (value.startsWith("-----BEGIN ") && !value.startsWith("-----BEGIN PGP SIGNATURE-----")) {
+        return { status: "unsupported", format, reason: "unsupported Git signature format" };
+      }
+      return openPgpSignature(value, unsigned, policy.publicKeys ?? [], policy);
+    } catch (error) {
+      return { status: "invalid", format, reason: error instanceof Error ? error.message : "malformed Git signature" };
     }
-    return openPgpSignature(gpgsig!, unsignedCommitBody(Buffer.from(commit.body)), policy.publicKeys ?? [], policy);
   }
 }
 

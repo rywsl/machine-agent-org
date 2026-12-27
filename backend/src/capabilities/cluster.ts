@@ -257,6 +257,14 @@ export class ClusterCapabilityRegistry {
     // let the later write silently replace the first holder.
     let epoch = 0;
     await this.db.transaction(async tx => {
+      // Re-read the projection inside the same transaction as the lease write.
+      // A revoke or expiry may have committed after the optimistic `active`
+      // check above. Never create a lease for that terminal projection.
+      const current = await tx.query<ProjectionRow>("SELECT * FROM cluster_capability_projections WHERE projection_id=?").get(projectionId);
+      if (!current || current.status !== "active"
+        || current.lease_expires_at && Date.parse(current.lease_expires_at) <= now.getTime()) {
+        throw new FactoryError("CLUSTER_CAPABILITY_NOT_FOUND", "能力投影不存在或已撤销");
+      }
       const existing = await tx.query<LeaseRow>("SELECT * FROM cluster_capability_leases WHERE projection_id=?").get(projectionId);
       if (existing && Date.parse(existing.expires_at) <= now.getTime()) {
         await tx.query("DELETE FROM cluster_capability_leases WHERE projection_id=?").run(projectionId);
@@ -267,8 +275,8 @@ export class ClusterCapabilityRegistry {
       epoch = Number(existing?.epoch ?? 0) + 1;
       await tx.query(`INSERT INTO cluster_capability_leases(projection_id,cluster_id,machine_id,runtime_id,holder_id,kind,epoch,token_digest,expires_at,created_at,updated_at)
         VALUES(?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(projection_id) DO UPDATE SET holder_id=excluded.holder_id,kind=excluded.kind,epoch=excluded.epoch,token_digest=excluded.token_digest,expires_at=excluded.expires_at,updated_at=excluded.updated_at`).run(
-          projectionId, row.cluster_id, row.machine_id, row.runtime_id, holderId, kind, epoch, digest(token), expiresAt, at, at);
-      await this.event({ kind: "lease_acquired", projectionId, clusterId: row.cluster_id, machineId: row.machine_id, runtimeId: row.runtime_id, epoch, at }, tx);
+          projectionId, current.cluster_id, current.machine_id, current.runtime_id, holderId, kind, epoch, digest(token), expiresAt, at, at);
+      await this.event({ kind: "lease_acquired", projectionId, clusterId: current.cluster_id, machineId: current.machine_id, runtimeId: current.runtime_id, epoch, at }, tx);
     });
     return { lease: { projectionId, clusterId: row.cluster_id, machineId: row.machine_id, runtimeId: row.runtime_id, holderId, kind, epoch, expiresAt }, token };
   }

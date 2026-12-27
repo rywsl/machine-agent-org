@@ -10,6 +10,7 @@ import { insertIgnore } from "../sql";
 import { commitSupervisedWrites } from "../machine-supervision";
 import { nativePerceptionTools, type perceptionTools } from "../operator-perception";
 import { Catalog, loadSource } from "./catalog";
+import type { ClusterCapabilityProjectionResolver } from "./cluster";
 import { Mcp2CliCatalogBridge, Mcp2CliLedger } from "../mcp2cli-ledger";
 import { applicationProvider,type ApplicationHost } from "./application";
 import { check, Fault, MAX, obj, own, parse, validate, surfaceRoute, routeSurface, type Source, type Obj, type SurfaceRoute } from "./common";
@@ -18,6 +19,9 @@ type Store = Pick<SqliteStore | AsyncBusinessStore,"db" | "getBusinessUnit"> & P
 type Options = {
   root?: string; store: Store; operator: BusinessUnit; attempt: UnitRun; primaryMachineId?: string;
   synchronous: boolean; native: boolean; script?: boolean; applications?:ApplicationHost; active: () => Promise<boolean> | boolean;
+  /** Resolver is injected by the MAO control plane for reviewed projections.
+   * Leaving it unset fails closed when a source references another node. */
+  clusterResolver?: ClusterCapabilityProjectionResolver;
   runtime?: { machineId: string; transition: (type: import("../machine-lifecycle-contract").MachineRuntimeLifecycleEvent["type"], details?: {
     configurationRef?: string; releaseId?: string; incidentId?: string; reason?: string;
   }) => Promise<unknown>; acquire?: (machineId: string, kind: "inside" | "application_mcp", releaseId?: string, configurationRef?: string) => Promise<{
@@ -215,7 +219,7 @@ export async function prepareInside(options: Options) {
       role: "operator",
       sourceGeneration: entry => `${entry.source.id}:inside:${revision}`,
       shouldLedger: entry => !entry.source.application,
-    }).open();
+    }, options.clusterResolver).open();
     try {
       await verify(options, revision);
       if (runtimeLease) await runtimeLease.ready();

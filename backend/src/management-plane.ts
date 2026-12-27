@@ -18,13 +18,15 @@ import { ResourceManager } from "./management-resources";
 import type { BlobProvider, SecretProvider } from "./providers";
 import { AsyncProviderStateDatabase, type AsyncStateDatabase, type StateDatabase } from "./state-database";
 import { BunSqliteStateProvider } from "./storage-bun-sql";
-import { ClusterCapabilityRegistry, handleClusterCapabilityApi } from "./capabilities/cluster";
+import { ClusterCapabilityRegistry, handleClusterCapabilityApi, type ClusterCapabilityTargetResolver } from "./capabilities/cluster";
 
 type Configuration = {
   releaseStore?:()=>Promise<SqliteStore|AsyncBusinessStore>;
   database:()=>Promise<AsyncStateDatabase>; ownsDatabase?:boolean; root:string; blob:BlobProvider; secret:SecretProvider;
   ledger?:()=>CommandLedger; env:NodeJS.ProcessEnv; notify:(id:string)=>void;
   onMachineHostFailure?:(machineId:string, reason:string)=>Promise<void>|void;
+  /** Host-owned resolver for reviewed cross-MAO capability projections. */
+  clusterCapabilityTargetResolver?: ClusterCapabilityTargetResolver;
 };
 const notFound=()=>new Response(null,{status:404});
 const json=(value:unknown,status=200)=>Response.json(value,{status,headers:{"cache-control":"no-store"}});
@@ -154,7 +156,7 @@ export class ManagementPlane {
       if(!this.stopped) this.gitTimer=setInterval(()=>{
         this.fetching??=syncGit().catch(()=>undefined).finally(()=>{this.fetching=undefined;});
       },60_000);
-      const capabilities = new ClusterCapabilityRegistry(db);
+      const capabilities = new ClusterCapabilityRegistry(db, undefined, this.options.clusterCapabilityTargetResolver);
       await capabilities.open();
       return {db,ledger,resources,plane,git,capabilities};
     } catch (error) {if(this.options.ownsDatabase) await db.close();throw error;}
@@ -188,7 +190,8 @@ export class ManagementPlane {
     return (await this.execution()).upgrade(request,server);
   }
   async admin(request:Request,allowed:boolean) {
-    if(!allowed || request.headers.has("x-mao-host") || /^Node /i.test(request.headers.get("authorization")??""))return json({code:"FORBIDDEN_ROLE"},403);
+    const capabilityRelay = /^\/api\/(?:v1|async)\/capabilities\/(?:relay|lease\/(?:acquire|renew|release))$/.test(new URL(request.url).pathname);
+    if((!allowed && !capabilityRelay) || request.headers.has("x-mao-host") || /^Node /i.test(request.headers.get("authorization")??""))return json({code:"FORBIDDEN_ROLE"},403);
     try {
       const {resources,db,ledger,plane,git,capabilities}=await this.start();
       if(new URL(request.url).pathname.startsWith("/api/v1/git/"))return await (await git()).handle(request,true)??notFound();

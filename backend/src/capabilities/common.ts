@@ -7,6 +7,9 @@ export type SurfaceRoute = Surface | {surface:Surface;allow:string[]};
 export type ClusterCapabilityProjectionRef = {
   projectionId:string; clusterId:string; nodeId:string; runtimeId:string;
   sourceRevision:string; sourceGeneration:string; lifecycleRef:string;
+  /** Optional target metadata supplied by the protected resolver. These fields
+   * are references only and never contain relay credentials. */
+  machineId?:string; sourceId?:string; catalogDigest?:string; connectionEpoch?:number;
 };
 export type Source = {
   id:string; machine:string; protocol:"mcp"|"openapi"|"graphql";
@@ -97,14 +100,18 @@ export function validateSources(list:Source[]){
       /^sha256:[0-9a-f]{64}$/.test(s.application.revision) && Object.keys(s.application).length===4,"BAD_APPLICATION_BINDING");
     if (s.clusterProjection !== undefined) {
       const projection = s.clusterProjection;
-      check(obj(projection) && Object.keys(projection).length === 7
+      check(obj(projection) && Object.keys(projection).every(key => ["projectionId","clusterId","nodeId","runtimeId","sourceRevision","sourceGeneration","lifecycleRef","machineId","sourceId","catalogDigest","connectionEpoch"].includes(key))
         && typeof projection.projectionId === "string" && /^[A-Za-z0-9_.:@/-]{1,191}$/.test(projection.projectionId)
         && typeof projection.clusterId === "string" && /^[A-Za-z0-9_.:@/-]{1,191}$/.test(projection.clusterId)
         && typeof projection.nodeId === "string" && /^[A-Za-z0-9_.:@/-]{1,191}$/.test(projection.nodeId)
         && typeof projection.runtimeId === "string" && /^[A-Za-z0-9_.:@/-]{1,191}$/.test(projection.runtimeId)
         && typeof projection.sourceRevision === "string" && /^[A-Za-z0-9_.:@/-]{1,255}$/.test(projection.sourceRevision)
         && typeof projection.sourceGeneration === "string" && /^[A-Za-z0-9_.:@/-]{1,191}$/.test(projection.sourceGeneration)
-        && typeof projection.lifecycleRef === "string" && /^sha256:[0-9a-f]{64}$/.test(projection.lifecycleRef), "BAD_CLUSTER_PROJECTION");
+        && typeof projection.lifecycleRef === "string" && /^sha256:[0-9a-f]{64}$/.test(projection.lifecycleRef)
+        && (projection.machineId === undefined || (typeof projection.machineId === "string" && safeName(projection.machineId)))
+        && (projection.sourceId === undefined || (typeof projection.sourceId === "string" && safeName(projection.sourceId)))
+        && (projection.catalogDigest === undefined || (typeof projection.catalogDigest === "string" && /^sha256:[0-9a-f]{64}$/.test(projection.catalogDigest)))
+        && (projection.connectionEpoch === undefined || (Number.isSafeInteger(projection.connectionEpoch) && projection.connectionEpoch > 0)), "BAD_CLUSTER_PROJECTION");
       check(!s.url && !s.argv && !s.authorization && !s.application, "BAD_CLUSTER_PROJECTION");
     }
     if(s.argv) check(s.protocol==="mcp"&&!s.url&&!s.authorization&&Array.isArray(s.argv)&&s.argv.length>0&&s.argv.every(v=>typeof v==="string")&&isAbsolute(s.argv[0]),"BAD_STDIO");

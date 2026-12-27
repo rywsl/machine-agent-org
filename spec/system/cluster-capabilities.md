@@ -8,11 +8,13 @@
 
 - 实现：`backend/src/capabilities/cluster.ts#ClusterCapabilityRegistry`
 - 实现：`backend/src/capabilities/cluster.ts#handleClusterCapabilityApi`
+- 实现：`backend/src/capabilities/cluster.ts#clusterCapabilityProvider`
+- 实现：`backend/src/capabilities/cluster.ts#httpClusterCapabilityRelayClient`
 - 接线类型：`backend/src/capabilities/common.ts#ClusterCapabilityProjectionRef`
 
 ## 3. 接口
 
-`register` 建立或更新投影并返回一次性认证凭据，`heartbeat` 校验凭据并推进来源代次，`revoke` 撤销投影。`list` 返回脱敏目录，`listRelayRegistrations` 仅供受保护的 MAO 节点中继读取。租约接口提供单一 holder、epoch、期限和 token fencing。事件接口支持集群或投影筛选及游标读取。
+`register` 建立或更新投影并返回一次性认证凭据，`heartbeat` 校验凭据并推进来源代次，`revoke` 撤销投影。`list` 返回脱敏目录，`listRelayRegistrations` 仅供受保护的 MAO 节点中继读取。租约接口提供单一 holder、epoch、期限和 token fencing。事件接口支持集群或投影筛选及游标读取。`clusterCapabilityProvider` 将 MCP、OpenAPI 和 GraphQL 投影接入统一 `Catalog`，使用受保护 resolver 获取完整投影元数据，不把 relay 凭据写入 `Source`。
 
 ## 4. 数据格式
 
@@ -24,7 +26,9 @@
 2. 来源修订、来源代次、生命周期引用、中继地址或表面变化会推进 `connectionEpoch` 并清理旧租约。
 3. 一个投影同一时间只有一个活动写租约。旧 epoch、错误 holder 或错误 token 均被拒绝。
 4. 撤销和心跳过期会清理租约并写入事件。事件可按集群或投影游标读取。
-5. 本阶段提供 AsyncStateDatabase 本地实现和 fixture API。生产网络接线、远程 Provider 和真实 MAO 集群部署另行接入，不由本组件伪造。
+5. Relay 在每次目录、调用、资源或提示词请求前复核 projection、source revision、source generation、catalog digest、lifecycleRef 和 connection epoch。写调用必须持有当前能力租约。
+6. 写调用按 `projectionId + requestId` 保存目标节点回执。已完成请求只返回原结果，未确定请求返回 reconciliation-required，禁止自动重放。
+7. 本阶段提供 AsyncStateDatabase 本地实现和双节点进程内 fixture。真实 MAO 多进程网络部署仍是独立外部验收，不由本组件伪造。
 
 ## 6. 错误
 
@@ -36,6 +40,10 @@
 - 验收：`backend/tests/capability-registry.test.ts#cluster capability registry persists redacted projections, heartbeats and revocation`
 - 验收：`backend/tests/capability-registry.test.ts#cluster capability registry fences one write lease and records event cursor`
 - 验收：`backend/tests/capability-registry.test.ts#cluster capability fixture API keeps relay credentials behind the protected listing`
+- 验收：`backend/tests/cluster-capability-relay.test.ts#cluster projection relays mcp through the unified Catalog`
+- 验收：`backend/tests/cluster-capability-relay.test.ts#cluster projection relays openapi through the unified Catalog`
+- 验收：`backend/tests/cluster-capability-relay.test.ts#cluster projection relays graphql through the unified Catalog`
+- 验收：`backend/tests/cluster-capability-relay.test.ts#cluster relay fences catalog digest, connection epoch and write lease`
 
 ## 8. 错误示范与正确示范
 
@@ -43,4 +51,4 @@
 
 ## 9. 风险与注意事项
 
-当前 registry 只负责投影身份、租约和台账，不代表目标 capability 已经处于 Machine runtime `ready`。远程 Provider 接入时必须在 relay 调用前复核 lifecycleRef、runtime 状态、sourceRevision、sourceGeneration 和 catalogDigest。
+目标 resolver 仍必须把 Machine runtime `ready`、应用生命周期和协议 Provider 的实际可用性映射到 `ClusterCapabilityTargetResolver`。registry 会在 relay 调用前复核 lifecycleRef、runtime 身份、sourceRevision、sourceGeneration、catalogDigest 和 connectionEpoch，但不会替目标 resolver 猜测 Machine 状态。

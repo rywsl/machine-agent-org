@@ -3,7 +3,7 @@ import { FactoryError } from "../legacy/errors";
 import { randomBearerToken, randomUuid, SystemClock, type Clock } from "../legacy/foundation";
 import type { AsyncStateDatabase } from "../state-database";
 import { validate } from "./common";
-import type { Obj, Provider, Resource, Prompt } from "./common";
+import { validate, type Obj, type Provider, type Resource, type Prompt } from "./common";
 
 export type ClusterCapabilityProtocol = "mcp" | "openapi" | "graphql";
 export type ClusterCapabilityStatus = "active" | "degraded" | "revoked" | "expired";
@@ -28,19 +28,20 @@ export type ClusterCapabilityEvent = { id: string; at: string; kind: ClusterCapa
 export type ClusterCapabilityRelayOperation = "catalog" | "call" | "resource.read" | "resource.subscribe" | "resource.unsubscribe" | "prompt.get";
 export type ClusterCapabilityRelayRequest = {
   operation: ClusterCapabilityRelayOperation; projectionId: string; clusterId: string; nodeId: string; machineId: string;
-  runtimeId: string; sourceId: string; sourceRevision: string; sourceGeneration: string; lifecycleRef: string; connectionEpoch: number;
+  runtimeId: string; sourceId: string; sourceRevision: string; sourceGeneration: string; catalogDigest: string; lifecycleRef: string; connectionEpoch: number;
   authToken?: string; requestId?: string; actionId?: string; surface?: "native" | "cli"; input?: Obj; revision?: string;
   uri?: string; promptName?: string; lease?: { holderId: string; epoch: number; token: string };
 };
 export type ClusterCapabilityRelayCatalog = {
   actions: Array<{ name: string; description: string; input: Obj; effect?: "read" | "write"; revision?: string }>;
-  resources: Resource[]; prompts: Prompt[];
+  resources: Resource[]; prompts: Prompt[]; catalogDigest: string;
 };
 export type ClusterCapabilityTargetResolver = (projection: ClusterCapabilityProjection, operation: ClusterCapabilityRelayOperation) => Promise<Provider | undefined> | Provider | undefined;
 export type ClusterCapabilityProjectionResolver = (projection: import("./common").ClusterCapabilityProjectionRef) => Promise<ClusterCapabilityRelayClient> | ClusterCapabilityRelayClient;
 export type ClusterCapabilityRelayLease = { projectionId: string; holderId: string; epoch: number; token: string; expiresAt: string };
 export type ClusterCapabilityRelayClient = {
   connectionEpoch?: number;
+  registration?: ClusterCapabilityProjection;
   relay: (request: Omit<ClusterCapabilityRelayRequest, "authToken">) => Promise<unknown>;
   acquireLease?: (input?: { holderId?: string; ttlMs?: number }) => Promise<ClusterCapabilityRelayLease>;
   releaseLease?: (lease: ClusterCapabilityRelayLease) => Promise<void>;
@@ -122,6 +123,12 @@ export class ClusterCapabilityRegistry {
         source_generation VARCHAR(192), epoch INTEGER
       );
       CREATE INDEX IF NOT EXISTS cluster_capability_events_scope ON cluster_capability_events(cluster_id,at,id);
+      CREATE TABLE IF NOT EXISTS cluster_capability_relay_calls (
+        projection_id VARCHAR(192) NOT NULL, request_id VARCHAR(255) NOT NULL,
+        action_id VARCHAR(255) NOT NULL, input_digest VARCHAR(255) NOT NULL,
+        status VARCHAR(16) NOT NULL, result_json TEXT, created_at VARCHAR(64) NOT NULL,
+        updated_at VARCHAR(64) NOT NULL, PRIMARY KEY (projection_id, request_id)
+      );
     `);
     return this;
   }
@@ -268,28 +275,53 @@ export class ClusterCapabilityRegistry {
     if (!tokenMatches(row.relay_token_digest, request.authToken)) fail("CLUSTER_CAPABILITY_RELAY_UNAUTHORIZED", "能力中继凭据无效");
     if (request.clusterId !== row.cluster_id || request.nodeId !== row.node_id || request.machineId !== row.machine_id
       || request.runtimeId !== row.runtime_id || request.sourceId !== row.source_id || request.sourceRevision !== row.source_revision
-      || request.sourceGeneration !== row.source_generation || request.lifecycleRef !== row.lifecycle_ref
+      || request.sourceGeneration !== row.source_generation || request.catalogDigest !== row.catalog_digest || request.lifecycleRef !== row.lifecycle_ref
       || request.connectionEpoch !== Number(row.connection_epoch)) fail("CLUSTER_CAPABILITY_PROJECTION_STALE", "能力投影已变更或连接世代不一致");
     if (!this.targetResolver) fail("CLUSTER_CAPABILITY_RELAY_UNAVAILABLE", "目标节点未配置能力中继");
     const provider = await this.targetResolver(this.project(row), request.operation);
     if (!provider) fail("CLUSTER_CAPABILITY_LIFECYCLE_UNAVAILABLE", "目标 Machine 生命周期不可用");
     if (request.operation === "catalog") {
-      return { actions: provider.actions.map(action => ({ name: action.name, description: action.description.slice(0, 500), input: action.input,
+      return { catalogDigest: row.catalog_digest, actions: provider.actions.map(action => ({ name: action.name, description: action.description.slice(0, 500), input: action.input,
         effect: (action.binding as { effect?: "read" | "write" } | undefined)?.effect,
         revision: `sha256:${digest(JSON.stringify([row.source_revision, row.source_generation, action.name, action.input]))}` })), resources: provider.resources ?? [], prompts: provider.prompts ?? [] } satisfies ClusterCapabilityRelayCatalog;
     }
     if (request.operation === "call") {
       const action = provider.actions.find(item => item.name === request.actionId);
-      if (!action || !request.surface || !request.revision || !request.requestId) fail("CLUSTER_CAPABILITY_ACTION_NOT_FOUND", "目标能力不存在");
+      if (!action || !request.surface || !request.revision) fail("CLUSTER_CAPABILITY_ACTION_NOT_FOUND", "目标能力不存在");
       if (!row.surfaces_json || !(JSON.parse(row.surfaces_json).actions as string[]).includes(request.surface)) fail("CLUSTER_CAPABILITY_SURFACE_FORBIDDEN", "动作表面未获授权");
       const effect = (action.binding as { effect?: "read" | "write" } | undefined)?.effect ?? "read";
+      if (effect === "write" && !request.requestId) fail("WRITE_REQUEST_INVALID", "写入能力缺少请求 ID");
       const targetRevision = `sha256:${digest(JSON.stringify([row.source_revision, row.source_generation, action.name, action.input]))}`;
       if (request.revision !== targetRevision) fail("CLUSTER_CAPABILITY_REVISION_STALE", "能力目录版本已变更");
       validate(request.input ?? {}, action.input);
       if (effect === "write") await this.relayLease(row, request.lease);
-      return await action.invoke(request.input ?? {}, request.requestId, { revision: request.revision, sourceGeneration: row.source_generation, requestId: request.requestId });
+      if (effect !== "write") return await action.invoke(request.input ?? {}, request.requestId, { revision: request.revision, sourceGeneration: row.source_generation, requestId: request.requestId });
+      const inputDigest = `sha256:${digest(JSON.stringify({ actionId: action.name, input: request.input ?? {} }))}`;
+      const existing = await this.db.query<{ action_id:string; input_digest:string; status:string; result_json:string|null }>(
+        "SELECT action_id,input_digest,status,result_json FROM cluster_capability_relay_calls WHERE projection_id=? AND request_id=?"
+      ).get(row.projection_id, request.requestId);
+      if (existing) {
+        if (existing.action_id !== action.name || existing.input_digest !== inputDigest) fail("CLUSTER_CAPABILITY_REQUEST_CONFLICT", "请求 ID 已绑定其他参数");
+        if (existing.status === "completed") return existing.result_json === null ? null : JSON.parse(existing.result_json);
+        fail("CLUSTER_CAPABILITY_RECONCILIATION_REQUIRED", "写入请求已有未确定结果");
+      }
+      const now = this.clock.now().toISOString();
+      await this.db.query(`INSERT INTO cluster_capability_relay_calls
+        (projection_id,request_id,action_id,input_digest,status,result_json,created_at,updated_at)
+        VALUES(?,?,?,?,?,?,?,?)`).run(row.projection_id, request.requestId, action.name, inputDigest, "pending", null, now, now);
+      try {
+        const result = await action.invoke(request.input ?? {}, request.requestId, { revision: request.revision, sourceGeneration: row.source_generation, requestId: request.requestId });
+        await this.db.query("UPDATE cluster_capability_relay_calls SET status='completed',result_json=?,updated_at=? WHERE projection_id=? AND request_id=?")
+          .run(JSON.stringify(result === undefined ? null : result), this.clock.now().toISOString(), row.projection_id, request.requestId);
+        return result;
+      } catch (error) {
+        await this.db.query("UPDATE cluster_capability_relay_calls SET status='unknown',updated_at=? WHERE projection_id=? AND request_id=?")
+          .run(this.clock.now().toISOString(), row.projection_id, request.requestId);
+        throw error;
+      }
     }
     if (request.operation === "resource.read" || request.operation === "resource.subscribe" || request.operation === "resource.unsubscribe") {
+      if (!JSON.parse(row.surfaces_json).resources) fail("CLUSTER_CAPABILITY_SURFACE_FORBIDDEN", "资源表面未获授权");
       const uri = required(request.uri, "CLUSTER_CAPABILITY_RESOURCE_INVALID", "资源地址缺失");
       const resource = provider.resources?.find(item => item.uri === uri);
       if (!resource) fail("CLUSTER_CAPABILITY_RESOURCE_NOT_FOUND", "目标资源不存在");
@@ -297,6 +329,7 @@ export class ClusterCapabilityRegistry {
       if (request.operation === "resource.subscribe") { if (!provider.subscribeResource) fail("RESOURCE_SUBSCRIBE_UNAVAILABLE", "资源订阅不可用"); return provider.subscribeResource(uri); }
       if (!provider.unsubscribeResource) fail("RESOURCE_UNSUBSCRIBE_UNAVAILABLE", "资源取消订阅不可用"); return provider.unsubscribeResource(uri);
     }
+    if (!JSON.parse(row.surfaces_json).prompts) fail("CLUSTER_CAPABILITY_SURFACE_FORBIDDEN", "提示词表面未获授权");
     const name = required(request.promptName, "CLUSTER_CAPABILITY_PROMPT_INVALID", "提示词名称缺失");
     if (!provider.prompts?.some(item => item.name === name)) fail("CLUSTER_CAPABILITY_PROMPT_NOT_FOUND", "目标提示词不存在");
     if (!provider.getPrompt) fail("PROMPT_GET_UNAVAILABLE", "提示词读取不可用");
@@ -389,10 +422,12 @@ export function httpClusterCapabilityRelayClient(registration: ClusterCapability
   const projection = registration;
   const base = { projectionId: projection.projectionId, clusterId: projection.clusterId, nodeId: projection.nodeId, machineId: projection.machineId,
     runtimeId: projection.runtimeId, sourceId: projection.sourceId, sourceRevision: projection.sourceRevision, sourceGeneration: projection.sourceGeneration,
+    catalogDigest: projection.catalogDigest,
     lifecycleRef: projection.lifecycleRef, connectionEpoch: projection.connectionEpoch };
   return {
     connectionEpoch: projection.connectionEpoch,
-    relay: async input => request(projection.endpoint, { ...base, ...input, authToken: projection.token }),
+    registration: projection,
+    relay: async input => request(projection.endpoint, { ...input, ...base, authToken: projection.token }),
     acquireLease: async input => {
       const value = await request(leaseEndpoint + "/acquire", { projectionId: projection.projectionId, authToken: projection.token, holderId: input?.holderId ?? "mao-cluster-relay", kind: "agent", ttlMs: input?.ttlMs });
       return { ...value.lease, token: value.token } as ClusterCapabilityRelayLease;
@@ -406,11 +441,21 @@ export async function clusterCapabilityProvider(source: import("./common").Sourc
   const projection = source.clusterProjection;
   if (!projection) throw new FactoryError("CLUSTER_CAPABILITY_INVALID", "缺少集群能力投影");
   const client = await resolver(projection);
-  const base = { projectionId: projection.projectionId, clusterId: projection.clusterId, nodeId: projection.nodeId, machineId: source.machine,
-    runtimeId: projection.runtimeId, sourceId: source.id, sourceRevision: projection.sourceRevision, sourceGeneration: projection.sourceGeneration,
-    lifecycleRef: projection.lifecycleRef, connectionEpoch: client.connectionEpoch ?? 0 };
+  const registration = client.registration;
+  const machineId = registration?.machineId ?? projection.machineId;
+  const sourceId = registration?.sourceId ?? projection.sourceId;
+  const catalogDigest = registration?.catalogDigest ?? projection.catalogDigest;
+  const connectionEpoch = registration?.connectionEpoch ?? projection.connectionEpoch ?? client.connectionEpoch;
+  if (!machineId || !sourceId || !catalogDigest || !connectionEpoch)
+    throw new FactoryError("CLUSTER_CAPABILITY_RESOLVER_METADATA_REQUIRED", "集群能力解析器缺少受保护的投影元数据");
+  if (source.machine !== machineId)
+    throw new FactoryError("CLUSTER_CAPABILITY_MACHINE_MISMATCH", "集群能力投影的 Machine 与来源不一致");
+  const base = { projectionId: projection.projectionId, clusterId: projection.clusterId, nodeId: projection.nodeId, machineId,
+    runtimeId: projection.runtimeId, sourceId, sourceRevision: projection.sourceRevision, sourceGeneration: projection.sourceGeneration,
+    catalogDigest, lifecycleRef: projection.lifecycleRef, connectionEpoch };
   const catalog = await client.relay({ ...base, operation: "catalog" }) as ClusterCapabilityRelayCatalog;
-  if (!catalog || !Array.isArray(catalog.actions)) throw new FactoryError("CLUSTER_CAPABILITY_BAD_CATALOG", "集群能力目录无效");
+  if (!catalog || !Array.isArray(catalog.actions) || catalog.catalogDigest !== catalogDigest)
+    throw new FactoryError("CLUSTER_CAPABILITY_BAD_CATALOG", "集群能力目录无效或摘要不一致");
   let lease: ClusterCapabilityRelayLease | undefined;
   const actions = catalog.actions.filter(action => Object.prototype.hasOwnProperty.call(source.allow, action.name)).map(action => {
     const grant = source.allow[action.name];

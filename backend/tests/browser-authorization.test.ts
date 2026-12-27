@@ -144,6 +144,76 @@ function fixture(send?: typeof fetch) {
   return { store, vault, tabs, dialogs, create, applied, base, native, chrome, closedTabs };
 }
 
+test("desktop select route confirms the host-owned window selection", async () => {
+  const f = fixture();
+  let selected = 0;
+  const desktop = {
+    onChange() {},
+    status: () => "watch",
+    tab: () => undefined,
+    tabs: () => [],
+    matches: () => false,
+    controlStatus: () => "free",
+    frame: async () => { throw new Error("unavailable"); },
+    checkHumanControl() {},
+    claim: async () => ({ token: "unused" }),
+    renew() {},
+    finishControl: async () => {},
+    input: async () => undefined,
+    select: async () => { selected++; },
+    enable: async () => {},
+    disable: async () => {},
+  } as unknown as DesktopControl;
+  const workbench = new BrowserWorkbench(f.chrome, f.store, f.vault, () => {}, { localTest: true, desktop });
+  const access: Parameters<BrowserWorkbench["handle"]>[1] = { admin: true, mailbox: false, canProject: () => true };
+  try {
+    const response = await workbench.handle(new Request(origin + "/api/v1/browser/desktop/select", {
+      method: "POST", headers: { origin, "content-type": "application/json" }, body: "{}",
+    }), access);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ desktop: "watch" });
+    expect(selected).toBe(1);
+  } finally {
+    await workbench.close();
+    f.store.close();
+  }
+});
+
+test("desktop select route maps a pending host selection to a retryable conflict", async () => {
+  const f = fixture();
+  const desktop = {
+    onChange() {},
+    status: () => "selecting",
+    tab: () => undefined,
+    matches: () => false,
+    controlStatus: () => "free",
+    frame: async () => { throw new Error("unavailable"); },
+    checkHumanControl() {},
+    claim: async () => ({ token: "unused" }),
+    renew() {},
+    finishControl: async () => {},
+    input: async () => undefined,
+    select: async () => { throw new FactoryError("CROSSDESK_WINDOW_SELECTION_REQUIRED", "pending"); },
+    enable: async () => {},
+    disable: async () => {},
+  } as unknown as DesktopControl;
+  const workbench = new BrowserWorkbench(f.chrome, f.store, f.vault, () => {}, { localTest: true, desktop });
+  const access: Parameters<BrowserWorkbench["handle"]>[1] = { admin: true, mailbox: false, canProject: () => true };
+  try {
+    const response = await workbench.handle(new Request(origin + "/api/v1/browser/desktop/select", {
+      method: "POST", headers: { origin, "content-type": "application/json" }, body: "{}",
+    }), access);
+    expect(response.status).toBe(409);
+    expect(await response.json()).toEqual({
+      code: "CROSSDESK_WINDOW_SELECTION_REQUIRED",
+      error: "请切换到要共享的 Windows 窗口后，再在 MAO 中确认当前窗口",
+      desktop: "selecting",
+    });
+  } finally {
+    await workbench.close();
+    f.store.close();
+  }
+});
 test("desktop enable returns a safe setup code and current failed status", async () => {
   const f = fixture();
   const desktop = {

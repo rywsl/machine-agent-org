@@ -25,6 +25,14 @@ export type Connection={
 type Input=Record<string,unknown>;
 const forbidden=()=>rejectManagement("GIT_LOGIN_REQUIRED");
 
+function sshIdentityRetryable(error:unknown):boolean {
+  if(!error || typeof error!=="object")return false;
+  const code="code" in error && typeof (error as {code?:unknown}).code === "string" ? (error as {code:string}).code : "";
+  if(code === "GIT_SSH_AGENT_UNAVAILABLE" || code === "GIT_SSH_AGENT_FAILURE")return true;
+  return code === "GIT_SSH_PROTOCOL_INVALID" && error instanceof Error
+    && /user authentication failed|authentication refused|identity rejected/i.test(error.message);
+}
+
 type SshAuthMaterial = Extract<GitAuthMaterial,{kind:"ssh-key"|"ssh-agent"}>;
 type ResolvedSshCredential = { material:SshAuthMaterial; signer:GitSshSigner; hostKeyPolicy:SshHostKeyPolicy };
 type DirectSshTransport = {
@@ -185,6 +193,7 @@ export class GitConnections {
         } catch(error) {
           last=error;
           await rm(attemptRoot,{recursive:true,force:true,maxRetries:4}).catch(()=>undefined);
+          if(!sshIdentityRetryable(error))throw error;
         }
       }
       if(!fetched)throw last??new Error("GIT_TRANSPORT_UNSUPPORTED");
@@ -217,6 +226,8 @@ export class GitConnections {
       if(deploy && Object.prototype.hasOwnProperty.call(data,"hostBinding") && data.hostBinding === undefined)
         rejectManagement("GIT_HOST_GRANT_INVALID");
       const boundDeploy=deploy&&data.hostBinding!==undefined;
+      if(deploy && !boundDeploy && (typeof data.url !== "string" || typeof data.account !== "string"))
+        rejectManagement("GIT_HOST_GRANT_INVALID");
       const deployKeys=boundDeploy
         ? ["repoId","requestId","login","write","hostBinding","ttlSeconds","autoFetchMinutes"]
         : ["repoId","requestId","login","write","hostBinding","ttlSeconds","autoFetchMinutes","url","account","identityId"];
@@ -287,6 +298,7 @@ export class GitConnections {
               selected=credential;
               return oid;
             } catch(error) { last=error; }
+            if(last&&!sshIdentityRetryable(last))throw last;
           }
           throw last??new Error("GIT_TRANSPORT_UNSUPPORTED");
         };

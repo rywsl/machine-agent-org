@@ -187,17 +187,20 @@ export class GitConnections {
       if(op==="fetch") {
         await verify(db);
         const cacheRoot=join(this.gateway.root,"git-transport-cache",repo.id,randomUuid());
-        const auth=await this.authMaterial(repo.id,connection);
-        const fetched=await new HttpGitTransport(this.gateway.http??fetch).fetch(connection.url,auth,cacheRoot);
-        if(!fetched.repository||!fetched.refs)rejectManagement("GIT_TRANSPORT_UNSUPPORTED");
-        await git.importRepository(fetched.repository,[...fetched.refs.values()]);
-        for(const [sourceRef,oid] of fetched.refs) {
-          const branch=sourceRef.replace(/^refs\/heads\//,"");
-          if(branch===sourceRef||!branch)continue;
-          await git.run(["update-ref","refs/remotes/origin/"+branch,oid,repo.refs["refs/remotes/origin/"+branch]??"0".repeat(40)]);
+        try {
+          const auth=await this.authMaterial(repo.id,connection);
+          const fetched=await new HttpGitTransport(this.gateway.http??fetch).fetch(connection.url,auth,cacheRoot);
+          if(!fetched.repository||!fetched.refs)rejectManagement("GIT_TRANSPORT_UNSUPPORTED");
+          await git.importRepository(fetched.repository,[...fetched.refs.values()]);
+          for(const [sourceRef,oid] of fetched.refs) {
+            const branch=sourceRef.replace(/^refs\/heads\//,"");
+            if(branch===sourceRef||!branch)continue;
+            await git.run(["update-ref","refs/remotes/origin/"+branch,oid,repo.refs["refs/remotes/origin/"+branch]??"0".repeat(40)]);
+          }
+          return this.gateway.publish(repo,await git.snapshot("fetch"),"git.fetch",requestId,"administrator",verify);
+        } finally {
+          await rm(cacheRoot,{recursive:true,force:true,maxRetries:4}).catch(()=>undefined);
         }
-        await rm(cacheRoot,{recursive:true,force:true,maxRetries:4});
-        return this.gateway.publish(repo,await git.snapshot("fetch"),"git.fetch",requestId,"administrator",verify);
       }
       return rejectManagement("GIT_TRANSPORT_UNSUPPORTED");
     });

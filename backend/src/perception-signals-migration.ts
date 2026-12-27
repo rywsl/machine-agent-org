@@ -1,0 +1,81 @@
+import type { AsyncStateDatabase, StateDatabase } from "./state-database";
+
+/** Durable schema for MCU signal subscriptions, events and independent deliveries. */
+const perceptionSignalMigrationStatements = [
+`CREATE TABLE IF NOT EXISTS perception_signal_subscriptions (
+  subscription_id VARCHAR(128) PRIMARY KEY,
+  scope_json TEXT NOT NULL,
+  lease_id VARCHAR(128) NOT NULL,
+  surface_id VARCHAR(128) NOT NULL,
+  kind VARCHAR(16) NOT NULL,
+  source_generation VARCHAR(256) NOT NULL,
+  target_json TEXT NOT NULL,
+  condition_json TEXT NOT NULL,
+  debounce_json TEXT NOT NULL,
+  dispatch_json TEXT NOT NULL,
+  merge_window_ms BIGINT NOT NULL,
+  status VARCHAR(32) NOT NULL,
+  baseline VARCHAR(32) NOT NULL,
+  origin VARCHAR(255),
+  max_chain_depth INTEGER NOT NULL,
+  self_trigger_policy VARCHAR(16) NOT NULL,
+  created_at BIGINT NOT NULL,
+  updated_at BIGINT NOT NULL
+);`,
+`CREATE INDEX IF NOT EXISTS perception_signal_subscriptions_scope
+  ON perception_signal_subscriptions(scope_json, source_generation, status);`,
+`CREATE TABLE IF NOT EXISTS perception_signal_events (
+  event_id VARCHAR(128) PRIMARY KEY,
+  subscription_id VARCHAR(128) NOT NULL,
+  event_key VARCHAR(512) NOT NULL,
+  signal VARCHAR(255) NOT NULL,
+  state VARCHAR(16) NOT NULL,
+  priority VARCHAR(2) NOT NULL,
+  source_generation VARCHAR(256) NOT NULL,
+  frame_id BIGINT,
+  structure_revision BIGINT,
+  observed_at BIGINT NOT NULL,
+  causation_id VARCHAR(128),
+  origin VARCHAR(255),
+  chain_depth INTEGER NOT NULL,
+  max_chain_depth INTEGER NOT NULL,
+  coalesced_count BIGINT NOT NULL DEFAULT 0,
+  payload_json TEXT NOT NULL,
+  created_at BIGINT NOT NULL,
+  FOREIGN KEY(subscription_id) REFERENCES perception_signal_subscriptions(subscription_id) ON DELETE CASCADE
+);`,
+`CREATE INDEX IF NOT EXISTS perception_signal_events_subscription
+  ON perception_signal_events(subscription_id, observed_at, event_id);`,
+`CREATE INDEX IF NOT EXISTS perception_signal_events_merge
+  ON perception_signal_events(subscription_id, event_key, observed_at);`,
+`CREATE TABLE IF NOT EXISTS perception_signal_deliveries (
+  delivery_id VARCHAR(128) PRIMARY KEY,
+  event_id VARCHAR(128) NOT NULL,
+  recipient_kind VARCHAR(16) NOT NULL,
+  recipient_id VARCHAR(255) NOT NULL,
+  recipient_session VARCHAR(255),
+  policy VARCHAR(32) NOT NULL,
+  idempotency_key VARCHAR(512) NOT NULL,
+  status VARCHAR(16) NOT NULL,
+  attempts INTEGER NOT NULL DEFAULT 0,
+  next_attempt_at BIGINT,
+  last_error TEXT,
+  created_at BIGINT NOT NULL,
+  updated_at BIGINT NOT NULL,
+  UNIQUE(event_id, recipient_kind, recipient_id, recipient_session),
+  UNIQUE(idempotency_key),
+  FOREIGN KEY(event_id) REFERENCES perception_signal_events(event_id) ON DELETE CASCADE
+);`,
+`CREATE INDEX IF NOT EXISTS perception_signal_deliveries_pending
+  ON perception_signal_deliveries(status, next_attempt_at, created_at);`,
+];
+
+export const perceptionSignalsSchema = perceptionSignalMigrationStatements.join("\n");
+
+export function migratePerceptionSignals(db: StateDatabase): void {
+  for (const statement of perceptionSignalMigrationStatements) db.exec(statement);
+}
+
+export async function migratePerceptionSignalsAsync(db: AsyncStateDatabase): Promise<void> {
+  for (const statement of perceptionSignalMigrationStatements) await db.exec(statement);
+}

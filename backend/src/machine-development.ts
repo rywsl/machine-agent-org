@@ -577,11 +577,18 @@ export class MachineDevelopment {
     const existingRow = existing && await this.row(existing.id);
     if (existing && existingRow) {
       // Opening a legacy Machine from a real Foreman session is an explicit
-      // upgrade. Internal supervisors cannot silently appoint themselves.
+      // upgrade. Internal supervisors use the canonical local Foreman
+      // principal for a pre-lifecycle authored Machine, never themselves.
       if (actor.role === "foreman" && actor.id !== "machine-supervisor") {
         const existingState = JSON.parse(existingRow.state) as MachineDevelopmentState;
         if (!existingState.backupOwner) {
           existingState.backupOwner = lifecycleContext(actor, `business:${systemId}`, existing.id);
+          await this.update(existing.id, existingRow, existingState, actor, projectId);
+        }
+      } else if (actor.id === "machine-supervisor") {
+        const existingState = JSON.parse(existingRow.state) as MachineDevelopmentState;
+        if (!existingState.backupOwner && !existingState.configurationTask && !existingState.runtimeLifecycle && !existingState.localLifecycle) {
+          existingState.backupOwner = canonicalBusinessForeman(systemId);
           await this.update(existing.id, existingRow, existingState, actor, projectId);
         }
       }
@@ -590,7 +597,8 @@ export class MachineDevelopment {
     const machineId = existing?.id ?? `machine-${randomUuid()}`;
     const git = new MachineGit(this.options.root, machineId, this.options.blob, false);
     const backupOwner = actor.role === "foreman" && actor.id !== "machine-supervisor"
-      ? lifecycleContext(actor, `business:${systemId}`, machineId) : undefined;
+      ? lifecycleContext(actor, `business:${systemId}`, machineId)
+      : actor.id === "machine-supervisor" ? canonicalBusinessForeman(systemId) : undefined;
     const state: MachineDevelopmentState = { editors: actor.role === "operator" ? [actor.id] : [], releases: [], decisions: [],
       ...(backupOwner && { backupOwner }) };
     await git.openVersions(state,true);
@@ -1445,6 +1453,14 @@ function lifecycleContext(actor: Pick<MachineActor, "role" | "id">, value: unkno
   const context = value === undefined ? `machine:${machineId}` : detail(value, 192, "配置上下文无效");
   if (!machineIdentifier(context)) machineFailure("MACHINE_CONFIGURATION_INVALID", "配置上下文无效");
   return { role: actor.role, actor: actor.id, context };
+}
+
+/** Existing authored Machines predate lifecycle ownership.  Their one-time
+ * local upgrade is attributed to the canonical local Foreman principal, never
+ * to the internal supervisor actor.  A later explicit Foreman assignment can
+ * replace this principal through the responsibility API. */
+function canonicalBusinessForeman(systemId: string): LifecycleOwner {
+  return { role: "foreman", actor: "foreman", context: `business:${systemId}` };
 }
 
 function localRuntimeConfigurationRef(sourceRef: string): string {

@@ -258,7 +258,7 @@ export class GitConnections {
       scope:"git:"+repo.id,requestId,input:{account:next?.account??null,url:next?.url??null,login:next?.login??null,
         write:next?.write??false,minutes:next?.autoFetchMinutes??0,ttl:data.ttlSeconds??86400,
         ...(next?.hostBinding&&{hostBinding:next.hostBinding}),
-        credential:fingerprint([data.token??null,data.clientId??null,data.privateKey??null,data.installationId??null,data.repositoryId??null,next?.host??null])}},
+        credential:fingerprint([data.token??null,data.clientId??null,data.privateKey??null,data.installationId??null,data.repositoryId??null,next?.host??null,next?.identityId??null])}},
       async({db})=>{
         const current=await loadRepository(db,repo.id,true);
         if(current.generation!==repo.generation)rejectManagement("GIT_REF_MOVED");

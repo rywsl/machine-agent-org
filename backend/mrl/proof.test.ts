@@ -62,6 +62,43 @@ test("MRL responsibility closure rejects an ownerless handoff and a non-terminal
   expect(codes).toContain("MRL-PROOF-RESPONSIBILITY-CLOSURE");
 });
 
+test("MRL responsibility closure rejects missing live deadlines and owner mismatches", () => {
+  const owner = { role: "operator", actor: "op-1" };
+  const foreman = { role: "foreman", actor: "fm-1" };
+  const result = proveResponsibilityClosure({
+    states: [
+      { name: "running", owner, backup: foreman },
+      { name: "repair", owner: foreman, backup: owner },
+      { name: "done", terminal: true },
+    ],
+    transitions: [
+      { from: "running", to: "repair", event: "failure", owner: foreman, handoffTo: owner },
+      { from: "running", to: "done", event: "complete", owner: foreman, deadlineSeconds: 0 },
+    ],
+  });
+  expect(result.ok).toBe(false);
+  const codes = result.obligations.map(item => item.code);
+  expect(codes).toContain("MRL-PROOF-RESPONSIBILITY-DEADLINE");
+  expect(codes).toContain("MRL-PROOF-RESPONSIBILITY-HANDOFF-MISMATCH");
+  expect(codes).toContain("MRL-PROOF-RESPONSIBILITY-OWNER-MISMATCH");
+});
+
+test("MRL responsibility closure requires handoff to match the recoverable target owner", () => {
+  const result = proveResponsibilityClosure({
+    states: [
+      { name: "running", owner: { role: "operator", actor: "op-1" }, backup: { role: "foreman", actor: "fm-1" } },
+      { name: "repair", owner: { role: "foreman", actor: "fm-1" }, backup: { role: "operator", actor: "op-1" } },
+      { name: "done", terminal: true },
+    ],
+    transitions: [
+      { from: "running", to: "repair", event: "failure", handoffTo: { role: "operator", actor: "op-1" }, deadlineSeconds: 30 },
+      { from: "repair", to: "done", event: "complete", owner: { role: "foreman", actor: "fm-1" }, deadlineSeconds: 0 },
+    ],
+  });
+  expect(result.ok).toBe(false);
+  expect(result.obligations.map(item => item.code)).toContain("MRL-PROOF-RESPONSIBILITY-HANDOFF-MISMATCH");
+});
+
 test("MRL responsibility closure rejects active writes under invalidated fences", () => {
   const result = proveResponsibilityClosure({
     states: [

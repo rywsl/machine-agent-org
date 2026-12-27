@@ -138,13 +138,34 @@ export function proveResponsibilityClosure(spec: ResponsibilityClosureSpec): Res
       add("MRL-PROOF-RESPONSIBILITY-TRANSITION-STATE", "failed", `transition ${transition.from} -> ${transition.to} references an undeclared state`);
       continue;
     }
-    if (transition.deadlineSeconds !== undefined && (!Number.isSafeInteger(transition.deadlineSeconds) || transition.deadlineSeconds < 0 || transition.deadlineSeconds === 0 && !to.terminal)) {
+    // Every edge that enters a recoverable state must carry a bounded wake
+    // deadline. A missing deadline is as unsafe as a zero or malformed one,
+    // because the proof would otherwise close a live responsibility case
+    // without an executable wake-up.
+    if (!to.terminal && (transition.deadlineSeconds === undefined
+      || !Number.isSafeInteger(transition.deadlineSeconds)
+      || transition.deadlineSeconds <= 0)) {
+      add("MRL-PROOF-RESPONSIBILITY-DEADLINE", "failed", `transition ${transition.event} has an invalid finite deadline`);
+    } else if (transition.deadlineSeconds !== undefined && (!Number.isSafeInteger(transition.deadlineSeconds)
+      || transition.deadlineSeconds < 0 || transition.deadlineSeconds === 0 && !to.terminal)) {
       add("MRL-PROOF-RESPONSIBILITY-DEADLINE", "failed", `transition ${transition.event} has an invalid finite deadline`);
     }
     if (!to.terminal && !transition.handoffTo) add("MRL-PROOF-RESPONSIBILITY-HANDOFF-MISSING", "failed", `handoff ${transition.event} has no explicit target owner`);
     if (!to.terminal && !validPrincipal(to.owner)) add("MRL-PROOF-RESPONSIBILITY-HANDOFF-OWNER", "failed", `handoff target ${to.name} has no accountable owner`);
-    if (transition.handoffTo && !validPrincipal(transition.handoffTo)) add("MRL-PROOF-RESPONSIBILITY-HANDOFF-INVALID", "failed", `handoff ${transition.event} has an invalid target owner`);
-    if (transition.owner && !validPrincipal(transition.owner)) add("MRL-PROOF-RESPONSIBILITY-OWNER-INVALID", "failed", `transition ${transition.event} has an invalid current owner`);
+    if (transition.handoffTo && !validPrincipal(transition.handoffTo)) {
+      add("MRL-PROOF-RESPONSIBILITY-HANDOFF-INVALID", "failed", `handoff ${transition.event} has an invalid target owner`);
+    } else if (transition.handoffTo && !to.terminal && validPrincipal(to.owner)
+      && (transition.handoffTo.role !== to.owner!.role || transition.handoffTo.actor !== to.owner!.actor)) {
+      add("MRL-PROOF-RESPONSIBILITY-HANDOFF-MISMATCH", "failed", `handoff ${transition.event} does not match target owner ${to.name}`);
+    }
+    if (transition.owner && !validPrincipal(transition.owner)) {
+      add("MRL-PROOF-RESPONSIBILITY-OWNER-INVALID", "failed", `transition ${transition.event} has an invalid current owner`);
+    } else if (transition.owner) {
+      if (!validPrincipal(from.owner)
+        || transition.owner.role !== from.owner!.role || transition.owner.actor !== from.owner!.actor) {
+        add("MRL-PROOF-RESPONSIBILITY-OWNER-MISMATCH", "failed", `transition ${transition.event} does not match source owner ${from.name}`);
+      }
+    }
     const list = edges.get(transition.from) ?? [];
     list.push(transition);
     edges.set(transition.from, list);

@@ -813,15 +813,17 @@ test("backs up and restores a SHA-256 Registry with a relative symlink", { timeo
 }));
 
 test("rejects Registry symlinks that escape the restored tree", { timeout: 120_000 }, async () => inTemporaryDirectory(async (root) => {
-  const source = join(root, "live");
-  const registry = join(root, "sha256-registry");
-  const destination = join(root, "backup");
-  const restoreRoot = join(root, "restored");
-  await sha256RegistryFixture(registry, "../../outside");
-  Context.open(source).close();
-  await createBackup({ root: source, registry }, destination);
-  await expect(restoreBackup(destination, restoreRoot)).rejects.toMatchObject({ code: "BACKUP_CORRUPT" });
-  expect(existsSync(restoreRoot)).toBe(false);
+  for (const [index, symlinkTarget] of ["../../outside", "C:outside", "..\\outside"].entries()) {
+    const source = join(root, `live-${index}`);
+    const registry = join(root, `sha256-registry-${index}`);
+    const destination = join(root, `backup-${index}`);
+    const restoreRoot = join(root, `restored-${index}`);
+    await sha256RegistryFixture(registry, symlinkTarget);
+    Context.open(source).close();
+    await createBackup({ root: source, registry }, destination);
+    await expect(restoreBackup(destination, restoreRoot)).rejects.toMatchObject({ code: "BACKUP_CORRUPT" });
+    expect(existsSync(restoreRoot)).toBe(false);
+  }
 }));
 
 import { MachineGit } from "../src/machine-git";

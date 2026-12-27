@@ -114,7 +114,7 @@ export async function dispatchAuthorRepair(host:Host, job:Job):Promise<"waiting"
     timer=setTimeout(abort,Math.max(0,Date.parse(next)-Date.parse(now())));
   };
   try {
-    if (origin?.contextRef!==row.context_ref || origin.context.unitId!==row.owner_ref ||
+    if (origin?.authorRole === "foreman" || origin?.contextRef!==row.context_ref || origin.context.unitId!==row.owner_ref ||
         origin.context.businessSystemId!==scope.businessSystemId || evidence.policy!==scriptBoundary.revision ||
         evidence.versionId!==job.versionId || origin.originId!==job.originId || origin.entry!==job.entry ||
         idOf(evidence.execution)!==idOf(scope) || await scriptEffectUnknown(db,scope)) unavailable();

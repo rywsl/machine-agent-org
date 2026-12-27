@@ -43,18 +43,19 @@ export function scriptExitWrites(x: Exit): Write[] {
   }
   const id = idOf(["script-exit", scope, x.scriptId, x.revision]);
   const incident = idOf(["script-repair", scope.businessSystemId, origin?.originId ?? x.versionId, x.entry, decision.revision, x.reason]);
-  const owner = decision.responsible === "author" && origin?.context.businessSystemId === scope.businessSystemId
+  const authorRole = origin?.authorRole === "foreman" ? "foreman" : "operator";
+  const owner = decision.responsible === "author" && authorRole === "operator" && origin?.context.businessSystemId === scope.businessSystemId
     ? origin.context : undefined;
   const evidence = canonicalJson({
     policy: decision.revision, scriptId: x.scriptId, versionId: x.versionId, entry: x.entry,
-    origin: origin ?? null, execution: scope, programRevision: x.revision, snapshot: x.snapshot, reason: x.reason,
+    origin: origin ?? null, authorRole, execution: scope, programRevision: x.revision, snapshot: x.snapshot, reason: x.reason,
   });
   return [
     { sql: `INSERT INTO supervised_work(id,business_system_id,unit_run_id,attempt,kind,incident_id,revision,epoch,phase,
         owner_role,owner_ref,context_ref,next_wake_at,deadline,disposition,created_at,updated_at,evidence)
         VALUES(?,?,?,?,?,?,1,1,'offered',?,?,?,?,?,?,?,?,?)`,
       params: [id, scope.businessSystemId, scope.unitRunId, scope.attempt, "script_repair", incident,
-        owner ? "operator" : "foreman", owner?.unitId ?? scope.businessSystemId, owner ? origin!.contextRef : null,
+        owner ? "operator" : "foreman", owner?.unitId ?? scope.businessSystemId, origin?.contextRef ?? null,
         after(at, decision.claimSeconds), after(at, 900), decision.action, at, at, evidence] },
     { sql: `INSERT INTO supervision_events(event_id,work_id,unit_run_id,revision,event_type,created_at,evidence)
         VALUES(?,?,?,1,'boundary_exit',?,?)`, params: [id, id, scope.unitRunId, at, evidence] },

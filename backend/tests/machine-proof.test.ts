@@ -2,7 +2,8 @@ import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { buildRuleProgram } from "../mrl/rules";
 import { scriptBoundary } from "../src/script-boundary";
-import { assertAuthorRepairResponsibility, compileScriptResponsibility, scriptResponsibility } from "../src/script-responsibility";
+import { assertAuthorRepairResponsibility, assertScriptRepairResponsibility, compileScriptResponsibility, scriptResponsibility } from "../src/script-responsibility";
+import { scriptExitWrites } from "../src/machine-supervision";
 
 // Derive the domain separately so deleting an input from the runtime breaks the proof binding.
 function exportDecisions() {
@@ -80,6 +81,27 @@ test("author repair is admitted only by the compiled responsibility policy", () 
     originId: "origin-1", release: "release-1", entry: "main.ts", operatorId: "operator-1",
     contextRef: "ctx-1", businessForeman: "foreman-1",
   })).toMatchObject({ boundary: "inside", role: "operator", actor: "operator-1", context: "ctx-1", dispatch: "script" });
+});
+
+test("Foreman-authored script responsibility stays with the Foreman and never creates an Operator repair owner", () => {
+  expect(assertScriptRepairResponsibility({
+    originId: "origin-foreman", release: "release-1", entry: "hook.ts", authorRole: "foreman",
+    authorId: "foreman-1", contextRef: "ctx-foreman", businessForeman: "foreman-1",
+  })).toMatchObject({ boundary: "inside", role: "foreman", actor: "foreman-1", dispatch: "script" });
+  const writes = scriptExitWrites({
+    scope: { runId: "run-1", unitRunId: "unit-run-1", attempt: 1, unitId: "operator-1", businessSystemId: "business-1" },
+    origin: {
+      originId: "origin-foreman", sourceVersion: "release-1", entry: "hook.ts", entryDigest: `sha256:${"a".repeat(64)}`,
+      context: { runId: "run-1", unitRunId: "unit-run-1", attempt: 1, unitId: "operator-1", businessSystemId: "business-1" },
+      contextRef: "ctx-foreman", codeDigest: `sha256:${"b".repeat(64)}`, authorRole: "foreman",
+    },
+    decision: { action: "repair", responsible: "author", claimSeconds: 30, revision: "sha256:" + "c".repeat(64) },
+    snapshot: `sha256:${"d".repeat(64)}`, versionId: "version-1", scriptId: "script-1", entry: "hook.ts", revision: 1,
+    reason: "missing_output", at: "2026-12-27T00:00:00.000Z",
+  });
+  const insert = writes[0]!.params;
+  expect(insert).toContain("foreman");
+  expect(insert).toContain("business-1");
 });
 
 import { compileResidentPolicy } from "../src/machine-lifecycle";

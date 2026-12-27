@@ -67,6 +67,9 @@ type SkillDocument = {
 export type ScriptOrigin = {
   originId: string; sourceVersion: string; entry: string; entryDigest: string;
   context: OperatorSkillScope; contextRef: string; codeDigest: string;
+  /** The authenticated role that authored the executable revision. Legacy
+   * Operator skill rows omit this field and therefore remain Operator-owned. */
+  authorRole?: "operator" | "foreman";
 };
 function contextRef(scope: Scope) {
   return digest(JSON.stringify(["mao.operator-context/1", scope.businessSystemId, scope.unitId,
@@ -463,7 +466,7 @@ export class OperatorSkills {
     const context = { businessSystemId, unitId, runId, unitRunId, attempt };
     const originId = digest(JSON.stringify(["mao.script-origin/1", author.id, entry, file.digest]));
     return { originId, sourceVersion: author.id, context, contextRef: contextRef(context), entry,
-      entryDigest: file.digest, codeDigest: codeDigest(author.document) };
+      entryDigest: file.digest, codeDigest: codeDigest(author.document), authorRole: "operator" };
   }
 
   /** A verified repair is a narrow exception for one halted entry, never a change to a published release. */

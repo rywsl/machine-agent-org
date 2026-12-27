@@ -41,11 +41,26 @@ export function assertAuthorRepairResponsibility(input: {
   contextRef: string;
   businessForeman: string;
 }) {
+  return assertScriptRepairResponsibility({ ...input, authorRole: "operator", authorId: input.operatorId });
+}
+
+/** Validate the frozen repair owner for either kind of authored script.  A
+ * Foreman-authored script is intentionally accepted only as Foreman-owned and
+ * never routed through an Operator author-repair session. */
+export function assertScriptRepairResponsibility(input: {
+  originId: string;
+  release: string;
+  entry: string;
+  authorRole: "operator" | "foreman";
+  authorId: string;
+  contextRef: string;
+  businessForeman: string;
+}) {
   const decision = scriptResponsibility.decide({
     release: input.release,
     entry: input.entry,
     origin: input.originId,
-    authored: { role: "operator", actor: input.operatorId, context: input.contextRef },
+    authored: { role: input.authorRole, actor: input.authorId, context: input.contextRef },
     contextState: "rebuild",
     businessForeman: { actor: input.businessForeman, context: input.businessForeman },
     phase: "initial",
@@ -54,8 +69,9 @@ export function assertAuthorRepairResponsibility(input: {
     // `repair_script` is an exit-side diagnostic in older frames.
     assessed: "retry_script",
   });
-  if (decision.boundary !== "inside" || decision.role !== "operator" || decision.actor !== input.operatorId
-    || decision.context !== input.contextRef || decision.dispatch !== "script") {
+  const expectedDispatch = "script";
+  if (decision.boundary !== "inside" || decision.role !== input.authorRole || decision.actor !== input.authorId
+    || decision.context !== input.contextRef || decision.dispatch !== expectedDispatch) {
     throw new Error("SCRIPT_RESPONSIBILITY_DENIED");
   }
   return decision;

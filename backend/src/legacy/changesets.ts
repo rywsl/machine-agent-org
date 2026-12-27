@@ -66,34 +66,6 @@ function checkDocument(document: unknown): { document: Data; base: string; inten
   return { document: { ...doc, spec }, base: String(spec.base_epoch), intent: String(spec.intent) };
 }
 
-type GitChild = { exited: Promise<number>; stdout: ReadableStream<Uint8Array>; stderr: ReadableStream<Uint8Array>; kill(signal: number): void };
-const gitRuntime = Bun as unknown as { spawn(argv: string[], options: Record<string, unknown>): GitChild };
-
-async function git(registry: string, args: string[], timeoutMs: number, environment: Record<string, string> = {}, allowed = [0]) {
-  if (timeoutMs <= 0) throw new FactoryError("GIT_FAILED", "Git 命令超时", { command: args[0] });
-  const ambient = Object.fromEntries(Object.entries(process.env).filter((entry): entry is [string, string] =>
-    typeof entry[1] === "string" && !/^GIT_/i.test(entry[0])));
-  const noHooks = process.platform === "win32" ? "NUL" : "/dev/null";
-  const argv = ["git", "-C", registry, "-c", `core.hooksPath=${noHooks}`, "-c", "commit.gpgsign=false", ...args];
-  let child: GitChild;
-  try {
-    child = gitRuntime.spawn(argv, { stdin: "ignore", stdout: "pipe", stderr: "pipe", env: {
-      ...ambient, GIT_TERMINAL_PROMPT: "0", GIT_NO_REPLACE_OBJECTS: "1", GIT_NO_LAZY_FETCH: "1", ...environment,
-    } });
-  } catch {
-    throw new FactoryError("GIT_FAILED", "无法启动 Git", { command: args[0] });
-  }
-  let timeout = false;
-  const timer = setTimeout(() => { timeout = true; child.kill(9); }, timeoutMs);
-  try {
-    const [code, stdout, stderr] = await Promise.all([child.exited, new Response(child.stdout).text(), new Response(child.stderr).text()]);
-    if (timeout || !allowed.includes(code)) {
-      throw new FactoryError("GIT_FAILED", timeout ? "Git 命令超时" : "Git 命令失败", { command: args[0], stderr: stderr.trim().slice(0, 4_000) });
-    }
-    return { code, stdout };
-  } finally { clearTimeout(timer); }
-}
-
 export class ChangeSetStore {
   constructor(readonly context: Context, readonly epochs: EpochStore) {
     const mysql = context.db.dialect === "mysql";
@@ -238,31 +210,33 @@ export class ChangeSetStore {
     const configuredTimeout = config.git_timeout_s;
     const seconds = typeof configuredTimeout === "number" && Number.isFinite(configuredTimeout) && configuredTimeout > 0 ? configuredTimeout : 60;
     const deadline = clock.monotonic() + Math.min(options.timeoutSeconds ?? seconds, seconds);
-    const run = (args: string[], env?: Record<string, string>, allowed?: number[]) => git(this.epochs.registry, args, (deadline - clock.monotonic()) * 1000, env, allowed);
+    const ensureDeadline = () => {
+      if (clock.monotonic() > deadline) throw new FactoryError("GIT_FAILED", "Git 操作超时");
+    };
+    const repository = this.epochs.repository();
     const active = this.epochs.current();
     const stale = () => new FactoryError("CHANGESET_STALE", "基线不是当前 active 或提交不是其后代", { base_epoch: checked.base, active: this.epochs.current() });
-    const resolved = await run(["rev-parse", "--verify", "--end-of-options", `${reference}^{commit}`], undefined, [0, 1, 128]);
-    const source = resolved.stdout.trim();
-    if (resolved.code !== 0 || !gitObjectId.test(source)) throw new FactoryError("COMMIT_NOT_FOUND", "找不到提交", { commit: reference });
+    ensureDeadline();
+    const source = await repository.resolve(`${reference}^{commit}`).catch(() => "");
+    if (!gitObjectId.test(source)) throw new FactoryError("COMMIT_NOT_FOUND", "找不到提交", { commit: reference });
     if (!active.startsWith(checked.base)) throw stale();
-    if ((await run(["merge-base", "--is-ancestor", active, source], undefined, [0, 1])).code !== 0) throw stale();
-    const changedPaths = (await run(["diff", "--name-only", "--no-renames", "-z", active, source])).stdout.split("\0").filter(Boolean);
+    ensureDeadline();
+    if (!await repository.isAncestor(active, source)) throw stale();
+    ensureDeadline();
+    const changedPaths = (await repository.diffTree(active, source)).map(change => change.path);
     const constitution = changedPaths.find((path) => path.startsWith("constitution/"));
     if (constitution) throw new FactoryError("CONSTITUTION_FORBIDDEN", "不能修改宪法", { path: constitution });
     if (!changedPaths.length) throw new FactoryError("CHANGESET_INVALID", "变更是空的", { reason: "empty" });
-    const tree = (await run(["rev-parse", "--verify", `${source}^{tree}`])).stdout.trim();
+    const tree = (await repository.readCommit(source)).tree;
     const time = clock.now();
-    const date = `@${Math.floor(time.getTime() / 1_000)} +0000`;
     const now = utcIso(time);
-    const identity = {
-      GIT_AUTHOR_NAME: "mao-governance", GIT_COMMITTER_NAME: "mao-governance", GIT_AUTHOR_EMAIL: "governance@factory.invalid",
-      GIT_COMMITTER_EMAIL: "governance@factory.invalid", GIT_AUTHOR_DATE: date, GIT_COMMITTER_DATE: date,
-    };
     const id = ids.new("cs");
-    const commit = (await run(["commit-tree", tree, "-p", active, "-m", `changeset: ${id}\n\n${checked.intent}`], identity)).stdout.trim();
+    ensureDeadline();
+    const date = `${Math.floor(time.getTime() / 1_000)} +0000`;
+    const commit = await repository.commit({tree, parents:[active], author:`mao-governance <governance@factory.invalid> ${date}`, message:`changeset: ${id}\n\n${checked.intent}`});
     if (!gitObjectId.test(commit)) throw new FactoryError("GIT_FAILED", "Git 未返回候选提交 ID");
     const ref = `refs/changesets/${id}`;
-    await run(["update-ref", ref, commit, "0".repeat(commit.length)]);
+    await repository.refs.update(ref, commit, null);
     try {
       const runtime = options.by.startsWith("human:") ? null : options.by.startsWith("OperatorRuntime:") ? options.by : `OperatorRuntime:${options.by}`;
       db.transaction(() => {
@@ -275,7 +249,7 @@ export class ChangeSetStore {
         writeGovernanceEvent(db, ids.new("ev"), now, "changeset.proposed", { id, base_epoch: active, source_commit: source, commit, by: options.by });
       }).immediate();
     } catch (error) {
-      await git(this.epochs.registry, ["update-ref", "-d", ref, commit], Math.min(seconds * 1_000, 5_000)).catch(() => {});
+      await repository.refs.delete(ref, commit).catch(() => {});
       throw error;
     }
     return this.get(id);

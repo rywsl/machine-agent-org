@@ -74,7 +74,7 @@ export class EpochStore {
     return store;
   }
 
-  private repository(): GitRepository { return new GitRepository(join(this.registry, ".git")); }
+  repository(): GitRepository { return new GitRepository(join(this.registry, ".git")); }
 
   private async verify(commit: string): Promise<string> {
     try {

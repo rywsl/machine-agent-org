@@ -73,6 +73,14 @@ test("receive-pack request parses command section and leaves pack bytes intact",
   expect(parsed.pack).toEqual(pack);
 });
 
+test("receive-pack command options preserve NUL-separated capabilities and push options", () => {
+  const pack = Buffer.from("PACK-fixture");
+  const request = buildReceivePackRequest([
+    { oldOid: oid, newOid: next, ref: "refs/heads/main", options: ["report-status", "atomic", "push-option=ci", "skip-ci"] },
+  ], pack);
+  expect(parseReceivePackCommands(request).commands[0]?.options).toEqual(["report-status", "atomic", "push-option=ci", "skip-ci"]);
+});
+
 test("report status and upload-pack response parse protocol results", () => {
   const report = encodePktLines([Buffer.from("unpack ok\n"), Buffer.from("ok refs/heads/main\n"), Buffer.from("ng refs/heads/dev rejected\n"), "flush"]);
   const parsed = parseReportStatus(report);

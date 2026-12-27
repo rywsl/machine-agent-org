@@ -104,11 +104,14 @@ export function parseReceivePackCommands(input: Uint8Array): { commands: Receive
   for (const packet of packets) {
     if (packet.kind !== "data") continue;
     const text = packet.payload.toString("utf8").replace(/\n$/, "");
-    const [oldOid, newOid, rest] = text.split(" ");
-    if (!oid.test(oldOid) || !oid.test(newOid) || !rest?.startsWith("refs/")) protocolError("commands");
-    const nul = rest.indexOf("\0");
-    const ref = nul < 0 ? rest : rest.slice(0, nul);
-    const options = nul < 0 ? [] : rest.slice(nul + 1).split("\0").filter(Boolean);
+    const firstNul = text.indexOf("\0");
+    const commandText = firstNul < 0 ? text : text.slice(0, firstNul);
+    const fields = commandText.split(" ");
+    const [oldOid, newOid, ref] = fields;
+    if (fields.length !== 3 || !oid.test(oldOid) || !oid.test(newOid) || !ref?.startsWith("refs/")) protocolError("commands");
+    const options = firstNul < 0
+      ? []
+      : text.slice(firstNul + 1).split("\0").flatMap(value => value.split(" ")).filter(Boolean);
     commands.push({ oldOid, newOid, ref, options });
   }
   return { commands, pack: bytes.subarray(offset) };

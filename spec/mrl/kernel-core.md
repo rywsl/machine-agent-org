@@ -206,8 +206,10 @@ language syntax.
 ## Stage 10 bounded proof tactics
 
 `backend/mrl/tactics.ts` provides a checked tactic front-end for the dependent
-proof kernel. It accepts only `rfl`, `assumption`, `exact TERM`, and a bounded
-`intro NAME; ...` sequence. Each generated proof term is immediately passed to
+proof kernel. It accepts only `rfl`, `assumption`, `exact TERM`, bounded
+`apply NAME; ...`, and `intro NAME; ...` sequences. `apply` consumes exactly
+one Pi premise so its continuation remains a single deterministic subgoal.
+Each generated proof term is immediately passed to
 the existing proof-term checker, so tactic execution cannot bypass dependent
 typing or definitional equality. Dependent module theorem declarations may use
 these tactics after `by`, and module admission remains atomic on failure.

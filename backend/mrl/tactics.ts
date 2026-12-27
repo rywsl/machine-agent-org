@@ -5,13 +5,16 @@
  * Every generated term is passed through `checkProofTerm`, so this module
  * does not add an untrusted proof escape hatch. The supported script is
  * deliberately small and deterministic: `rfl`, `assumption`, `exact TERM`,
- * and `intro NAME; ...`.
+ * `apply NAME; ...`, and `intro NAME; ...`. `apply` is bounded to one
+ * premise, which keeps the script linear and makes every generated term
+ * explicit.
  */
 
 import { MrlKernelError } from "./errors";
 import {
   dependentEqual,
   normalizeDependent,
+  inferDependentType,
   type DTerm,
   type DependentContext,
   type DependentGlobals,
@@ -58,6 +61,23 @@ function run(parts: string[], expected: DTerm, context: DependentContext, global
     if (rest.length) fail("MRL-TACTIC-SYNTAX", "exact does not take further tactics");
     const proof = parseProofTerm(head.slice("exact ".length).trim());
     checkProofTerm(proof, expected, context, globals);
+    return proof;
+  }
+  if (head.startsWith("apply ")) {
+    const name = head.slice("apply ".length).trim();
+    if (!/^[A-Za-z_][A-Za-z0-9_.]*$/.test(name)) return fail("MRL-TACTIC-SYNTAX", "apply requires a valid proof name");
+    if (!rest.length) return fail("MRL-TACTIC-APPLY", "apply requires a tactic for its premise");
+    const fnType = normalizeDependent(context.get(name) ?? globals.get(name) ?? fail("MRL-TACTIC-APPLY", `unknown proof name ${name}`));
+    if (fnType.kind !== "pi") return fail("MRL-TACTIC-APPLY", `proof ${name} is not applicable`);
+    if (normalizeDependent(fnType.body).kind === "pi") return fail("MRL-TACTIC-APPLY", "bounded apply accepts exactly one premise");
+    const argument = run(rest, fnType.paramType, context, globals);
+    const proof: ProofTerm = { kind: "app", fn: { kind: "var", name }, arg: argument };
+    try {
+      checkProofTerm(proof, expected, context, globals);
+    } catch (error) {
+      if (error instanceof MrlKernelError) return fail("MRL-TACTIC-APPLY", `proof ${name} conclusion does not match the target`);
+      throw error;
+    }
     return proof;
   }
   if (head.startsWith("intro ")) {

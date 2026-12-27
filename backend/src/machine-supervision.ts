@@ -50,14 +50,23 @@ const scriptExitDecisionKeys = new Set(
 );
 
 function responsibilityForExit(x: Exit) {
-  const role = x.origin?.authorRole === "foreman" ? "foreman" : x.origin ? "operator" : "foreman";
-  const actor = x.origin?.context.unitId ?? x.scope.businessSystemId;
-  const context = x.origin?.contextRef ?? x.scope.businessSystemId;
   const business = x.scope.businessSystemId;
+  const role = x.origin?.authorRole === "foreman" ? "foreman" : x.origin ? "operator" : "foreman";
+  // ScriptOrigin carries the execution context. For a Foreman-authored script
+  // that context can belong to the Operator running it, while the persisted
+  // exit owner is still the business Foreman. Bind the MRL frame to that same
+  // accountable principal instead of creating a non-unique proof row.
+  const actor = role === "foreman" ? business : x.origin?.context.unitId ?? business;
+  const context = role === "foreman" ? business : x.origin?.contextRef ?? business;
   const decision = scriptResponsibility.decide({
     release: x.versionId, entry: x.entry, origin: x.origin?.originId ?? x.versionId,
-    authored: { role, actor, context }, contextState: x.decision.responsible === "author" ? "rebuild" : "unavailable",
-    businessForeman: { actor: business, context: business }, phase: "initial", assessed: "unknown",
+    authored: { role, actor, context },
+    // Operator-authored repair can stay in the author context. A Foreman-
+    // authored exit is routed to the business Foreman inbox because the
+    // persisted supervision owner is the business Foreman, even when the
+    // boundary table labels the responsible party as `author`.
+    contextState: x.decision.responsible === "author" && role === "operator" ? "rebuild" : "unavailable",
+    businessForeman: { actor: business, context: business }, phase: "initial", assessed: x.decision.action,
   });
   if (decision.boundary !== "exit") throw new Error("SCRIPT_RESPONSIBILITY_DENIED");
   return decision;
@@ -85,7 +94,7 @@ export function scriptExitWrites(x: Exit): Write[] {
   const owner = decision.responsible === "author" && authorRole === "operator" && origin?.context.businessSystemId === scope.businessSystemId
     ? origin.context : undefined;
   const evidence = canonicalJson({
-    policy: decision.revision, responsibility, scriptId: x.scriptId, versionId: x.versionId, entry: x.entry,
+    policy: decision.revision, assessed: x.decision.action, responsibility, scriptId: x.scriptId, versionId: x.versionId, entry: x.entry,
     origin: origin ?? null, authorRole, execution: scope, programRevision: x.revision, snapshot: x.snapshot, reason: x.reason,
   });
   return [

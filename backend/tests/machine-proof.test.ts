@@ -103,6 +103,11 @@ test("Foreman-authored script responsibility stays with the Foreman and never cr
   const insert = writes[0]!.params;
   expect(insert).toContain("foreman");
   expect(insert).toContain("business-1");
+  const evidence = JSON.parse(String(insert.at(-1)));
+  expect(evidence).toMatchObject({
+    assessed: "repair",
+    responsibility: { boundary: "exit", role: "foreman", actor: "business-1", context: "business-1", dispatch: "foreman_inbox" },
+  });
 });
 
 test("script exit writes reject a forged decision tuple even when the tuple is otherwise valid", () => {

@@ -91,7 +91,23 @@ test("report status and upload-pack response parse protocol results", () => {
   expect(parseUploadPackResponse(response).pack.toString()).toBe("PACK");
 });
 
+test("side-band report status unwraps before status parsing", () => {
+  const report = encodePktLines([Buffer.from("unpack ok\n"), Buffer.from("ok refs/heads/main\n"), "flush"]);
+  const response = Buffer.concat([encodeSideBand(1, report), pktFlush()]);
+  const parsed = parseReportStatus(decodeSideBand(response).pack);
+  expect(parsed.unpack).toBe("ok");
+  expect(parsed.refs.get("refs/heads/main")).toBe("ok");
+});
+
 test("smart HTTP info refs URL preserves origin and replaces query", () => {
-  expect(infoRefsUrl("https://github.com/owner/repo.git?old=1", "git-upload-pack")).toBe("https://github.com/owner/repo.git?service=git-upload-pack");
+  expect(infoRefsUrl("https://github.com/owner/repo.git?old=1", "git-upload-pack")).toBe("https://github.com/owner/repo.git/info/refs?service=git-upload-pack");
+  expect(infoRefsUrl("https://github.com/owner/repo.git/info/refs", "git-receive-pack")).toBe("https://github.com/owner/repo.git/info/refs?service=git-receive-pack");
   expect(() => infoRefsUrl("ssh://github.com/owner/repo", "git-upload-pack")).toThrow("git-protocol-smart-http-remote");
+});
+
+test("receive-pack request carries expected old ref and report-status capabilities", () => {
+  const body = buildReceivePackRequest([{ oldOid: oid, newOid: next, ref: "refs/heads/main" }], Buffer.from("PACKfixture"), ["report-status", "report-status-v2"]);
+  const parsed = parseReceivePackCommands(body);
+  expect(parsed.commands).toEqual([{ oldOid: oid, newOid: next, ref: "refs/heads/main", options: ["report-status", "report-status-v2"] }]);
+  expect(parsed.pack.toString()).toBe("PACKfixture");
 });

@@ -30,7 +30,6 @@ function deterministicPushError(error: unknown): boolean {
     || code === "GIT_REF_INVALID"
     || code === "GIT_PROTOCOL_INVALID"
     || code === "GIT_PROTOCOL_UNSUPPORTED"
-    || code === "GIT_PACK_INVALID"
     || code === "GIT_OBJECT_FORMAT_UNSUPPORTED"
     || code === "GIT_TRANSPORT_UNSUPPORTED"
     || /^GIT_REMOTE_HTTP_4\d\d$/.test(code)

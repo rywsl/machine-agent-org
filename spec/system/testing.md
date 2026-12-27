@@ -186,6 +186,10 @@
 | `backend/tests/git-protocol.test.ts` | Git pkt-line、side-band、advertisement、upload-pack、receive-pack 和 report-status 协议编码、解码及错误边界。 |
 | `backend/tests/git-ssh.test.ts` | SSH Agent 签名、主机密钥固定、SSH 包编码和 Git SSH transport 的安全边界与错误处理。 |
 | `backend/tests/git-sha256-signature.test.ts` | SHA-256 Git 对象签名、规范化内容和 native-free 签名验证边界。 |
+| `backend/tests/git-http-transport.test.ts` | Smart HTTP fetch、push、认证头、report-status 和失败时的 ref 不变。 |
+| `backend/tests/git-sha256-pack.test.ts` | SHA-256 pack、bundle、REF_DELTA/OFS_DELTA、checksum 和 pack-store roundtrip。 |
+| `backend/tests/git-sha256-http.test.ts` | SHA-256 Smart HTTP advertisement、fetch/push OID 协商和 64 字节 ref 命令。 |
+| `backend/tests/git-ssh-tcp.test.ts` | native-free SSH TCP KEX、加密/MAC、publickey auth、session exec 和 host-key policy fixture。 |
 | `backend/tests/capability-resolution.test.ts` | 同步和异步 SANDBOX_GRANT_UNSUPPORTED capability resolution 的结构化动作、运行恢复和无镜像权限边界 |
 | `backend/tests/constitution-action.test.ts` | 同步和异步 Constitution 修改申请卡片、结构化选项和治理边界，不直接写入 Registry |
 | `backend/tests/constitution-governance.test.ts` | 核对默认正文、修改方案与完整草案的厂长对话、发起人、原子签批、生效基线及历史记录迁移 |

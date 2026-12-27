@@ -903,24 +903,38 @@ Git Credential Manager 是外部 helper。核心包不能继续读取它。旧 m
 
 ## 16. 当前验收边界和下一步
 
-### 已闭环能力
+### 已闭环并有定向证据的能力
 
-- 生产目录 `backend/src`、`backend/runtime` 和 `deploy` 已通过 native Git policy，不能探测或启动本机 Git、SSH 或 Credential Manager。
-- 内部 `/git/*.git` Smart HTTP 已通过真实 Git 客户端的 clone、fetch、带注释 tag push、atomic push、非 fast-forward 拒绝和非 atomic 部分接受回归。
-- HTTPS `SourceFetcher` 已接入 TypeScript transport，PAT Basic/Bearer、GitHub/GitLab/self-hosted GitLab remote 解析和身份成功缓存已接通。
-- Machine Git、linked archive、backup/restore、Registry epoch/snapshot、candidate workspace 和 release builder 已迁移到 TypeScript repository API。
-- 运行时镜像已移除 Git、Git LFS 和 `openssh-client` 包，内置 Git capability 和空 PATH smoke 已接入。
+- `backend/src`、`backend/runtime` 和 `deploy` 已通过 `native-git-policy`。生产运行时不探测或启动本机 Git、SSH、Git Credential Manager，容器也不安装 Git、Git LFS 或 `openssh-client`。
+- 内部 `/git/*.git` Smart HTTP 已通过真实客户端回环测试，覆盖 clone、fetch、push、annotated tag、atomic、非 fast-forward、ref 删除和非 atomic partial acceptance。
+- `HttpGitTransport` 已支持标准 `/info/refs` discovery、PAT、SHA-1/SHA-256 OID、receive-pack push、report-status capability 交集、远端二次 observe 和 `deliverGitPush` reconcile。确定性拒绝进入 failed，未知网络效果保留 uncertain。
+- GitHub、GitLab 和 GitLab 自托管 PAT 来源获取、身份成功缓存、Machine Git、linked archive、Registry、changesets、candidate、release 和 structured host ref/pack transfer 已切到 TypeScript repository/transport API。
+- Git repository 已支持 SHA-1/SHA-256 loose object、packed refs、CAS ref transaction rollback、pack v2/v3、OFS_DELTA、REF_DELTA、32 字节 checksum、bundle v3 `@object-format=sha256` 和内部 GitProjection SHA-256 advertisement/service fixture。
+- SSH TCP fixture 已验证版本交换、KEX、host-key pin、NEWKEYS 后 AES-CTR/HMAC、publickey userauth、非零 server channel id、exec、stderr、exit-status、EOF/CLOSE。Unix `SSH_AUTH_SOCK` 和 Windows named-pipe 共享 length-prefixed agent channel 已提供，Unix socket fixture 已通过。
+- OpenPGP v4 RSA 和 SSHSIG Ed25519 commit signature verifier、Registry backup SHA-256、packed/loose object restore、symlink materialization 和跨平台 symlink traversal rejection 已实现并通过定向测试。
 
-### 尚未闭环能力
+### 仍需保留的边界和证据缺口
 
-- `HttpGitTransport` 当前只实现远端 fetch。外部 HTTPS push/reconcile 仍返回 `GIT_TRANSPORT_UNSUPPORTED`，还需要 receive-pack 客户端、report-status-v2、远端 ref 二次确认和 uncertain effect 对账。
-- `SshGitTransport` 当前提供 signer、host-key policy、agent framing 和固定 Git command 合同。KEX、加密 channel、publickey userauth 和 session exec 尚未完成，SSH deploy-key/agent 不能宣称已经替代原生 SSH。
-- SHA-256 loose object、refs、commit/tree OID 和 SSHSIG Ed25519 已有基础实现。SHA-256 pack、bundle、远端协议协商仍返回 unsupported，OpenPGP `gpgsig` 仍需要独立 verifier 或治理迁移。
-- backup 的 SHA-256 Registry 当前稳定返回 `BACKUP_UNSUPPORTED`。symlink 恢复按普通文件物化，尚未承诺原生 symlink 语义。
+- `SshGitTransport` 当前已闭环底层 TCP `exec` 和 agent channel。它还没有把 SSH session 的 stdin/stdout 直接适配为完整的 `GitTransport.discover/fetch/push`，`GitConnections` 对未绑定主机的 SSH 直连仍返回稳定 unsupported。paired-host structured transport 已有独立 ref/pack 路径。
+- SHA-256 repository/core、Smart HTTP 和 GitProjection 已有离线 fixture，但没有真实外部 GitHub/GitLab SHA-256 远端互操作证据。部分历史业务表和 `gitOid` 兼容入口仍按 SHA-1 约束，不能把所有业务 SQL 记录宣称为 64 位 OID 已迁移。
+- OpenPGP 非 RSA、非 v4 signature type 和 Windows named-pipe 实机环境仍返回稳定 unsupported 或缺少实机证据。SSH TCP fixture 是离线协议证据，不替代外部服务器兼容性验收。
+- SourceFetcher checkout 对 symlink 采用受控 materialization 策略，Registry backup restore 保留符号链接。若产品要求源码 checkout 也保持原生 symlink，需要增加独立 materializer 合同和平台测试。
+- 未重复执行此前已失败的全量 `bun run verify:bun`。本轮采用受影响定向测试、`bun run tools/native-git-policy.ts`、`bun run tools/harness.ts docs` 和 backend build 作为当前证据，符合 `AGENTS.md` 的失败后定向复验规则。历史 `output/` 副本中的独立失败不计入生产主目录结论。
 
-### 证据和继续顺序
+### 当前建议的后续顺序
 
-- native Git policy、native-free launcher、Git core/protocol/identity/SHA-256/SSH 定向测试通过。
-- Git gateway 全套定向测试通过，包含真实 Smart HTTP 回环。SourceFetcher 定向测试 47 项通过。
-- Registry epoch 和 factory maintenance 主目录定向测试通过。部分历史 `output/` 副本可能缺少旧文件，产生与本次生产改动无关的测试装载错误，不能据此扩大失败范围。
-- 下一阶段先实现 `HttpGitTransport.push` 和 reconcile，再实现 SSH KEX/session fixture，最后完成 SHA-256 pack/bundle、OpenPGP verifier 和 symlink materializer。完成这些出口条件后才可以宣布“完全替代”。
+1. 为 `SshGitTransport` 增加 duplex session adapter，把 SSH exec 接入 upload-pack/receive-pack 和 GitConnections 的显式 SSH identity resolver。
+2. 在 Linux、macOS、Windows named pipe 和 rootless container 运行空 PATH smoke，补真实外部 Git SHA-256/SSH 互操作。
+3. 为 source checkout symlink 策略、OpenPGP 非 RSA 和 protocol v2 ls-refs/fetch 增加独立合同测试。
+4. 只有上述边界关闭且发布 smoke 全部通过后，才把本方案标题和发布说明改成“完全替代”。
+
+### 当前复现命令
+
+```powershell
+bun test backend/tests/git-core.test.ts backend/tests/git-protocol.test.ts backend/tests/git-http-transport.test.ts backend/tests/git-sha256-http.test.ts backend/tests/git-sha256-pack.test.ts backend/tests/git-sha256-signature.test.ts backend/tests/git-ssh.test.ts backend/tests/git-ssh-tcp.test.ts
+bun test backend/tests/host-git.test.ts backend/tests/git-gateway.test.ts backend/tests/source-fetcher.test.ts
+bun test backend/tests/backup.test.ts -t "SHA-256 Registry|Registry symlinks"
+bun run tools/native-git-policy.ts
+bun run tools/harness.ts docs
+bun build backend/src/index.ts --target bun --outfile output/backend-check.js
+```

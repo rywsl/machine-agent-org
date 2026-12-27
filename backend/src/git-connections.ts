@@ -202,7 +202,13 @@ export class GitConnections {
           await rm(cacheRoot,{recursive:true,force:true,maxRetries:4}).catch(()=>undefined);
         }
       }
-      return rejectManagement("GIT_TRANSPORT_UNSUPPORTED");
+      const auth=await this.authMaterial(repo.id,connection);
+      const transport=new HttpGitTransport(this.gateway.http??fetch);
+      return deliverGitPush(this.gateway.resources,repo,connection,op as "push"|"reconcile",requestId,data,verify,{
+        observe: branch => transport.observe(connection.url,auth,branch),
+        includes: async (ancestor,commit) => git.repository.isAncestor(ancestor,commit).catch(() => false),
+        send: async (branch,commit,expected) => { await transport.push(connection.url,auth,git.repository,branch,commit,expected); },
+      });
     });
   }
 

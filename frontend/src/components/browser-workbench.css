@@ -180,7 +180,7 @@ button.browser-switch:hover:enabled { box-shadow: var(--control-ring); }
 }
 
 .browser-control { display:flex; align-items:center; justify-content:space-between; gap:8px; flex:none; margin:0 0 10px; font-size:13px; color:var(--text-secondary); }
-.browser-page .browser-control button { flex:none; width:auto; height:38px; min-width:86px; max-width:65%; padding:0 16px; line-height:1.1; }
+.browser-page .browser-control button { flex:none; width:auto; height:38px; min-width:86px; max-width:65%; margin:0; padding:0 16px; line-height:1.1; }
 .browser-control span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .browser-viewport canvas[data-controlled=false] { touch-action:auto; cursor:default; pointer-events:none; }
 .browser-window button:disabled { opacity:.42; cursor:default; }

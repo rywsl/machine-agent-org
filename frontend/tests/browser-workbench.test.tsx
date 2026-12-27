@@ -48,6 +48,11 @@ test("Machine browse exposes a page-level Foreman reference before the page icon
   expect(source).toContain('"接管设备"');
 });
 
+test("browser control buttons keep a stable control-bar height across takeover states", () => {
+  const styles = readFileSync(join(import.meta.dir, "../src/components/browser-workbench.css"), "utf8");
+  expect(styles).toContain(".browser-page .browser-control button { flex:none; width:auto; height:38px; min-width:86px; max-width:65%; margin:0;");
+});
+
 test("Operator workbench uses terminal tabs and page-level Foreman reference", () => {
   const source = readFileSync(join(import.meta.dir, "../src/components/OperatorWorkbench.tsx"), "utf8");
   expect(source).toContain("operator-terminal-shell");

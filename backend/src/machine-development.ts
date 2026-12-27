@@ -25,6 +25,7 @@ import {
   type ConfigurationTaskEvent,
   type LifecycleOwner,
 } from "./machine-lifecycle-contract";
+import { createLocalMachineLifecycle, localMachineLifecycleRef, transitionLocalMachineLifecycle, type LocalMachineLifecycleEvent } from "./machine-local-lifecycle";
 import type { CommandLedger } from "./management-command";
 import type { AsyncStateDatabase } from "./state-database";
 import { readResourceTree, resourceTreeIndex, writeResourceTree } from "./resource-tree";
@@ -39,6 +40,7 @@ export type MachineDevelopmentRecord = { machineId: string; businessSystemId: st
 
 const readOperations = new Set(["machine.dev.list", "machine.dev.status", "machine.dev.history", "machine.dev.diff",
   "machine.instance.inspect",
+  "machine.local.inspect",
   "machine.lifecycle.inspect",
   "machine.runtime.inspect",
   "machine.policy.validate","machine.policy.simulate","machine.policy.diff","machine.policy.explain"]);
@@ -47,7 +49,8 @@ const optionsWrite = ["machine.dev.create", "machine.dev.invite", "machine.dev.c
   "machine.lifecycle.create", "machine.lifecycle.transition",
   "machine.runtime.create", "machine.runtime.transition",
   "machine.policy.draft","machine.policy.publish","machine.policy.rollback",
-  "machine.instance.stop","machine.instance.start","machine.instance.restart"];
+  "machine.instance.stop","machine.instance.start","machine.instance.restart",
+  "machine.local.create", "machine.local.transition"];
 export const machineDevelopmentOperations = new Set([...optionsRead, ...optionsWrite]);
 export const isMachineDevelopmentRead = (op: string) => readOperations.has(op);
 
@@ -481,6 +484,31 @@ export class MachineDevelopment {
         runtime: runtime && { ...runtime, ref: machineRuntimeLifecycleRef(runtime) },
         history: (state.runtimeLifecycleHistory ?? []).map(item => ({ ...item, ref: machineRuntimeLifecycleRef(item) })),
       };
+    }
+    if (op === "machine.local.inspect") {
+      const local = state.localLifecycle;
+      return { machineId, local: local && { ...local, ref: localMachineLifecycleRef(local) },
+        history: (state.localLifecycleHistory ?? []).map(item => ({ ...item, ref: localMachineLifecycleRef(item) })) };
+    }
+    if (op === "machine.local.create") {
+      this.requireForeman(actor);
+      if (state.localLifecycle && state.localLifecycle.status !== "removed") machineFailure("MACHINE_CONFIGURATION_CONFLICT", "当前 Machine 已有未移除的本机生命周期");
+      if (state.localLifecycle) state.localLifecycleHistory = [...(state.localLifecycleHistory ?? []), state.localLifecycle].slice(-64);
+      const script = args.script && typeof args.script === "object" && !Array.isArray(args.script) ? args.script as Record<string, unknown> : undefined;
+      const local = createLocalMachineLifecycle({ id: detail(args.lifecycleId ?? args.id, 192, "需要本机生命周期编号"), machineId,
+        owner: lifecycleContext(actor, args.context, machineId), now: this.store.timestamp(), totalDeadline: detail(args.totalDeadline, 64, "需要本机生命周期截止时间"),
+        ...(args.desired !== undefined && { desired: args.desired as "running" | "stopped" }),
+        ...(script && { script: { id: detail(script.id, 192, "脚本编号无效"), author: lifecycleContext({ role: script.authorRole === "foreman" ? "foreman" : "operator", id: detail(script.author, 192, "脚本作者无效") }, detail(script.context ?? args.context, 192, "脚本上下文无效"), machineId), context: detail(script.context ?? args.context, 192, "脚本上下文无效"), commandDigest: detail(script.commandDigest, 192, "脚本摘要无效") } }),
+      });
+      state.localLifecycle = local; await this.update(machineId, row, state, actor, unit.projectId);
+      return { machineId, local: { ...local, ref: localMachineLifecycleRef(local) } };
+    }
+    if (op === "machine.local.transition") {
+      const local = state.localLifecycle; if (!local) machineFailure("MACHINE_CONFIGURATION_UNAVAILABLE", "当前 Machine 没有本机生命周期");
+      const type = args.type; if (!["start", "started", "stop", "stopped", "restart", "fail", "remove", "handoff"].includes(type as string)) machineFailure("MACHINE_CONFIGURATION_INVALID", "本机生命周期事件无效");
+      const event = { type: type as LocalMachineLifecycleEvent["type"], actor: lifecycleContext(actor, local.owner.context, machineId), expectedGeneration: Number(args.expectedGeneration), ...(args.at !== undefined && { at: detail(args.at, 64, "事件时间无效") }), ...(type === "fail" && { incidentId: detail(args.incidentId, 192, "需要故障编号"), reason: detail(args.reason, 1500, "需要失败原因") }), ...(type === "remove" && args.reason !== undefined && { reason: detail(args.reason, 1500, "需要移除原因") }), ...(type === "handoff" && { target: lifecycleContext({ role: "foreman", id: detail(args.targetActor, 192, "需要接手 Foreman 编号") }, args.targetContext ?? `business:${systemId}`, machineId), reason: detail(args.reason, 1500, "需要交接原因") }) } as LocalMachineLifecycleEvent;
+      const next = transitionLocalMachineLifecycle(local, event); state.localLifecycle = next; await this.update(machineId, row, state, actor, unit.projectId);
+      return { machineId, local: { ...next, ref: localMachineLifecycleRef(next) } };
     }
     if (op === "machine.runtime.create") {
       if (state.runtimeLifecycle && state.runtimeLifecycle.status !== "retired") {
@@ -1003,7 +1031,6 @@ export class MachineDevelopment {
     return gitBundleRef ? { gitBundleRef, restored } : undefined;
   }
 }
-
 function canDevelop(actor: MachineActor, state: MachineDevelopmentState) {
   return actor.role !== "operator" || state.editors.includes(actor.id) || state.approval?.scope.publishers.includes(actor.id) === true;
 }
@@ -1065,3 +1092,4 @@ export function assertDatabaseCompatibility(previous: ReturnType<typeof parseMac
     machineFailure("MACHINE_DATABASE_SCHEMA_INCOMPATIBLE", "新旧 Machine 版本需要声明可读对方的数据库版本后才能切换");
   }
 }
+

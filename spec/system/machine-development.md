@@ -244,3 +244,9 @@ Git 客户端操作在临时裸仓库内运行，按 SQL 引用快照和已核�
 `publishers` 列表可影响开发访问，单凭列名不能推断 Operator 获得共享发布权。归档恢复还依赖目标能取得固定镜像或具备源码重建所需环境。
 
 本机子进程拥有当前系统用户权限，临时目录和环境变量筛选无法提供容器级文件、网络与资源隔离。只在本机执行可信源码和命令。依赖容器的应用请使用对应容器运行环境。
+
+### 本机 Machine 的统一生命周期
+
+本机 authored Machine 还必须保存独立的 `localLifecycle`。该记录提供类似容器的 `created`、`starting`、`running`、`stopping`、`stopped`、`failed` 和 `removed` 状态，以及 `start`、`started`、`stop`、`stopped`、`restart`、`fail`、`remove` 和 `handoff` 事件。每次事件核对责任人、generation、时间窗口和故障证据。`machine.local.inspect` 返回稳定生命周期引用和历史，`machine.local.create` 与 `machine.local.transition` 通过同一 Machine 状态版本事务持久化。`restart` 推进 generation，旧代次的启动回执不能恢复新实例。`remove` 是终态，终态不能再次启动。
+
+脚本边界可以绑定 `script` 元数据，包含脚本编号、作者、上下文和命令摘要。脚本作者保留审计责任，即便运行时故障已交给同业务 Foreman。Operator 无法把脚本责任伪造为 Foreman。Operator 解决不了时只能通过 `handoff` 产生新的责任 epoch，Foreman 接管后才能继续生命周期事件。默认本机状态为 stopped，未显式启动时不能接受工作。

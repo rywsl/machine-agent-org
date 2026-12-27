@@ -396,3 +396,4 @@
 
 旧的阶段表和测试数量仅用于历史追踪。真实数据库、容器、浏览器与官方 Harness 的验证需要对应环境、镜像或凭据，按[开发指南](../../docs/zh-CN/development.md)单独执行。
 
+| `backend/tests/machine-local-lifecycle.test.ts` | 本机 Machine 的 Docker-like 生命周期、start/started/stop/stopped/restart/remove、generation fencing、脚本作者责任、Foreman 交接和故障证据，纯 Bun 单元验收，不依赖外部软件 |

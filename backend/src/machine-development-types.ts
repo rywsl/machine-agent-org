@@ -14,7 +14,6 @@ export type MachineScope = {
 export function machineBasePath(scope: MachineScope): string {
   return scope.path && (scope.onManagementPort || scope.onSharedPort !== false) ? scope.path + "/" : "/";
 }
-
 export type MachineRuntimeManifest = {
   internalPort: number;
   healthPath: string;
@@ -134,6 +133,9 @@ export type MachineDevelopmentState = {
   /** Shared runtime lifecycle for the active Web, desktop, Inside or app MCP capability. */
   runtimeLifecycle?: import("./machine-lifecycle-contract").MachineRuntimeLifecycle;
   runtimeLifecycleHistory?: import("./machine-lifecycle-contract").MachineRuntimeLifecycle[];
+  /** Explicit Docker-like local lifecycle, including script accountability. */
+  localLifecycle?: import("./machine-local-lifecycle").LocalMachineLifecycle;
+  localLifecycleHistory?: import("./machine-local-lifecycle").LocalMachineLifecycle[];
   /** SQL owns the heads. CAS retains the Git object index and immutable source trees. */
   versions?: { refs: Record<string, string>; objectRoot: string };
   draftBases?: Record<string, { head: string; sharedBase: string | null }>;
@@ -336,3 +338,4 @@ export function machinePathOwner(manifest: MachineRuntimeManifest, path: string,
   if (rule.owner === "foreman") return "foreman";
   return !rule.operators?.length || (operatorId !== undefined && rule.operators.includes(operatorId)) ? "operator" : "foreman";
 }
+

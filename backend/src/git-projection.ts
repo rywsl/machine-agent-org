@@ -80,7 +80,7 @@ export class GitProjection {
   }
 
   private async dispatch(args:string[], input?:Uint8Array):Promise<Buffer> {
-    const commands = new Set(["init","update-ref","rev-parse","hash-object","mktree","commit-tree","cat-file","ls-tree","show","merge-base","for-each-ref","rev-list","fsck","bundle","read-tree","update-index","write-tree","index-pack","pack-objects","push"]);
+    const commands = new Set(["init","update-ref","rev-parse","hash-object","mktree","commit-tree","cat-file","ls-tree","show","merge-base","for-each-ref","rev-list","fsck","bundle","read-tree","update-index","write-tree","index-pack","pack-objects","push","ls-remote","fetch"]);
     const commandIndex = args.findIndex(value => commands.has(value));
     const command = commandIndex < 0 ? "" : args[commandIndex]!;
     const commandArgs = commandIndex < 0 ? [] : args.slice(commandIndex + 1);
@@ -149,6 +149,24 @@ export class GitProjection {
     if (command === "bundle") { const path=args.at(-1)!; if(args.includes("create")) { const bytes=await repository.createBundle(); await Bun.write(path,bytes); return Buffer.alloc(0); } if(args.includes("unbundle")) { await repository.importBundle(await Bun.file(path).arrayBuffer().then(bytes=>new Uint8Array(bytes))); return Buffer.alloc(0); } }
     if (command === "index-pack") { await repository.importPack(input ?? Buffer.alloc(0)); return Buffer.alloc(0); }
     if (command === "pack-objects") { const roots=Buffer.from(input ?? []).toString("utf8").split(/\r?\n/).filter(Boolean).map(line=>line.trim().split(" ")[0]!).filter(Boolean); return repository.exportPack(roots); }
+    if (command === "ls-remote") {
+      const values=commandArgs.filter(value=>!value.startsWith("-"));
+      const targetPath=values[0], ref=values.at(-1)!;
+      if (!targetPath || !ref?.startsWith("refs/")) throw new GitCoreError("GIT_REF_INVALID","remote ref is invalid");
+      const target=new GitRepository(targetPath), oid=await target.refs.read(ref);
+      return oid ? Buffer.from(`${oid}\t${ref}\n`) : Buffer.alloc(0);
+    }
+    if (command === "fetch") {
+      const values=commandArgs.filter(value=>!value.startsWith("-"));
+      const targetPath=values[0], spec=values.at(-1)!;
+      const [sourceRef,localRef]=spec.split(":");
+      if (!targetPath || !sourceRef?.startsWith("refs/") || !localRef?.startsWith("refs/")) throw new GitCoreError("GIT_REF_INVALID","fetch ref is invalid");
+      const target=new GitRepository(targetPath), oid=await target.refs.read(sourceRef);
+      if (!oid) throw new GitCoreError("GIT_REF_UNKNOWN","remote ref is unknown");
+      await repository.importPack(await target.exportPack([oid]));
+      await repository.refs.update(localRef,oid,await repository.refs.read(localRef));
+      return Buffer.alloc(0);
+    }
     if (command === "push") {
       const targetPath=commandArgs.find(value=>!value.startsWith("-"));
       if (!targetPath) throw new GitCoreError("GIT_REF_INVALID","push target is missing");

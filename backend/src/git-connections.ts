@@ -129,7 +129,7 @@ export class GitConnections {
       const login=data.login;
       if(login!=="public" && login!=="token" && login!=="manager" && login!=="ssh-agent"&&login!=="deploy-key"
         && login!=="github-app" && login!=="gitlab-oauth")rejectManagement("GIT_LOGIN_INVALID");
-      if(login==="manager")rejectManagement("GIT_CREDENTIAL_PROVIDER_UNSUPPORTED");
+      if(login==="manager" && data.hostBinding === undefined) rejectManagement("GIT_CREDENTIAL_PROVIDER_UNSUPPORTED");
       const deploy=login==="deploy-key";
       if(deploy&&(!data.hostBinding||Object.keys(data).some(k=>!["repoId","requestId","login","write","hostBinding","ttlSeconds","autoFetchMinutes"].includes(k))))
         rejectManagement("GIT_HOST_GRANT_INVALID");

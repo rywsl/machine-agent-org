@@ -130,7 +130,9 @@ HA 下厂长与 Operator 的在途 Harness 轮次记录首次领取主机。原�
 10. 看板对话记录用户的宪法修改方案，设置页对话记录用户提交的完整草案。同步和异步厂长在可写邮箱轮次核对发起人记录和收件箱。若 `changeRequest` 非空，以方案核对来信，厂长根据现行正文和 MRL 修订完整宪法，保留未涉及的规则，将修订后的完整自然语言正文作为 `naturalText`。设置页按完整原稿核对来信，原样使用该正文。厂长调用 `platform.constitution.draft.save` 校验正文和对应的完整 MRL，通过后用同一份 MRL 调用 `platform.constitution.propose` 提交真人签批。参考 MRL 和编译要求只提供给匹配的厂长任务。过期轮次不提供新草案的 MRL。同一收件箱的后续补充按普通对话处理。
 11. 厂长只可为本轮仍在等待的资源申请发起授权。Operator 通过 `browser.authorization.request` 已生成授权卡时，工作台收到创建事件即检查待办，拒绝对该申请再次发卡。厂长继续处理独立的 Machine 需求。原故障重试受理后，厂长将控制权交回平台等待后续事件，避免循环查询运行状态。
 
-本机厂长执行时，可为当前项目登记的公开 HTTPS GitHub 仓库准备源码。先复用已缓存的来源。仅在缺少 Git 和本地缓存时，读取 GitHub 默认分支并下载 ZIP。计划轮、容器轮、其他仓库和仅检查来源可用性的调用不触发此下载。下载随轮次取消，失败时在来源事实中报告原因，仍允许厂长协调其他来源。
+本机厂长执行轮可显式为当前项目登记的公开 HTTPS GitHub 仓库准备归档。缺少缓存且未指定身份时，归档流程读取默认分支并下载 ZIP。计划轮、容器轮、其他仓库和仅检查来源可用性的调用不触发下载。下载随轮次取消，失败时在来源事实中报告原因，仍允许厂长协调其他来源。
+
+常规仓库来源使用 TypeScript Smart HTTP，归档缓存不能满足 Git 请求。手动指定的身份独立缓存，凭据不再有效时拒绝访问。自动选择只在目标返回 HTTP 401、403 或 404 时继续尝试同一目标的下一身份，最后可以匿名读取。协议、网络和对象校验失败立即停止，任何 Git 失败均不触发 ZIP 下载。完成检出和缓存发布后才能记录身份匹配。
 
 Bun 流式校验 ZIP，下载和展开大小默认各限 512 MiB，最多 10 万个条目。拒绝跨目录、重复路径、链接、特殊文件、Git 内部目录和平台缓存元数据。只有解压和校验成功后才发布缓存。归档来源以 `archive:sha256:` 标记版本，本机账号可用实际目录，容器只获得挂载位置。
 
@@ -210,9 +212,12 @@ Bun 流式校验 ZIP，下载和展开大小默认各限 512 MiB，最多 10 万
 - 验收：`backend/tests/foreman-plan-turn.test.ts#native approval unlocks mailbox writes while preserving reads during planning`
 - 验收：`backend/tests/foreman-sources.test.ts#async intake supplies scoped repository facts and only mounts authenticated uploads`
 - 验收：`backend/tests/foreman-sources.test.ts#Foreman source preparation redacts credentials and releases mounts even after cancellation`
-- 验收：`backend/tests/source-fetcher.test.ts#source fetcher uses a persistent GitHub archive cache when Git is unavailable`
+- 验收：`backend/tests/source-fetcher.test.ts#source fetcher keeps explicit GitHub archives separate from Git checkouts`
+- 验收：`backend/tests/source-fetcher.test.ts#manual source identities cannot fall back to another identity or an anonymous cache`
+- 验收：`backend/tests/source-fetcher.test.ts#source pack failure stops retries without caching or exposing another credential`
+- 验收：`backend/tests/git-native-free-smoke.test.ts#SourceFetcher checks out GitHub and GitLab PAT sources through Smart HTTP`
 - 验收：`backend/tests/source-fetcher.test.ts#GitHub ZIP rejects links, reserved paths and oversized downloads or expansions before publishing`
-- 验收：`backend/tests/source-fetcher.test.ts#only native Foreman execution without Git fetches a declared GitHub archive and exposes the cached checkout`
+- 验收：`backend/tests/source-fetcher.test.ts#only native Foreman execution fetches a declared GitHub archive and exposes the cached checkout`
 
 验证请求与回执关联、接入轮次的目标范围以及计划审批前后的读写权限。
 

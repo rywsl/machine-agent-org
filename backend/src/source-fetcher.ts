@@ -90,8 +90,8 @@ function digest(bytes: Uint8Array): string {
   return `sha256:${createHash("sha256").update(bytes).digest("hex")}`;
 }
 
-function cacheKey(url: string): string {
-  return createHash("sha256").update(url).digest("hex");
+function cacheKey(url: string, identityId?: string): string {
+  return createHash("sha256").update(identityId ? url + "\0identity\0" + identityId : url).digest("hex");
 }
 
 function githubRepository(url: string): { owner: string; repository: string } | undefined {
@@ -191,7 +191,7 @@ export class SourceFetcher {
     const reference = repositoryReference(url, "intake");
     const github = reference && githubRepository(reference);
     if (!reference || !github) return;
-    const root = join(resolve(this.options.cacheRoot), cacheKey(reference));
+    const root = join(resolve(this.options.cacheRoot), cacheKey("github-archive\0" + reference));
     return this.cached(reference) ?? this.githubArchive(reference, github.owner, github.repository, root, join(root, "checkout"), signal);
   }
 
@@ -200,11 +200,12 @@ export class SourceFetcher {
    * network fetch or invoking Git. Trusted Foreman may populate this cache
    * inside its workspace before a later Machine or Operator starts.
    */
-  cached(url: string): SourceFetchResult | undefined {
+  cached(url: string, identityId?: string): SourceFetchResult | undefined {
     const reference = repositoryReference(url, "intake");
     if (!reference) return undefined;
-    const checkout = join(resolve(this.options.cacheRoot), cacheKey(reference), "checkout");
-    return readCache(checkout, reference);
+    const root = resolve(this.options.cacheRoot);
+    const cached = readCache(join(root, cacheKey(reference, identityId), "checkout"), reference);
+    return cached ?? (identityId ? undefined : readCache(join(root, cacheKey("github-archive\0" + reference), "checkout"), reference));
   }
 
   /** Adopt a checkout prepared by a trusted Foreman container into the
@@ -244,40 +245,40 @@ export class SourceFetcher {
   }
 
   private async fetchInternal(url: string, identityId?: string): Promise<SourceFetchResult> {
-    const root = join(resolve(this.options.cacheRoot), cacheKey(url));
+    const root = join(resolve(this.options.cacheRoot), cacheKey(url, identityId));
     const checkout = join(root, "checkout");
     const cached = readCache(checkout, url);
-    if (cached) return cached;
+    if (cached?.tool === "git" && !identityId) return cached;
     const attempts = this.options.authResolver ? await this.options.authResolver(url, identityId) : [];
-    const candidates = [...attempts, undefined];
-    try {
-      let lastError: unknown;
-      for (const candidate of candidates) {
-        const temporary = mkdtempSync(join(resolve(this.options.cacheRoot), ".source-fetch-"));
+    const candidates = identityId
+      ? attempts.filter(auth => "identityId" in auth && auth.identityId === identityId)
+      : [...attempts, undefined];
+    if (!candidates.length) throw new Error("GIT_IDENTITY_UNAVAILABLE");
+    if (cached?.tool === "git") return cached;
+    let lastError: unknown;
+    for (const candidate of candidates) {
+      const temporary = mkdtempSync(join(resolve(this.options.cacheRoot), ".source-fetch-"));
+      try {
         let fetched: Awaited<ReturnType<GitRemoteTransport["fetch"]>>;
         try {
           fetched = await this.transport.fetch(url, candidate, temporary);
         } catch (error) {
           lastError = error;
-          if (existsSync(temporary)) rmSync(temporary, { recursive: true, force: true, maxRetries: 3 });
-          continue;
+          // Only an access denial justifies sending another identity to this origin.
+          if (error instanceof Error && /^GIT_REMOTE_HTTP_(401|403|404)$/.test(error.message)) continue;
+          break;
         }
         const result: SourceFetchResult = { checkout, revision: fetched.revision, digest: fetched.digest, tool: "git" };
-        try {
-          this.commitCache(temporary, root, fetched.checkout, result, url);
-        } catch (error) {
-          if (existsSync(temporary)) rmSync(temporary, { recursive: true, force: true, maxRetries: 3 });
-          throw error;
-        }
+        const published = this.commitCache(temporary, root, fetched.checkout, result, url);
         if (candidate && "identityId" in candidate && this.options.identitySuccess) {
           await this.options.identitySuccess(url, candidate.identityId);
         }
-        return result;
+        return published;
+      } finally {
+        if (existsSync(temporary)) rmSync(temporary, { recursive: true, force: true, maxRetries: 3 });
       }
-      const github = githubRepository(url);
-      if (github) return this.githubArchive(url, github.owner, github.repository, root, checkout);
-      throw new SourceToolUnavailableError("git-http", url, lastError instanceof Error ? { cause: lastError } : undefined);
-    } finally { /* each transport attempt owns and cleans its temporary root */ }
+    }
+    throw new SourceToolUnavailableError("git-http", url, lastError instanceof Error ? { cause: lastError } : undefined);
   }
 
   private async githubArchive(url: string, owner: string, repository: string, root: string, checkout: string, cancellation?: AbortSignal): Promise<SourceFetchResult> {
@@ -322,24 +323,23 @@ export class SourceFetcher {
       signal.throwIfAborted();
       const sourceDigest = "sha256:" + hash.digest("hex");
       const result: SourceFetchResult = { checkout, revision: `archive:${sourceDigest}`, digest: sourceDigest, tool: "github-archive" };
-      this.commitCache(temporary, root, temporaryCheckout, result, url);
-      return result;
+      return this.commitCache(temporary, root, temporaryCheckout, result, url);
     } finally {
       if (existsSync(temporary)) rmSync(temporary, { recursive: true, force: true, maxRetries: 3 });
     }
   }
 
-  private commitCache(temporary: string, root: string, temporaryCheckout: string, result: SourceFetchResult, url: string): void {
+  private commitCache(temporary: string, root: string, temporaryCheckout: string, result: SourceFetchResult, url: string): SourceFetchResult {
     mkdirSync(resolve(this.options.cacheRoot), { recursive: true });
-    mkdirSync(root, { recursive: true });
     sanitizeSourceCheckout(temporaryCheckout);
     const metadataPath = join(temporaryCheckout, ".mao-source.json");
     writeFileSync(metadataPath, JSON.stringify({ ...result, url }, null, 2) + "\n", "utf8");
     if (existsSync(root)) {
       const current = readCache(result.checkout, url);
-      if (current) return;
+      if (current && current.tool === result.tool) return current;
       rmSync(root, { recursive: true, force: true, maxRetries: 3 });
     }
     renameSync(temporary, root);
+    return result;
   }
 }

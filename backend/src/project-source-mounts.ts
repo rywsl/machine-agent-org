@@ -139,8 +139,9 @@ export async function prepareProjectSources(
         }
       } else if (source.kind === "repo_url" && source.repoUrl && !cloneRepositories) {
         if (!repositoryReference(source.repoUrl, "intake") && strict) throw new Error("project-repository-invalid");
-        let cached = sourceFetcher?.cached(source.repoUrl);
-        if (!cached && options.native && options.githubArchiveSignal && source.projectId === project.id && sourceFetcher) {
+        const identityId = typeof source.metadata.git_identity_id === "string" ? source.metadata.git_identity_id : undefined;
+        let cached = sourceFetcher?.cached(source.repoUrl, identityId);
+        if (!cached && !identityId && options.native && options.githubArchiveSignal && source.projectId === project.id && sourceFetcher) {
           try {
             cached = await sourceFetcher.fetchMissingGithubArchive(source.repoUrl, options.githubArchiveSignal);
           } catch (error) {

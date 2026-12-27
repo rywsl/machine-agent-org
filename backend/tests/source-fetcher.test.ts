@@ -20,7 +20,7 @@ function checkoutTransport(options: {
     fetch: async (_url: string, auth: any, cacheRoot: string) => {
       const identity = auth?.identityId ?? "anonymous";
       options.attempts?.push(identity);
-      if (options.successful && identity !== options.successful) throw new Error("authentication failed");
+      if (options.successful && identity !== options.successful) throw new Error("GIT_REMOTE_HTTP_401");
       const checkout = join(cacheRoot, "checkout");
       mkdirSync(checkout, { recursive: true });
       writeFileSync(join(checkout, "README.md"), "source\n");
@@ -30,7 +30,7 @@ function checkoutTransport(options: {
   };
 }
 
-test("source fetcher uses a persistent GitHub archive cache when Git is unavailable", async () => {
+test("source fetcher keeps explicit GitHub archives separate from Git checkouts", async () => {
   const root = mkdtempSync(join(tmpdir(), "mao-source-fetcher-"));
   const calls: string[] = [];
   try {
@@ -43,14 +43,18 @@ test("source fetcher uses a persistent GitHub archive cache when Git is unavaila
         return new Response(new Uint8Array(await archive()), { status: 200 });
       },
     });
-    const first = await fetcher.fetch("https://github.com/owner/repo.git");
+    const signal = new AbortController().signal;
+    await expect(fetcher.fetch(repository)).rejects.toBeInstanceOf(SourceToolUnavailableError);
+    expect(calls).toEqual([]);
+    const first = (await fetcher.fetchMissingGithubArchive(repository, signal))!;
     expect(first.tool).toBe("github-archive");
     expect(calls).toEqual(["https://api.github.com/repos/owner/repo", "https://codeload.github.com/owner/repo/zip/refs/heads/main"]);
     expect(first.revision).toMatch(/^archive:sha256:/);
     expect(readFileSync(join(first.checkout, "README.md"), "utf8")).toBe("source");
     const callCount = calls.length;
-    const second = await fetcher.fetch("https://github.com/owner/repo.git");
+    const second = await fetcher.fetchMissingGithubArchive(repository, signal);
     expect(second).toEqual(first);
+    await expect(fetcher.fetch(repository)).rejects.toBeInstanceOf(SourceToolUnavailableError);
     expect(calls.length).toBe(callCount);
     expect(existsSync(join(first.checkout, ".mao-source.json"))).toBe(true);
     expect(existsSync(join(first.checkout, "..", "source.zip"))).toBe(false);
@@ -71,7 +75,7 @@ test("source fetcher rejects unsafe archive paths and unsupported repositories w
         ? new Response(JSON.stringify({ default_branch: "main" }), { status: 200 })
         : new Response(new Uint8Array(malicious), { status: 200 }),
     });
-    await expect(unsafe.fetch("https://github.com/owner/repo")).rejects.toThrow("unsafe path");
+    await expect(unsafe.fetchMissingGithubArchive("https://github.com/owner/repo", new AbortController().signal)).rejects.toThrow("unsafe path");
 
     const unsupported = new SourceFetcher({ cacheRoot: root, transport: unavailableTransport, fetcher: async () => new Response(null, { status: 500 }) });
     await expect(unsupported.fetch("https://git.example.com/owner/repo.git")).rejects.toBeInstanceOf(SourceToolUnavailableError);
@@ -88,26 +92,27 @@ test("GitHub ZIP rejects links, reserved paths and oversized downloads or expans
       fetcher: async input => String(input).includes("api.github.com")
         ? Response.json({default_branch:"main"}) : new Response(new Uint8Array(zip), {headers}),
     });
+    const read = (source: SourceFetcher) => source.fetchMissingGithubArchive(repository, new AbortController().signal);
     const bytes = await archive();
-    await expect(fixture(bytes, bytes.length - 1).fetch(repository)).rejects.toThrow("configured limit");
-    await expect(fixture(bytes, 4096, {"content-length":"8192"}).fetch(repository)).rejects.toThrow("configured limit");
+    await expect(read(fixture(bytes, bytes.length - 1))).rejects.toThrow("configured limit");
+    await expect(read(fixture(bytes, 4096, {"content-length":"8192"}))).rejects.toThrow("configured limit");
     const central = bytes.indexOf(Buffer.from([0x50, 0x4b, 0x01, 0x02]));
     const link = Buffer.from(bytes);
     link.writeUInt16LE(0o120777, central + 40);
-    await expect(fixture(link).fetch(repository)).rejects.toThrow("link or special file");
+    await expect(read(fixture(link))).rejects.toThrow("link or special file");
     const huge = Buffer.from(bytes);
     huge.writeUInt16LE(8, 8);
     huge.writeUInt16LE(8, central + 10);
     huge.writeBigUInt64LE(8192n, central + 46 + huge.readUInt16LE(central + 28) + 4);
-    await expect(fixture(huge).fetch(repository)).rejects.toThrow("configured limit");
+    await expect(read(fixture(huge))).rejects.toThrow("configured limit");
     for (const path of [".mao-source.json", ".git/config"]) {
-      await expect(fixture(await archive("repo-main/" + path)).fetch(repository)).rejects.toThrow("unsafe path");
+      await expect(read(fixture(await archive("repo-main/" + path)))).rejects.toThrow("unsafe path");
     }
     expect(fixture(bytes).cached(repository)).toBeUndefined();
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
-test("only native Foreman execution without Git fetches a declared GitHub archive and exposes the cached checkout", async () => {
+test("only native Foreman execution fetches a declared GitHub archive and exposes the cached checkout", async () => {
   const root = mkdtempSync(join(tmpdir(), "mao-foreman-archive-"));
   const project = { id: "p", businessSystemId: "s", name: "repo", metadata: {}, createdAt: "", updatedAt: "", secretRequests: [],
     sources: [{ id: "r", projectId: "p", kind: "repo_url" as const, repoUrl: repository, metadata: {}, createdAt: "" }] };
@@ -214,6 +219,47 @@ test("project source preparation forwards a manually selected Git identity", asy
     expect(selected).toBe("identity-manual");
     expect(prepared.facts[0]).toMatchObject({ commit: "b".repeat(40), source_tool: "git" });
     prepared.close();
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test("manual source identities cannot fall back to another identity or an anonymous cache", async () => {
+  const root = mkdtempSync(join(tmpdir(), "mao-source-auth-"));
+  const attempts: string[] = [];
+  try {
+    const fetcher = new SourceFetcher({
+      cacheRoot: root,
+      authResolver: async () => ["first", "second"].map(identityId => ({
+        identityId, kind: "http-basic", credential: { kind: "basic", username: "user", secret: "fixture" },
+      })),
+      transport: checkoutTransport({ attempts, successful: "anonymous" }),
+    });
+    await fetcher.fetch(repository);
+    attempts.length = 0;
+    await expect(fetcher.fetch(repository, "second")).rejects.toBeInstanceOf(SourceToolUnavailableError);
+    await expect(fetcher.fetch(repository, "revoked")).rejects.toThrow("GIT_IDENTITY_UNAVAILABLE");
+    expect(attempts).toEqual(["second"]);
+    expect(fetcher.cached(repository, "second")).toBeUndefined();
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test("source pack failure stops retries without caching or exposing another credential", async () => {
+  const root = mkdtempSync(join(tmpdir(), "mao-source-pack-"));
+  const attempts: string[] = [];
+  try {
+    const fetcher = new SourceFetcher({
+      cacheRoot: root,
+      authResolver: async () => ["first", "second"].map(identityId => ({
+        identityId, kind: "http-basic", credential: { kind: "basic", username: "user", secret: "fixture" },
+      })),
+      transport: { fetch: async (_url, auth) => {
+        attempts.push(auth && "identityId" in auth ? auth.identityId : "anonymous");
+        throw new Error("GIT_PACK_INVALID");
+      } },
+      identitySuccess: async () => { throw new Error("unexpected success"); },
+    });
+    await expect(fetcher.fetch(repository)).rejects.toBeInstanceOf(SourceToolUnavailableError);
+    expect(attempts).toEqual(["first"]);
+    expect(fetcher.cached(repository)).toBeUndefined();
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 

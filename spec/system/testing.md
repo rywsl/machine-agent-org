@@ -187,6 +187,17 @@
 | `backend/tests/git-protocol-v2.test.ts` | Git protocol v2 advertisement、ls-refs/fetch 请求 framing、响应 section、OID 和 ref-prefix 错误边界。 |
 | `backend/tests/git-http-transport-v2.test.ts` | Smart HTTP protocol v2 discovery、ls-refs、fetch packfile response 和请求协商回退 fixture。 |
 | `backend/tests/git-ssh.test.ts` | SSH Agent 签名、主机密钥固定、SSH 包编码和 Git SSH transport 的安全边界与错误处理。 |
+| `backend/tests/git-native-free-smoke.test.ts` | 空 PATH 下同步和异步服务健康检查、GitHub 与 GitLab PAT 获取及缓存。 |
+| `backend/tests/git-gateway-v2.test.ts` | 网关 v2 协商、按引用获取、授权撤销、空仓、原子更新和删除。 |
+| `backend/tests/git-gateway-v2-external.test.ts` | 外部验收。原生客户端以两种对象格式执行 v2 克隆、增量、浅克隆、部分克隆与推送。 |
+| `backend/tests/git-http-backend-external.test.ts` | 外部验收。TypeScript 客户端与独立 Git HTTP 服务双向传输并复核 SHA-1 和 SHA-256 引用。 |
+| `backend/tests/git-openssh-external.test.ts` | 显式外部验收。非 root Unix 账号通过 MAO_TEST_SSHD 指定 sshd，真实 OpenSSH 与 Git 验证部署密钥、agent 和双格式传输。 |
+| `backend/tests/git-signature-external.test.ts` | 外部验收。原生 Git、OpenSSH、GnuPG 生成签名提交，验证可信公钥与篡改拒绝。 |
+| `backend/tests/git-ssh-policy.test.ts` | 默认应用的主机密钥固定、部署密钥口令、授权、轮换、撤销和成功身份缓存。 |
+| `backend/tests/host-git-network.test.ts` | 配对主机本地凭据、目标绑定、主机公钥变化和 SSH SHA-256 传输。 |
+| `backend/tests/registry-native-free.test.ts` | 双格式 Registry 快照、变更集、指针事务、回滚和可信验签。 |
+| `backend/tests/backup-native-free.test.ts` | 备份及恢复校验，包括对象格式、HEAD、符号引用、路径、并发与失败隔离。 |
+| `backend/tests/factory-release-native-free.test.ts` | 候选工作区编辑、真实归档、封存检查和回滚。 |
 | `backend/tests/git-sha256-signature.test.ts` | SHA-256 Git 对象签名、规范化内容和 native-free 签名验证边界。 |
 | `backend/tests/git-http-transport.test.ts` | Smart HTTP fetch、push、认证头、report-status 和失败时的 ref 不变。 |
 | `backend/tests/git-sha256-pack.test.ts` | SHA-256 pack、bundle、REF_DELTA/OFS_DELTA、checksum 和 pack-store roundtrip。 |
@@ -367,7 +378,7 @@
 | `backend/tests/trusted-foreman-image.test.ts` | 受管 Foreman 镜像按 Harness runtime 选择、拒绝 `mao-test/operator` 测试夹具，并清理历史错误镜像 |
 | `backend/tests/harness-verification.test.ts` | Harness 配置通过官方 CLI 和 ACP 验证，检查结果投影、运行时就绪、超时和配置更新 |
 | `backend/tests/deployment.test.ts` | 生产 systemd user service 不固定 Podman，Podman/Kiri readiness 由 Bun 控制面选择，生产镜像使用 Bun frozen lockfile 构建并排除运行态构建上下文 |
-| `backend/tests/source-fetcher.test.ts` | 持久化源码缓存、GitHub archive fallback、归档路径校验、无 Git 工具诊断、身份优先尝试、项目来源手动身份选择和 checkout symlink materialization 安全策略 |
+| `backend/tests/source-fetcher.test.ts` | 持久化源码缓存、显式 GitHub 归档、归档路径校验、手动指定身份、自动重试边界和检出符号链接安全策略。 |
 | `backend/tests/legacy-approvals.test.ts` | 工位审批的费用规则、尝试隔离、到期、缺失规则和不同 Runtime 的复核票数 |
 | `backend/tests/legacy-contract.test.ts` | validator 正反样例、GoldenSet、Baseline、转换等价、差分及 Sink 方案试运行恢复 |
 | `backend/tests/legacy-cache.test.ts` | 缓存键、候选可用性、失效范围与审计 |

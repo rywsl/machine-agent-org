@@ -54,7 +54,7 @@ export type InteractiveInterfaceOperation = {
 };
 
 export type InteractiveInterfaceOperationResult = {
-  state: "accepted" | "returned" | "unknown" | "failed";
+  state: "accepted" | "returned" | "unknown" | "failed" | "queued" | "pending" | "cancelled";
   receiptId: string;
   result?: unknown;
   errorCode?: string;

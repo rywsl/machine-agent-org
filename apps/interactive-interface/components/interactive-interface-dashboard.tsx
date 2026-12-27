@@ -1,14 +1,47 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import type { InteractiveInterfaceOperation, InteractiveInterfaceSnapshot } from "@/types/contracts";
 
-function statusText(status: InteractiveInterfaceSnapshot["observed"]): string {
-  return ({ starting: "启动中", ready: "就绪", degraded: "降级", blocked: "阻塞", stopping: "停止中", stopped: "已停止" })[status];
+export function statusText(status: InteractiveInterfaceSnapshot["observed"]): string {
+  return ({ starting: "启动中", ready: "就绪", degraded: "降级", blocked: "阻塞", stopping: "停止中", stopped: "已停止" })[status] ?? "状态未知";
 }
 
 function statusClass(status: InteractiveInterfaceSnapshot["observed"]): string {
   return status === "ready" ? "status-ready" : status === "degraded" ? "status-degraded" : status === "blocked" ? "status-blocked" : "";
+}
+
+export function dependencyHealthText(health: InteractiveInterfaceSnapshot["bindings"][number]["health"]): string {
+  return ({ ready: "就绪", degraded: "降级", blocked: "阻塞", stale: "已过期", rebind_required: "需要重新绑定" })[health];
+}
+
+export function operationStateText(state: string | undefined): string {
+  return ({
+    accepted: "已接受，等待 Machine 回执",
+    returned: "已完成",
+    failed: "失败",
+    unknown: "结果未知，需要对账",
+    cancelled: "已取消",
+    pending: "等待处理",
+    queued: "已排队，等待处理",
+  } as Record<string, string>)[state ?? ""] ?? "已提交";
+}
+
+type OperationResponse = {
+  state?: string;
+  receiptId?: string;
+  error?: string;
+  errorCode?: string;
+  code?: string;
+  message?: string;
+};
+
+export function operationFeedback(response: OperationResponse): string {
+  const parts = [operationStateText(response.state)];
+  if (response.receiptId) parts.push(`回执 ${response.receiptId}`);
+  if (response.errorCode || response.code) parts.push(`错误 ${response.errorCode ?? response.code}`);
+  if (response.message && !response.state) parts.push(response.message);
+  return parts.join(" · ");
 }
 
 export function InteractiveInterfaceDashboard({
@@ -22,19 +55,37 @@ export function InteractiveInterfaceDashboard({
   const [operationState, setOperationState] = useState<string>();
   const [liveState, setLiveState] = useState("等待实时状态");
   const [busy, setBusy] = useState(false);
+  const interfaceId = initialSnapshot.interfaceId;
+
+  const refreshSnapshot = useCallback(async (): Promise<InteractiveInterfaceSnapshot> => {
+    const response = await fetch(`/api/interactive-interfaces/${encodeURIComponent(interfaceId)}/snapshot`, {
+      cache: "no-store",
+      headers: { accept: "application/json" },
+    });
+    const body = await response.json().catch(() => null) as InteractiveInterfaceSnapshot | { message?: string } | null;
+    if (!response.ok || !body || !("interfaceId" in body)) {
+      throw new Error(body && "message" in body && body.message ? body.message : "状态刷新失败");
+    }
+    setSnapshot(body);
+    return body;
+  }, [interfaceId]);
 
   useEffect(() => {
     if (loadError) {
       setLiveState("实时状态未连接");
       return;
     }
-    const source = new EventSource(`/api/interactive-interfaces/${encodeURIComponent(initialSnapshot.interfaceId)}/events`);
+    const source = new EventSource(`/api/interactive-interfaces/${encodeURIComponent(interfaceId)}/events`);
     const onEvent = (event: MessageEvent<string>) => {
       try {
         const value = JSON.parse(event.data) as { interfaceId?: string; acceptedAt?: string; type?: string };
-        if (value.interfaceId && value.interfaceId !== initialSnapshot.interfaceId) return;
-        setLiveState(value.type ? `已收到 ${value.type}` : "实时状态已更新");
-        setSnapshot(current => ({ ...current, updatedAt: value.acceptedAt ?? new Date().toISOString() }));
+        if (value.interfaceId && value.interfaceId !== interfaceId) return;
+        void refreshSnapshot()
+          .then(() => setLiveState(value.type ? `已收到 ${value.type}` : "实时状态已更新"))
+          .catch(() => {
+            setLiveState("状态已变更，但刷新快照失败");
+            setSnapshot(current => ({ ...current, updatedAt: value.acceptedAt ?? new Date().toISOString() }));
+          });
       } catch {
         setLiveState("实时状态事件格式无效");
       }
@@ -47,7 +98,7 @@ export function InteractiveInterfaceDashboard({
       source.removeEventListener("error", onError);
       source.close();
     };
-  }, [initialSnapshot.interfaceId, loadError]);
+  }, [interfaceId, loadError, refreshSnapshot]);
 
   const execute = async (operation: InteractiveInterfaceOperation) => {
     setBusy(true); setOperationState("提交中");
@@ -55,8 +106,13 @@ export function InteractiveInterfaceDashboard({
       const response = await fetch(`/api/interactive-interfaces/${encodeURIComponent(snapshot.interfaceId)}/operations`, {
         method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(operation),
       });
-      const body = await response.json() as { state?: string; error?: string; code?: string; message?: string };
-      setOperationState(body.state ? `结果 ${body.state}` : body.message ?? body.error ?? body.code ?? "已提交");
+      const body = await response.json() as OperationResponse;
+      setOperationState(operationFeedback(body));
+      try {
+        await refreshSnapshot();
+      } catch {
+        setLiveState("操作已返回，但状态刷新失败");
+      }
     } catch (error) {
       setOperationState(error instanceof Error ? error.message : "操作失败");
     } finally { setBusy(false); }
@@ -91,8 +147,15 @@ export function InteractiveInterfaceDashboard({
             {snapshot.bindings.length === 0 ? <div className="empty">暂无关联生产单元</div> : <div className="binding-list">{snapshot.bindings.map(binding => (
               <div className="binding" key={binding.bindingId}>
                 <div><div className="binding-name">{binding.productionUnitName}</div><div className="binding-meta">{binding.businessSystemId} · Machine {binding.machineName} · {binding.required ? "必需" : "可选"} · {binding.apiRevision ?? "current"}</div></div>
-                <span className={`status ${binding.health === "ready" ? "status-ready" : binding.health === "blocked" || binding.health === "rebind_required" ? "status-blocked" : "status-degraded"}`}><span className="status-dot" />{binding.health}</span>
-                {binding.health === "ready" && binding.apiRevision && <button type="button" className="binding-action" disabled={busy || binding.access !== "control"} onClick={() => execute({ operation: "interface.control", requestId: crypto.randomUUID(), bindingId: binding.bindingId, productionUnitId: binding.productionUnitId, machineId: binding.machineId, ...(binding.instanceRef && { instanceRef: binding.instanceRef }), apiRevision: binding.apiRevision!, args: { source: "interactive-interface" } })}>提交控制意图</button>}
+                <span className={`status ${binding.health === "ready" ? "status-ready" : binding.health === "blocked" || binding.health === "rebind_required" || binding.health === "stale" ? "status-blocked" : "status-degraded"}`}><span className="status-dot" />{dependencyHealthText(binding.health)}</span>
+                {binding.health === "ready" && binding.apiRevision && <button
+                  type="button"
+                  className="binding-action"
+                  disabled={busy || binding.access !== "control"}
+                  aria-label={`提交 ${binding.productionUnitName} 的控制意图，Machine ${binding.machineName}，交互界面代次 ${snapshot.generation}，API ${binding.apiRevision}`}
+                  title={`影响生产单元 ${binding.productionUnitName} · Machine ${binding.machineName} · 交互界面代次 ${snapshot.generation} · API ${binding.apiRevision}`}
+                  onClick={() => execute({ operation: "interface.control", requestId: crypto.randomUUID(), bindingId: binding.bindingId, productionUnitId: binding.productionUnitId, machineId: binding.machineId, ...(binding.instanceRef && { instanceRef: binding.instanceRef }), apiRevision: binding.apiRevision!, args: { source: "interactive-interface" } })}
+                >提交 {binding.productionUnitName} 控制意图</button>}
               </div>
             ))}</div>}
           </div>

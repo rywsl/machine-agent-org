@@ -299,3 +299,7 @@ fence explicit in the proof receipt. This is the MRL business-semantic closure
 boundary. It proves MAO responsibility and recovery properties without making
 MRL a general Lean4 language. Lean4 remains an optional external verifier for
 the kernel implementation or selected theorems.
+
+### Production admission adapter
+
+Production Machine lifecycle boundaries call `backend/src/mrl-responsibility-runtime.ts#assertMachineResponsibilityClosure` before accepting a lifecycle snapshot or transition. The adapter converts the snapshot to a finite responsibility graph, runs `proveResponsibilityClosure`, and fails closed with `MACHINE_RESPONSIBILITY_CLOSURE_FAILED` when an obligation is missing. Invalid input is reported as `MACHINE_RESPONSIBILITY_CLOSURE_INVALID`. The proof receipt includes failed `MRL-PROOF-*` obligations for audit. Script frames are evaluated by the compiled responsibility policy, so an unavailable or unknown script effect is assigned to the business Foreman. Generation invalidation adds a dispatch fence for the previous generation.

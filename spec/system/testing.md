@@ -78,6 +78,10 @@
 - 验收：`tests/fakes/fakes.test.ts#serves the scripted Anthropic fixture without a model API`
 - 验收：`backend/mrl/mrl.test.ts#reports stable MRL runtime codes`
 - 验收：`backend/mrl/proof.test.ts#MRL closed-loop proof establishes an owner and a finite next step`
+- 验收：`backend/tests/mrl-responsibility-runtime.test.ts#production responsibility adapter fails closed when lifecycle owner is missing`
+- 验收：`backend/tests/mrl-responsibility-runtime.test.ts#production responsibility adapter reports a stable proof failure for incomplete recovery`
+- 验收：`backend/tests/mrl-responsibility-runtime.test.ts#stale lease and generation credentials remain fenced by the production proof`
+- 验收：`backend/tests/mrl-responsibility-runtime.test.ts#unknown script effects are assigned to the business Foreman`
 - 验收：`backend/tests/inside-capabilities.test.ts#Inside capability sessions bind the shared Machine runtime lifecycle when configured`
 - 验收：`backend/tests/inside-capabilities.test.ts#resource-only and prompt-only MCP sources keep their independent surfaces`
 - 验收：`backend/tests/inside-capabilities.test.ts#Foreman MRL can independently route resource and prompt surfaces`
@@ -370,6 +374,7 @@
 | `backend/mrl/rules.test.ts` | MRL 规则解析、连接、守卫、否定和派生步骤预算 |
 | `backend/mrl/proof.test.ts` | MRL 责任人、备用责任人、脚本/Agent 交接目标、lease/generation/token 失效写围栏、下一步决策、有限期限和生命周期转移图终态闭环、死端与非终止循环证明 |
 | `backend/mrl/machine-v2-design.test.ts` | 对 `output/design/mao-machine-v2` 的 default/custom 生命周期、脚本作者责任和有限下一步执行组合证明 |
+| `backend/tests/mrl-responsibility-runtime.test.ts` | 生产责任适配器的 fail-closed、稳定诊断、unknown effect Foreman 归责以及 lease/generation/token 围栏 |
 | `tests/fakes/fakes.test.ts` | Bun validator、官方转录形状和模型上游夹具 |
 
 ### 7.2 独立验证

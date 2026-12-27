@@ -1635,3 +1635,7 @@ bun run verify:bun
 | `rules/errors.yaml` | `rules.errors` | 运行期错误终止求值、守卫位置的影响（8.9） |
 | `factory/*.yaml` | `factory.*` | 工厂 profile：抽取、内核与宪法规则、表达式位置、转换解析（见 factory-profile.md 第 8 章） |
 
+
+### Production responsibility closure
+
+`backend/src/mrl-responsibility-runtime.ts` is the production adapter for the Stage 12 proof. It is a bounded domain check over the current Machine lifecycle and does not claim a general Lean4 implementation. Admission and lifecycle transitions must fail closed on `MACHINE_RESPONSIBILITY_CLOSURE_FAILED` and preserve the failed `MRL-PROOF-*` obligations in the error detail.

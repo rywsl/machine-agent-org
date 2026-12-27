@@ -26,6 +26,15 @@ export type ClosedLoopProofOptions = {
   allowUnbalanced?: boolean;
   rejectWarnings?: boolean;
   budget?: number;
+  /** Optional lifecycle transition relation to close over all declared states. */
+  transitionRelation?: string;
+  transitionSourceColumn?: number;
+  transitionTargetColumn?: number;
+  transitionDeadlineColumn?: number;
+  /** Columns that scope a state graph, such as lifecycle mode or tenant. */
+  transitionScopeColumns?: number[];
+  /** Terminal state names. Every non-terminal target must have an outgoing declaration. */
+  transitionTerminalTargets?: string[];
 };
 
 export type ProofObligation = {
@@ -136,6 +145,9 @@ export function proveClosedLoop(program: RuleProgram, facts: Record<string, Row[
     }
     rows[name] = model.rowsOf(name);
   }
+  if (options.transitionRelation !== undefined && program.relations.has(options.transitionRelation)) {
+    rows[options.transitionRelation] = model.rowsOf(options.transitionRelation);
+  }
 
   const responsibilities = rows[responsibilityRelation] ?? [];
   if (!responsibilities.length && program.relations.has(responsibilityRelation)) {
@@ -204,6 +216,84 @@ export function proveClosedLoop(program: RuleProgram, facts: Record<string, Row[
     }
     if (decisions.length && !obligations.some(item => item.status === "failed" && item.relation === decisionRelation)) {
       add("MRL-PROOF-DECISION-COVERAGE", "proved", `${decisions.length} decision row(s) have finite next steps`, decisionRelation);
+    }
+  }
+
+  if (options.transitionRelation !== undefined) {
+    const relation = options.transitionRelation;
+    const declaration = program.relations.get(relation);
+    const transitions = rows[relation] ?? [];
+    const sourceColumn = options.transitionSourceColumn ?? 0;
+    const targetColumn = options.transitionTargetColumn ?? 1;
+    const deadlineColumn = options.transitionDeadlineColumn ?? 2;
+    const scopeColumns = options.transitionScopeColumns ?? [];
+    const terminals = new Set(options.transitionTerminalTargets ?? []);
+    const transitionRelationErrors = (code: string, message: string) => add(code, "failed", message, relation);
+    if (!declaration) {
+      transitionRelationErrors("MRL-PROOF-TRANSITION-MISSING", `required transition relation ${relation} is not declared`);
+    } else if (!transitions.length) {
+      transitionRelationErrors("MRL-PROOF-TRANSITION-EMPTY", "transition relation has no declared edges");
+    } else if (!terminals.size) {
+      transitionRelationErrors("MRL-PROOF-TERMINAL-UNDECLARED", "at least one terminal transition target must be declared");
+    } else if (![sourceColumn, targetColumn, deadlineColumn, ...scopeColumns].every(index => Number.isSafeInteger(index) && index >= 0)) {
+      transitionRelationErrors("MRL-PROOF-TRANSITION-COLUMNS", "transition columns must be non-negative integers");
+    } else {
+      const sourceKey = (row: Row) => JSON.stringify([...scopeColumns.map(index => row[index]), row[sourceColumn]]);
+      const targetKey = (row: Row) => JSON.stringify([...scopeColumns.map(index => row[index]), row[targetColumn]]);
+      const sourceName = (row: Row) => String(row[sourceColumn]);
+      const targetName = (row: Row) => String(row[targetColumn]);
+      const edges = new Map<string, Set<string>>();
+      const sourceNames = new Map<string, string>();
+      const targetNames = new Map<string, string>();
+      let valid = true;
+      for (const row of transitions) {
+        if ([sourceColumn, targetColumn, deadlineColumn, ...scopeColumns].some(index => index >= row.length)) {
+          transitionRelationErrors("MRL-PROOF-TRANSITION-COLUMNS", "transition column is outside the derived row");
+          valid = false;
+          continue;
+        }
+        const source = sourceKey(row);
+        const target = targetKey(row);
+        const from = sourceName(row), to = targetName(row);
+        sourceNames.set(source, from); targetNames.set(target, to);
+        const deadline = row[deadlineColumn];
+        if (typeof deadline !== "number" || !Number.isSafeInteger(deadline) || deadline < 0
+          || deadline === 0 && !terminals.has(to)) {
+          transitionRelationErrors("MRL-PROOF-TRANSITION-DEADLINE", `transition ${from} -> ${to} needs a finite positive deadline unless the target is terminal`);
+          valid = false;
+        }
+        const targets = edges.get(source) ?? new Set<string>();
+        targets.add(target); edges.set(source, targets);
+      }
+      if (valid) {
+        const sources = new Set(edges.keys());
+        for (const [source, targets] of edges) {
+          for (const target of targets) {
+            const targetNameValue = targetNames.get(target) ?? "";
+            if (!terminals.has(targetNameValue) && !sources.has(target)) {
+              transitionRelationErrors("MRL-PROOF-TRANSITION-DEADEND", `transition target ${targetNameValue} has no outgoing declaration`);
+              valid = false;
+            }
+          }
+        }
+        const visiting = new Set<string>(), visited = new Set<string>();
+        const visit = (node: string): boolean => {
+          if (terminals.has(targetNames.get(node) ?? sourceNames.get(node) ?? "")) return true;
+          if (visiting.has(node)) return false;
+          if (visited.has(node)) return true;
+          visiting.add(node);
+          for (const next of edges.get(node) ?? []) if (!visit(next)) return false;
+          visiting.delete(node); visited.add(node); return true;
+        };
+        for (const source of sources) {
+          if (!visit(source)) {
+            transitionRelationErrors("MRL-PROOF-TRANSITION-CYCLE", `transition graph does not reach a terminal state from ${sourceNames.get(source) ?? source}`);
+            valid = false;
+            break;
+          }
+        }
+        if (valid) add("MRL-PROOF-TRANSITION-CLOSURE", "proved", `${transitions.length} transition edge(s) reach declared terminal states`, relation);
+      }
     }
   }
   return { ok: obligations.every(item => item.status === "proved"), obligations, rows };

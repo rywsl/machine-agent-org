@@ -218,3 +218,21 @@ these tactics after `by`, and module admission remains atomic on failure.
 This is a deterministic tactic slice. It does not claim Lean4 tactic syntax,
 automation, search, rewriting, induction tactics, or completeness of proof
 search.
+
+## Stage 11 closed-loop transition closure
+
+`proveClosedLoop` optionally accepts a `transitionRelation` and checks the
+declared lifecycle graph in addition to owner and decision rows. The proof
+requires explicit source, target and deadline columns, at least one declared
+terminal target, positive finite deadlines for non-terminal transitions, no
+target without an outgoing declaration, and a path from every declared source
+to a terminal target. Scoped graphs can include columns such as lifecycle mode
+or tenant in `transitionScopeColumns`. A cycle that cannot reach a terminal is
+reported as `MRL-PROOF-TRANSITION-CYCLE`, while a missing outgoing edge is
+`MRL-PROOF-TRANSITION-DEADEND`.
+
+This closes a concrete MAO responsibility gap. A policy can no longer prove a
+current owner and next action while its lifecycle table contains an orphaned
+state or an infinite non-terminal loop. The check is a bounded graph proof over
+the evaluated finite relation. It does not claim general temporal logic,
+infinite-state model checking, or Lean4 compatibility.

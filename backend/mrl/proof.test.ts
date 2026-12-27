@@ -131,3 +131,71 @@ test("MRL closed-loop proof rejects duplicate explicit case keys", () => {
   expect(result.ok).toBe(false);
   expect(result.obligations.some(item => item.code === "MRL-PROOF-COVERAGE-KEY-DUPLICATE")).toBe(true);
 });
+
+test("MRL closed-loop proof closes a scoped lifecycle graph to declared terminals", () => {
+  const lifecycle = `module lifecycle.
+    @input rel state(flow: string, current: string).
+    rel edge(flow: string, current: string, next: string, seconds: int).
+    rel responsibility(role: string, actor: string, case_id: string, dispatch: string).
+    rel candidate(action: string, case_id: string, seconds: int).
+    responsibility("operator", "op", F, "script") :- state(F, "created").
+    candidate("start", F, 10) :- state(F, "created").
+    edge(F, "created", "starting", 10) :- state(F, "created").
+    edge(F, "starting", "ready", 10) :- state(F, "starting").
+    edge(F, "ready", "ready", 0) :- state(F, "ready").`;
+  const result = proveClosedLoop(buildRuleProgram([{ name: "lifecycle", source: lifecycle }]), {
+    state: [["default", "created"], ["default", "starting"], ["default", "ready"]],
+  }, {
+    transitionRelation: "edge",
+    transitionSourceColumn: 1,
+    transitionTargetColumn: 2,
+    transitionDeadlineColumn: 3,
+    transitionScopeColumns: [0],
+    transitionTerminalTargets: ["ready"],
+  });
+  expect(result.ok).toBe(true);
+  expect(result.obligations.some(item => item.code === "MRL-PROOF-TRANSITION-CLOSURE")).toBe(true);
+});
+
+test("MRL closed-loop proof rejects lifecycle dead ends and cycles", () => {
+  const lifecycle = `module lifecycle_bad.
+    @input rel state(flow: string, current: string).
+    rel edge(flow: string, current: string, next: string, seconds: int).
+    rel responsibility(role: string, actor: string, case_id: string, dispatch: string).
+    rel candidate(action: string, case_id: string, seconds: int).
+    responsibility("operator", "op", F, "script") :- state(F, "created").
+    candidate("start", F, 10) :- state(F, "created").
+    edge(F, "created", "missing", 10) :- state(F, "created").
+    edge(F, "loop", "loop", 10) :- state(F, "loop").`;
+  const result = proveClosedLoop(buildRuleProgram([{ name: "lifecycle_bad", source: lifecycle }]), {
+    state: [["default", "created"], ["default", "loop"]],
+  }, {
+    transitionRelation: "edge",
+    transitionSourceColumn: 1,
+    transitionTargetColumn: 2,
+    transitionDeadlineColumn: 3,
+    transitionScopeColumns: [0],
+    transitionTerminalTargets: ["ready"],
+  });
+  expect(result.ok).toBe(false);
+  expect(result.obligations.some(item => item.code === "MRL-PROOF-TRANSITION-DEADEND")).toBe(true);
+  const cycle = `module lifecycle_cycle.
+    @input rel state(flow: string, current: string).
+    rel edge(flow: string, current: string, next: string, seconds: int).
+    rel responsibility(role: string, actor: string, case_id: string, dispatch: string).
+    rel candidate(action: string, case_id: string, seconds: int).
+    responsibility("operator", "op", F, "script") :- state(F, "loop").
+    candidate("loop", F, 10) :- state(F, "loop").
+    edge(F, "loop", "loop", 10) :- state(F, "loop").`;
+  const cycleResult = proveClosedLoop(buildRuleProgram([{ name: "lifecycle_cycle", source: cycle }]), {
+    state: [["default", "loop"]],
+  }, {
+    transitionRelation: "edge",
+    transitionSourceColumn: 1,
+    transitionTargetColumn: 2,
+    transitionDeadlineColumn: 3,
+    transitionScopeColumns: [0],
+    transitionTerminalTargets: ["ready"],
+  });
+  expect(cycleResult.obligations.some(item => item.code === "MRL-PROOF-TRANSITION-CYCLE")).toBe(true);
+});

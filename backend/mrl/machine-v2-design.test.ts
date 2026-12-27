@@ -15,6 +15,14 @@ function prove(facts: Record<string, unknown[][]>) {
   const result = proveClosedLoop(designProgram(), facts as Record<string, any[][]>, {
     responsibilityKeyColumns: [2],
     decisionKeyColumns: [1],
+    transitionRelation: "edge",
+    transitionSourceColumn: 1,
+    transitionTargetColumn: 4,
+    transitionDeadlineColumn: 5,
+    transitionScopeColumns: [0],
+    // waiting_agent is an explicit host handoff boundary. The host owns the
+    // repair lifecycle after this state and must provide a fresh policy frame.
+    transitionTerminalTargets: ["ready", "waiting_agent"],
   });
   expect(result.ok).toBe(true);
   expect(result.obligations.every(item => item.status === "proved")).toBe(true);

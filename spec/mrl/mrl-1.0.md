@@ -1366,6 +1366,14 @@ set until its soundness and elaboration stages are accepted.
 | MRL-PROOF-TERMINATION | 运行期证明 | 没有有限终止期限 | 唤醒期限不是正的安全整数 |
 | MRL-PROOF-COVERAGE | 运行期证明 | 责任与决策覆盖不平衡 | 责任行和下一步决策行数量不一致 |
 | MRL-PROOF-DECISION-COVERAGE | 运行期证明 | 下一步决策证明通过 | 每个派生决策行都有动作、阶段和有限期限 |
+| MRL-PROOF-TRANSITION-MISSING | 运行期证明 | 缺少生命周期转移关系 | 配置的生命周期转移关系未声明 |
+| MRL-PROOF-TRANSITION-EMPTY | 运行期证明 | 生命周期转移为空 | 转移关系没有派生边 |
+| MRL-PROOF-TERMINAL-UNDECLARED | 运行期证明 | 未声明终态 | 生命周期闭包证明未提供至少一个终态名称 |
+| MRL-PROOF-TRANSITION-COLUMNS | 运行期证明 | 生命周期列索引无效 | 转移关系的来源、目标、期限或作用域列无效 |
+| MRL-PROOF-TRANSITION-DEADLINE | 运行期证明 | 生命周期期限无效 | 非终态转移没有有限正期限，或终态期限不符合声明 |
+| MRL-PROOF-TRANSITION-DEADEND | 运行期证明 | 生命周期死端 | 转移目标不是终态且没有任何出边 |
+| MRL-PROOF-TRANSITION-CYCLE | 运行期证明 | 生命周期非终止循环 | 从某个声明来源不能到达任何终态 |
+| MRL-PROOF-TRANSITION-CLOSURE | 运行期证明 | 生命周期闭包证明通过 | 所有声明转移边均可到达已声明终态 |
 
 查错时按本章的诊断码定位阶段和说明。工厂诊断另见 [Factory Profile 第 7 章](factory-profile.md)。
 

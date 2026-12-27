@@ -48,7 +48,7 @@
 |---|---|---|---|---|---|
 | Object format | `backend/src/git-core/types.ts`, `repository.ts`, `machine-git-pack.ts` | SHA-1/SHA-256 OID、header、tree entry、pack trailer、bundle header 使用同一格式 | 已验证 | `bun test backend/tests/git-sha256-signature.test.ts backend/tests/git-core.test.ts` | 需确认所有 pack/delta/bundle 路径都传入 format，不能只扩大正则 |
 | Loose object store | `backend/src/git-core/object-store.ts` | hash 校验、对象类型、大小预算、quarantine/publish/discard | 已验证 | `bun test backend/tests/git-core.test.ts` | 生产调用者需避免绕过 quarantine 直接发布 refs |
-| Pack reader/writer | `backend/src/machine-git-pack.ts`, `git-core/repository.ts` | v2/v3、OFS_DELTA、REF_DELTA、外部 base、checksum、预算 | 已验证 | `bun test backend/tests/git-sha256-pack.test.ts` | 真实外部 SHA-256 pack 互操作仍需补证据 |
+| Pack reader/writer | `backend/src/machine-git-pack.ts`, `git-core/repository.ts` | v2/v3、OFS_DELTA、REF_DELTA、外部 base、checksum、预算 | 已验证 | `bun test backend/tests/git-sha256-pack.test.ts backend/tests/git-sha256-external.test.ts`（外部验收文件需显式运行） | 已有本机原生 Git SHA-256 pack 双向 fixture；真实 GitHub/GitLab 服务和平台发布环境仍需补证据 |
 | Refs/HEAD | `backend/src/git-core/repository.ts` | CAS、批量事务、packed-refs 只读兼容、symbolic/detached HEAD | 已验证 | `bun test backend/tests/git-core.test.ts` | `transact` 逐项写入，必须验证失败时不会留下部分更新 |
 | Commit/tree parser | `backend/src/git-core/object-store.ts`, `repository.ts` | continuation header、multi-parent、raw message、tree mode 100644/100755/120000/160000 | 已验证 | `bun test backend/tests/git-core.test.ts` | 非 UTF-8 message、tag object 和特殊 tree mode 需覆盖 |
 | Archive | `backend/src/git-core/repository.ts`, `backend/src/source-fetcher.ts` | 稳定 tar、路径拒绝、symlink/gitlink 策略、大小限制、checkout materializer | 已验证定向能力 | `bun test backend/tests/git-core.test.ts backend/tests/source-fetcher.test.ts -t "symlink|source checkout"` | backup restore 保留符号链接，SourceFetcher checkout 使用 materialize-file，平台差异仍需验收 |
@@ -145,7 +145,7 @@ SSH fixture server 必须至少实现以下状态转移。
 | pack checksum | 已验证 | 已验证 | 20/32 字节 trailer 必须按 format 区分 |
 | REF_DELTA | 已验证 | 已验证 | 外部 base OID 长度错误必须拒绝 |
 | bundle v2/v3 | 已验证 | 已验证 | bundle header 与 repository format 不一致必须拒绝 |
-| Smart HTTP | 已验证 | 已验证离线协议和 GitProjection fixture | 真实外部 SHA-256 Git 服务互操作仍需补证据 |
+| Smart HTTP | 已验证 | 已验证离线协议、GitProjection fixture 和原生 Git SHA-256 双向 fixture | 真实 GitHub/GitLab 或自托管服务的 SHA-256 互操作仍需补证据 |
 | backup/restore | 已验证 | 已验证 Registry SHA-256/symlink 定向能力 | 全平台 restore/release smoke 仍需补证据 |
 
 ## 8. 变更提交和验证顺序
@@ -195,6 +195,6 @@ bun run --cwd frontend tsc --noEmit -p ../backend/tsconfig.json --pretty false
 1. `SshGitTransport` 已提供 SSH upload-pack/receive-pack `discover/fetch/observe/push`，`GitConnections` 已接入显式 signer、agent identity 和 host-key policy。当前证据是离线 duplex fixture，真实外部服务器兼容性仍需补充。
 2. Windows named-pipe agent 共享实现和离线 framing fixture 已存在，仍需在 Windows 实机补充连接、断开和超时证据。
 3. 本轮没有重复此前已失败的全量 `bun run verify:bun`。按 `AGENTS.md` 只执行受影响定向测试、native policy、docs check 和 backend build。
-4. 真实外部 GitHub/GitLab SHA-256 与 SSH 互操作、protocol v2 仍需平台验收，不能由离线 fixture 代替。Source checkout symlink 策略已有离线合同测试，仍需按发布平台确认普通文件 materialization 的预期。
+4. `backend/tests/git-sha256-external.test.ts` 已在显式外部验收中证明原生 Git 生成的 SHA-256 仓库可以由 TypeScript repository 读取，TypeScript 生成的 pack 也可以由原生 Git 建立索引并读取。该 fixture 不代表 GitHub/GitLab 或自托管服务的远端验收。真实外部 GitHub/GitLab SHA-256 与 SSH 互操作、protocol v2 仍需平台验收，不能由离线或本机 fixture 代替。Source checkout symlink 策略已有离线合同测试，仍需按发布平台确认普通文件 materialization 的预期。
 
 在第 2、4 项关闭前，发布说明只能称为“原生 Git 依赖已移除，外部 SSH/SHA-256 和平台互操作仍有边界”，不能称为所有 Git transport 形态均已完成。

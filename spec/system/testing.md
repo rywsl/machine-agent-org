@@ -189,6 +189,7 @@
 | `backend/tests/git-http-transport.test.ts` | Smart HTTP fetch、push、认证头、report-status 和失败时的 ref 不变。 |
 | `backend/tests/git-sha256-pack.test.ts` | SHA-256 pack、bundle、REF_DELTA/OFS_DELTA、checksum 和 pack-store roundtrip。 |
 | `backend/tests/git-sha256-http.test.ts` | SHA-256 Smart HTTP advertisement、fetch/push OID 协商和 64 字节 ref 命令。 |
+| `backend/tests/git-sha256-external.test.ts` | 独立外部验收：原生 Git 生成 SHA-256 仓库由 TypeScript repository 读取，TypeScript pack 由原生 Git 建立索引并读取，验证双向对象互操作。 |
 | `backend/tests/git-ssh-tcp.test.ts` | native-free SSH TCP KEX、加密/MAC、publickey auth、session exec 和 host-key policy fixture。 |
 | `backend/tests/git-ssh-git-transport.test.ts` | SSH upload-pack/receive-pack duplex advertisement、pack fetch、receive-pack report-status、远端引用观察和 push 结果校验。 |
 | `backend/tests/git-connections-ssh.test.ts` | 未绑定主机的 deploy-key direct SSH connection 通过 GitConnections 进入 TypeScript transport，覆盖 fetch 拒绝边界、push、远端 observe 和 reconcile 语义。 |

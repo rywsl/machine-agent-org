@@ -502,9 +502,11 @@ export class ClusterCapabilityRegistry {
     const reconciliationDigest = valueDigest({ state: request.state, result: request.result ?? null, errorCode: request.errorCode ?? null, evidenceDigest });
     return this.db.transaction(async tx => {
       const current = await tx.query<ProjectionRow>("SELECT * FROM cluster_capability_projections WHERE projection_id=?").get(row.projection_id);
-      if (!current || current.status !== "active") fail("CLUSTER_CAPABILITY_NOT_FOUND", "能力投影不存在或已撤销");
-      if (current.source_generation !== row.source_generation || Number(current.connection_epoch) !== Number(row.connection_epoch)
-        || current.source_revision !== row.source_revision || current.catalog_digest !== row.catalog_digest || current.lifecycle_ref !== row.lifecycle_ref)
+      if (!current) fail("CLUSTER_CAPABILITY_NOT_FOUND", "能力投影不存在或已撤销");
+      const activeCurrent = current as ProjectionRow;
+      if (activeCurrent.status !== "active") fail("CLUSTER_CAPABILITY_NOT_FOUND", "能力投影不存在或已撤销");
+      if (activeCurrent.source_generation !== row.source_generation || Number(activeCurrent.connection_epoch) !== Number(row.connection_epoch)
+        || activeCurrent.source_revision !== row.source_revision || activeCurrent.catalog_digest !== row.catalog_digest || activeCurrent.lifecycle_ref !== row.lifecycle_ref)
         fail("CLUSTER_CAPABILITY_PROJECTION_STALE", "能力投影已变更或连接世代不一致");
       const existing = await tx.query<any>("SELECT * FROM cluster_capability_relay_calls WHERE projection_id=? AND request_id=?").get(row.projection_id, requestId);
       if (!existing || existing.action_id !== actionId || existing.input_digest !== inputDigest)

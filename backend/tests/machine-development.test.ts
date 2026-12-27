@@ -539,7 +539,9 @@ test("viewer actors can inspect every declared Machine read operation but cannot
       service.execute("machine.local.inspect", args, viewer),
     ]);
     expect(readResults[0]).toMatchObject({ machineId: record.machineId });
-    expect(readResults[1]).toMatchObject({ branches: expect.any(Array), commits: expect.any(Array) });
+    const history = readResults[1] as { branches?: unknown; commits?: unknown };
+    expect(Array.isArray(history.branches)).toBe(true);
+    expect(Array.isArray(history.commits)).toBe(true);
     expect(readResults[2]).toMatchObject({ machineId: record.machineId });
     expect(readResults[3]).toMatchObject({ machineId: record.machineId });
     expect(readResults[4]).toMatchObject({ machineId: record.machineId });

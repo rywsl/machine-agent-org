@@ -54,7 +54,7 @@ test("desktop sharing hub preserves remote partial success and surfaces local en
   const remote = fake("remote");
   remote.enable = async () => { remoteAttempted = true; throw new Error("remote unavailable"); };
   hub.add({ id: "local", machineId: "machine.local", desktop: local });
-  hub.add({ id: "remote", endpoint: "https://node.example.invalid/relay", token: "secret", machineId: "machine.remote", desktop: remote });
+  hub.add({ id: "remote", endpoint: "https://node.example.invalid/relay", machineId: "machine.remote", desktop: remote });
   await expect(hub.enable()).rejects.toMatchObject({ code: "MACHINE_RUNTIME_LIFECYCLE_REQUIRED" });
   expect(remoteAttempted).toBe(true);
 });

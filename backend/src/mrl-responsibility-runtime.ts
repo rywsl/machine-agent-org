@@ -70,7 +70,7 @@ export type ResponsibilityProofReceipt = {
   backup: ResponsibilityPrincipal;
   nextActions: Array<{ event: string; target: string; deadlineSeconds?: number }>;
   obligationCodes: string[];
-  diagnostics: ResponsibilityProofClosure["obligations"];
+  diagnostics: ResponsibilityClosureProof["obligations"];
   evidenceRefs: string[];
   ok: boolean;
 };

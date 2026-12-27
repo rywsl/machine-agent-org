@@ -4,12 +4,22 @@ import { createServer } from "node:net";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { GitRemote, GitSshSigner } from "../src/git-credentials";
+import { GitRemote, GitSshSigner, parseGitRemote } from "../src/git-credentials";
 import { SshAgentClient, SocketSshAgentChannel } from "../src/git-core/ssh/agent";
 import { SshTransportError } from "../src/git-core/ssh/errors";
 import { PinnedSshHostKeyPolicy } from "../src/git-core/ssh/host-key";
 import { SshPacketDecoder, decodeSshPacket, encodeSshPacket } from "../src/git-core/ssh/packet";
 import { SshGitTransport, sshGitExecCommand } from "../src/git-core/ssh/transport";
+
+test("Git remote parsing preserves SSH user and separates host from port", () => {
+  expect(parseGitRemote("git@example.invalid:team/repo.git")).toMatchObject({
+    protocol: "ssh", host: "example.invalid", port: 22, user: "git",
+    repositoryPath: "/team/repo.git", canonical: "ssh://git@example.invalid/team/repo.git",
+  });
+  expect(parseGitRemote("ssh://git@example.invalid:2222/team/repo.git")).toMatchObject({
+    protocol: "ssh", host: "example.invalid", port: 2222, user: "git",
+  });
+});
 
 test("SSH packets round-trip and streaming decoder handles partial frames", () => {
   const encoded = encodeSshPacket(Buffer.from("hello"), 8, Buffer.from([1, 2, 3, 4, 5, 6]));

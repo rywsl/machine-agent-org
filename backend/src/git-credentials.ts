@@ -57,7 +57,7 @@ export function parseGitRemote(value: unknown): GitRemote | undefined {
   let parsed: URL;
   try {
     parsed = raw.startsWith("git@") && raw.includes(":")
-      ? new URL("ssh://" + raw.slice(4).replace(":", "/"))
+      ? new URL("ssh://git@" + raw.slice(4).replace(":", "/"))
       : new URL(raw);
   } catch {
     return undefined;
@@ -65,14 +65,15 @@ export function parseGitRemote(value: unknown): GitRemote | undefined {
   const protocol = parsed.protocol === "https:" ? "https" : parsed.protocol === "ssh:" ? "ssh" : undefined;
   if (!protocol || !parsed.hostname || parsed.username && protocol === "https" || parsed.password
     || parsed.search || parsed.hash || !safeRepoPath.test(parsed.pathname) || parsed.pathname.includes("//")) return undefined;
-  const host = parsed.host.toLowerCase();
+  const host = parsed.hostname.toLowerCase();
   if (!hostPattern.test(host) || host.includes("..")) return undefined;
   const repositoryPath = parsed.pathname.replace(/\/+$/, "").replace(/\.git$/i, "") + ".git";
   if (!safeRepoPath.test(repositoryPath) || repositoryPath === "/.git") return undefined;
   const port = parsed.port ? Number(parsed.port) : protocol === "ssh" ? 22 : 443;
   if (!Number.isInteger(port) || port < 1 || port > 65535) return undefined;
   const user = parsed.username || undefined;
-  const canonical = `${protocol}://${user ? encodeURIComponent(user) + "@" : ""}${host}${repositoryPath}`;
+  const authority = parsed.host.toLowerCase();
+  const canonical = `${protocol}://${user ? encodeURIComponent(user) + "@" : ""}${authority}${repositoryPath}`;
   return { protocol, host, port, ...(user ? { user } : {}), repositoryPath, canonical };
 }
 

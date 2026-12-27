@@ -155,7 +155,7 @@ export class HttpGitTransport implements GitRemoteTransport {
     const v2 = advertisement.protocol === 2;
     const upload = async (body: Buffer, limit: number) => {
       const response = await this.request(remote.canonical + "/git-upload-pack", {
-        method: "POST", body, redirect: "error", signal,
+        method: "POST", body: new Uint8Array(body), redirect: "error", signal,
         headers: { "content-type": "application/x-git-upload-pack-request", accept: "application/x-git-upload-pack-result",
           ...authHeaders(auth), ...(v2 ? { "git-protocol": "version=2" } : {}) },
       });
@@ -242,7 +242,7 @@ export class HttpGitTransport implements GitRemoteTransport {
     const response = await this.request(`${remote.canonical}/git-receive-pack`, {
       method: "POST",
       headers: { "content-type": "application/x-git-receive-pack-request", accept: "application/x-git-receive-pack-result", ...authHeaders(auth) },
-      body, redirect: "error", signal,
+      body: new Uint8Array(body), redirect: "error", signal,
     });
     const bytes = await responseBytes(response, "receive-pack-result", this.maxPackBytes, signal);
     let report = bytes;

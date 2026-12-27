@@ -48,7 +48,7 @@ export function parseAdvertisement(input: Uint8Array, expectedService?: GitAdver
     }
     if (text.startsWith("# service=")) {
       const candidate = text.slice("# service=".length);
-      if (candidate !== "git-upload-pack" && candidate !== "git-receive-pack") error("service");
+      if (candidate !== "git-upload-pack" && candidate !== "git-receive-pack") return error("service");
       service = candidate;
       if (expectedService && service !== expectedService) error("service-mismatch");
       continue;

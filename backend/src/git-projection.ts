@@ -8,7 +8,8 @@ import { rejectManagement } from "./management-command";
 import type { BlobProvider } from "./providers";
 import { GitRepository } from "./git-core/repository";
 import { parseTreeBody } from "./git-core/object-store";
-import { GitCoreError, isObjectId, SHA1_FORMAT, SHA256_FORMAT, type GitObjectFormat } from "./git-core/types";
+import { restrictedPath, secretContent } from "./git-content-policy";
+import { GitCoreError, isObjectId, SHA1_FORMAT, SHA256_FORMAT, type GitObjectFormat, type TreeChange } from "./git-core/types";
 import { encodeAdvertisement, encodePktLine, encodeSideBand, parseReceivePackCommands, parseUploadPackRequest, pktFlush, type GitAdvertisement } from "./git-core/protocol";
 
 const maxBytes = 128 * 1024 * 1024;
@@ -53,8 +54,6 @@ export async function limitedBytes(stream:ReadableStream<Uint8Array>|null, limit
 
 export type GitEnv = Record<string,string>;
 type Run = {signal?:AbortSignal;input?:Uint8Array; env?:GitEnv; allowedFailure?:boolean};
-const restrictedPath=/(?:^|\/)(?:\.env(?:\..*)?|\.ssh|\.git|\.npmrc|credentials(?:\.json)?|cookies?(?:\.json)?|[^/]+\.(?:pem|key|pfx))$/i;
-const secretContent=/-----BEGIN [A-Z ]*PRIVATE KEY-----|(?:password|access_token|api_key|authorization)["']?\s*[:=]\s*["']?[^\s$\x7b]{6}|https?:\/\/[^/\s]+:[^/\s]+@/i;
 const forbidden=()=>rejectManagement("GIT_SECRET_FORBIDDEN");
 const optionsIdentity=(_args:string[],_name:string)=>"MAO";
 
@@ -68,8 +67,8 @@ export class GitProjection {
       let bundle: Buffer | undefined;
       let format = repositoryFormatFromIds(Object.values(base.refs));
       if (base.bundleRef) {
-        bundle = await blob.get(base.bundleRef.slice(6));
-        if (Buffer.from(bundle).subarray(0, bundle.indexOf(Buffer.from("\n\n"))).includes(Buffer.from("@object-format=sha256"))) format = SHA256_FORMAT;
+        bundle = Buffer.from(await blob.get(base.bundleRef.slice(6)));
+        if (bundle.subarray(0, bundle.indexOf(Buffer.from("\n\n"))).includes(Buffer.from("@object-format=sha256"))) format = SHA256_FORMAT;
       }
       const repository=await GitRepository.init(dir, format);
       const git=new GitProjection(dir,blob,base,repository);
@@ -89,7 +88,9 @@ export class GitProjection {
     } finally { await rm(dir,{recursive:true,force:true,maxRetries:4}); }
   }
 
-  async run(args:string[],options:Run={}):Promise<Buffer> {
+  async run(args:string[], options?:Run & {allowedFailure?:false}):Promise<Buffer>;
+  async run(args:string[], options:Run):Promise<Buffer|undefined>;
+  async run(args:string[],options:Run={}):Promise<Buffer|undefined> {
     options.signal?.throwIfAborted();
     try { return await this.dispatch(args, options.input); }
     catch (error) { if (options.allowedFailure) return undefined; if (error instanceof GitCoreError) rejectManagement(error.code); throw error; }
@@ -320,7 +321,7 @@ export class GitProjection {
       : new Map();
     const afterFiles=await this.repository.files(id);
     const paths=new Set([...beforeFiles.keys(),...afterFiles.keys()]);
-    const changeset=[...paths].sort().flatMap(path=>{
+    const changeset=[...paths].sort().flatMap<TreeChange>(path=>{
       const before=beforeFiles.get(path), after=afterFiles.get(path);
       if(!before&&after)return [{path,after,status:"added" as const}];
       if(before&&!after)return [{path,before,status:"deleted" as const}];
@@ -335,7 +336,7 @@ export class GitProjection {
         changes.set(path,null);
         continue;
       }
-      const entry=change.after ?? afterFiles.get(path);
+      const entry=afterFiles.get(path);
       if (!entry || !repositoryOid(this.repository,entry.oid)) rejectManagement("GIT_OBJECT_INVALID");
       if (entry.kind === "gitlink") {
         gitlinks.set(path,entry.oid);

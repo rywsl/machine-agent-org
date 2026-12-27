@@ -3,7 +3,7 @@ import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { inflateSync } from "node:zlib";
 import { createHash } from "node:crypto";
-import { deflate, loose, sha1, unpackGit, type GitObject, type GitObjects } from "../machine-git-pack";
+import { deflate, loose, unpackGit, type GitObject, type GitObjects } from "../machine-git-pack";
 import { assertObjectId, GitCoreError, SHA1_FORMAT, type GitObjectFormat, type GitObjectKind, type ObjectId } from "./types";
 
 const MAX_OBJECT_BYTES = 512 * 1024 * 1024;
@@ -103,14 +103,14 @@ export class LooseObjectStore implements GitObjectStore {
 
   private async loadPacks() {
     if (this.packObjects) return this.packObjects;
-    if (this.format.name === "sha256") throw new GitCoreError("GIT_OBJECT_FORMAT_UNSUPPORTED", "SHA-256 pack indexes are not supported by this runtime");
     this.packObjects = new Map();
     const directory = join(this.root, "objects", "pack");
     if (!existsSync(directory)) return this.packObjects;
     const { readdir } = await import("node:fs/promises");
     for (const file of await readdir(directory)) {
-      if (!/^pack-[0-9a-f]{40}\.pack$/.test(file)) continue;
-      for (const [id, object] of unpackGit(await readFile(join(directory, file)))) this.packObjects.set(id, object);
+      const pattern = this.format.name === "sha256" ? /^pack-[0-9a-f]{64}\.pack$/ : /^pack-[0-9a-f]{40}\.pack$/;
+      if (!pattern.test(file)) continue;
+      for (const [id, object] of unpackGit(await readFile(join(directory, file)), true, undefined, this.format)) this.packObjects.set(id, object);
     }
     return this.packObjects;
   }

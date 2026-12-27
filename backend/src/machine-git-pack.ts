@@ -5,6 +5,9 @@ import { machineFailure } from "./machine-development-types";
 type Kind = "blob" | "tree" | "commit" | "tag";
 export type GitObject = { kind: Kind; body: Buffer };
 export type GitObjects = Map<string, GitObject>;
+export type GitPackFormat = { hashAlgorithm: "sha1" | "sha256"; oidBytes: 20 | 32; oidHexLength: 40 | 64; packChecksumBytes: 20 | 32 };
+export const SHA1_PACK_FORMAT: GitPackFormat = { hashAlgorithm: "sha1", oidBytes: 20, oidHexLength: 40, packChecksumBytes: 20 };
+export const SHA256_PACK_FORMAT: GitPackFormat = { hashAlgorithm: "sha256", oidBytes: 32, oidHexLength: 64, packChecksumBytes: 32 };
 const types = ["", "commit", "tree", "blob", "tag"];
 const maxInflated = 512 * 1024 * 1024;
 const zlib = compression as unknown as {
@@ -13,7 +16,9 @@ const zlib = compression as unknown as {
 };
 export const deflate = (bytes: Uint8Array) => zlib.deflateSync(bytes);
 export const sha1 = (bytes: Uint8Array): string => createHash("sha1").update(bytes).digest("hex");
+export const sha256 = (bytes: Uint8Array): string => createHash("sha256").update(bytes).digest("hex");
 export const loose = ({ kind, body }: GitObject): Buffer => Buffer.concat([Buffer.from(kind + " " + body.length + "\0"), body]);
+export const objectDigest = (object: GitObject, format: GitPackFormat = SHA1_PACK_FORMAT): string => createHash(format.hashAlgorithm).update(loose(object)).digest("hex");
 export function invalidGit(): never { machineFailure("MACHINE_GIT_TREE", "Machine Git 归档不完整或格式无效"); }
 export const publishedPrefix="refs/mao/releases/";
 export const validRef = (ref: string) => /^refs\/(?:heads\/[A-Za-z0-9][A-Za-z0-9_/-]{0,149}|mao\/(?:drafts|releases)\/[0-9a-f]{40})$/.test(ref)
@@ -21,8 +26,10 @@ export const validRef = (ref: string) => /^refs\/(?:heads\/[A-Za-z0-9][A-Za-z0-9
 
 // A bundle contains a closed, SHA-1 object graph. Write ordinary objects so
 // restores do not require external bases or a separate index.
-export function gitBundle(refs: Map<string,string>, objects: GitObjects) {
-  const header = ["# v2 git bundle", ...Array.from(refs, ([ref,id]) => id + " " + ref), "", ""].join("\n");
+export function gitBundle(refs: Map<string,string>, objects: GitObjects, format: GitPackFormat = SHA1_PACK_FORMAT) {
+  const header = format.hashAlgorithm === "sha256"
+    ? ["# v3 git bundle", "@object-format=sha256", ...Array.from(refs, ([ref,id]) => id + " " + ref), "", ""].join("\n")
+    : ["# v2 git bundle", ...Array.from(refs, ([ref,id]) => id + " " + ref), "", ""].join("\n");
   const start = Buffer.alloc(12);
   start.write("PACK");
   start.writeUInt32BE(2, 4);
@@ -39,7 +46,7 @@ export function gitBundle(refs: Map<string,string>, objects: GitObjects) {
     chunks.push(Buffer.from([...prefix,byte]), deflate(body));
   }
   const pack = Buffer.concat(chunks);
-  return Buffer.concat([Buffer.from(header), pack, Buffer.from(sha1(pack), "hex")]);
+  return Buffer.concat([Buffer.from(header), pack, Buffer.from(createHash(format.hashAlgorithm).update(pack).digest())]);
 }
 
 // Git's two delta encodings differ only in how the base object is addressed.
@@ -81,17 +88,18 @@ function applyDelta(base: Buffer, data: Buffer, limit: number) {
   return result;
 }
 
-export function unpackGit(pack: Buffer, allowTags=false, externalBases?: GitObjects) {
-  if (pack.length < 32 || pack.toString("ascii",0,4) !== "PACK" || ![2,3].includes(pack.readUInt32BE(4))
-    || sha1(pack.subarray(0,-20)) !== pack.toString("hex",pack.length-20)) invalidGit();
+export function unpackGit(pack: Buffer, allowTags=false, externalBases?: GitObjects, format: GitPackFormat = SHA1_PACK_FORMAT) {
+  const checksumBytes = format.packChecksumBytes;
+  if (pack.length < 12 + checksumBytes || pack.toString("ascii",0,4) !== "PACK" || ![2,3].includes(pack.readUInt32BE(4))
+    || createHash(format.hashAlgorithm).update(pack.subarray(0,-checksumBytes)).digest("hex") !== pack.toString("hex",pack.length-checksumBytes)) invalidGit();
   const objects: GitObjects = new Map();
   const offsets = new Map<number,GitObject>();
   let pending: { start: number; base: number | string; data: Buffer }[] = [];
   let at = 12, remaining = maxInflated;
-  const byte = (): number => at < pack.length-20 ? pack[at++] : invalidGit();
+  const byte = (): number => at < pack.length-checksumBytes ? pack[at++] : invalidGit();
   const store = (start: number, object: GitObject) => {
     offsets.set(start, object);
-    objects.set(sha1(loose(object)), object);
+    objects.set(objectDigest(object, format), object);
   };
   const count = pack.readUInt32BE(8);
   for (let i = 0; i < count; i++) {
@@ -117,16 +125,16 @@ export function unpackGit(pack: Buffer, allowTags=false, externalBases?: GitObje
       }
       base = start - distance;
     } else if (type === 7) {
-      base = pack.toString("hex",at,at+20);
-      at += 20;
+      base = pack.toString("hex",at,at+format.oidBytes);
+      at += format.oidBytes;
     } else if (!types[type] || type===4&&!allowTags) invalidGit();
-    const {buffer,engine} = zlib.inflateSync(pack.subarray(at,-20), { info: true, maxOutputLength: Math.max(size,1) });
+    const {buffer,engine} = zlib.inflateSync(pack.subarray(at,-checksumBytes), { info: true, maxOutputLength: Math.max(size,1) });
     if (buffer.length !== size || !engine.bytesWritten) invalidGit();
     at += engine.bytesWritten;
     if (base !== undefined) pending.push({ start, base, data: buffer });
     else store(start, { kind: types[type] as Kind, body: buffer });
   }
-  if (at !== pack.length - 20) invalidGit();
+  if (at !== pack.length - checksumBytes) invalidGit();
   while (pending.length) {
     const unresolved = pending.filter(({ start, base, data }) => {
       const prior = typeof base === "number" ? offsets.get(base) : objects.get(base) ?? externalBases?.get(base);
@@ -142,17 +150,19 @@ export function unpackGit(pack: Buffer, allowTags=false, externalBases?: GitObje
   return objects;
 }
 
-export function readGitBundle(input: Uint8Array, gatewayRef?:(ref:string)=>boolean) {
+export function readGitBundle(input: Uint8Array, gatewayRef?:(ref:string)=>boolean, requestedFormat?: GitPackFormat) {
   const bytes = Buffer.from(input);
   const end = bytes.indexOf("\n\n");
   if (end < 0) invalidGit();
   const [version, ...lines] = bytes.toString("utf8",0,end).split("\n");
   if (version !== "# v2 git bundle" && version !== "# v3 git bundle") invalidGit();
+  const format = requestedFormat ?? (lines.includes("@object-format=sha256") ? SHA256_PACK_FORMAT : SHA1_PACK_FORMAT);
+  if (format.hashAlgorithm === "sha256" && version !== "# v3 git bundle") invalidGit();
   const refs = new Map<string,string>();
   for (const line of lines) {
-    if (version === "# v3 git bundle" && line === "@object-format=sha1") continue;
+    if (version === "# v3 git bundle" && (line === "@object-format=sha1" || line === "@object-format=sha256")) continue;
     const [id,ref,...extra] = line.split(" ");
-    if (!/^[a-f0-9]{40}$/.test(id) || !ref || !(gatewayRef??validRef)(ref) || extra.length || refs.has(ref)) invalidGit();
+    if (!new RegExp(`^[a-f0-9]{${format.oidHexLength}}$`).test(id) || !ref || !(gatewayRef??validRef)(ref) || extra.length || refs.has(ref)) invalidGit();
     // Machine bundles use the release-id ref convention. Callers that provide
     // a broader ref validator, such as Registry backup, must retain ordinary
     // Git refs without applying Machine-specific naming rules.
@@ -160,6 +170,6 @@ export function readGitBundle(input: Uint8Array, gatewayRef?:(ref:string)=>boole
     refs.set(ref,id);
   }
   if (!refs.size) invalidGit();
-  const objects = unpackGit(bytes.subarray(end+2),!!gatewayRef);
+  const objects = unpackGit(bytes.subarray(end+2),!!gatewayRef, undefined, format);
   return { refs, objects };
 }

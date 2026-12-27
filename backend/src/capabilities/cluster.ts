@@ -1,7 +1,7 @@
 import { createHash, timingSafeEqual } from "node:crypto";
 import { FactoryError } from "../legacy/errors";
-import { randomBearerToken, randomUuid, SystemClock, type Clock } from "../legacy/foundation";
-import type { AsyncStateDatabase } from "../state-database";
+import { canonicalBytes, digestBytes, randomBearerToken, randomUuid, SystemClock, type Clock } from "../legacy/foundation";
+import { asyncTableColumns, type AsyncStateDatabase } from "../state-database";
 import { validate, type Obj, type Provider, type Resource, type Prompt } from "./common";
 
 export type ClusterCapabilityProtocol = "mcp" | "openapi" | "graphql";
@@ -21,15 +21,29 @@ export type ClusterCapabilityLease = {
 };
 export type ClusterCapabilityLeaseGrant = { lease: ClusterCapabilityLease; token: string };
 export type ClusterCapabilityEventKind = "projection_registered" | "projection_heartbeat" | "projection_revoked" | "projection_expired"
-  | "lease_acquired" | "lease_renewed" | "lease_released" | "lease_expired";
+  | "lease_acquired" | "lease_renewed" | "lease_released" | "lease_expired" | "relay_reconciled";
 export type ClusterCapabilityEvent = { id: string; at: string; kind: ClusterCapabilityEventKind; projectionId: string; clusterId: string;
-  nodeId?: string; machineId?: string; runtimeId?: string; sourceId?: string; sourceRevision?: string; sourceGeneration?: string; epoch?: number };
+  nodeId?: string; machineId?: string; runtimeId?: string; sourceId?: string; sourceRevision?: string; sourceGeneration?: string; epoch?: number;
+  requestId?: string; actionId?: string; reconciliationId?: string; evidenceDigest?: string; reconciliationDigest?: string };
 export type ClusterCapabilityRelayOperation = "catalog" | "call" | "resource.read" | "resource.subscribe" | "resource.unsubscribe" | "prompt.get";
 export type ClusterCapabilityRelayRequest = {
   operation: ClusterCapabilityRelayOperation; projectionId: string; clusterId: string; nodeId: string; machineId: string;
   runtimeId: string; sourceId: string; sourceRevision: string; sourceGeneration: string; catalogDigest: string; lifecycleRef: string; connectionEpoch: number;
   authToken?: string; requestId?: string; actionId?: string; surface?: "native" | "cli"; input?: Obj; revision?: string;
   uri?: string; promptName?: string; lease?: { holderId: string; epoch: number; token: string };
+};
+export type ClusterCapabilityReconciliationEvidence = {
+  sourceId: string; machineId: string; actionId: string; inputDigest: string;
+  sourceGeneration: string; connectionEpoch: number; resultDigest: string; sourceRevision?: string; observedAt?: string; payload?: unknown;
+};
+export type ClusterCapabilityReconcileInput = {
+  requestId: string; actionId: string; input: Obj; reconciliationId: string; reconcilerId: string;
+  state: "returned" | "failed"; result?: unknown; errorCode?: string; evidence: ClusterCapabilityReconciliationEvidence;
+};
+export type ClusterCapabilityReconcileRequest = ClusterCapabilityReconcileInput & {
+  projectionId: string; clusterId: string; nodeId: string; machineId: string; runtimeId: string;
+  sourceId: string; sourceRevision: string; sourceGeneration: string;
+  catalogDigest: string; lifecycleRef: string; connectionEpoch: number; authToken?: string;
 };
 export type ClusterCapabilityRelayCatalog = {
   actions: Array<{ name: string; description: string; input: Obj; effect?: "read" | "write"; revision?: string }>;
@@ -43,6 +57,7 @@ export type ClusterCapabilityRelayClient = {
   leaseTtlMs?: number;
   registration?: ClusterCapabilityProjection;
   relay: (request: Omit<ClusterCapabilityRelayRequest, "authToken">) => Promise<unknown>;
+  reconcile?: (input: ClusterCapabilityReconcileInput) => Promise<unknown>;
   acquireLease?: (input?: { holderId?: string; ttlMs?: number }) => Promise<ClusterCapabilityRelayLease>;
   renewLease?: (lease: ClusterCapabilityRelayLease, ttlMs?: number) => Promise<ClusterCapabilityRelayLease>;
   releaseLease?: (lease: ClusterCapabilityRelayLease) => Promise<void>;
@@ -66,6 +81,7 @@ const idPattern = /^[A-Za-z0-9][A-Za-z0-9_.:@/-]{0,191}$/;
 const revisionPattern = /^[A-Za-z0-9][A-Za-z0-9_.:@/-]{0,254}$/;
 const digestPattern = /^sha256:[0-9a-f]{64}$/;
 const digest = (value: string) => createHash("sha256").update(value).digest("hex");
+const valueDigest = (value: unknown) => digestBytes(canonicalBytes(value));
 const fail = (code: string, message: string): never => { throw new FactoryError(code, message); };
 const required = <T>(value: T | null | undefined, code: string, message: string): T => {
   if (value == null) throw new FactoryError(code, message);
@@ -134,16 +150,42 @@ export class ClusterCapabilityRegistry {
         id VARCHAR(192) PRIMARY KEY, at VARCHAR(64) NOT NULL, kind VARCHAR(64) NOT NULL,
         projection_id VARCHAR(192) NOT NULL, cluster_id VARCHAR(192) NOT NULL, node_id VARCHAR(192),
         machine_id VARCHAR(192), runtime_id VARCHAR(192), source_id VARCHAR(192), source_revision VARCHAR(255),
-        source_generation VARCHAR(192), epoch INTEGER
+        source_generation VARCHAR(192), epoch INTEGER, request_id VARCHAR(255), action_id VARCHAR(255),
+        reconciliation_id VARCHAR(192), evidence_digest VARCHAR(255), reconciliation_digest VARCHAR(255)
       );
       CREATE INDEX IF NOT EXISTS cluster_capability_events_scope ON cluster_capability_events(cluster_id,at,id);
       CREATE TABLE IF NOT EXISTS cluster_capability_relay_calls (
         projection_id VARCHAR(192) NOT NULL, request_id VARCHAR(255) NOT NULL,
         action_id VARCHAR(255) NOT NULL, input_digest VARCHAR(255) NOT NULL,
-        status VARCHAR(16) NOT NULL, result_json TEXT, created_at VARCHAR(64) NOT NULL,
-        updated_at VARCHAR(64) NOT NULL, PRIMARY KEY (projection_id, request_id)
+        status VARCHAR(16) NOT NULL, result_json TEXT, receipt_json TEXT, error_code VARCHAR(96), reconciliation_id VARCHAR(192),
+        reconciler_id VARCHAR(192), evidence_digest VARCHAR(255), reconciliation_digest VARCHAR(255),
+        created_at VARCHAR(64) NOT NULL, updated_at VARCHAR(64) NOT NULL, PRIMARY KEY (projection_id, request_id)
       );
     `);
+    const relayColumns = await asyncTableColumns(this.db, "cluster_capability_relay_calls");
+    const migrations: Array<[string, string]> = [
+      ["receipt_json", "ALTER TABLE cluster_capability_relay_calls ADD COLUMN receipt_json TEXT"],
+      ["error_code", "ALTER TABLE cluster_capability_relay_calls ADD COLUMN error_code VARCHAR(96)"],
+      ["reconciliation_id", "ALTER TABLE cluster_capability_relay_calls ADD COLUMN reconciliation_id VARCHAR(192)"],
+      ["reconciler_id", "ALTER TABLE cluster_capability_relay_calls ADD COLUMN reconciler_id VARCHAR(192)"],
+      ["evidence_digest", "ALTER TABLE cluster_capability_relay_calls ADD COLUMN evidence_digest VARCHAR(255)"],
+      ["reconciliation_digest", "ALTER TABLE cluster_capability_relay_calls ADD COLUMN reconciliation_digest VARCHAR(255)"],
+      ["source_generation", "ALTER TABLE cluster_capability_relay_calls ADD COLUMN source_generation VARCHAR(192)"],
+      ["connection_epoch", "ALTER TABLE cluster_capability_relay_calls ADD COLUMN connection_epoch INTEGER"],
+      ["lease_epoch", "ALTER TABLE cluster_capability_relay_calls ADD COLUMN lease_epoch INTEGER"],
+      ["lease_holder_id", "ALTER TABLE cluster_capability_relay_calls ADD COLUMN lease_holder_id VARCHAR(192)"],
+      ["lease_token_digest", "ALTER TABLE cluster_capability_relay_calls ADD COLUMN lease_token_digest VARCHAR(255)"],
+    ];
+    for (const [column, statement] of migrations) if (!relayColumns.has(column)) await this.db.exec(statement);
+    const eventColumns = await asyncTableColumns(this.db, "cluster_capability_events");
+    const eventMigrations: Array<[string, string]> = [
+      ["request_id", "ALTER TABLE cluster_capability_events ADD COLUMN request_id VARCHAR(255)"],
+      ["action_id", "ALTER TABLE cluster_capability_events ADD COLUMN action_id VARCHAR(255)"],
+      ["reconciliation_id", "ALTER TABLE cluster_capability_events ADD COLUMN reconciliation_id VARCHAR(192)"],
+      ["evidence_digest", "ALTER TABLE cluster_capability_events ADD COLUMN evidence_digest VARCHAR(255)"],
+      ["reconciliation_digest", "ALTER TABLE cluster_capability_events ADD COLUMN reconciliation_digest VARCHAR(255)"],
+    ];
+    for (const [column, statement] of eventMigrations) if (!eventColumns.has(column)) await this.db.exec(statement);
     return this;
   }
 
@@ -157,9 +199,10 @@ export class ClusterCapabilityRegistry {
   private relayRegistration(row: ProjectionRow): ClusterCapabilityRelayRegistration { return { ...this.project(row), endpoint: row.endpoint, token: row.relay_token }; }
   private async event(input: Omit<ClusterCapabilityEvent, "id" | "at"> & { at?: string }, db = this.db) {
     const at = input.at ?? this.clock.now().toISOString();
-    await db.query(`INSERT INTO cluster_capability_events(id,at,kind,projection_id,cluster_id,node_id,machine_id,runtime_id,source_id,source_revision,source_generation,epoch)
-      VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`).run(randomUuid(), at, input.kind, input.projectionId, input.clusterId, input.nodeId ?? null, input.machineId ?? null,
-      input.runtimeId ?? null, input.sourceId ?? null, input.sourceRevision ?? null, input.sourceGeneration ?? null, input.epoch ?? null);
+    await db.query(`INSERT INTO cluster_capability_events(id,at,kind,projection_id,cluster_id,node_id,machine_id,runtime_id,source_id,source_revision,source_generation,epoch,request_id,action_id,reconciliation_id,evidence_digest,reconciliation_digest)
+      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(randomUuid(), at, input.kind, input.projectionId, input.clusterId, input.nodeId ?? null, input.machineId ?? null,
+      input.runtimeId ?? null, input.sourceId ?? null, input.sourceRevision ?? null, input.sourceGeneration ?? null, input.epoch ?? null, input.requestId ?? null,
+      input.actionId ?? null, input.reconciliationId ?? null, input.evidenceDigest ?? null, input.reconciliationDigest ?? null);
   }
   private async active(projectionId: string) {
     const row = required(await this.row(projectionId), "CLUSTER_CAPABILITY_NOT_FOUND", "能力投影不存在或已撤销");
@@ -178,7 +221,8 @@ export class ClusterCapabilityRegistry {
     const machineId = id(input.machineId, "machineId"), runtimeId = id(input.runtimeId, "runtimeId"), sourceId = id(input.sourceId, "sourceId");
     if (!(["mcp", "openapi", "graphql"] as string[]).includes(input.protocol)) fail("CLUSTER_CAPABILITY_INVALID", "协议无效");
     const sourceRevision = revision(input.sourceRevision, "sourceRevision"), sourceGeneration = id(input.sourceGeneration, "sourceGeneration");
-    const catalogDigest = revision(input.catalogDigest, "catalogDigest");
+    if (typeof input.catalogDigest !== "string" || !digestPattern.test(input.catalogDigest)) fail("CLUSTER_CAPABILITY_INVALID", "catalogDigest 无效");
+    const catalogDigest = input.catalogDigest;
     if (typeof input.lifecycleRef !== "string" || !digestPattern.test(input.lifecycleRef)) fail("CLUSTER_CAPABILITY_INVALID", "lifecycleRef 无效");
     const relayEndpoint = endpoint(input.endpoint), nextSurfaces = surfaces(input.surfaces), now = this.clock.now().toISOString();
     const lastSeen = input.lastSeen ?? now;
@@ -353,21 +397,35 @@ export class ClusterCapabilityRegistry {
       const targetRevision = `sha256:${digest(JSON.stringify([row.source_revision, row.source_generation, action.name, action.input]))}`;
       if (revision !== targetRevision) fail("CLUSTER_CAPABILITY_REVISION_STALE", "能力目录版本已变更");
       validate(request.input ?? {}, action.input);
-      if (effect === "write") await this.relayLease(row, request.lease);
       if (effect !== "write") return await action.invoke(request.input ?? {}, request.requestId, { revision, sourceGeneration: row.source_generation, requestId: request.requestId });
       const inputDigest = `sha256:${digest(JSON.stringify({ actionId: action.name, input: request.input ?? {} }))}`;
-      const existing = await this.db.query<{ action_id:string; input_digest:string; status:string; result_json:string|null }>(
-        "SELECT action_id,input_digest,status,result_json FROM cluster_capability_relay_calls WHERE projection_id=? AND request_id=?"
+      const existing = await this.db.query<{ action_id:string; input_digest:string; status:string; result_json:string|null; error_code:string|null }>(
+        "SELECT action_id,input_digest,status,result_json,error_code FROM cluster_capability_relay_calls WHERE projection_id=? AND request_id=?"
       ).get(row.projection_id, requestId);
       if (existing) {
         if (existing.action_id !== action.name || existing.input_digest !== inputDigest) fail("CLUSTER_CAPABILITY_REQUEST_CONFLICT", "请求 ID 已绑定其他参数");
         if (existing.status === "completed") return existing.result_json === null ? null : JSON.parse(existing.result_json);
+        if (existing.status === "failed") fail("CLUSTER_CAPABILITY_OPERATION_FAILED", "集群能力写入已确认失败");
         fail("CLUSTER_CAPABILITY_RECONCILIATION_REQUIRED", "写入请求已有未确定结果");
       }
+      const writeLease = await this.relayLease(row, request.lease);
       const now = this.clock.now().toISOString();
-      await this.db.query(`INSERT INTO cluster_capability_relay_calls
-        (projection_id,request_id,action_id,input_digest,status,result_json,created_at,updated_at)
-        VALUES(?,?,?,?,?,?,?,?)`).run(row.projection_id, requestId, action.name, inputDigest, "pending", null, now, now);
+      try {
+        await this.db.query(`INSERT INTO cluster_capability_relay_calls
+          (projection_id,request_id,action_id,input_digest,status,result_json,source_generation,connection_epoch,lease_epoch,lease_holder_id,lease_token_digest,created_at,updated_at)
+          VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(row.projection_id, requestId, action.name, inputDigest, "pending", null, row.source_generation, Number(row.connection_epoch),
+            writeLease.epoch, writeLease.holder_id, writeLease.token_digest, now, now);
+      } catch (error) {
+        const raced = await this.db.query<{ action_id:string; input_digest:string; status:string; result_json:string|null }>(
+          "SELECT action_id,input_digest,status,result_json FROM cluster_capability_relay_calls WHERE projection_id=? AND request_id=?"
+        ).get(row.projection_id, requestId);
+        if (raced?.action_id === action.name && raced.input_digest === inputDigest) {
+          if (raced.status === "completed") return raced.result_json === null ? null : JSON.parse(raced.result_json);
+          if (raced.status === "failed") fail("CLUSTER_CAPABILITY_OPERATION_FAILED", "集群能力写入已确认失败");
+          fail("CLUSTER_CAPABILITY_RECONCILIATION_REQUIRED", "写入请求已有未确定结果");
+        }
+        throw error;
+      }
       try {
         const result = await action.invoke(request.input ?? {}, requestId, { revision, sourceGeneration: row.source_generation, requestId });
         await this.db.query("UPDATE cluster_capability_relay_calls SET status='completed',result_json=?,updated_at=? WHERE projection_id=? AND request_id=?")
@@ -394,6 +452,70 @@ export class ClusterCapabilityRegistry {
     const getPrompt = required<NonNullable<Provider["getPrompt"]>>(provider.getPrompt, "PROMPT_GET_UNAVAILABLE", "提示词读取不可用");
     return getPrompt(name, request.input ?? {});
   }
+  async reconcile(request: ClusterCapabilityReconcileRequest) {
+    const row = await this.active(request.projectionId);
+    if (!tokenMatches(row.relay_token_digest, request.authToken)) fail("CLUSTER_CAPABILITY_RELAY_UNAUTHORIZED", "能力中继凭据无效");
+    if (request.clusterId !== row.cluster_id || request.nodeId !== row.node_id || request.machineId !== row.machine_id
+      || request.runtimeId !== row.runtime_id || request.sourceId !== row.source_id || request.sourceRevision !== row.source_revision
+      || request.sourceGeneration !== row.source_generation || request.catalogDigest !== row.catalog_digest
+      || request.lifecycleRef !== row.lifecycle_ref || request.connectionEpoch !== Number(row.connection_epoch))
+      fail("CLUSTER_CAPABILITY_PROJECTION_STALE", "能力投影已变更或连接世代不一致");
+    if (request.state !== "returned" && request.state !== "failed") fail("CLUSTER_CAPABILITY_RECONCILIATION_INVALID", "对账状态无效");
+    if (!request.input || typeof request.input !== "object" || Array.isArray(request.input)) fail("CLUSTER_CAPABILITY_RECONCILIATION_INVALID", "对账输入必须是对象");
+    const reconciliationId = id(request.reconciliationId, "reconciliationId");
+    const reconcilerId = id(request.reconcilerId, "reconcilerId");
+    const requestId = id(request.requestId, "requestId");
+    const actionId = id(request.actionId, "actionId");
+    const inputDigest = `sha256:${digest(JSON.stringify({ actionId, input: request.input ?? {} }))}`;
+    const evidence = request.evidence;
+    if (!evidence || typeof evidence !== "object" || Array.isArray(evidence) || evidence.sourceId !== row.source_id || evidence.machineId !== row.machine_id || evidence.actionId !== actionId
+      || evidence.sourceGeneration !== row.source_generation || evidence.connectionEpoch !== Number(row.connection_epoch)
+      || (evidence.sourceRevision !== undefined && evidence.sourceRevision !== row.source_revision)
+      || evidence.inputDigest !== inputDigest || !digestPattern.test(evidence.resultDigest))
+      fail("CLUSTER_CAPABILITY_RECONCILIATION_EVIDENCE_INVALID", "对账证据未绑定当前投影、请求和连接世代");
+    if (evidence.observedAt !== undefined && !Number.isFinite(Date.parse(evidence.observedAt)))
+      fail("CLUSTER_CAPABILITY_RECONCILIATION_EVIDENCE_INVALID", "对账证据时间无效");
+    if (request.state === "failed" && (!request.errorCode || !/^[A-Z][A-Z0-9_]{0,70}$/.test(request.errorCode)))
+      fail("CLUSTER_CAPABILITY_RECONCILIATION_INVALID", "失败对账必须提供稳定错误码");
+    const expectedResultDigest = valueDigest(request.state === "returned" ? request.result ?? null : { errorCode: request.errorCode });
+    if (evidence.resultDigest !== expectedResultDigest)
+      fail("CLUSTER_CAPABILITY_RECONCILIATION_EVIDENCE_INVALID", "对账结果摘要不匹配");
+    const evidenceDigest = valueDigest(evidence);
+    const reconciliationDigest = valueDigest({ state: request.state, result: request.result ?? null, errorCode: request.errorCode ?? null, evidenceDigest });
+    return this.db.transaction(async tx => {
+      const current = await tx.query<ProjectionRow>("SELECT * FROM cluster_capability_projections WHERE projection_id=?").get(row.projection_id);
+      if (!current || current.status !== "active") fail("CLUSTER_CAPABILITY_NOT_FOUND", "能力投影不存在或已撤销");
+      if (current.source_generation !== row.source_generation || Number(current.connection_epoch) !== Number(row.connection_epoch)
+        || current.source_revision !== row.source_revision || current.catalog_digest !== row.catalog_digest || current.lifecycle_ref !== row.lifecycle_ref)
+        fail("CLUSTER_CAPABILITY_PROJECTION_STALE", "能力投影已变更或连接世代不一致");
+      const existing = await tx.query<any>("SELECT * FROM cluster_capability_relay_calls WHERE projection_id=? AND request_id=?").get(row.projection_id, requestId);
+      if (!existing || existing.action_id !== actionId || existing.input_digest !== inputDigest)
+        fail("CLUSTER_CAPABILITY_REQUEST_NOT_FOUND", "未知的集群写请求");
+      if (existing.source_generation !== row.source_generation || Number(existing.connection_epoch) !== Number(row.connection_epoch)
+        || existing.lease_epoch === null || existing.lease_holder_id === null || existing.lease_token_digest === null)
+        fail("CLUSTER_CAPABILITY_RECONCILIATION_EVIDENCE_INVALID", "写入台账缺少原始连接代次或租约围栏证据");
+      if (existing.status !== "unknown") {
+        if (existing.reconciliation_id === reconciliationId && existing.reconciliation_digest === reconciliationDigest && existing.receipt_json)
+          return JSON.parse(existing.receipt_json);
+        fail("CLUSTER_CAPABILITY_RECONCILIATION_CONFLICT", "请求已完成且对账结果不同");
+      }
+      const receipt = { requestId, projectionId: row.projection_id, sourceId: row.source_id, machineId: row.machine_id, actionId, state: request.state,
+        ...(request.state === "returned" ? { result: request.result ?? null } : { errorCode: request.errorCode }), reconciled: true,
+        reconciliationId, reconcilerId, evidenceDigest, sourceGeneration: row.source_generation, connectionEpoch: Number(row.connection_epoch),
+        leaseEpoch: Number(existing.lease_epoch), leaseHolderId: existing.lease_holder_id, leaseTokenDigest: existing.lease_token_digest, at: this.clock.now().toISOString() };
+      const update = await tx.query("UPDATE cluster_capability_relay_calls SET status=?,result_json=?,receipt_json=?,error_code=?,reconciliation_id=?,reconciler_id=?,evidence_digest=?,reconciliation_digest=?,updated_at=? WHERE projection_id=? AND request_id=? AND status='unknown'")
+        .run(request.state === "returned" ? "completed" : "failed", request.state === "returned" ? JSON.stringify(request.result ?? null) : null, JSON.stringify(receipt), request.state === "failed" ? request.errorCode : null, reconciliationId, reconcilerId, evidenceDigest, reconciliationDigest, receipt.at, row.projection_id, requestId);
+      if ((update.changes ?? 0) !== 1) {
+        const raced = await tx.query<any>("SELECT * FROM cluster_capability_relay_calls WHERE projection_id=? AND request_id=?").get(row.projection_id, requestId);
+        if (raced?.reconciliation_id === reconciliationId && raced.reconciliation_digest === reconciliationDigest && raced.receipt_json) return JSON.parse(raced.receipt_json);
+        fail("CLUSTER_CAPABILITY_RECONCILIATION_CONFLICT", "请求已完成且对账结果不同");
+      }
+      await this.event({ kind: "relay_reconciled", projectionId: row.projection_id, clusterId: row.cluster_id, nodeId: row.node_id, machineId: row.machine_id,
+        runtimeId: row.runtime_id, sourceId: row.source_id, sourceRevision: row.source_revision, sourceGeneration: row.source_generation,
+        epoch: Number(row.connection_epoch), requestId, actionId, reconciliationId, evidenceDigest, reconciliationDigest }, tx);
+      return receipt;
+    });
+  }
   async listEvents(input: { clusterId?: string; projectionId?: string; limit?: number; after?: string } = {}) {
     if (input.clusterId !== undefined) id(input.clusterId, "clusterId"); if (input.projectionId !== undefined) id(input.projectionId, "projectionId");
     const limit = Math.max(1, Math.min(1000, Math.trunc(input.limit ?? 100))), clauses: string[] = [], args: unknown[] = [];
@@ -407,11 +529,13 @@ export class ClusterCapabilityRegistry {
     return rows.map((row: any) => ({ id: row.id, at: row.at, kind: row.kind, projectionId: row.projection_id, clusterId: row.cluster_id,
       ...(row.node_id && { nodeId: row.node_id }), ...(row.machine_id && { machineId: row.machine_id }), ...(row.runtime_id && { runtimeId: row.runtime_id }),
       ...(row.source_id && { sourceId: row.source_id }), ...(row.source_revision && { sourceRevision: row.source_revision }), ...(row.source_generation && { sourceGeneration: row.source_generation }),
-      ...(row.epoch !== null && { epoch: Number(row.epoch) }) })) as ClusterCapabilityEvent[];
+      ...(row.epoch !== null && { epoch: Number(row.epoch) }), ...(row.request_id && { requestId: row.request_id }), ...(row.action_id && { actionId: row.action_id }),
+      ...(row.reconciliation_id && { reconciliationId: row.reconciliation_id }), ...(row.evidence_digest && { evidenceDigest: row.evidence_digest }),
+      ...(row.reconciliation_digest && { reconciliationDigest: row.reconciliation_digest }) })) as ClusterCapabilityEvent[];
   }
 }
 
-export const clusterCapabilityApiPath = /^\/api\/(?:v1|async)\/capabilities\/(register|heartbeat|revoke|projections|relay-projections|events|relay|lease\/(?:acquire|renew|release))$/;
+export const clusterCapabilityApiPath = /^\/api\/(?:v1|async)\/capabilities\/(register|heartbeat|revoke|projections|relay-projections|events|relay|reconcile|lease\/(?:acquire|renew|release))$/;
 export async function handleClusterCapabilityApi(request: Request, registry: ClusterCapabilityRegistry, admin: boolean) {
   const match = clusterCapabilityApiPath.exec(new URL(request.url).pathname); if (!match) return Response.json({ code: "NOT_FOUND" }, { status: 404 });
   const operation = match[1], listing = ["projections", "relay-projections", "events"].includes(operation) && request.method === "GET";
@@ -419,7 +543,7 @@ export async function handleClusterCapabilityApi(request: Request, registry: Clu
   const body = listing ? {} : await request.json().catch(() => undefined); if (!body || typeof body !== "object" || Array.isArray(body)) return Response.json({ code: "CLUSTER_CAPABILITY_REQUEST_INVALID" }, { status: 400 });
   try {
     const value = body as Record<string, unknown>;
-    if (operation === "relay" && typeof value.authToken !== "string") {
+    if ((operation === "relay" || operation === "reconcile") && typeof value.authToken !== "string") {
       const authorization = request.headers.get("authorization");
       if (authorization?.startsWith("Bearer ")) value.authToken = authorization.slice(7);
     }
@@ -446,6 +570,7 @@ export async function handleClusterCapabilityApi(request: Request, registry: Clu
       }) });
     }
     if (operation === "relay") return Response.json(await registry.relay(value as unknown as ClusterCapabilityRelayRequest));
+    if (operation === "reconcile") return Response.json(await registry.reconcile(value as unknown as ClusterCapabilityReconcileRequest));
     if (operation.startsWith("lease/")) {
       if (!admin) {
         const authorization = request.headers.get("authorization");
@@ -479,6 +604,13 @@ export function httpClusterCapabilityRelayClient(registration: ClusterCapability
     return value;
   };
   const projection = registration;
+  const reconcileEndpoint = (() => {
+    const url = new URL(projection.endpoint);
+    url.pathname = url.pathname.endsWith("/relay")
+      ? `${url.pathname.slice(0, -"/relay".length)}/reconcile`
+      : `${url.pathname.replace(/\/$/, "")}/reconcile`;
+    return url.href;
+  })();
   const base = { projectionId: projection.projectionId, clusterId: projection.clusterId, nodeId: projection.nodeId, machineId: projection.machineId,
     runtimeId: projection.runtimeId, sourceId: projection.sourceId, sourceRevision: projection.sourceRevision, sourceGeneration: projection.sourceGeneration,
     catalogDigest: projection.catalogDigest,
@@ -487,6 +619,7 @@ export function httpClusterCapabilityRelayClient(registration: ClusterCapability
     connectionEpoch: projection.connectionEpoch,
     registration: projection,
     relay: async input => request(projection.endpoint, { ...input, ...base, authToken: projection.token }),
+    reconcile: async input => request(reconcileEndpoint, { ...input, ...base, authToken: projection.token }),
     acquireLease: async input => {
       const value = await request(leaseEndpoint + "/acquire", { projectionId: projection.projectionId, authToken: projection.token, holderId: input?.holderId ?? "mao-cluster-relay", kind: "agent", ttlMs: input?.ttlMs });
       return { ...value.lease, token: value.token } as ClusterCapabilityRelayLease;

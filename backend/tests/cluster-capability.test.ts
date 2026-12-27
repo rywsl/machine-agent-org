@@ -15,7 +15,7 @@ const registration = {
   protocol: "mcp" as const,
   sourceRevision: "sha256:source-v1",
   sourceGeneration: "inside-generation-3",
-  catalogDigest: "sha256:catalog-v1",
+  catalogDigest: "sha256:" + "b".repeat(64),
   lifecycleRef,
   endpoint: "https://node.example.invalid/api/v1/capabilities/relay",
   surfaces: { actions: ["native", "cli"] as Array<"native" | "cli">, resources: true, prompts: true },

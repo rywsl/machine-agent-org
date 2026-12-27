@@ -1,7 +1,9 @@
 import { expect, test } from "bun:test";
+import { createHash } from "node:crypto";
 import { AsyncProviderStateDatabase } from "../src/state-database";
 import { BunSqliteStateProvider } from "../src/storage-bun-sql";
 import { FakeClock } from "../src/legacy/foundation";
+import { canonicalBytes, digestBytes } from "../src/legacy/foundation";
 import { Catalog } from "../src/capabilities/catalog";
 import {
   ClusterCapabilityRegistry,
@@ -18,7 +20,7 @@ const lifecycleRef = "sha256:" + "a".repeat(64);
 const catalogDigest = "sha256:" + "b".repeat(64);
 const input = { type: "object", properties: { value: { type: "string" } }, required: ["value"], additionalProperties: false };
 
-function targetProvider(calls: { inspect: number; update: number }): Provider {
+function targetProvider(calls: { inspect: number; update: number; failUpdate?: boolean }): Provider {
   return {
     actions: [
       {
@@ -27,7 +29,10 @@ function targetProvider(calls: { inspect: number; update: number }): Provider {
       },
       {
         name: "update", description: "write", input, binding: { effect: "write" },
-        invoke: async args => ({ updated: args.value, sequence: ++calls.update }),
+        invoke: async args => {
+          if (calls.failUpdate) throw new Error("remote transport lost");
+          return { updated: args.value, sequence: ++calls.update };
+        },
       },
     ],
     resources: [{ uri: "memo://one", name: "one" }],
@@ -100,6 +105,9 @@ async function runProtocol(protocol: "mcp" | "openapi" | "graphql") {
   } finally { await f.db.close(); }
 }
 
+const sha256 = (value: string) => `sha256:${createHash("sha256").update(value).digest("hex")}`;
+const valueDigest = (value: unknown) => digestBytes(canonicalBytes(value));
+
 test("cluster projection relays mcp through the unified Catalog", () => runProtocol("mcp"));
 test("cluster projection relays openapi through the unified Catalog", () => runProtocol("openapi"));
 test("cluster projection relays graphql through the unified Catalog", () => runProtocol("graphql"));
@@ -122,6 +130,93 @@ test("cluster relay fences catalog digest, connection epoch and write lease", as
     await expect(f.registry.relay({ ...base, operation: "call", actionId: "update", surface: "cli", input: { value: "x" }, revision,
       requestId: "without-lease", authToken: f.registration.authToken })).rejects.toHaveProperty("code", "CLUSTER_CAPABILITY_LEASE_REQUIRED");
   } finally { await f.db.close(); }
+});
+
+test("cluster unknown writes reconcile with bound evidence and replay a durable receipt", async () => {
+  const f = await fixture("mcp");
+  try {
+    const projection = f.registration.projection;
+    const catalog = await f.registry.relay({ operation: "catalog", ...projection, authToken: f.registration.authToken }) as any;
+    const revision = catalog.actions.find((item: any) => item.name === "update").revision;
+    const lease = await f.registry.acquireLease(projection.projectionId, { holderId: "operator-a", kind: "agent", ttlMs: 5_000 });
+    f.calls.failUpdate = true;
+    const requestId = "unknown-reconcile-1";
+    const relay = { operation: "call" as const, ...projection, authToken: f.registration.authToken, actionId: "update", surface: "cli" as const,
+      input: { value: "x" }, revision, requestId, lease: { ...lease.lease, token: lease.token } };
+    await expect(f.registry.relay(relay)).rejects.toThrow("remote transport lost");
+    const inputDigest = sha256(JSON.stringify({ actionId: "update", input: { value: "x" } }));
+    const result = { updated: "x", sequence: 7 };
+    const receipt = await f.registry.reconcile({ ...projection, authToken: f.registration.authToken, requestId, actionId: "update", input: { value: "x" },
+      reconciliationId: "reconcile-unknown-1", reconcilerId: "foreman-1", state: "returned", result,
+      evidence: { sourceId: projection.sourceId, machineId: projection.machineId, actionId: "update", inputDigest,
+        sourceGeneration: projection.sourceGeneration, connectionEpoch: projection.connectionEpoch, resultDigest: valueDigest(result), observedAt: "2026-12-27T00:00:02.000Z" } });
+    expect(receipt).toMatchObject({ requestId, state: "returned", reconciled: true, reconciliationId: "reconcile-unknown-1", leaseEpoch: lease.lease.epoch, leaseHolderId: lease.lease.holderId });
+    expect((await f.registry.listEvents({ projectionId: projection.projectionId })).find(event => event.kind === "relay_reconciled")).toMatchObject({
+      requestId, actionId: "update", reconciliationId: "reconcile-unknown-1", evidenceDigest: receipt.evidenceDigest,
+    });
+    expect((await f.registry.reconcile({ ...projection, authToken: f.registration.authToken, requestId, actionId: "update", input: { value: "x" },
+      reconciliationId: "reconcile-unknown-1", reconcilerId: "foreman-1", state: "returned", result,
+      evidence: { sourceId: projection.sourceId, machineId: projection.machineId, actionId: "update", inputDigest,
+        sourceGeneration: projection.sourceGeneration, connectionEpoch: projection.connectionEpoch, resultDigest: valueDigest(result), observedAt: "2026-12-27T00:00:02.000Z" } }))).toEqual(receipt);
+    expect(await f.registry.relay(relay)).toEqual(result);
+    await f.registry.releaseLease(projection.projectionId, { holderId: lease.lease.holderId, epoch: lease.lease.epoch, token: lease.token });
+    await expect(f.registry.relay(relay)).resolves.toEqual(result);
+    await expect(f.registry.reconcile({ ...projection, authToken: f.registration.authToken, requestId, actionId: "update", input: { value: "x" },
+      reconciliationId: "reconcile-unknown-1", reconcilerId: "foreman-1", state: "returned", result: { updated: "different" },
+      evidence: { sourceId: projection.sourceId, machineId: projection.machineId, actionId: "update", inputDigest,
+        sourceGeneration: projection.sourceGeneration, connectionEpoch: projection.connectionEpoch, resultDigest: valueDigest({ updated: "different" }) } }))
+      .rejects.toHaveProperty("code", "CLUSTER_CAPABILITY_RECONCILIATION_CONFLICT");
+  } finally { await f.db.close(); }
+});
+
+test("cluster reconciliation rejects mismatched evidence and closes failed writes", async () => {
+  const f = await fixture("mcp");
+  try {
+    const projection = f.registration.projection;
+    const catalog = await f.registry.relay({ operation: "catalog", ...projection, authToken: f.registration.authToken }) as any;
+    const revision = catalog.actions.find((item: any) => item.name === "update").revision;
+    const lease = await f.registry.acquireLease(projection.projectionId, { holderId: "operator-a", kind: "agent", ttlMs: 5_000 });
+    f.calls.failUpdate = true;
+    const requestId = "unknown-reconcile-failed";
+    const relay = { operation: "call" as const, ...projection, authToken: f.registration.authToken, actionId: "update", surface: "cli" as const,
+      input: { value: "offline" }, revision, requestId, lease: { ...lease.lease, token: lease.token } };
+    await expect(f.registry.relay(relay)).rejects.toThrow("remote transport lost");
+    const inputDigest = sha256(JSON.stringify({ actionId: "update", input: { value: "offline" } }));
+    const evidence = { sourceId: projection.sourceId, machineId: projection.machineId, actionId: "update", inputDigest,
+      sourceGeneration: projection.sourceGeneration, connectionEpoch: projection.connectionEpoch, resultDigest: sha256(JSON.stringify({ errorCode: "SOURCE_OFFLINE" })) };
+    await expect(f.registry.reconcile({ ...projection, authToken: f.registration.authToken, requestId, actionId: "update", input: { value: "offline" },
+      reconciliationId: "reconcile-failed-1", reconcilerId: "foreman-1", state: "failed", errorCode: "SOURCE_OFFLINE", evidence })).resolves.toMatchObject({ state: "failed", errorCode: "SOURCE_OFFLINE" });
+    await expect(f.registry.relay(relay)).rejects.toHaveProperty("code", "CLUSTER_CAPABILITY_OPERATION_FAILED");
+    await f.registry.releaseLease(projection.projectionId, { holderId: lease.lease.holderId, epoch: lease.lease.epoch, token: lease.token });
+    await expect(f.registry.relay(relay)).rejects.toHaveProperty("code", "CLUSTER_CAPABILITY_OPERATION_FAILED");
+    await expect(f.registry.reconcile({ ...projection, authToken: f.registration.authToken, requestId, actionId: "update", input: { value: "offline" },
+      reconciliationId: "reconcile-failed-1", reconcilerId: "foreman-1", state: "failed", errorCode: "SOURCE_OFFLINE", evidence })).resolves.toMatchObject({ state: "failed" });
+    await expect(f.registry.reconcile({ ...projection, authToken: f.registration.authToken, requestId, actionId: "update", input: { value: "offline" },
+      reconciliationId: "reconcile-failed-2", reconcilerId: "foreman-1", state: "failed", errorCode: "SOURCE_OFFLINE", evidence: { ...evidence, connectionEpoch: projection.connectionEpoch + 1 } }))
+      .rejects.toHaveProperty("code", "CLUSTER_CAPABILITY_RECONCILIATION_EVIDENCE_INVALID");
+  } finally { await f.db.close(); }
+});
+
+test("cluster relay schema migration adds reconciliation and fencing columns to an old ledger", async () => {
+  const db = AsyncProviderStateDatabase.from(new BunSqliteStateProvider({ dsn: "sqlite://:memory:" }));
+  try {
+    await db.exec(`CREATE TABLE cluster_capability_relay_calls (
+      projection_id VARCHAR(192) NOT NULL, request_id VARCHAR(255) NOT NULL, action_id VARCHAR(255) NOT NULL,
+      input_digest VARCHAR(255) NOT NULL, status VARCHAR(16) NOT NULL, result_json TEXT,
+      created_at VARCHAR(64) NOT NULL, updated_at VARCHAR(64) NOT NULL, PRIMARY KEY (projection_id, request_id)
+    )`);
+    await db.exec(`CREATE TABLE cluster_capability_events (
+      id VARCHAR(192) PRIMARY KEY, at VARCHAR(64) NOT NULL, kind VARCHAR(64) NOT NULL,
+      projection_id VARCHAR(192) NOT NULL, cluster_id VARCHAR(192) NOT NULL, node_id VARCHAR(192), machine_id VARCHAR(192),
+      runtime_id VARCHAR(192), source_id VARCHAR(192), source_revision VARCHAR(255), source_generation VARCHAR(192), epoch INTEGER
+    )`);
+    const registry = await new ClusterCapabilityRegistry(db).open();
+    const relayColumns = await db.query<{ name: string }>("PRAGMA table_info(cluster_capability_relay_calls)").all();
+    const eventColumns = await db.query<{ name: string }>("PRAGMA table_info(cluster_capability_events)").all();
+    expect(relayColumns.map(item => item.name)).toEqual(expect.arrayContaining(["receipt_json", "error_code", "reconciliation_id", "evidence_digest", "reconciliation_digest", "source_generation", "connection_epoch", "lease_epoch", "lease_token_digest"]));
+    expect(eventColumns.map(item => item.name)).toEqual(expect.arrayContaining(["request_id", "action_id", "reconciliation_id", "evidence_digest", "reconciliation_digest"]));
+    expect(registry).toBeDefined();
+  } finally { await db.close(); }
 });
 
 test("node heartbeat loss expires capability projections and reconnect advances epoch", async () => {
@@ -207,6 +302,20 @@ test("HTTP cluster relay covers catalog, lease lifecycle and stale or revoked fe
     expect(renewed).toMatchObject({ holderId: "http-agent", epoch: lease.epoch });
     await client.releaseLease!(renewed);
     await expect(client.renewLease!(renewed, 5_000)).rejects.toMatchObject({ code: "CLUSTER_CAPABILITY_LEASE_STALE" });
+
+    const writeLease = await client.acquireLease!({ holderId: "http-reconciler", ttlMs: 5_000 });
+    const updateRevision = catalog.actions.find((item: any) => item.name === "update")!.revision;
+    calls.failUpdate = true;
+    const requestId = "http-unknown-reconcile";
+    await expect(client.relay({ operation: "call", actionId: "update", surface: "cli", input: { value: "http" }, revision: updateRevision,
+      requestId, lease: writeLease })).rejects.toThrow("remote transport lost");
+    const inputDigest = sha256(JSON.stringify({ actionId: "update", input: { value: "http" } }));
+    await expect(client.reconcile!({ requestId, actionId: "update", input: { value: "http" }, reconciliationId: "http-reconcile-1", reconcilerId: "foreman-1",
+      state: "returned", result: { updated: "http" }, evidence: { sourceId: created.projection.sourceId, machineId: created.projection.machineId, actionId: "update",
+        inputDigest, sourceGeneration: created.projection.sourceGeneration, connectionEpoch: created.projection.connectionEpoch, resultDigest: valueDigest({ updated: "http" }) } }))
+      .resolves.toMatchObject({ state: "returned", reconciliationId: "http-reconcile-1" });
+    await expect(client.relay({ operation: "call", actionId: "update", surface: "cli", input: { value: "http" }, revision: updateRevision,
+      requestId, lease: writeLease })).resolves.toEqual({ updated: "http" });
 
     await registry.heartbeat(created.projection.projectionId, created.authToken, { sourceGeneration: "generation-2" });
     await expect(client.relay({

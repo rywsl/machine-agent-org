@@ -20,7 +20,7 @@
 
 ## 3. 接口
 
-生产节点可以通过 `factory cluster node config` 生成并校验启动配置。命令接受 `--node-id`、`--cluster-id`、`--state-root`、`--listen HOST:PORT` 和重复的 `--peer NODE_ID=URL`，输出规范化 JSON。节点运行入口从 `MAO_NODE_ID`、`MAO_CLUSTER_ID`、`MAO_NODE_STATE_ROOT`、`MAO_NODE_HOST`、`MAO_NODE_PORT` 与 `MAO_NODE_PEERS` 读取同一配置。`GET /api/v1/cluster/node` 返回脱敏的节点身份和监听信息，供成员管理和健康检查使用。
+生产节点可以通过 `factory cluster node config` 生成并校验启动配置。命令接受 `--node-id`、`--cluster-id`、`--state-root`、`--listen HOST:PORT` 和重复的 `--peer NODE_ID=URL`，输出规范化 JSON。节点运行入口从 `MAO_NODE_ID`、`MAO_CLUSTER_ID`、`MAO_NODE_STATE_ROOT`、`MAO_NODE_HOST`、`MAO_NODE_PORT` 与 `MAO_NODE_PEERS` 读取同一配置。`GET /api/v1/cluster/node` 返回脱敏的节点身份和监听信息，供成员管理和健康检查使用。未知写入可以使用 `factory cluster reconcile ENDPOINT --payload FILE --auth-token TOKEN` 提交对账请求。CLI 只接受完整的 `/capabilities/reconcile` URL，载荷文件必须是 JSON 对象，凭据通过 Bearer 请求头传递。
 
 `register` 建立或更新投影并返回一次性认证凭据，`heartbeat` 校验凭据并推进来源代次，`revoke` 撤销投影。`list` 返回脱敏目录，`listRelayRegistrations` 仅供受保护的 MAO 节点中继读取。租约接口提供单一 holder、epoch、期限和 token fencing。事件接口支持集群或投影筛选及游标读取。`clusterCapabilityProvider` 将 MCP、OpenAPI 和 GraphQL 投影接入统一 `Catalog`，使用受保护 resolver 获取完整投影元数据，不把 relay 凭据写入 `Source`。
 
@@ -39,17 +39,19 @@
 5. Relay 在每次目录、调用、资源或提示词请求前复核 projection、source revision、source generation、catalog digest、lifecycleRef 和 connection epoch。写调用必须持有当前能力租约。
    写调用获得的租约由 HTTP 和进程内 relay client 在长调用期间自动续期。续期失败会停止自动提交并把外部效果标为待核对，禁止盲目重放。
 6. 写调用按 `projectionId + requestId` 保存目标节点回执。已完成请求只返回原结果，未确定请求返回 reconciliation-required，禁止自动重放。
-7. 本阶段提供 AsyncStateDatabase 本地实现、双节点进程内 fixture 和多个真实 Bun 子进程的本机回环 HTTP harness。进程级 harness 使用独立 SQLite 根目录、独立 HTTP 端口，并验证 CrossDesk 桌面投影、默认观看、显式接管/交还、MCP 写租约、调用回执、生产 `startServer`/`startAsyncServer` 能力 relay、节点重启恢复、节点故障清理和旧来源代次 fencing。它是自包含的真实多 MAO 进程网络验收，仍不等同于跨物理主机公网部署。
-8. 目标节点使用 `ClusterCapabilityTargetDirectory` 维护 Machine、runtime 和 source 的进程内 provider 绑定。`register`、`replace` 和 `revoke` 均按完整投影身份围栏。替换会先安装新绑定，再关闭旧 provider，因此旧代次立即失败关闭。每次 `resolve` 都执行 ready callback，回调返回 false 或抛错时均失败关闭。
-9. Workbench 将本机和集群 CrossDesk surface 合并为同一组 desktop tabs。浏览器工作台默认只读，只有收到当前 generation 的显式 takeover challenge 才能写入，handback 后旧 token 立即失效。Windows、macOS 和 Linux 使用各自平台标题，桌面控制启用后即使浏览器工作台开关关闭也可通过 `/workspace` 读取桌面 tab。
+7. `unknown` 写入必须通过 `/api/v1/capabilities/reconcile` 或 `/api/async/capabilities/reconcile` 完成。对账请求必须绑定原始 request、action、input digest、source generation、connection epoch、catalog digest 和 lifecycle 引用，并持久化 reconciliation ID、evidence digest、reconciler ID 及最终回执。相同对账请求只回放同一回执，不同结论拒绝写入。`factory cluster reconcile` 提供 CLI 入口。
+8. 本阶段提供 AsyncStateDatabase 本地实现、双节点进程内 fixture 和多个真实 Bun 子进程的本机回环 HTTP harness。进程级 harness 使用独立 SQLite 根目录、独立 HTTP 端口，并验证 CrossDesk 桌面投影、默认观看、显式接管/交还、MCP 写租约、调用回执、生产 `startServer`/`startAsyncServer` 能力 relay、节点重启恢复、节点故障清理和旧来源代次 fencing。它是自包含的真实多 MAO 进程网络验收，仍不等同于跨物理主机公网部署。
+9. 目标节点使用 `ClusterCapabilityTargetDirectory` 维护 Machine、runtime 和 source 的进程内 provider 绑定。`register`、`replace` 和 `revoke` 均按完整投影身份围栏。替换会先安装新绑定，再关闭旧 provider，因此旧代次立即失败关闭。每次 `resolve` 都执行 ready callback，回调返回 false 或抛错时均失败关闭。
+10. Workbench 将本机和集群 CrossDesk surface 合并为同一组 desktop tabs。浏览器工作台默认只读，只有收到当前 generation 的显式 takeover challenge 才能写入，handback 后旧 token 立即失效。Windows、macOS 和 Linux 使用各自平台标题，桌面控制启用后即使浏览器工作台开关关闭也可通过 `/workspace` 读取桌面 tab。
 
 ## 6. 错误
 
-常见错误包括 `CLUSTER_CAPABILITY_INVALID`、`CLUSTER_CAPABILITY_FORBIDDEN`、`CLUSTER_CAPABILITY_NOT_FOUND`、`CLUSTER_CAPABILITY_LEASE_HELD`、`CLUSTER_CAPABILITY_LEASE_INVALID`、`CLUSTER_CAPABILITY_LEASE_STALE`、`CLUSTER_CAPABILITY_EVENT_INVALID`、`CLUSTER_CAPABILITY_TARGET_UNAVAILABLE`、`CLUSTER_CAPABILITY_TARGET_STALE`、`CLUSTER_CAPABILITY_TARGET_ALREADY_REGISTERED`、`CLUSTER_CAPABILITY_TARGET_INVALID`、`CLUSTER_CAPABILITY_LIFECYCLE_UNAVAILABLE`、`CLUSTER_CAPABILITY_TARGET_CLOSE_FAILED` 和 `CLUSTER_CAPABILITY_TARGET_DIRECTORY_CLOSED`。`CLUSTER_CAPABILITY_TARGET_INVALID` 也用于拒绝 revoked 或 expired 投影注册。
+常见错误包括 `CLUSTER_CAPABILITY_INVALID`、`CLUSTER_CAPABILITY_FORBIDDEN`、`CLUSTER_CAPABILITY_NOT_FOUND`、`CLUSTER_CAPABILITY_LEASE_HELD`、`CLUSTER_CAPABILITY_LEASE_INVALID`、`CLUSTER_CAPABILITY_LEASE_STALE`、`CLUSTER_CAPABILITY_EVENT_INVALID`、`CLUSTER_CAPABILITY_RECONCILIATION_REQUIRED`、`CLUSTER_CAPABILITY_RECONCILIATION_INVALID`、`CLUSTER_CAPABILITY_RECONCILIATION_EVIDENCE_INVALID`、`CLUSTER_CAPABILITY_RECONCILIATION_CONFLICT`、`CLUSTER_CAPABILITY_OPERATION_FAILED`、`CLUSTER_CAPABILITY_TARGET_UNAVAILABLE`、`CLUSTER_CAPABILITY_TARGET_STALE`、`CLUSTER_CAPABILITY_TARGET_ALREADY_REGISTERED`、`CLUSTER_CAPABILITY_TARGET_INVALID`、`CLUSTER_CAPABILITY_LIFECYCLE_UNAVAILABLE`、`CLUSTER_CAPABILITY_TARGET_CLOSE_FAILED` 和 `CLUSTER_CAPABILITY_TARGET_DIRECTORY_CLOSED`。`CLUSTER_CAPABILITY_TARGET_INVALID` 也用于拒绝 revoked 或 expired 投影注册。
 
 ## 7. 验收测试
 
 - 验收：`backend/tests/cli.test.ts#cluster node config validates and normalizes production node startup settings`
+- 验收：`backend/tests/cluster-cli.test.ts#cluster reconcile CLI posts the payload to the reconcile endpoint`
 
 - 验收：`backend/tests/capability-registry.test.ts#capability registry accepts a reviewed cluster projection without relay credentials`
 - 验收：`backend/tests/capability-registry.test.ts#cluster capability registry persists redacted projections, heartbeats and revocation`
@@ -61,6 +63,7 @@
 - 验收：`backend/tests/cluster-capability-relay.test.ts#cluster relay fences catalog digest, connection epoch and write lease`
 - 验收：`backend/tests/cluster-capability-relay.test.ts#HTTP cluster relay covers catalog, lease lifecycle and stale or revoked fencing`
 - 验收：`backend/tests/cluster-capability-relay.test.ts#node heartbeat loss expires capability projections and reconnect advances epoch`
+- 验收：`backend/tests/cluster-capability-relay.test.ts#cluster unknown writes reconcile with bound evidence and replay a durable receipt`
 - 验收：`backend/tests/cluster-capability-resolver.test.ts#registry-backed resolver traverses a local two-node relay for tools, resources and prompts`
 - 验收：`backend/tests/cluster-capability-resolver.test.ts#registry-backed resolver fails closed on stale and revoked projections`
 - 验收：`backend/tests/cluster-capability-target-directory.test.ts#target directory fails closed for an unregistered projection`

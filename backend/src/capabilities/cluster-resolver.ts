@@ -80,6 +80,7 @@ export function inProcessClusterCapabilityRelayClient(
     registration,
     connectionEpoch: registration.connectionEpoch,
     relay: request => target.relay({ ...identity, ...request, authToken: registration.token }),
+    reconcile: input => target.reconcile({ ...identity, ...input, authToken: registration.token }),
     acquireLease: async input => {
       const grant = await target.acquireLease(registration.projectionId, { holderId: input?.holderId ?? "mao-cluster-relay", kind: "agent", ttlMs: input?.ttlMs });
       return { ...grant.lease, token: grant.token };

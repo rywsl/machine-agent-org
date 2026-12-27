@@ -1,6 +1,7 @@
 import { decodePktLines, encodePktLine, pktFlush } from "./pkt-line";
 
 export type GitAdvertisementRef = { oid: string; name: string; peeled?: string };
+export type GitObjectFormatName = "sha1" | "sha256";
 export type GitAdvertisement = {
   service?: "git-upload-pack" | "git-receive-pack";
   protocol: 0 | 1 | 2;
@@ -8,12 +9,13 @@ export type GitAdvertisement = {
   capabilities: Set<string>;
   symrefs: Map<string, string>;
   shallow: Set<string>;
+  objectFormat?: GitObjectFormatName;
 };
 
-const oid = /^[0-9a-f]{40}$/i;
+const oid = (format: GitObjectFormatName) => new RegExp(`^[0-9a-f]{${format === "sha256" ? 64 : 40}}$`, "i");
 const error = (message: string): never => { throw new Error(`git-protocol-advertisement-${message}`); };
 
-export function parseAdvertisement(input: Uint8Array, expectedService?: GitAdvertisement["service"]): GitAdvertisement {
+export function parseAdvertisement(input: Uint8Array, expectedService?: GitAdvertisement["service"], requestedFormat?: GitObjectFormatName): GitAdvertisement {
   const packets = decodePktLines(input, { maxPackets: 100_000 });
   const refs: GitAdvertisementRef[] = [];
   const capabilities = new Set<string>();
@@ -21,6 +23,18 @@ export function parseAdvertisement(input: Uint8Array, expectedService?: GitAdver
   const shallow = new Set<string>();
   let service: GitAdvertisement["service"];
   let protocol: 0 | 1 | 2 = 0;
+  let objectFormat: GitObjectFormatName | undefined = requestedFormat;
+  const addCapability = (capability: string) => {
+    if (!capability) return;
+    const separator = capability.indexOf("=");
+    const key = separator < 0 ? capability : capability.slice(0, separator);
+    capabilities.add(capability);
+    if (key === "object-format" && separator > 0) {
+      const value = capability.slice(separator + 1);
+      if (value !== "sha1" && value !== "sha256" || objectFormat && objectFormat !== value) error("object-format");
+      objectFormat = value;
+    }
+  };
   for (const packet of packets) {
     if (packet.kind !== "data") continue;
     const text = packet.payload.toString("utf8").replace(/\n$/, "");
@@ -35,19 +49,27 @@ export function parseAdvertisement(input: Uint8Array, expectedService?: GitAdver
     if (text.startsWith("version ")) { if (text !== "version 1") error("version"); protocol = 1; continue; }
     if (text.startsWith("shallow ")) {
       const value = text.slice(8);
-      if (!oid.test(value)) error("shallow");
+      const format = objectFormat ?? (value.length === 64 ? "sha256" : "sha1");
+      if (!oid(format).test(value)) error("shallow");
+      if (!objectFormat) objectFormat = format;
       shallow.add(value.toLowerCase());
       continue;
     }
     const nul = text.indexOf("\0");
     const first = nul < 0 ? text : text.slice(0, nul);
+    if (protocol === 2 && !first.includes(" ")) {
+      addCapability(first);
+      continue;
+    }
     const [id, name, ...extra] = first.split(" ");
-    if (!oid.test(id) || !name || extra.length) error("ref");
+    const format = objectFormat ?? (id?.length === 64 ? "sha256" : "sha1");
+    if (!oid(format).test(id) || !name || extra.length) error("ref");
+    if (!objectFormat) objectFormat = format;
     const capText = nul < 0 ? "" : text.slice(nul + 1);
     for (const capability of capText.split(" ").filter(Boolean)) {
       const separator = capability.indexOf("=");
       const key = separator < 0 ? capability : capability.slice(0, separator);
-      capabilities.add(capability);
+      addCapability(capability);
       if (key === "symref" && separator > 0) {
         const [from, to] = capability.slice(separator + 1).split(":");
         if (!from || !to) error("symref");
@@ -57,7 +79,7 @@ export function parseAdvertisement(input: Uint8Array, expectedService?: GitAdver
     refs.push({ oid: id.toLowerCase(), name });
   }
   if (!refs.length && protocol !== 2) error("empty");
-  return { ...(service ? { service } : {}), protocol, refs, capabilities, symrefs, shallow };
+  return { ...(service ? { service } : {}), protocol, refs, capabilities, symrefs, shallow, ...(objectFormat ? { objectFormat } : {}) };
 }
 
 export function encodeAdvertisement(advertisement: GitAdvertisement): Buffer {
@@ -66,9 +88,14 @@ export function encodeAdvertisement(advertisement: GitAdvertisement): Buffer {
     output.push(encodePktLine(Buffer.from(`# service=${advertisement.service}\n`)), pktFlush());
   }
   if (advertisement.protocol === 2) output.push(encodePktLine(Buffer.from("version 2\n")));
+  const format = advertisement.objectFormat ?? (advertisement.refs.some(ref => ref.oid.length === 64) ? "sha256" : "sha1");
+  if (advertisement.protocol === 2 && !advertisement.refs.length) {
+    output.push(encodePktLine(Buffer.from(`object-format=${format}\n`)));
+  }
   for (const [index, ref] of advertisement.refs.entries()) {
-    if (!oid.test(ref.oid) || !ref.name) error("ref");
-    const capabilities = [...advertisement.capabilities];
+    if (!oid(format).test(ref.oid) || !ref.name) error("ref");
+    const capabilities = [...advertisement.capabilities].filter(value => !value.startsWith("object-format="));
+    if (index === 0) capabilities.unshift(`object-format=${format}`);
     if (index === 0) for (const [from, to] of advertisement.symrefs) capabilities.push(`symref=${from}:${to}`);
     const caps = index === 0 && capabilities.length ? `\0${[...new Set(capabilities)].join(" ")}` : "";
     output.push(encodePktLine(Buffer.from(`${ref.oid} ${ref.name}${caps}\n`)));

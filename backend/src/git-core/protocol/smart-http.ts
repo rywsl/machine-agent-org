@@ -1,6 +1,6 @@
 import { decodePktLine, decodePktLines, encodePktLine, encodePktLines, pktFlush, type PktLine } from "./pkt-line";
 import { decodeSideBand } from "./side-band";
-import type { GitAdvertisement } from "./advertisement";
+import type { GitAdvertisement, GitObjectFormatName } from "./advertisement";
 
 export type FetchRequest = {
   wants: readonly string[];
@@ -10,21 +10,25 @@ export type FetchRequest = {
   deepenSince?: number;
   deepenNot?: readonly string[];
   done?: boolean;
+  objectFormat?: GitObjectFormatName;
 };
 export type ReceiveCommand = { oldOid: string; newOid: string; ref: string; options?: readonly string[] };
-const oid = /^[0-9a-f]{40}$/i;
+const oid = (format: GitObjectFormatName = "sha1") => new RegExp(`^[0-9a-f]{${format === "sha256" ? 64 : 40}}$`, "i");
 const protocolError = (message: string): never => { throw new Error(`git-protocol-smart-http-${message}`); };
 
 export function infoRefsUrl(remote: string, service: "git-upload-pack" | "git-receive-pack"): string {
   const url = new URL(remote);
   if (url.protocol !== "http:" && url.protocol !== "https:") protocolError("remote");
+  const path = url.pathname.replace(/\/+$/, "");
+  if (!path.endsWith("/info/refs")) url.pathname = `${path}/info/refs`;
   url.search = `service=${service}`;
   url.hash = "";
   return url.href;
 }
 
 export function buildUploadPackRequest(request: FetchRequest): Buffer {
-  if (!request.wants.length || request.wants.some(id => !oid.test(id))) protocolError("want");
+  const format = request.objectFormat ?? (request.wants.some(id => id.length === 64) ? "sha256" : "sha1");
+  if (!request.wants.length || request.wants.some(id => !oid(format).test(id))) protocolError("want");
   const capabilities = [...new Set(request.capabilities ?? [])].filter(Boolean);
   const lines: Buffer[] = [];
   request.wants.forEach((id, index) => lines.push(encodePktLine(Buffer.from(`want ${id}${index === 0 && capabilities.length ? " " + capabilities.join(" ") : ""}\n`))));
@@ -39,14 +43,14 @@ export function buildUploadPackRequest(request: FetchRequest): Buffer {
   for (const value of request.deepenNot ?? []) if (value) lines.push(encodePktLine(Buffer.from(`deepen-not ${value}\n`)));
   lines.push(pktFlush());
   for (const id of request.haves ?? []) {
-    if (!oid.test(id)) protocolError("have");
+    if (!oid(format).test(id)) protocolError("have");
     lines.push(encodePktLine(Buffer.from(`have ${id}\n`)));
   }
   if (request.done !== false) lines.push(encodePktLine(Buffer.from("done\n")));
   return Buffer.concat(lines);
 }
 
-export function parseUploadPackRequest(input: Uint8Array): FetchRequest {
+export function parseUploadPackRequest(input: Uint8Array, requestedFormat?: GitObjectFormatName): FetchRequest {
   const packets = decodePktLines(input);
   const wants: string[] = [], haves: string[] = [], capabilities: string[] = [], deepenNot: string[] = [];
   let depth: number | undefined, deepenSince: number | undefined, done = false, phase: "want" | "have" = "want";
@@ -58,10 +62,12 @@ export function parseUploadPackRequest(input: Uint8Array): FetchRequest {
       if (phase !== "want") protocolError("want-phase");
       const fields = line.slice(5).split(" ");
       const id = fields.shift()!;
-      if (!oid.test(id)) protocolError("want");
+      const format = requestedFormat ?? (id.length === 64 ? "sha256" : "sha1");
+      if (!oid(format).test(id)) protocolError("want");
+      requestedFormat ??= format;
       wants.push(id.toLowerCase()); capabilities.push(...fields);
     } else if (line.startsWith("have ")) {
-      if (phase !== "have" || !oid.test(line.slice(5))) protocolError("have");
+      if (phase !== "have" || !requestedFormat || !oid(requestedFormat).test(line.slice(5))) protocolError("have");
       haves.push(line.slice(5).toLowerCase());
     } else if (line.startsWith("deepen ")) {
       depth = Number(line.slice(7));
@@ -77,8 +83,8 @@ export function parseUploadPackRequest(input: Uint8Array): FetchRequest {
   return { wants, haves, capabilities: [...new Set(capabilities)], ...(depth === undefined ? {} : { depth }), ...(deepenSince === undefined ? {} : { deepenSince }), deepenNot, done };
 }
 
-export function buildReceivePackRequest(commands: readonly ReceiveCommand[], pack: Uint8Array, capabilities: readonly string[] = []): Buffer {
-  if (!commands.length || commands.some(command => !oid.test(command.oldOid) || !oid.test(command.newOid) || !command.ref.startsWith("refs/"))) protocolError("commands");
+export function buildReceivePackRequest(commands: readonly ReceiveCommand[], pack: Uint8Array, capabilities: readonly string[] = [], objectFormat: GitObjectFormatName = commands.some(command => command.newOid.length === 64) ? "sha256" : "sha1"): Buffer {
+  if (!commands.length || commands.some(command => !oid(objectFormat).test(command.oldOid) || !oid(objectFormat).test(command.newOid) || !command.ref.startsWith("refs/"))) protocolError("commands");
   const lines: Buffer[] = [];
   commands.forEach((command, index) => {
     const capabilityText = index === 0 && capabilities.length ? `\0${capabilities.join(" ")}` : "";
@@ -89,7 +95,7 @@ export function buildReceivePackRequest(commands: readonly ReceiveCommand[], pac
   return Buffer.concat(lines);
 }
 
-export function parseReceivePackCommands(input: Uint8Array): { commands: ReceiveCommand[]; pack: Buffer } {
+export function parseReceivePackCommands(input: Uint8Array, requestedFormat?: GitObjectFormatName): { commands: ReceiveCommand[]; pack: Buffer; objectFormat?: GitObjectFormatName } {
   const bytes = Buffer.from(input);
   const packets: PktLine[] = [];
   let offset = 0;
@@ -108,7 +114,9 @@ export function parseReceivePackCommands(input: Uint8Array): { commands: Receive
     const commandText = firstNul < 0 ? text : text.slice(0, firstNul);
     const fields = commandText.split(" ");
     const [oldOid, newOid, ref] = fields;
-    if (fields.length !== 3 || !oid.test(oldOid) || !oid.test(newOid) || !ref?.startsWith("refs/")) protocolError("commands");
+    const format = requestedFormat ?? (newOid?.length === 64 ? "sha256" : "sha1");
+    if (fields.length !== 3 || !oid(format).test(oldOid) || !oid(format).test(newOid) || !ref?.startsWith("refs/")) protocolError("commands");
+    requestedFormat ??= format;
     const options = firstNul < 0
       ? []
       : text.slice(firstNul + 1).split("\0").flatMap((value: string) => value.split(" ")).filter(Boolean);

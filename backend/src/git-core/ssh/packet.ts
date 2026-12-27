@@ -1,4 +1,4 @@
-import { randomBytes } from "node:crypto";
+import { randomBytesForTransport } from "../../legacy/foundation";
 import { sshErrorCodes, SshTransportError } from "./errors";
 
 export type SshPacket = { payload: Buffer; padding: Buffer };
@@ -11,7 +11,7 @@ export function encodeSshPacket(payload: Uint8Array, blockSize = 8, padding?: Ui
   }
   const minimum = 1 + payload.length + 4;
   const paddingLength = Math.max(4, blockSize - (minimum % blockSize) || blockSize);
-  const pad = padding ? Buffer.from(padding) : randomBytes(paddingLength);
+  const pad = padding ? Buffer.from(padding) : Buffer.from(randomBytesForTransport(paddingLength));
   if (pad.length !== paddingLength) throw new SshTransportError(sshErrorCodes.protocol, "invalid SSH padding");
   const packetLength = 1 + payload.length + pad.length;
   const result = Buffer.alloc(4 + packetLength);
@@ -21,6 +21,7 @@ export function encodeSshPacket(payload: Uint8Array, blockSize = 8, padding?: Ui
   pad.copy(result, 5 + payload.length);
   return result;
 }
+
 
 export function decodeSshPacket(input: Uint8Array, maxPacket = MAX_PACKET): { packet: SshPacket; rest: Buffer } | undefined {
   const bytes = Buffer.from(input);

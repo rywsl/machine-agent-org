@@ -75,6 +75,10 @@ export class FakeClock implements Clock {
 }
 export interface IdSource { new: (prefix: string) => string; }
 export function randomBearerToken(): string { return randomBytes(32).toString("hex"); }
+export function randomBytesForTransport(length: number): Uint8Array {
+  if (!Number.isSafeInteger(length) || length < 0) throw new RangeError("random byte length must be nonnegative");
+  return randomBytes(length);
+}
 export function randomUuid(): string { return randomUUID(); }
 function checkPrefix(prefix: string): void { if (!/^[a-z]{1,8}$/.test(prefix)) throw new Error("ID prefix is invalid"); }
 export class CounterIds implements IdSource {

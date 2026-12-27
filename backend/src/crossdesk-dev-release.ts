@@ -1,0 +1,129 @@
+import { createHash, createPrivateKey, createPublicKey, generateKeyPairSync, sign, verify } from "node:crypto";
+import { existsSync, lstatSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
+import { canonicalBytes, digestFileSync, SystemClock, type Clock } from "./legacy/foundation";
+import { crossDeskProtocol, type CrossDeskReleaseConfig, type HostRelease } from "./crossdesk-release";
+
+type Envelope = { manifest: HostRelease; signature: string; url: string };
+
+function platformName() {
+  if (process.platform === "win32") return "win32";
+  if (process.platform === "darwin") return "darwin";
+  if (process.platform === "linux") return "linux";
+  return process.platform;
+}
+
+function hostArch() {
+  if (process.arch === "ia32") return "ia32";
+  return process.arch === "arm64" ? "arm64" : "x64";
+}
+
+function hostFileName() {
+  return process.platform === "win32" ? "mao-crossdesk-host.exe" : "mao-crossdesk-host";
+}
+
+function candidateHostPaths(workspaceRoot: string, env: NodeJS.ProcessEnv) {
+  const explicit = env.MAO_CROSSDESK_DEV_HOST?.trim();
+  if (explicit) return [resolve(explicit)];
+  const crossdeskRoot = resolve(workspaceRoot, "..", "crossdesk-mao");
+  const name = hostFileName();
+  return [
+    join(crossdeskRoot, "build", "mao", name),
+    join(crossdeskRoot, "build", "mao", "candidate", name),
+    join(crossdeskRoot, "build", "mao", "source-control", name),
+    ...(process.platform === "linux" ? [join(crossdeskRoot, "build", "linux", "x86_64", "release", name)] : []),
+    ...(process.platform === "darwin" ? [join(crossdeskRoot, "build", "macosx", hostArch(), "release", name)] : []),
+  ];
+}
+
+function findHost(workspaceRoot: string, env: NodeJS.ProcessEnv) {
+  return candidateHostPaths(workspaceRoot, env).find(path => {
+    const stat = lstatSync(path, { throwIfNoEntry: false });
+    return stat?.isFile() === true && stat.nlink === 1;
+  });
+}
+
+function writePrivateKey(path: string) {
+  const keys = generateKeyPairSync("ed25519", {
+    publicKeyEncoding: { type: "spki", format: "pem" },
+    privateKeyEncoding: { type: "pkcs8", format: "pem" },
+  });
+  writeFileSync(path, keys.privateKey, { mode: 0o600, encoding: "utf8" });
+  return { privateKey: keys.privateKey, publicKey: keys.publicKey };
+}
+
+function loadKeyPair(directory: string) {
+  const privatePath = join(directory, "private.pem");
+  const publicPath = join(directory, "public.pem");
+  if (!existsSync(privatePath)) return writePrivateKey(privatePath);
+  const privateKey = readFileSync(privatePath, "utf8");
+  const publicKey = createPublicKey(privateKey).export({ type: "spki", format: "pem" }).toString();
+  if (!existsSync(publicPath) || readFileSync(publicPath, "utf8") !== publicKey) writeFileSync(publicPath, publicKey, { mode: 0o600, encoding: "utf8" });
+  return { privateKey, publicKey };
+}
+
+function previousEnvelope(path: string, publicKey: string) {
+  if (!existsSync(path)) return undefined;
+  try {
+    const value = JSON.parse(readFileSync(path, "utf8")) as Envelope;
+    if (!value || typeof value !== "object" || !value.manifest || typeof value.signature !== "string" || typeof value.url !== "string") return undefined;
+    if (!verify(null, canonicalBytes(value.manifest), createPublicKey(publicKey), Buffer.from(value.signature, "base64"))) return undefined;
+    return value;
+  } catch { return undefined; }
+}
+
+/**
+ * Prepare a signed, local-only development release from a real CrossDesk Host
+ * build. This is deliberately outside createApp so unit tests and production
+ * callers still require explicit release configuration.
+ */
+export function prepareLocalCrossDeskRelease(storageRoot: string, env: NodeJS.ProcessEnv = process.env, clock: Clock = new SystemClock()): CrossDeskReleaseConfig | undefined {
+  const production = env.MAO_STORAGE_MODE === "production" || env.NODE_ENV === "production";
+  if (env.MAO_CROSSDESK_AUTO_CONFIG === "0" || production && env.MAO_CROSSDESK_AUTO_CONFIG !== "1"
+    || env.MAO_CROSSDESK_MANIFEST || env.MAO_CROSSDESK_PUBLIC_KEY) return undefined;
+  const workspaceRoot = resolve(dirname(import.meta.dir), "..");
+  const host = findHost(workspaceRoot, env);
+  if (!host) return undefined;
+  const configuredSource = env.MAO_CROSSDESK_DEV_SOURCE?.trim();
+  // Development release metadata must remain usable in a source checkout that
+  // has no Git executable. An explicitly supplied commit remains authoritative.
+  // Otherwise use a deterministic source fingerprint derived from the signed
+  // host artifact instead of probing a process-wide Git installation.
+  const source = configuredSource && /^[0-9a-f]{40}$/.test(configuredSource)
+    ? configuredSource
+    : createHash("sha1").update(readFileSync(host)).digest("hex");
+  if (!source) return undefined;
+  const directory = join(resolve(storageRoot), "crossdesk", "dev-release");
+  mkdirSync(directory, { recursive: true, mode: 0o700 });
+  const { privateKey, publicKey } = loadKeyPair(directory);
+  const envelopePath = join(directory, "manifest-envelope.json");
+  const digest = digestFileSync(host);
+  const prior = previousEnvelope(envelopePath, publicKey);
+  const hostUrl = pathToFileURL(host).href;
+  const sameHost = prior?.manifest.digest === digest && prior.manifest.platform === platformName() && prior.manifest.arch === hostArch()
+    && prior.manifest.channel !== undefined && Date.parse(prior.manifest.channel.expiresAt) > clock.now().getTime() && prior.url === hostUrl;
+  const sequence = sameHost ? prior!.manifest.channel!.sequence : (prior?.manifest.channel?.sequence ?? 0) + 1;
+  const manifest: HostRelease = sameHost ? prior!.manifest : {
+    component: "host",
+    platform: platformName(),
+    arch: hostArch(),
+    version: `dev-${digest.slice(7, 19)}`,
+    source,
+    protocol: crossDeskProtocol,
+    digest,
+    size: lstatSync(host).size,
+    channel: { sequence, expiresAt: new Date(clock.now().getTime() + 365 * 24 * 60 * 60 * 1000).toISOString() },
+  };
+  const signature = sameHost ? prior!.signature : sign(null, canonicalBytes(manifest), createPrivateKey(privateKey)).toString("base64");
+  const envelope: Envelope = { manifest, signature, url: hostUrl };
+  if (!sameHost || !existsSync(envelopePath)) writeFileSync(envelopePath, JSON.stringify(envelope, null, 2) + "\n", { mode: 0o600, encoding: "utf8" });
+  return {
+    publicKey,
+    manifest: pathToFileURL(envelopePath).href,
+    cache: join(directory, "releases"),
+    requireChannel: true,
+    allowLocalFiles: true,
+  };
+}
+

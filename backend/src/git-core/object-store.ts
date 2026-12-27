@@ -2,12 +2,17 @@ import { existsSync } from "node:fs";
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { inflateSync } from "node:zlib";
+import { createHash } from "node:crypto";
 import { deflate, loose, sha1, unpackGit, type GitObject, type GitObjects } from "../machine-git-pack";
-import { assertObjectId, GitCoreError, type GitObjectKind, type ObjectId } from "./types";
+import { assertObjectId, GitCoreError, SHA1_FORMAT, type GitObjectFormat, type GitObjectKind, type ObjectId } from "./types";
 
 const MAX_OBJECT_BYTES = 512 * 1024 * 1024;
 
-function parseLoose(raw: Buffer, id: ObjectId, expected?: GitObjectKind): GitObject {
+function objectHash(raw: Uint8Array, format: GitObjectFormat): string {
+  return createHash(format.hashAlgorithm).update(raw).digest("hex");
+}
+
+function parseLoose(raw: Buffer, id: ObjectId, expected: GitObjectKind | undefined, format: GitObjectFormat): GitObject {
   const nul = raw.indexOf(0);
   if (nul <= 0) throw new GitCoreError("GIT_OBJECT_INVALID", "invalid loose object header");
   const header = raw.subarray(0, nul).toString("ascii");
@@ -16,11 +21,12 @@ function parseLoose(raw: Buffer, id: ObjectId, expected?: GitObjectKind): GitObj
   const size = Number(header.slice(space + 1));
   const body = raw.subarray(nul + 1);
   if (!space || !["blob", "tree", "commit", "tag"].includes(kind) || !Number.isSafeInteger(size) || size !== body.length
-    || expected && kind !== expected || sha1(raw) !== id) throw new GitCoreError("GIT_OBJECT_INVALID", "loose object validation failed");
+    || expected && kind !== expected || objectHash(raw, format) !== id) throw new GitCoreError("GIT_OBJECT_INVALID", "loose object validation failed");
   return { kind, body: Buffer.from(body) };
 }
 
 export interface GitObjectStore {
+  readonly format: GitObjectFormat;
   has(id: ObjectId): Promise<boolean>;
   read(id: ObjectId, expected?: GitObjectKind): Promise<GitObject>;
   write(object: GitObject): Promise<ObjectId>;
@@ -29,15 +35,15 @@ export interface GitObjectStore {
 
 export class LooseObjectStore implements GitObjectStore {
   private packObjects?: GitObjects;
-  constructor(readonly root: string) {}
+  constructor(readonly root: string, readonly format: GitObjectFormat = SHA1_FORMAT) {}
 
   private path(id: ObjectId) {
-    assertObjectId(id);
+    assertObjectId(id, this.format);
     return join(this.root, "objects", id.slice(0, 2), id.slice(2));
   }
 
   async has(id: ObjectId) {
-    if (!/^[0-9a-f]{40}$/.test(id)) return false;
+    if (!/^[0-9a-f]+$/.test(id) || id.length !== this.format.oidHexLength) return false;
     if (existsSync(this.path(id))) return true;
     return Boolean((await this.loadPacks()).get(id));
   }
@@ -47,7 +53,7 @@ export class LooseObjectStore implements GitObjectStore {
     if (existsSync(path)) {
       const compressed = await readFile(path);
       const raw = inflateSync(compressed, { maxOutputLength: MAX_OBJECT_BYTES });
-      return parseLoose(raw, id, expected);
+      return parseLoose(raw, id, expected, this.format);
     }
     const object = (await this.loadPacks()).get(id);
     if (!object || expected && object.kind !== expected) throw new GitCoreError("GIT_OBJECT_MISSING", "Git object is missing");
@@ -57,11 +63,11 @@ export class LooseObjectStore implements GitObjectStore {
   async write(object: GitObject) {
     const raw = loose(object);
     if (raw.length > MAX_OBJECT_BYTES) throw new GitCoreError("GIT_OBJECT_LIMIT", "Git object exceeds the configured limit");
-    const id = sha1(raw);
+    const id = objectHash(raw, this.format);
     const path = this.path(id);
     if (!existsSync(path)) {
       await mkdir(dirname(path), { recursive: true });
-      const temporary = path + ".tmp-" + Math.random().toString(16).slice(2);
+      const temporary = path + ".tmp";
       await writeFile(temporary, deflate(raw), { mode: 0o600 });
       try { await rename(temporary, path); } finally { await rm(temporary, { force: true }); }
     }
@@ -77,10 +83,10 @@ export class LooseObjectStore implements GitObjectStore {
       const object = await this.read(item.id, item.kind);
       result.set(item.id, object);
       if (object.kind === "commit") {
-        const parsed = parseCommitBody(object.body);
+        const parsed = parseCommitBody(object.body, this.format);
         pending.push({ id: parsed.tree, kind: "tree" }, ...parsed.parents.map(id => ({ id, kind: "commit" as const })));
       } else if (object.kind === "tree") {
-        for (const entry of parseTreeBody(object.body)) {
+        for (const entry of parseTreeBody(object.body, this.format)) {
           // A gitlink records a commit from another repository. Its object is
           // intentionally outside this repository's reachable object graph.
           if (entry.kind === "gitlink") continue;
@@ -93,6 +99,7 @@ export class LooseObjectStore implements GitObjectStore {
 
   private async loadPacks() {
     if (this.packObjects) return this.packObjects;
+    if (this.format.name === "sha256") throw new GitCoreError("GIT_OBJECT_FORMAT_UNSUPPORTED", "SHA-256 pack indexes are not supported by this runtime");
     this.packObjects = new Map();
     const directory = join(this.root, "objects", "pack");
     if (!existsSync(directory)) return this.packObjects;
@@ -110,6 +117,7 @@ export class QuarantineObjectStore implements GitObjectStore {
   private readonly staged = new Map<ObjectId, GitObject>();
   private closed = false;
   constructor(private readonly target: GitObjectStore) {}
+  get format() { return this.target.format; }
   async has(id: ObjectId) { return this.staged.has(id) || await this.target.has(id); }
   async read(id: ObjectId, expected?: GitObjectKind) {
     const object = this.staged.get(id) ?? await this.target.read(id, expected);
@@ -118,20 +126,20 @@ export class QuarantineObjectStore implements GitObjectStore {
   }
   async write(object: GitObject) {
     if (this.closed) throw new GitCoreError("GIT_QUARANTINE_CLOSED", "quarantine is closed");
-    const id = sha1(loose(object)); this.staged.set(id, object); return id;
+    const id = objectHash(loose(object), this.format); this.staged.set(id, object); return id;
   }
   async reachable(roots: readonly ObjectId[]) {
     const result: GitObjects = new Map();
     const pending = [...roots];
     while (pending.length) {
-      const id = assertObjectId(pending.pop()!);
+      const id = assertObjectId(pending.pop()!, this.format);
       if (result.has(id)) continue;
       const object = await this.read(id); result.set(id, object);
       if (object.kind === "commit") {
-        const commit = parseCommitBody(object.body);
+        const commit = parseCommitBody(object.body, this.format);
         pending.push(commit.tree, ...commit.parents);
       } else if (object.kind === "tree") {
-        pending.push(...parseTreeBody(object.body).filter(entry => entry.kind !== "gitlink").map(entry => entry.oid));
+        pending.push(...parseTreeBody(object.body, this.format).filter(entry => entry.kind !== "gitlink").map(entry => entry.oid));
       }
     }
     return result;
@@ -144,7 +152,7 @@ export class QuarantineObjectStore implements GitObjectStore {
   async discard() { this.staged.clear(); this.closed = true; }
 }
 
-export function parseCommitBody(body: Buffer) {
+export function parseCommitBody(body: Buffer, format: GitObjectFormat = SHA1_FORMAT) {
   const boundary = body.indexOf(Buffer.from("\n\n"));
   if (boundary < 0) throw new GitCoreError("GIT_OBJECT_INVALID", "commit message boundary is missing");
   const lines = body.subarray(0, boundary).toString("utf8").split("\n");
@@ -152,12 +160,18 @@ export function parseCommitBody(body: Buffer) {
   const parents: ObjectId[] = [];
   const headers: Array<[string, string]> = [];
   let author = "", committer = "";
+  let continuation: [string, string] | undefined;
   for (const line of lines) {
+    if (line.startsWith(" ") && continuation) {
+      continuation[1] += "\n" + line.slice(1);
+      continue;
+    }
     const match = /^([^ ]+) (.*)$/.exec(line);
     if (!match) continue;
-    headers.push([match[1], match[2]]);
-    if (match[1] === "tree") tree = assertObjectId(match[2]);
-    else if (match[1] === "parent") parents.push(assertObjectId(match[2]));
+    const header: [string, string] = [match[1], match[2]];
+    headers.push(header); continuation = header;
+    if (match[1] === "tree") tree = assertObjectId(match[2], format);
+    else if (match[1] === "parent") parents.push(assertObjectId(match[2], format));
     else if (match[1] === "author") author = match[2];
     else if (match[1] === "committer") committer = match[2];
   }
@@ -165,20 +179,20 @@ export function parseCommitBody(body: Buffer) {
   return { tree, parents, author, committer, headers, message: Buffer.from(body.subarray(boundary + 2)) };
 }
 
-export function parseTreeBody(body: Buffer) {
+export function parseTreeBody(body: Buffer, format: GitObjectFormat = SHA1_FORMAT) {
   const entries: Array<{ name: string; mode: string; oid: ObjectId; kind: "tree" | "blob" | "symlink" | "gitlink" }> = [];
   for (let offset = 0; offset < body.length;) {
     const space = body.indexOf(32, offset);
     const nul = body.indexOf(0, offset);
-    if (space <= offset || nul <= space + 1 || nul + 21 > body.length) throw new GitCoreError("GIT_OBJECT_INVALID", "invalid tree entry");
+    if (space <= offset || nul <= space + 1 || nul + 1 + format.oidBytes > body.length) throw new GitCoreError("GIT_OBJECT_INVALID", "invalid tree entry");
     const mode = body.subarray(offset, space).toString("ascii");
     const name = body.subarray(space + 1, nul).toString("utf8");
     if (!name || /[\\/\0]/.test(name) || name === "." || name === "..") throw new GitCoreError("GIT_OBJECT_INVALID", "invalid tree path");
-    const oid = body.subarray(nul + 1, nul + 21).toString("hex");
+    const oid = body.subarray(nul + 1, nul + 1 + format.oidBytes).toString("hex");
     const kind = mode === "40000" || mode === "040000" ? "tree" : mode === "120000" ? "symlink" : mode === "160000" ? "gitlink" : mode === "100644" || mode === "100755" ? "blob" : undefined;
     if (!kind) throw new GitCoreError("GIT_OBJECT_INVALID", "unsupported tree mode");
     entries.push({ name, mode: mode === "040000" ? "40000" : mode, oid, kind });
-    offset = nul + 21;
+    offset = nul + 1 + format.oidBytes;
   }
   return entries;
 }

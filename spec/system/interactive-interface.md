@@ -2,7 +2,7 @@
 
 ## 1. 目的与范围
 
-Interactive interface 是独立于生产单元、Operator 和 Machine 的用户前台对象。它由一个 Next.js App Router full-stack 应用提供页面、服务端 BFF、会话和交互界面自己的状态，并通过服务端 Bridge 汇总一个或多个生产单元。交互界面可以提供可视化和经过批准的控制操作，但不能取代 MAO Bun 控制面。
+Interactive interface 是独立于生产单元、Operator 和 Machine 的用户前台对象。它由一个 Next.js App Router full-stack 应用提供页面、服务端 BFF、会话和交互界面域状态，并通过服务端 Bridge 汇总一个或多个生产单元。当前仓库的生产事实、交互界面身份、运行代次和 action ledger 仍由 MAO Bun 控制面持有。若后续增加界面自有草稿或偏好状态，使用独立 PostgreSQL schema。交互界面可以提供可视化和经过批准的控制操作，但不能取代 MAO Bun 控制面。
 
 本组件限定交互界面的身份、发布、生产单元绑定、运行代次、控制调用和编排投影。Next.js 应用使用 Bun 作为运行时，浏览器不能直接访问 Machine 或 MAO 控制面。
 
@@ -23,6 +23,7 @@ Interactive interface 是独立于生产单元、Operator 和 Machine 的用户�
 - 实现：`frontend/src/App.tsx#makeFlowEdges`
 
 交互界面 Next.js 应用位于 `apps/interactive-interface`，其服务端 Bridge、Route Handler 和 App Router 页面必须遵守[交互界面开发技能](../../skills/mao-interactive-interface-next/SKILL.md)。
+角色、状态矩阵、Bridge 合同、视觉 token、桌面/窄屏线框和回滚决策记录在[交互界面设计契约](../../skills/mao-interactive-interface-next/DESIGN.md)。
 
 ## 3. 接口
 
@@ -51,7 +52,7 @@ Machine 暂不可用时，控制面可以把同一 `requestId` 写入 `action_re
 2. 绑定时必须核对生产单元属于声明的业务系统，并拒绝重复绑定同一生产单元。
 3. 运行时通过稳定的生产单元标识解析当前 primary Machine。Machine、instanceRef 或 API revision 发生变化时，旧调用必须失败关闭。
 4. 交互界面读取可以聚合多个生产单元。必需绑定阻断时，交互界面进入 blocked 或 degraded，具体取决于绑定角色和当前策略。
-5. 交互界面状态与生产事实分开保存。应用自己的状态不能覆盖控制面的生产运行、Machine 状态和回执。
+5. 交互界面域状态与生产事实分开建模。当前仓库将两者都由 MAO Bun 控制面按不同表和合同持有，应用自己的草稿或偏好状态若引入则存入独立 PostgreSQL schema。应用状态不能覆盖控制面的生产运行、Machine 状态和回执。
 6. 写操作使用 requestId 幂等。调用结果为 unknown 时保留原始请求和证据，必须先对账，不能自动重放外部效果。
 7. Next.js Server Component 负责首屏读取，Route Handler 负责 HTTP、SSE、上传和回调，Server Action 只用于短小 mutation。每个服务端入口独立复查身份和权限。
 8. 编排面板显示交互界面节点和虚拟曲线。虚拟曲线使用虚线、较低透明度和可读的状态文本，不改变生产图拓扑。
@@ -73,6 +74,11 @@ Machine 暂不可用时，控制面可以把同一 `requestId` 写入 `action_re
 - 验收：`backend/tests/interactive-interface-bridge.test.ts#interactive interface bridge turns transport failures into unknown effects`
 - 验收：`backend/tests/interactive-interface-routes.test.ts#interactive interface snapshot and operation routes expose scoped state`
 - 验收：`backend/tests/interactive-interface-async-routes.test.ts#async interactive interface routes expose scoped snapshot, accepted control and SSE events`
+- 验收：`apps/interactive-interface/tests/contracts.test.ts#interactive interface contracts preserve binding identity and lifecycle state`
+- 验收：`apps/interactive-interface/tests/components.test.ts#interactive interface dashboard localizes lifecycle and dependency states`
+- 验收：`apps/interactive-interface/tests/components.test.ts#interactive interface dashboard exposes receipt and uncertainty feedback`
+- 验收：`apps/interactive-interface/tests/routes.test.ts#Next.js BFF route contracts preserve no-store snapshot and reject malformed operations`
+- 验收：`apps/interactive-interface/tests/routes.test.ts#Next.js operation route returns bridge receipt and no-store response`
 
 实现变更还必须通过交互界面的 Next.js type check、production build、Route Handler 合同测试、Playwright 桌面与窄屏流程、键盘可访问性和 SSE 重连验证。它们属于应用工作区交付检查，不能用控制面单元测试替代。
 

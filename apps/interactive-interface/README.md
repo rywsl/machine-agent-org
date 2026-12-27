@@ -3,8 +3,11 @@
 This is the full-stack user-facing application for an `interactive interface`.
 
 It is a modular Next.js App Router application running as one Bun process or one
-pinned container. UI, server-side application services, BFF routes, sessions and
-interface-owned state stay in the same deployable unit.
+pinned container. UI, server-side application services, BFF routes and session
+handling stay in the same deployable unit. The MAO Bun control plane remains the
+owner of production/interface facts, runtime generations and action ledgers.
+If this application adds drafts, preferences or other app-owned records, those
+records use a separate PostgreSQL schema and remain scoped to this interface.
 
 ## Runtime boundary
 
@@ -42,6 +45,8 @@ bun run build
 bun run test
 ```
 
-The application intentionally does not own production truth. Its durable state
-must be stored in the interface-owned database and reconciled with the control
-plane using the interface and binding identifiers returned by the bridge.
+The application intentionally does not own production truth. In the current
+baseline, production/interface facts, runtime generations and action ledgers
+are read from the MAO control plane. Any future app-owned durable state must be
+stored in its separate PostgreSQL schema and reconciled with the control plane
+using the interface and binding identifiers returned by the bridge.

@@ -37,7 +37,7 @@
 5. Relay 在每次目录、调用、资源或提示词请求前复核 projection、source revision、source generation、catalog digest、lifecycleRef 和 connection epoch。写调用必须持有当前能力租约。
    写调用获得的租约由 HTTP 和进程内 relay client 在长调用期间自动续期。续期失败会停止自动提交并把外部效果标为待核对，禁止盲目重放。
 6. 写调用按 `projectionId + requestId` 保存目标节点回执。已完成请求只返回原结果，未确定请求返回 reconciliation-required，禁止自动重放。
-7. 本阶段提供 AsyncStateDatabase 本地实现和双节点进程内 fixture。真实 MAO 多进程网络部署仍是独立外部验收，不由本组件伪造。
+7. 本阶段提供 AsyncStateDatabase 本地实现、双节点进程内 fixture 和两个真实 Bun 子进程的本机回环 HTTP harness。进程级 harness 使用独立 SQLite 根目录、独立 HTTP 端口，并验证 CrossDesk 桌面投影、默认观看、显式接管/交还、MCP 写租约、调用回执和旧来源代次 fencing。它是自包含的网络进程验收，不等同于公网或多主机部署。
 8. 目标节点使用 `ClusterCapabilityTargetDirectory` 维护 Machine、runtime 和 source 的进程内 provider 绑定。`register`、`replace` 和 `revoke` 均按完整投影身份围栏。替换会先安装新绑定，再关闭旧 provider，因此旧代次立即失败关闭。每次 `resolve` 都执行 ready callback，回调返回 false 或抛错时均失败关闭。
 
 ## 6. 错误
@@ -66,6 +66,7 @@
 - 验收：`backend/tests/cluster-capability-target-directory.test.ts#an in-flight readiness probe cannot return a revoked or replaced provider`
 - 验收：`backend/tests/cluster-capability-target-directory.test.ts#revoke removes the target and closes its provider`
 - 验收：`backend/tests/cluster-capability-target-directory.test.ts#close shuts down every provider and permanently fences the directory`
+- 验收：`backend/tests/cluster-network-process.test.ts#real Bun MAO processes share CrossDesk desktops and fenced MCP capabilities over HTTP`
 
 ## 8. 错误示范与正确示范
 

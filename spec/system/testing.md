@@ -86,6 +86,7 @@
 - 验收：`backend/tests/inside-capabilities.test.ts#Catalog performs one shared read handshake after transport loss and never replays a write`
 - 验收：`backend/tests/crossdesk-local.test.ts#CrossDesk runtime bridge retires the capability registry across desktop generations`
 - 验收：`backend/tests/capability-registry.test.ts#capability registry accepts a reviewed cluster projection without relay credentials`
+- 验收：`backend/tests/cluster-network-process.test.ts#real Bun MAO processes share CrossDesk desktops and fenced MCP capabilities over HTTP`
 - 验收：`backend/tests/async-portability.test.ts#async business portability remaps business references across a provider boundary`
 
 ### 7.1 活动 Bun 验收
@@ -93,6 +94,7 @@
 | 文件 | 验证 |
 |---|---|
 | `backend/tests/test-windows.test.ts` | Windows 子进程隐藏控制台的策略、Node 调用静态门禁、精确验收路径，同时保留 CrossDesk 原生窗口夹具的可见性 |
+| `backend/tests/cluster-network-process.test.ts` | 两个真实 Bun MAO 子进程的回环 HTTP 集群验收，覆盖 CrossDesk 桌面共享、显式接管/交还、MCP 写租约、调用回执和旧代次 fencing |
 | `backend/tests/a2a-client.test.ts` | 外部 Agent 客户端的收发、句柄归属、协议与网络限制 |
 | `backend/tests/a2a-delegation.test.ts` | 两种控制面的外部委托核验与运行入库 |
 | `backend/tests/a2a-directory.test.ts` | 两台离线工厂的双向连接、凭据指纹和角色授权 |

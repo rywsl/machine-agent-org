@@ -147,6 +147,7 @@ import { readForemanTimeline, readForemanTimelineQuery } from "./foreman-timelin
 import { publicForemanEventData } from "./foreman-tool-diagnostics";
 import { discoverModelCatalog, harnessInterfaceForRuntime, modelHarnessCandidates, normalizeHarnessInterface, type HarnessInterfaceType } from "./harness-interfaces";
 import { apiMessageHeader, apiMessageKey } from "../../shared/api-messages";
+import { ClusterNodeIdentity, readClusterNodeConfig, withClusterNodeDefaults } from "./cluster-node";
 
 const headers = { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" };
 const response = (value: unknown, status = 200): Response => {
@@ -4267,7 +4268,9 @@ export function createAsyncApp(options: AsyncBusinessAppOptions = {}): AsyncBusi
 
 /** Starts the Promise-only control plane without constructing the sync server. */
 export async function startAsyncServer(options: AsyncBusinessAppOptions & { port?: number; hostname?: string } = {}): Promise<AsyncServer> {
-  const app = createAsyncApp(options);
+  const configured = withClusterNodeDefaults(options);
+  const nodeIdentity = new ClusterNodeIdentity(readClusterNodeConfig(configured.env ?? process.env));
+  const app = createAsyncApp(configured);
   let draining = false;
   const [store] = await Promise.all([app.store, app.legacy]);
   await app.management.start();
@@ -4277,12 +4280,13 @@ export async function startAsyncServer(options: AsyncBusinessAppOptions & { port
   const web = await app.machineWeb;
   let gatewayReady: Promise<void> = Promise.resolve();
   const server = Bun.serve({
-    port: options.port ?? Number(process.env.PORT ?? 8787),
-    hostname: options.hostname ?? process.env.HOST ?? "127.0.0.1",
+    port: configured.port ?? Number(process.env.PORT ?? 8787),
+    hostname: configured.hostname ?? process.env.HOST ?? "127.0.0.1",
     tls: managementTLS(options.env ?? process.env),
     websocket: viewerWebSocket,
     async fetch(request, server) {
       if (draining) return new Response(null, {status:503, headers:{connection:"close"}});
+        if (new URL(request.url).pathname === "/api/v1/cluster/node" && request.method === "GET") return Response.json(nodeIdentity.record, { headers: { "cache-control": "no-store" } });
       await gatewayReady;
       const proxied = await web.gateway.handleManagement(request,server);
       if (proxied.matched) return proxied.response;
@@ -4299,7 +4303,8 @@ export async function startAsyncServer(options: AsyncBusinessAppOptions & { port
     },
   });
   gatewayReady = web.attach(server.port);
-  try { await gatewayReady; } catch (error) { await server.stop(true); await app.shutdown(); throw error; }
+  try { await gatewayReady; } catch (error) { await server.stop(true); nodeIdentity.stop();
+      await app.shutdown(); throw error; }
   let cleanup: Promise<void> | undefined;
   const recycleTimer = setInterval(() => {
     if (!cleanup) cleanup = purgeExpiredAsyncBusinessSystems(store, app.storage.secret)
@@ -4317,7 +4322,8 @@ export async function startAsyncServer(options: AsyncBusinessAppOptions & { port
     clearInterval(recycleTimer);
     draining = true;
     await cleanup;
-    try { await app.shutdown(); } finally {
+    try { nodeIdentity.stop();
+      await app.shutdown(); } finally {
       await new Promise(resolve => setTimeout(resolve, 0));
       await server.stop(true);
     }

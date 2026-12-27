@@ -140,6 +140,7 @@ import { defaultTrustedForemanImage, HarnessImageWaits, isManagedHarnessImagePro
 import { createHarnessUpgrade, harnessUpgradePath, upgradedImage, upgradedImageKey, type HarnessImageBuilder } from "./harness-upgrade";
 import { discoverModelCatalog, harnessInterfaceForRuntime, modelHarnessCandidates, normalizeHarnessInterface, type HarnessInterfaceType } from "./harness-interfaces";
 import { apiMessageHeader, apiMessageKey } from "../../shared/api-messages";
+import { ClusterNodeIdentity, readClusterNodeConfig, withClusterNodeDefaults } from "./cluster-node";
 
 function defaultHeaders(): Record<string, string> {
   return { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" };
@@ -5326,7 +5327,9 @@ function scopedEventVisible(principal: AuthPrincipal, store: EventLookups, event
 }
 
 export function startServer(options: BackendAppOptions & { port?: number; hostname?: string } = {}) {
-  const app = createApp(options);
+  const configured = withClusterNodeDefaults(options);
+  const nodeIdentity = new ClusterNodeIdentity(readClusterNodeConfig(configured.env ?? process.env));
+  const app = createApp(configured);
   let draining = false;
   let gatewayReady: Promise<void> = Promise.resolve();
   let server: ReturnType<typeof Bun.serve> | undefined;
@@ -5339,12 +5342,13 @@ export function startServer(options: BackendAppOptions & { port?: number; hostna
     };
     cleanRecycleBin();
     server = Bun.serve({
-      port: options.port ?? Number(process.env.PORT ?? 3000),
-      hostname: options.hostname ?? process.env.HOST ?? "127.0.0.1",
+      port: configured.port ?? Number(process.env.PORT ?? 3000),
+      hostname: configured.hostname ?? process.env.HOST ?? "127.0.0.1",
       tls: managementTLS(process.env),
       websocket: viewerWebSocket,
       async fetch(request, server) {
         if (draining) return new Response(null, {status:503, headers:{connection:"close"}});
+        if (new URL(request.url).pathname === "/api/v1/cluster/node" && request.method === "GET") return Response.json(nodeIdentity.record, { headers: { "cache-control": "no-store" } });
         await gatewayReady;
         if(new URL(request.url).pathname==="/readyz") await app.management.start();
         const proxied = await app.machineWeb.gateway.handleManagement(request,server);
@@ -5397,7 +5401,8 @@ export function startServer(options: BackendAppOptions & { port?: number; hostna
         clearInterval(faultRecovery);
         draining = true;
         await cleanup;
-        try { await app.shutdown(); } finally {
+        try { nodeIdentity.stop();
+      await app.shutdown(); } finally {
           // Let Bun flush the final SSE chunk before retiring idle keep-alive connections.
           await new Promise(resolve => setTimeout(resolve, 0));
           await listening.stop(true);

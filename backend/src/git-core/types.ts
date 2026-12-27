@@ -57,10 +57,20 @@ export type ArchiveOptions = {
   symlink?: "materialize-file" | "preserve" | "reject";
   gitlink?: "directory" | "reject";
 };
-export type BundleOptions = { refs?: ReadonlyMap<RefName, ObjectId>; includeHead?: boolean };
+export type BundleOptions = {
+  refs?: ReadonlyMap<RefName, ObjectId>;
+  includeHead?: boolean;
+  version?: 2 | 3;
+  prerequisites?: readonly ObjectId[];
+};
+export type BundleImportOptions = {
+  /** Default object-only import keeps SQL-owned projection refs independent. */
+  publishRefs?: boolean;
+  expectedRefs?: ReadonlyMap<RefName, ObjectId | null>;
+};
 export type PackOptions = { maxBytes?: number };
 export type FsckReceipt = { objects: number; refs: number };
-export type BundleReceipt = { refs: Map<RefName, ObjectId>; objects: GitObjects };
+export type BundleReceipt = { refs: Map<RefName, ObjectId>; objects: GitObjects; prerequisites: Set<ObjectId> };
 export type PackReceipt = { objects: GitObjects; bytes: number };
 
 export const SHA1_FORMAT: GitObjectFormat = { name: "sha1", oidBytes: 20, oidHexLength: 40, hashAlgorithm: "sha1", packChecksumBytes: 20 };

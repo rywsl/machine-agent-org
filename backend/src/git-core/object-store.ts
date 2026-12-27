@@ -33,6 +33,36 @@ export interface GitObjectStore {
   reachable(roots: readonly ObjectId[]): Promise<GitObjects>;
 }
 
+async function reachableObjects(store: GitObjectStore, roots: readonly ObjectId[]): Promise<GitObjects> {
+  const result: GitObjects = new Map();
+  const pending: Array<{ id: ObjectId; kind?: GitObjectKind; depth: number }> = roots.map(id => ({ id, depth: 0 }));
+  const treeDepths = new Map<string, number>();
+  while (pending.length) {
+    const { id, kind, depth } = pending.pop()!;
+    const existing = result.get(id);
+    if (existing && kind && existing.kind !== kind) throw new GitCoreError("GIT_OBJECT_INVALID", "object kind mismatch");
+    if (existing && (existing.kind !== "tree" || (treeDepths.get(id) ?? 0) >= depth)) continue;
+    const object = existing ?? await store.read(id, kind);
+    result.set(id, object);
+    if (object.kind === "commit") {
+      const parsed = parseCommitBody(object.body, store.format);
+      pending.push({ id: parsed.tree, kind: "tree", depth: 0 });
+      for (const parent of parsed.parents) pending.push({ id: parent, kind: "commit", depth: 0 });
+    } else if (object.kind === "tree") {
+      if (depth > 64) throw new GitCoreError("GIT_TREE_LIMIT", "tree depth exceeds limit");
+      treeDepths.set(id, depth);
+      for (const entry of parseTreeBody(object.body, store.format)) {
+        if (entry.kind === "gitlink") continue;
+        pending.push({ id: entry.oid, kind: entry.kind === "tree" ? "tree" : "blob", depth: depth + 1 });
+      }
+    } else if (object.kind === "tag") {
+      const tag = parseTagBody(object.body, store.format);
+      pending.push({ id: tag.oid, kind: tag.kind, depth: 0 });
+    }
+  }
+  return result;
+}
+
 export class LooseObjectStore implements GitObjectStore {
   private packObjects?: { files: string; objects: Promise<GitObjects> };
   constructor(readonly root: string, readonly format: GitObjectFormat = SHA1_FORMAT) {}
@@ -90,32 +120,7 @@ export class LooseObjectStore implements GitObjectStore {
     return id;
   }
 
-  async reachable(roots: readonly ObjectId[]) {
-    const result: GitObjects = new Map();
-    const pending: Array<{ id: ObjectId; kind?: GitObjectKind }> = roots.map(id => ({ id }));
-    while (pending.length) {
-      const item = pending.pop()!;
-      if (result.has(item.id)) continue;
-      const object = await this.read(item.id, item.kind);
-      result.set(item.id, object);
-      if (object.kind === "commit") {
-        const parsed = parseCommitBody(object.body, this.format);
-        pending.push({ id: parsed.tree, kind: "tree" }, ...parsed.parents.map(id => ({ id, kind: "commit" as const })));
-      } else if (object.kind === "tree") {
-        for (const entry of parseTreeBody(object.body, this.format)) {
-          // A gitlink records a commit from another repository. Its object is
-          // intentionally outside this repository's reachable object graph.
-          if (entry.kind === "gitlink") continue;
-          pending.push({ id: entry.oid, kind: entry.kind === "tree" ? "tree" : "blob" });
-        }
-      } else if (object.kind === "tag") {
-        const match=/^object ([0-9a-f]+)\n(?:type (blob|tree|commit|tag)\n)?/.exec(object.body.toString("utf8"));
-        if (!match || !assertObjectId(match[1], this.format)) throw new GitCoreError("GIT_OBJECT_INVALID", "annotated tag target is missing");
-        pending.push({ id: match[1], ...(match[2] ? { kind: match[2] as GitObjectKind } : {}) });
-      }
-    }
-    return result;
-  }
+  reachable(roots: readonly ObjectId[]) { return reachableObjects(this, roots); }
 
   private async packed(id: ObjectId) {
     const cached = (await this.packObjects?.objects)?.get(id);
@@ -150,38 +155,21 @@ export class LooseObjectStore implements GitObjectStore {
 export class QuarantineObjectStore implements GitObjectStore {
   private readonly staged = new Map<ObjectId, GitObject>();
   private closed = false;
-  constructor(private readonly target: GitObjectStore) {}
+  constructor(private readonly target: GitObjectStore, private readonly bases?: ReadonlyMap<ObjectId, GitObject>) {}
   get format() { return this.target.format; }
-  async has(id: ObjectId) { return this.staged.has(id) || await this.target.has(id); }
+  async has(id: ObjectId) { return this.staged.has(id) || (this.bases ? this.bases.has(id) : await this.target.has(id)); }
   async read(id: ObjectId, expected?: GitObjectKind) {
-    const object = this.staged.get(id) ?? await this.target.read(id, expected);
+    const object = this.staged.get(id) ?? (this.bases ? this.bases.get(id) : await this.target.read(id, expected));
+    if (!object) throw new GitCoreError("GIT_OBJECT_MISSING", "Git object is absent from the bundle and its prerequisites");
     if (expected && object.kind !== expected) throw new GitCoreError("GIT_OBJECT_INVALID", "object kind does not match the request");
     return object;
   }
   async write(object: GitObject) {
     if (this.closed) throw new GitCoreError("GIT_QUARANTINE_CLOSED", "quarantine is closed");
+    if (object.body.byteLength > MAX_OBJECT_BYTES) throw new GitCoreError("GIT_OBJECT_LIMIT", "Git object exceeds the configured limit");
     const id = objectHash(loose(object), this.format); this.staged.set(id, object); return id;
   }
-  async reachable(roots: readonly ObjectId[]) {
-    const result: GitObjects = new Map();
-    const pending = [...roots];
-    while (pending.length) {
-      const id = assertObjectId(pending.pop()!, this.format);
-      if (result.has(id)) continue;
-      const object = await this.read(id); result.set(id, object);
-      if (object.kind === "commit") {
-        const commit = parseCommitBody(object.body, this.format);
-        pending.push(commit.tree, ...commit.parents);
-      } else if (object.kind === "tree") {
-        pending.push(...parseTreeBody(object.body, this.format).filter(entry => entry.kind !== "gitlink").map(entry => entry.oid));
-      } else if (object.kind === "tag") {
-        const match=/^object ([0-9a-f]+)\n/.exec(object.body.toString("utf8"));
-        if (!match) throw new GitCoreError("GIT_OBJECT_INVALID", "annotated tag target is missing");
-        pending.push(match[1]);
-      }
-    }
-    return result;
-  }
+  reachable(roots: readonly ObjectId[]) { return reachableObjects(this, roots); }
   async publish() {
     if (this.closed) throw new GitCoreError("GIT_QUARANTINE_CLOSED", "quarantine is closed");
     for (const object of this.staged.values()) await this.target.write(object);

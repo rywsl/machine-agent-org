@@ -4,8 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "bun:test";
 import { GitRepository } from "../src/git-core/repository";
-import { SHA256_FORMAT } from "../src/git-core/types";
-import { deflate, gitBundle, loose, objectDigest, readGitBundle, unpackGit, SHA256_PACK_FORMAT, type GitObject } from "../src/machine-git-pack";
+import { SHA1_FORMAT, SHA256_FORMAT } from "../src/git-core/types";
+import { deflate, gitBundle, gitPack, objectDigest, readGitBundle, unpackGit, SHA256_PACK_FORMAT, type GitObject } from "../src/machine-git-pack";
 
 function encodeVarint(value: number) {
   const bytes: number[] = [];
@@ -155,4 +155,81 @@ test("SHA-256 pack files load from the object pack directory", async () => {
   } finally {
     await rm(root, { recursive: true, force: true });
   }
+});
+
+test("bundle v2 and v3 restore incremental commits only against declared prerequisites and CAS refs", async () => {
+  for (const [format, version] of [[SHA1_FORMAT, 2], [SHA1_FORMAT, 3], [SHA256_FORMAT, 3]] as const) {
+    const root = await mkdtemp(join(tmpdir(), "mao-git-bundle-incremental-"));
+    try {
+      const source = await GitRepository.init(join(root, "source"), format);
+      const target = await GitRepository.init(join(root, "target"), format);
+      const ref = "refs/heads/main", other = "refs/heads/other";
+      const tree = await source.objects.write({ kind: "tree", body: Buffer.alloc(0) });
+      const author = "Alice <alice@example.test> 123 +0000";
+      const first = await source.commit({ tree, author, message: "base" });
+      const second = await source.commit({ tree, author, message: "increment", parents: [first] });
+      const base = await source.createBundle({ refs: new Map([[ref, first]]), version });
+      const increment = await source.createBundle({ refs: new Map([[other, second], [ref, second]]), version, prerequisites: [first] });
+      expect(increment.toString("ascii", 0, increment.indexOf("\n\n"))).toContain("-" + first + " prerequisite");
+      expect(() => readGitBundle(increment, () => true, format)).toThrow();
+      await expect(target.importBundle(increment, { publishRefs: true })).rejects.toMatchObject({ code: "GIT_BUNDLE_PREREQUISITE_MISSING" });
+      expect(await target.objects.has(second)).toBe(false);
+      expect((await target.refs.list()).size).toBe(0);
+      await target.importBundle(base, { publishRefs: true });
+      await expect(target.importBundle(increment, { publishRefs: true })).rejects.toMatchObject({ code: "GIT_REF_MOVED" });
+      expect(await target.refs.read(ref)).toBe(first);
+      expect(await target.refs.read(other)).toBeNull();
+      const receipt = await target.importBundle(increment, { publishRefs: true, expectedRefs: new Map([[ref, first]]) });
+      expect([...receipt.prerequisites]).toEqual([first]);
+      expect([...receipt.objects.keys()]).toEqual([second]);
+      expect(await target.resolve("HEAD")).toBe(second);
+      expect(await target.refs.read(other)).toBe(second);
+      expect(await target.fsck()).toEqual({ objects: 3, refs: 2 });
+      if (format.name === "sha256") await expect(source.createBundle({ version: 2, refs: new Map([[ref, first]]) }))
+        .rejects.toMatchObject({ code: "GIT_OBJECT_FORMAT_UNSUPPORTED" });
+    } finally { await rm(root, { recursive: true, force: true }); }
+  }
+});
+
+test("quarantine rejects incomplete and mistyped graphs before exposing any object", async () => {
+  const root = await mkdtemp(join(tmpdir(), "mao-git-pack-quarantine-"));
+  try {
+    const target = await GitRepository.init(root);
+    const blob: GitObject = { kind: "blob", body: Buffer.from("staged only") };
+    const blobId = objectDigest(blob);
+    const tree: GitObject = { kind: "tree", body: Buffer.concat([Buffer.from("40000 dir\0"), Buffer.from(blobId, "hex")]) };
+    const treeId = objectDigest(tree);
+    const invalid = gitPack(new Map([[treeId, tree], [blobId, blob]]));
+    await expect(target.importPack(invalid)).rejects.toMatchObject({ code: "GIT_OBJECT_INVALID" });
+    await expect(target.importPack(invalid, { maxBytes: invalid.length - 1 })).rejects.toMatchObject({ code: "GIT_PACK_INVALID" });
+    const absent = "1".repeat(40);
+    const bundle = gitBundle(new Map([["refs/heads/main", absent]]), new Map([[blobId, blob]]));
+    await expect(target.importBundle(bundle, { publishRefs: true })).rejects.toMatchObject({ code: "GIT_OBJECT_MISSING" });
+    expect(await target.objects.has(blobId)).toBe(false);
+    expect(await target.objects.has(treeId)).toBe(false);
+    expect(await target.refs.read("refs/heads/main")).toBeNull();
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test("SHA-256 pack permits fifty delta levels and rejects deeper chains and duplicate objects", () => {
+  const chain = (depth: number, duplicate = false) => {
+    const header = Buffer.alloc(12);
+    header.write("PACK");
+    header.writeUInt32BE(3, 4);
+    header.writeUInt32BE(depth + 1, 8);
+    let base: GitObject = { kind: "blob", body: Buffer.from("x") };
+    const chunks = [header, packEntryHeader(3, base.body.length), deflate(base.body)];
+    for (let i = 0; i < depth; i++) {
+      const target: GitObject = { kind: "blob", body: Buffer.from("x".repeat(i + 2)) };
+      const delta = deltaBody(base.body, target.body);
+      if (duplicate) chunks.push(packEntryHeader(3, base.body.length), deflate(base.body));
+      else chunks.push(packEntryHeader(7, delta.length), Buffer.from(objectDigest(base, SHA256_FORMAT), "hex"), deflate(delta));
+      base = target;
+    }
+    const payload = Buffer.concat(chunks);
+    return Buffer.concat([payload, createHash("sha256").update(payload).digest()]);
+  };
+  expect(unpackGit(chain(50), true, undefined, SHA256_FORMAT).size).toBe(51);
+  expect(() => unpackGit(chain(51), true, undefined, SHA256_FORMAT)).toThrow();
+  expect(() => unpackGit(chain(1, true), true, undefined, SHA256_FORMAT)).toThrow();
 });

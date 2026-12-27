@@ -110,6 +110,6 @@ $rev = (bun --no-env-file mcp2cli.ts --demo describe orders.draft | ConvertFrom-
 | GraphQL | 内省、固定根字段、标量及部分列表变量、一层字段选择、查询与变更、部分失败检测 | 复杂输入、嵌套选择、离线模式、订阅、深度与成本限制 |
 | 执行 | 两种展示入口、按来源选择、输入子集检查、修订核对、Bun SQLite 持久台账、租约、未知效果和重启后对账 | MAO backend ledger 的权限回调、凭据设施、跨节点仲裁、正式 Harness 与 MCU 适配 |
 
-CLI 每次启动都重新发现所选来源。写操作使用 Bun SQLite 台账保存 requestId、来源代次、输入摘要、租约和回执。命令重启后会恢复 `returned`、`unknown` 和 `failed` 状态，未知效果必须先通过对账完成，已确定失败的请求不能再次 dispatch。演示 HTTP 服务使用随机端口，演示修订有稳定的占位标识。正式清单的端点参与修订计算。回执丢失时不要盲目补发。生产宿主仍需要接入 backend 的权限回调、凭据设施和跨节点仲裁。
+CLI 每次启动都重新发现所选来源。写操作使用 Bun SQLite 台账保存 requestId、来源代次、输入摘要、租约和回执。数据库启动时会为旧版原型执行可重启的列迁移。过期租约在同一事务内标记为 `expired`，把操作转为 `unknown` 并提升 epoch，再签发新租约。`unknown` 的错误码、证据摘要、对账号、核对者和对账摘要都会落盘。命令重启后会恢复 `returned`、`unknown` 和 `failed` 状态，未知效果必须先通过对账完成，已确定失败的请求不能再次 dispatch。相同 reconciliationId 与相同结果的重放返回原回执，结果变化会被拒绝。演示 HTTP 服务使用随机端口，演示修订有稳定的占位标识。正式清单的端点参与修订计算。回执丢失时不要盲目补发。生产宿主仍需要接入 backend 的权限回调、凭据设施和跨节点仲裁。
 
 参考 [mcp2cli](https://github.com/knowsuchagency/mcp2cli) 的按需发现与命令设计。本原型用 BunJS 和 TypeScript 独立实现。整体架构见[评审页](../machine-lifecycle.html)或[Markdown](../machine-lifecycle.md)。

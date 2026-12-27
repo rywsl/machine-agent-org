@@ -233,8 +233,30 @@ test("Persistent prototype ledger survives reopen and requires reconciliation",a
     const second=new Mcp2CliLedger(path);
     expect(second.get(operation.requestId)?.state).toBe("unknown");
     const current=second.get(operation.requestId)!;
-    expect(()=>second.reconcile(operation.requestId,{state:"failed",errorCode:"SOURCE_OFFLINE",reconciliationId:"reconcile-1",reconcilerId:"foreman-1",evidence:{sourceId:"orders",machineId:"orders.machine",sourceGeneration:"v1",actionId:"orders.draft",revision:"rev-1",inputDigest:current.inputDigest}})).not.toThrow();
+    expect(current.errorCode).toBe("TRANSPORT_ERROR");
+    const outcome={state:"failed" as const,errorCode:"SOURCE_OFFLINE",reconciliationId:"reconcile-1",reconcilerId:"foreman-1",evidence:{sourceId:"orders",machineId:"orders.machine",sourceGeneration:"v1",actionId:"orders.draft",revision:"rev-1",inputDigest:current.inputDigest}};
+    const receipt=second.reconcile(operation.requestId,outcome);
     expect(second.get(operation.requestId)?.state).toBe("failed");
+    expect(second.receipt(operation.requestId)?.errorCode).toBe("SOURCE_OFFLINE");
+    expect(second.reconcile(operation.requestId,outcome)).toEqual(receipt);
+    await expect(Promise.resolve().then(()=>second.reconcile(operation.requestId,{...outcome,errorCode:"DIFFERENT_ERROR"}))).rejects.toThrow("RECONCILIATION_CONFLICT");
     second.close();
-  }finally{await rm(root,{recursive:true,force:true})}
+  }finally{await rm(root,{recursive:true,force:true,maxRetries:5,retryDelay:25})}
+});
+
+test("Expired claims atomically become unknown before a new epoch is leased",async()=>{
+  const root=await mkdtemp(join(tmpdir(),"mao-mcp2cli-expiry-"));
+  const path=join(root,"ledger.sqlite");
+  try{
+    const ledger=new Mcp2CliLedger(path);
+    const operation=ledger.begin({requestId:"expiry-1",sourceId:"orders",machineId:"orders.machine",sourceGeneration:"v1",actionId:"orders.draft",surface:"cli",revision:"rev-1",input:{id:"A"}});
+    const first=ledger.claim(operation.requestId,"operator-1",0.01);
+    await Bun.sleep(25);
+    const second=ledger.claim(operation.requestId,"operator-2",30);
+    expect(second.epoch).toBe(first.epoch+1);
+    expect(ledger.get(operation.requestId)).toMatchObject({state:"leased",leaseId:second.leaseId,leaseEpoch:second.epoch,errorCode:"LEASE_EXPIRED"});
+    const oldLease=(ledger.db.query<any, [string]>("SELECT status FROM mcp2cli_leases WHERE lease_id=?").get(first.leaseId));
+    expect(oldLease.status).toBe("expired");
+    ledger.close();
+  }finally{await rm(root,{recursive:true,force:true,maxRetries:5,retryDelay:25})}
 });

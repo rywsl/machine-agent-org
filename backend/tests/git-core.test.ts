@@ -6,7 +6,7 @@ import { GitRepository } from "../src/git-core/repository";
 import { GitCoreError, SHA256_FORMAT } from "../src/git-core/types";
 import { LocalMachineGit } from "../src/machine-git-local";
 import { MachineGit } from "../src/machine-git";
-import { verifyMachineHistory } from "../src/machine-git-store";
+import { MachineRevisionStore, verifyMachineHistory } from "../src/machine-git-store";
 import { readGitBundle } from "../src/machine-git-pack";
 import { rewriteLinkedGitBundle } from "../src/archive-linked-git";
 import type { MachineDevelopmentState } from "../src/machine-development-types";
@@ -313,5 +313,35 @@ test("Machine revision CAS preserves SHA-256 through a cold node, a conflicting 
     expect(await new MachineGit(join(root, "cold"), "work", blob).head()).toBe(second.commit);
     const mixed = { ...state, versions: { ...state.versions!, objectFormat: "sha1" as const } };
     await expect(verifyMachineHistory(blob, mixed)).rejects.toMatchObject({ code: "MACHINE_GIT_TREE" });
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test("Machine CAS projection rechecks its generation and publishes changed and deleted refs as one transaction", async () => {
+  const root = mkdtempSync(join(tmpdir(), "mao-machine-cas-refs-"));
+  const blob = new LocalBlobProvider(join(root, "cas"));
+  try {
+    const path = join(root, "repo");
+    const disk = new LocalMachineGit(path, SHA256_FORMAT);
+    await disk.init();
+    const base = await disk.commit(new Map([["file", Buffer.from("base")]]), null, "base", "dev");
+    const main = "refs/heads/main", other = "refs/heads/other", side = "refs/heads/side";
+    await disk.transact([{ ref: main, next: base, expected: null }, { ref: other, next: base, expected: null }]);
+    const store = new MachineRevisionStore(path, blob);
+    await store.open(undefined);
+    const next = await store.commit(new Map([["file", Buffer.from("next")]]), base, "next", "dev");
+    expect(await store.transact([{ ref: main, next, expected: base }, { ref: other, next: null, expected: null }])).toBe(false);
+    expect((await store.refs()).get(main)).toBe(base);
+    expect(await store.transact([{ ref: main, next, expected: base }, { ref: other, next: null, expected: base },
+      { ref: side, next, expected: null }])).toBe(true);
+    expect((await store.seal()).objectFormat).toBe("sha256");
+    await store.project(async () => false);
+    expect(Object.fromEntries(await disk.refs())).toEqual({ [main]: base, [other]: base });
+    const lock = join(path, side + ".lock");
+    writeFileSync(lock, "");
+    await expect(store.project(async () => true)).rejects.toMatchObject({ code: "MACHINE_GIT_TREE" });
+    expect(Object.fromEntries(await disk.refs())).toEqual({ [main]: base, [other]: base });
+    rmSync(lock);
+    await store.project(async () => true);
+    expect(Object.fromEntries(await disk.refs())).toEqual({ [main]: next, [side]: next });
   } finally { rmSync(root, { recursive: true, force: true }); }
 });

@@ -172,6 +172,7 @@ export class MachineRevisionStore extends LocalMachineGit {
     // A cold controller has no parent objects. It can still commit to SQL/CAS.
     // Never create a dangling local ref or download the whole repository on a sparse edit.
     const present=new Set(diskRefs.values());
+    const changes: RefChange[] = [];
     let written=false;
     if(rebuild)for(const obj of (await this.reachable(this.heads)).values())await this.disk.write(obj);
     for (const [ref, id] of this.heads) {
@@ -179,13 +180,13 @@ export class MachineRevisionStore extends LocalMachineGit {
       const observed = diskRefs.get(ref) ?? null;
       if (observed === id&&!rebuild) continue;
       const lagged=observed!==before && observed!==null;
-      if(lagged && (!current || !await current()))continue;
+      if(lagged && (!current || !await current()))return;
       if(!rebuild&&!present.has(id)) {
         const staged=this.stagedObjects.get(this.key("commit",id));
         if(staged instanceof StoredTreeFile)invalidGit();
         const dependencies=staged?this.parents(Buffer.from(staged)):[id];
         for(const parent of dependencies)if(!present.has(parent)&&await this.disk.object(parent,"commit").catch(()=>undefined))present.add(parent);
-        if(dependencies.some(parent=>!present.has(parent)))continue;
+        if(dependencies.some(parent=>!present.has(parent)))return;
         if(staged&&!written) {
           for (const [path, value] of this.stagedObjects) {
             if(value instanceof StoredTreeFile)continue;
@@ -197,7 +198,13 @@ export class MachineRevisionStore extends LocalMachineGit {
         present.add(id);
       }
       if(observed===id)continue;
-      if(!current || await current())await this.disk.update(ref, id, observed);
+      changes.push({ ref, next: id, expected: observed });
+    }
+    for (const [ref, before] of this.prior) {
+      if (!this.heads.has(ref) && diskRefs.get(ref) === before) changes.push({ ref, expected: before, next: null });
+    }
+    if (changes.length && (!current || await current())) {
+      if (!await this.disk.transact(changes)) invalidGit();
     }
   }
 }

@@ -156,7 +156,7 @@ SSH fixture server 必须至少实现以下状态转移。
 |---|---|---|---|
 | A | `fix(git): remove remaining native legacy paths` | changesets、async snapshots、registry、policy | legacy/registry/changesets tests + policy |
 | B | `feat(git): close https push and reconcile` | HttpGitTransport push、report-status、effect reconcile | git-http-transport、git-connections、host-git |
-| C | `feat(git): complete encrypted ssh transport` | KEX、cipher/MAC、userauth、session fixture | git-ssh.test.ts、git-ssh-tcp.test.ts、host-git.test.ts |
+| C | `feat(git): complete encrypted ssh transport` | KEX、cipher/MAC、userauth、session duplex、upload-pack/receive-pack、GitConnections identity resolver | git-ssh.test.ts、git-ssh-tcp.test.ts、git-ssh-git-transport.test.ts、git-connections-ssh.test.ts |
 | D | `feat(git): complete sha256 pack and bundle support` | object format、pack、bundle、Smart HTTP format checks | git-object-format、git-pack-format、git-bundle-format |
 | E | `fix(git): complete backup symlink and signature policy` | backup SHA-256、symlink、Registry verifier receipt | backup-native-free、registry-native-free、signature |
 | F | `chore(git): enforce native-free release gate` | policy required、empty PATH matrix、docs/spec/release updates | native policy、docs check、affected smoke |
@@ -180,7 +180,7 @@ bun run --cwd frontend tsc --noEmit -p ../backend/tsconfig.json --pretty false
 - [ ] GitHub、GitLab、自托管 GitLab 的 PAT fetch 通过，身份只在完整成功后缓存。
 - [ ] 内部 gateway clone/fetch/push、atomic、lease、protected ref、delete 和 partial acceptance 通过。
 - [ ] HTTPS push 的远端二次 observe、uncertain effect 和 reconcile 通过。
-- [ ] SSH fixture 证明 KEX、加密/MAC、host key、publickey auth、session exec 和 agent socket/pipe。
+- [ ] SSH fixture 证明 KEX、加密/MAC、host key、publickey auth、session exec/duplex、upload-pack/receive-pack 和 agent socket/pipe。
 - [ ] SHA-1 和 SHA-256 的 loose、tree、commit、pack、bundle、backup 全部通过格式一致性测试。
 - [ ] OpenPGP RSA 和 SSHSIG 签名验证通过，unsigned/invalid/unsupported 语义稳定。
 - [ ] Registry、changesets、backup、candidate、release 在无 Git 环境通过。

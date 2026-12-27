@@ -382,6 +382,29 @@ test("uncertain Git pushes survive login rotation and prevent competing sends un
   } finally {await close();}
 });
 
+test("deterministic remote push rejection is failed instead of uncertain",async()=>{
+  const {send,db,resources,close}=await fixture();
+  try {
+    await AsyncBusinessStore.open(db);
+    await send("repositories");
+    await send("connect",{url:"https://example.invalid/org/repo.git",login:"token",account:"owner",token:"synthetic",write:true});
+    const target="b".repeat(40), before="a".repeat(40);
+    await db.query("UPDATE management_git_repositories SET refs_json=? WHERE repo_id=?")
+      .run(JSON.stringify({"refs/heads/main":target}),"orders");
+    const repo=await loadRepository(db,"orders");
+    const error=new Error("GIT_REMOTE_PUSH_REJECTED");
+    await expect(deliverGitPush(resources,repo,repo.remote!,"push",randomUuid(),
+      {oid:target,expectedRemoteOid:before},async()=>{}, {
+        observe:async()=>before,
+        includes:async()=>true,
+        send:async()=>{ throw error; },
+      })).rejects.toBe(error);
+    const effects=await db.query("SELECT state FROM management_effects WHERE operation='git.push'").all();
+    expect(effects).toEqual([{state:"failed"}]);
+    expect(await db.query("SELECT state FROM management_effects WHERE operation='git.push' AND state='uncertain'").all()).toHaveLength(0);
+  } finally { await close(); }
+});
+
 test("authorized history export preserves internal merge parents and isolates unapproved draft ancestors",{timeout:120_000},async()=>{
   if(!Bun.which("git"))return;
   const {db,resources,send,blob,close}=await fixture();

@@ -14,6 +14,30 @@ export type PushTransport={
 };
 type Delivery={repo_id:string;connection_id:string;branch:string;target_oid:string;effect_id:string;destination_id:string|null;account_hash:string|null};
 
+/**
+ * Errors in this set mean that the remote write was rejected or could not be
+ * dispatched. They are safe to record as a failed effect. A timeout, a
+ * connection reset, or an error raised after the send may have reached the
+ * remote and must remain uncertain until reconciliation observes the ref.
+ */
+function deterministicPushError(error: unknown): boolean {
+  const code = error && typeof error === "object" && "code" in error && typeof (error as { code?: unknown }).code === "string"
+    ? (error as { code: string }).code
+    : error instanceof Error ? error.message.trim().split(/\s+/, 1)[0] : undefined;
+  if (!code) return false;
+  return code === "GIT_REF_MOVED"
+    || code === "GIT_REMOTE_PUSH_REJECTED"
+    || code === "GIT_REF_INVALID"
+    || code === "GIT_PROTOCOL_INVALID"
+    || code === "GIT_PROTOCOL_UNSUPPORTED"
+    || code === "GIT_PACK_INVALID"
+    || code === "GIT_OBJECT_FORMAT_UNSUPPORTED"
+    || code === "GIT_TRANSPORT_UNSUPPORTED"
+    || /^GIT_REMOTE_HTTP_4\d\d$/.test(code)
+    || /^GIT_CREDENTIAL/.test(code)
+    || /^GIT_AUTH/.test(code);
+}
+
 function destination(connection:Connection,branch:string) {
   if(connection.login==="deploy-key") {
     const b=connection.hostBinding;
@@ -127,10 +151,23 @@ export async function deliverGitPush(resources:ResourceManager,repo:Repository,c
     // Only old versions could commit an intent before reserving its send.
     claim=await reserve(effectId);
   }
+  if(actual!==id) {
+    try {
+      await transport.send(ref,id,prior,claim);
+    } catch(error) {
+      if (deterministicPushError(error)) {
+        await ledger.finishEffect(claim,"failed");
+        throw error;
+      }
+      await ledger.finishEffect(claim,"uncertain");
+      return {effectId,status:"uncertain"};
+    }
+  }
   try {
-    if(actual!==id)await transport.send(ref,id,prior,claim);
     if(await transport.observe(ref)!==id)rejectManagement("GIT_RESULT_UNKNOWN");
   } catch {
+    // The send may already have committed remotely. The observation itself is
+    // therefore always an uncertain effect and must be reconciled later.
     await ledger.finishEffect(claim,"uncertain");
     return {effectId,status:"uncertain"};
   }

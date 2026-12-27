@@ -122,17 +122,25 @@ export class GitRefStore {
   async update(ref: RefName, next: ObjectId, expected: ObjectId | null) {
     assertRefName(ref); assertObjectId(next, this.format);
     await mkdir(dirname(this.refPath(ref)), { recursive: true });
-    const current = await this.read(ref);
-    if (current !== expected) throw new GitCoreError("GIT_REF_MOVED", "ref changed while updating");
     const lock = this.refPath(ref) + ".lock";
-    await writeFile(lock, next + "\n", { encoding: "utf8", flag: "wx", mode: 0o600 });
-    try { await import("node:fs/promises").then(fs => fs.rename(lock, this.refPath(ref))); }
+    await this.acquireLock(lock);
+    try {
+      const current = await this.read(ref);
+      if (current !== expected) throw new GitCoreError("GIT_REF_MOVED", "ref changed while updating");
+      await writeFile(lock, next + "\n", { encoding: "utf8", mode: 0o600 });
+      await rename(lock, this.refPath(ref));
+    }
     finally { await rm(lock, { force: true }); }
   }
   async delete(ref: RefName, expected: ObjectId | null) {
-    const current = await this.read(ref);
-    if (current !== expected) throw new GitCoreError("GIT_REF_MOVED", "ref changed while deleting");
-    await rm(this.refPath(ref), { force: true });
+    const path = this.refPath(ref);
+    const lock = path + ".lock";
+    await this.acquireLock(lock);
+    try {
+      const current = await this.read(ref);
+      if (current !== expected) throw new GitCoreError("GIT_REF_MOVED", "ref changed while deleting");
+      await rm(path, { force: true });
+    } finally { await rm(lock, { force: true }); }
   }
   private async acquireLock(path: string): Promise<void> {
     await writeFile(path, "", { encoding: "utf8", flag: "wx", mode: 0o600 }).catch((error: unknown) => {

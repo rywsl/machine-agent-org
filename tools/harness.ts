@@ -201,6 +201,9 @@ async function main(): Promise<number> {
     run("Web 回归", [process.execPath, "test", "--preload", join(root, "tools/test-windows.ts"), "./frontend/tests/"]);
     run("Web TypeScript", [process.execPath, "--bun", "run", "--cwd", "frontend", "check"]);
     run("Web 发布构建", [process.execPath, "--bun", "run", "--cwd", "frontend", "build"], json);
+    run("Interactive interface 回归", [process.execPath, "test", "--preload", join(root, "tools/test-windows.ts"), "./apps/interactive-interface/tests/"]);
+    run("Interactive interface TypeScript", [process.execPath, "--bun", "run", "--cwd", "apps/interactive-interface", "check"]);
+    run("Interactive interface 发布构建", [process.execPath, "--bun", "run", "--cwd", "apps/interactive-interface", "build"], json);
     console.error("✔ 后端与 Web TypeScript");
     console.error("活动验收、MRL、后端和 Web 校验均已完成");
   }

@@ -20,7 +20,7 @@ export type GitSshPolicy = {
 export const sshFingerprint = (blob: Uint8Array): string =>
   "SHA256:" + createHash("sha256").update(blob).digest("base64").replace(/=+$/, "");
 
-function validFingerprint(value: unknown): value is string {
+export function validSshFingerprint(value: unknown): value is string {
   return typeof value === "string" && /^SHA256:[A-Za-z0-9+/]{43}$/.test(value)
     && Buffer.from(value.slice(7), "base64").toString("base64").slice(0, -1) === value.slice(7);
 }
@@ -31,7 +31,7 @@ function fields(value: unknown, keys: string): value is Record<string, unknown> 
 export function validateGitSshPin(remote: GitRemote, pin: unknown): GitSshPin {
   if (remote.protocol !== "ssh" || !fields(pin, "algorithm,fingerprint,host,port")
     || pin.host !== remote.host || pin.port !== remote.port
-    || (pin.algorithm !== "ssh-ed25519" && pin.algorithm !== "ssh-rsa") || !validFingerprint(pin.fingerprint)) {
+    || (pin.algorithm !== "ssh-ed25519" && pin.algorithm !== "ssh-rsa") || !validSshFingerprint(pin.fingerprint)) {
     throw new SshTransportError(sshErrorCodes.hostKeyUnknown, "SSH host key is not pinned");
   }
   return { host: pin.host, port: pin.port, algorithm: pin.algorithm, fingerprint: pin.fingerprint };
@@ -39,7 +39,7 @@ export function validateGitSshPin(remote: GitRemote, pin: unknown): GitSshPin {
 
 export function validateGitSshIdentity(identity: unknown): GitSshIdentity {
   if (!fields(identity, "fingerprint,identityId") || typeof identity.identityId !== "string"
-    || !/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$/.test(identity.identityId) || !validFingerprint(identity.fingerprint))
+    || !/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$/.test(identity.identityId) || !validSshFingerprint(identity.fingerprint))
     rejectManagement("GIT_IDENTITY_INVALID");
   return { identityId: identity.identityId, fingerprint: identity.fingerprint };
 }

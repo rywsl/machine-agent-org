@@ -7,7 +7,7 @@ import type { GitRepository } from "./git-core/repository";
 import { HttpGitTransport, type GitRemoteTransportResult } from "./git-http-transport";
 import { loadSshAgentSigner, parseGitRemote, type GitAuthMaterial, type GitAuthResolver, type GitRemote, type GitSshSigner, type SshHostKeyPolicy } from "./git-credentials";
 import { SshGitTransport } from "./git-core/ssh/transport";
-import { openGitSshCredential, validateGitSshIdentity, validateGitSshPin, type GitSshPolicy } from "./git-ssh-policy";
+import { openGitSshCredential, validateGitSshIdentity, validateGitSshPin, validSshFingerprint, type GitSshPolicy } from "./git-ssh-policy";
 import { deliverGitPush } from "./git-delivery";
 import { resolveGitBinding, transferGit, verifyGitBinding } from "./git-host-transfer";
 import type { GitBinding } from "./host-git-protocol";
@@ -70,7 +70,8 @@ export function legacyCredentialStatus(login: Connection["login"]) {
 export function parseRemote(raw:unknown,login:Connection["login"],account:string) {
   if(typeof raw!=="string" || raw.length>1000 || !/^(?:https|ssh):\/\/[a-zA-Z0-9_.:@-]+\/[a-zA-Z0-9_./-]+$/.test(raw)
     || raw.includes("..") || raw.includes("/./"))rejectManagement("GIT_REMOTE_INVALID");
-  const url=new URL(raw);
+  let url:URL;
+  try {url=new URL(raw);} catch {return rejectManagement("GIT_REMOTE_INVALID");}
   const ssh=login==="ssh-agent"||login==="deploy-key";
   if(!url.hostname || url.password || url.search || url.hash || url.pathname==="/" || url.pathname.includes("//")
     || ssh && (url.protocol!=="ssh:" || url.username!==account || !parseGitRemote(raw))
@@ -183,7 +184,8 @@ export class GitConnections {
       const identities=data.identities.map(validateGitSshIdentity);
       const ids=new Set(identities.map(item=>item.identityId));
       if(ids.size!==identities.length || new Set(identities.map(item=>item.fingerprint)).size!==identities.length
-        || connection.identityId && !ids.has(connection.identityId))rejectManagement("GIT_IDENTITY_INVALID");
+        || connection.identityId && !identities.some(item=>item.identityId===connection.identityId || item.fingerprint===connection.identityId))
+        rejectManagement("GIT_IDENTITY_INVALID");
       policy={policyId:randomUuid(),connectionId:connection.id,remote:remote.canonical,pin,identities,expiresAt:0};
     }
     const command={actor:"administrator",scope:"git:"+repo.id,requestId,operation:revoke?"git.ssh-revoke":"git.ssh-policy",
@@ -267,7 +269,7 @@ export class GitConnections {
       const identities=policy.identities.map(validateGitSshIdentity);
       const cached=await this.gateway.db.query("SELECT identity_id FROM management_git_identity_matches WHERE remote_key=?")
         .get(sshMatchKey(policy));
-      const allowed=connection.identityId ? identities.filter(item=>item.identityId===connection.identityId)
+      const allowed=connection.identityId ? identities.filter(item=>item.identityId===connection.identityId || item.fingerprint===connection.identityId)
         : identities.sort((a,b)=>Number(b.identityId===cached?.identity_id)-Number(a.identityId===cached?.identity_id));
       if(!allowed.length || login==="deploy-key" && allowed.length!==1) return forbidden();
       const passphrase=connection.secretRef ? await this.secret.get(connection.secretRef) : undefined;
@@ -370,7 +372,7 @@ export class GitConnections {
         : ["repoId","requestId","login","write","hostBinding","ttlSeconds","autoFetchMinutes","url","account","identityId"];
       if((deploy||login==="ssh-agent"||data.hostBinding!==undefined)&&Object.keys(data).some(k=>!deployKeys.includes(k)))
         rejectManagement("GIT_HOST_GRANT_INVALID");
-      if((deploy||login==="ssh-agent") && data.identityId!==undefined)requiredId(data.identityId);
+      if((deploy||login==="ssh-agent") && data.identityId!==undefined && !validSshFingerprint(data.identityId))requiredId(data.identityId);
       const account=boundDeploy?"":login==="public"?"public":data.account;
       if(typeof account!=="string" || !boundDeploy&&!/^[a-zA-Z0-9][a-zA-Z0-9_.@+-]{0,127}$/.test(account))rejectManagement("GIT_LOGIN_INVALID");
       const url=boundDeploy?"":parseRemote(data.url,login,account);
@@ -423,7 +425,7 @@ export class GitConnections {
       await this.check(db,current,connection);
       return {connectionId:connection.id,status:current.remote!.auth!.status,accessExpiry:current.remote!.auth!.accessExpiry};
     }
-    return GitProjection.with(blob,{bundleRef:repo.bundleRef,refs:repo.refs},async git=>{
+    return GitProjection.with(blob,repo,async git=>{
       if(connection.hostBinding)return transferGit(this.gateway,git,repo,connection,op,requestId,data,verify);
       if(connection.login === "ssh-agent" || connection.login === "deploy-key") {
         if(op === "fetch") return this.directSshFetch(repo,connection,git,requestId,verify);

@@ -381,6 +381,8 @@ function Sidebar({
   onToggleTheme,
   onToggleForeman,
   locale,
+  onHoverEnter,
+  onHoverLeave,
 }: {
   open: boolean;
   docking?: boolean;
@@ -394,10 +396,12 @@ function Sidebar({
   onToggleTheme: () => void;
   onToggleForeman: () => void;
   locale: Locale;
+  onHoverEnter?: () => void;
+  onHoverLeave?: () => void;
 }): ReactElement {
   return (
     <aside id="main-navigation" className={`sidebar sidebar-${dock} ${open ? "is-open" : ""} ${docking ? "is-docking" : ""}`}
-      aria-label={tr(locale, "主导航")} inert={!open} onKeyDown={event => {
+      aria-label={tr(locale, "主导航")} inert={!open} onMouseEnter={onHoverEnter} onMouseLeave={onHoverLeave} onKeyDown={event => {
         if (event.key === "Escape") {
           event.preventDefault();
           onClose();
@@ -489,12 +493,16 @@ function MaoButton({
   badgeCount,
   onToggle,
   onDock,
+  onHoverOpen,
+  hoverOpen = false,
 }: {
   dock: "left" | "right";
   top: number;
   badgeCount?: number;
   onToggle: () => void;
   onDock: (dock: "left" | "right", top: number) => void;
+  onHoverOpen?: () => void;
+  hoverOpen?: boolean;
 }): ReactElement {
   const locale = useLocale();
   const pointer = useRef<{ startX: number; startY: number; top: number; moved: boolean } | null>(null);
@@ -540,13 +548,16 @@ function MaoButton({
   };
   return (
     <button
-      className={`mao-float mao-${dragging ? previewDock : dock} ${dragging ? "is-dragging" : ""}`}
+      className={`mao-float mao-${dragging ? previewDock : dock} ${dragging ? "is-dragging" : ""}${hoverOpen ? " is-hover-open" : ""}`}
       style={dragging && dragPoint
         ? { left: dragPoint.x, right: "auto", top: dragPoint.y, transform: "translate(-50%, -50%)" }
         : { top: `var(--mao-compact-top, ${top}px)` }}
       aria-grabbed={dragging}
+      aria-hidden={hoverOpen || undefined}
+      tabIndex={hoverOpen ? -1 : undefined}
       data-dock-preview={dragging ? previewDock : undefined}
       onContextMenu={(event) => event.preventDefault()}
+      onMouseEnter={hoverOpen ? undefined : onHoverOpen}
       aria-label={tr(locale, "打开 MAO 侧边栏")}
       aria-controls="main-navigation"
       aria-expanded={false}
@@ -2660,6 +2671,7 @@ function NodeDetail({
   onAskForeman,
   onUpdateWorkarea,
   onDeleteWorkarea,
+  onOpenWorkarea,
   onClose,
 }: {
   node: GraphNode;
@@ -2672,6 +2684,7 @@ function NodeDetail({
   onAskForeman: (ref: ContextReference) => void;
   onUpdateWorkarea: (systemId: string, patch: { status?: "active" | "disabled" | "archived"; hidden?: boolean }) => Promise<void>;
   onDeleteWorkarea: (systemId: string, confirmation: string, deleteScope: WorkareaDeletionScope) => Promise<void>;
+  onOpenWorkarea: (id: string) => void;
   onClose: () => void;
 }): ReactElement {
   const metadata = node.metadata ?? {};
@@ -2724,6 +2737,13 @@ function NodeDetail({
         <strong>{statusLabel(node.status, locale)}</strong>
         {!production && <small>{statusLabel(metadata.recent_status, locale, tr(locale, "最近状态待观测"))}</small>}
       </div>
+      {node.type === "workarea" && graph.scope === "factory" && (
+        <div className="detail-section workarea-detail-entry">
+          <button type="button" className="primary-button" onClick={() => onOpenWorkarea(node.id)}>
+            {tr(locale, "进入生产单元内部")}
+          </button>
+        </div>
+      )}
       {node.type === "interactive_interface" && publicEndpoint && (
         <section className="detail-section interactive-interface-entry">
           <span className="eyebrow">{tr(locale, "交互界面入口")}</span>
@@ -3054,6 +3074,7 @@ function ComposePage({
       onBindingSaved={onBindingSaved}
       onUpdateWorkarea={onUpdateWorkarea}
       onDeleteWorkarea={onDeleteWorkarea}
+      onOpenWorkarea={onOpenWorkarea}
       onAskForeman={onAskForeman}
       onClose={() => onSelect(null)}
     />
@@ -3195,10 +3216,9 @@ function ComposePage({
             ? t(locale, factoryRunFilter === "running" ? "factoryFilterNoRunning" : "factoryFilterNoIdle")
             : undefined}
         />
-        {!editor && factory && detail}
       </div>
 
-      {!editor && !factory && detail && createPortal(detail, document.body)}
+      {!editor && detail && createPortal(detail, document.body)}
       {!editor && harnessConfigRole && createPortal(
         <HarnessConfigPanel
           key={`${harnessConfigRole}:${harnessConfigRuntime}`}
@@ -4516,9 +4536,11 @@ export function App(): ReactElement {
   const factoryLocale = bootstrap?.languagePreferences?.uiLocale ?? bootstrap?.platform_settings?.uiLocale;
   const locale = isLocale(layout.uiLocale) ? layout.uiLocale : isLocale(factoryLocale) ? factoryLocale : "zh-CN";
   const [sidebarOpen, setSidebarOpen] = useState(initialLayout.current.sidebarCollapsed === false);
+  const [sidebarHoverOpen, setSidebarHoverOpen] = useState(false);
   const [sidebarDocking, setSidebarDocking] = useState(false);
   const [sidebarDock, setSidebarDock] = useState<"left" | "right">(initialLayout.current.sidebarDock ?? "left");
   const [maoTop, setMaoTop] = useState(() => visibleMaoTop(initialLayout.current.maoTop));
+  const sidebarVisible = sidebarOpen || sidebarHoverOpen;
   const previousSidebarOpen = useRef(sidebarOpen);
   useLayoutEffect(() => {
     if (previousSidebarOpen.current === sidebarOpen) return;
@@ -5510,11 +5532,11 @@ export function App(): ReactElement {
       activeActionCard || packagePanel || activeAsset || activeSecret || harnessConfigRole || foremanRun
     )}>
     <FaultRefresh.Provider value={refreshRecovery}>
-    <BrowserPreferences.Provider value={browserPreferences}><BrowserNavigation.Provider value={openBrowser}><div className={`app-shell dock-${sidebarDock} theme-${theme} ${sidebarOpen ? "sidebar-open" : ""}`}>
+    <BrowserPreferences.Provider value={browserPreferences}><BrowserNavigation.Provider value={openBrowser}><div className={`app-shell dock-${sidebarDock} theme-${theme} ${sidebarVisible ? "sidebar-open" : ""}`}>
       {error && <ErrorBanner message={error} onDismiss={() => setError("")} />}
       {stopPending && <ErrorBanner message={t(locale, "recycleStopPending")} onDismiss={() => setStopPending(false)} />}
       <Sidebar
-        open={sidebarOpen}
+        open={sidebarVisible}
         docking={sidebarDocking}
         dock={sidebarDock}
         page={page}
@@ -5522,7 +5544,9 @@ export function App(): ReactElement {
         theme={theme}
         locale={locale}
         pendingCount={pendingActionCount}
-        onClose={() => setSidebarOpen(false)}
+        onClose={() => { setSidebarHoverOpen(false); setSidebarOpen(false); }}
+        onHoverEnter={sidebarHoverOpen ? () => setSidebarHoverOpen(true) : undefined}
+        onHoverLeave={sidebarHoverOpen ? () => setSidebarHoverOpen(false) : undefined}
         onNavigate={next => {
           navigate(next);
           if (compactNavigation()) setSidebarOpen(false);
@@ -5535,7 +5559,9 @@ export function App(): ReactElement {
           dock={sidebarDock}
           top={maoTop}
           badgeCount={pendingActionCount}
-          onToggle={() => setSidebarOpen((value) => !value)}
+          onToggle={() => { setSidebarHoverOpen(false); setSidebarOpen((value) => !value); }}
+          onHoverOpen={() => { if (!sidebarOpen) setSidebarHoverOpen(true); }}
+          hoverOpen={sidebarHoverOpen}
           onDock={(dock, top) => {
             setSidebarDocking(true);
             setSidebarDock(dock);

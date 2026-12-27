@@ -3329,6 +3329,9 @@ details[open] > .foreman-trace-summary::before { transform: rotate(45deg); }
   padding: 14px 0;
   border-bottom: 1px solid var(--line-soft);
 }
+.workarea-detail-entry .primary-button {
+  width: 100%;
+}
 .interactive-interface-entry-link {
   display: grid;
   gap: 5px;

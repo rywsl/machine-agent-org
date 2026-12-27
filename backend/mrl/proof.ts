@@ -75,6 +75,8 @@ export type ResponsibilityInvalidation = {
   kind: "lease" | "generation" | "token";
   value: string;
   forbiddenOperations: string[];
+  /** Operations the stale credential is still allowed to perform. */
+  activeOperations?: string[];
 };
 
 export type ResponsibilityClosureSpec = {
@@ -139,6 +141,7 @@ export function proveResponsibilityClosure(spec: ResponsibilityClosureSpec): Res
     if (transition.deadlineSeconds !== undefined && (!Number.isSafeInteger(transition.deadlineSeconds) || transition.deadlineSeconds < 0 || transition.deadlineSeconds === 0 && !to.terminal)) {
       add("MRL-PROOF-RESPONSIBILITY-DEADLINE", "failed", `transition ${transition.event} has an invalid finite deadline`);
     }
+    if (!to.terminal && !transition.handoffTo) add("MRL-PROOF-RESPONSIBILITY-HANDOFF-MISSING", "failed", `handoff ${transition.event} has no explicit target owner`);
     if (!to.terminal && !validPrincipal(to.owner)) add("MRL-PROOF-RESPONSIBILITY-HANDOFF-OWNER", "failed", `handoff target ${to.name} has no accountable owner`);
     if (transition.handoffTo && !validPrincipal(transition.handoffTo)) add("MRL-PROOF-RESPONSIBILITY-HANDOFF-INVALID", "failed", `handoff ${transition.event} has an invalid target owner`);
     if (transition.owner && !validPrincipal(transition.owner)) add("MRL-PROOF-RESPONSIBILITY-OWNER-INVALID", "failed", `transition ${transition.event} has an invalid current owner`);
@@ -177,7 +180,16 @@ export function proveResponsibilityClosure(spec: ResponsibilityClosureSpec): Res
     if (!text(invalidation.value) || !invalidation.forbiddenOperations.length || invalidation.forbiddenOperations.some(operation => !text(operation))) {
       add("MRL-PROOF-RESPONSIBILITY-INVALIDATION", "failed", `${invalidation.kind} invalidation must deny at least one named operation`);
     }
-    if (!["lease", "generation", "token"].includes(invalidation.kind)) add("MRL-PROOF-RESPONSIBILITY-INVALIDATION", "failed", "unknown invalidation kind");
+    const requiredOperation: Record<ResponsibilityInvalidation["kind"], string> = { lease: "write", generation: "dispatch", token: "input" };
+    if (!Object.hasOwn(requiredOperation, invalidation.kind)) add("MRL-PROOF-RESPONSIBILITY-INVALIDATION", "failed", "unknown invalidation kind");
+    else if (!invalidation.forbiddenOperations.includes(requiredOperation[invalidation.kind])) {
+      add("MRL-PROOF-RESPONSIBILITY-INVALIDATION", "failed", `${invalidation.kind} invalidation must forbid ${requiredOperation[invalidation.kind]}`);
+    }
+    const activeOperations = invalidation.activeOperations ?? [];
+    if (activeOperations.some(operation => !text(operation))) add("MRL-PROOF-RESPONSIBILITY-INVALIDATION", "failed", `${invalidation.kind} active operations must be named`);
+    const sensitive = new Set(["write", "dispatch", "input"]);
+    const activeSensitive = activeOperations.filter(operation => sensitive.has(operation));
+    if (activeSensitive.length) add("MRL-PROOF-RESPONSIBILITY-FENCE-ALLOWANCE", "failed", `${invalidation.kind} invalidation leaves forbidden active operation(s): ${activeSensitive.join(", ")}`);
   }
   if (!obligations.some(item => item.status === "failed")) {
     add("MRL-PROOF-RESPONSIBILITY-CLOSED", "proved", `${states.size} states have owners, backups, recovery edges and terminal closure`);

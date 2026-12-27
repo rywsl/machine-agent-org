@@ -1393,6 +1393,7 @@ set until its soundness and elaboration stages are accepted.
 | MRL-PROOF-RESPONSIBILITY-TRANSITION-STATE | 运行期证明 | 责任转移引用未知状态 | 转移来源或目标未声明 |
 | MRL-PROOF-RESPONSIBILITY-DEADLINE | 运行期证明 | 责任转移期限无效 | 非终态转移没有有限期限 |
 | MRL-PROOF-RESPONSIBILITY-HANDOFF-OWNER | 运行期证明 | 交接目标无人负责 | 交接目标状态没有责任人 |
+| MRL-PROOF-RESPONSIBILITY-HANDOFF-MISSING | 运行期证明 | 交接缺少目标主体 | 进入非终态的转移没有显式接收责任人 |
 | MRL-PROOF-RESPONSIBILITY-HANDOFF-INVALID | 运行期证明 | 交接主体无效 | 交接目标主体缺少角色或 Actor |
 | MRL-PROOF-RESPONSIBILITY-DEADEND | 运行期证明 | 责任状态死端 | 非终态没有恢复或完成转移 |
 | MRL-PROOF-RESPONSIBILITY-RECOVERY-MISSING | 运行期证明 | 责任恢复事件缺失 | 指定的 failure、timeout 或 unknown_effect 没有转移 |
@@ -1400,6 +1401,7 @@ set until its soundness and elaboration stages are accepted.
 | MRL-PROOF-RESPONSIBILITY-INVALIDATION | 运行期证明 | 失效围栏无效 | lease、generation 或 token 没有禁止操作 |
 | MRL-PROOF-RESPONSIBILITY-CLOSED | 运行期证明 | 责任闭包证明通过 | 所有状态拥有责任、备用责任、恢复边和终态路径 |
 | MRL-PROOF-RESPONSIBILITY-FENCING | 运行期证明 | 失效写围栏证明通过 | 每条失效记录都禁止至少一个写操作 |
+| MRL-PROOF-RESPONSIBILITY-FENCE-ALLOWANCE | 运行期证明 | 失效围栏仍允许敏感操作 | 失效的 lease、generation 或 token 仍把 write、dispatch 或 input 列为可用操作 |
 
 查错时按本章的诊断码定位阶段和说明。工厂诊断另见 [Factory Profile 第 7 章](factory-profile.md)。
 

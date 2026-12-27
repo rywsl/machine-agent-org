@@ -58,7 +58,25 @@ test("MRL responsibility closure rejects an ownerless handoff and a non-terminal
   expect(result.ok).toBe(false);
   const codes = result.obligations.map(item => item.code);
   expect(codes).toContain("MRL-PROOF-RESPONSIBILITY-BACKUP-MISSING");
+  expect(codes).toContain("MRL-PROOF-RESPONSIBILITY-HANDOFF-MISSING");
   expect(codes).toContain("MRL-PROOF-RESPONSIBILITY-CLOSURE");
+});
+
+test("MRL responsibility closure rejects active writes under invalidated fences", () => {
+  const result = proveResponsibilityClosure({
+    states: [
+      { name: "running", owner: { role: "operator", actor: "op-1" }, backup: { role: "foreman", actor: "fm-1" } },
+      { name: "done", terminal: true },
+    ],
+    transitions: [{ from: "running", to: "done", event: "complete", deadlineSeconds: 0 }],
+    invalidations: [
+      { kind: "lease", value: "lease-old", forbiddenOperations: ["write"], activeOperations: ["write"] },
+      { kind: "generation", value: "generation-old", forbiddenOperations: ["dispatch"], activeOperations: ["dispatch"] },
+      { kind: "token", value: "token-old", forbiddenOperations: ["input"], activeOperations: ["input"] },
+    ],
+  });
+  expect(result.ok).toBe(false);
+  expect(result.obligations.filter(item => item.code === "MRL-PROOF-RESPONSIBILITY-FENCE-ALLOWANCE")).toHaveLength(3);
 });
 
 test("MRL closed-loop proof rejects missing responsibility and non-positive deadlines", () => {

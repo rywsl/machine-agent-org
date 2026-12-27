@@ -17,3 +17,4 @@ export * from "./implicit";
 export * from "./pattern-coverage";
 export * from "./universe";
 export * from "./dependent-module";
+export * from "./tactics";

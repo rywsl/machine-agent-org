@@ -202,3 +202,16 @@ soundness gap where malformed source could previously be truncated before
 checking. Rule source uses the same ASCII whitespace boundary and rejects
 unrecognized punctuation before parsing. It does not expand the supported
 language syntax.
+
+## Stage 10 bounded proof tactics
+
+`backend/mrl/tactics.ts` provides a checked tactic front-end for the dependent
+proof kernel. It accepts only `rfl`, `assumption`, `exact TERM`, and a bounded
+`intro NAME; ...` sequence. Each generated proof term is immediately passed to
+the existing proof-term checker, so tactic execution cannot bypass dependent
+typing or definitional equality. Dependent module theorem declarations may use
+these tactics after `by`, and module admission remains atomic on failure.
+
+This is a deterministic tactic slice. It does not claim Lean4 tactic syntax,
+automation, search, rewriting, induction tactics, or completeness of proof
+search.

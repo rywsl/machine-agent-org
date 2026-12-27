@@ -1310,6 +1310,10 @@ set until its soundness and elaboration stages are accepted.
 | MRL-COVERAGE-REDUNDANT | pattern coverage | A branch is subsumed by an earlier pattern |
 | MRL-COVERAGE-NONEXHAUSTIVE | pattern coverage | At least one constructor or nested field has no matching branch |
 | MRL-COVERAGE-DEPTH | pattern coverage | Recursive pattern coverage exceeded its configured depth |
+| MRL-TACTIC-SYNTAX | proof tactics | A bounded tactic script is malformed |
+| MRL-TACTIC-UNKNOWN | proof tactics | A tactic is outside the admitted bounded tactic surface |
+| MRL-TACTIC-ASSUMPTION | proof tactics | No local hypothesis matches the target proposition |
+| MRL-TACTIC-INTRO | proof tactics | `intro` was used with a non-Pi target or missing continuation |
 
 阶段：**静态** = 编译期（解析、静态检查、规则程序的装配），**运行期** = 求值期。“警告”不使编译失败，其余都是错误。
 

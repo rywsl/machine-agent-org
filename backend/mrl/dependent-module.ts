@@ -22,9 +22,10 @@ import {
   type DTerm,
 } from "./dependent";
 import { elaborateTheorem, parseProofTerm, proofPrelude, type ProofTerm } from "./proof-terms";
+import { elaborateTacticScript } from "./tactics";
 
 export type DependentDefinition = { name: string; type: DTerm; value: DTerm };
-export type DependentTheorem = { name: string; proposition: DTerm; proof: ProofTerm };
+export type DependentTheorem = { name: string; proposition: DTerm; proof?: ProofTerm; tactic?: string };
 export type DependentModule = {
   name: string;
   imports: string[];
@@ -71,7 +72,9 @@ export function parseDependentModule(source: string): DependentModule {
     if (line.startsWith("theorem ")) {
       const item = declaration(line, "theorem");
       const proofSource = item.body.startsWith("by ") ? item.body.slice(3).trim() : item.body;
-      theorems.push({ name: item.name, proposition: parseDependentTerm(item.type), proof: parseProofTerm(proofSource) });
+      const tactic = item.body.startsWith("by ") && /^(?:rfl|assumption|exact\s|intro\s)/.test(proofSource)
+        ? proofSource : undefined;
+      theorems.push({ name: item.name, proposition: parseDependentTerm(item.type), ...(tactic ? { tactic } : { proof: parseProofTerm(proofSource) }) });
       continue;
     }
     fail("MRL-DEP-MODULE-SYNTAX", `unknown declaration: ${line}`);
@@ -116,7 +119,11 @@ export class DependentModuleKernel {
     for (const item of module.theorems) {
       reserve(item.name);
       assertType(item.proposition, staged);
-      elaborateTheorem({ name: item.name, proposition: item.proposition, proof: item.proof }, new Map(), staged);
+      const proof = item.tactic
+        ? elaborateTacticScript(item.tactic, item.proposition, new Map(), staged).proof
+        : item.proof;
+      const checkedProof = proof ?? fail("MRL-DEP-MODULE-SYNTAX", `theorem ${item.name} has no proof`);
+      elaborateTheorem({ name: item.name, proposition: item.proposition, proof: checkedProof }, new Map(), staged);
       staged.set(item.name, item.proposition);
     }
     for (const [name, value] of staged) this.globalsMap.set(name, value);

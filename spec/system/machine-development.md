@@ -81,6 +81,8 @@ Web Machine 的厂长使用 `machine.policy.validate` 读取基线和候选检�
 
 厂长使用受信邮箱，开发型 Operator 通过 `machine.mjs` 和 `MAO_MACHINE_WORKSPACE` 工作。操作使用 `machine.dev.` 前缀，按 `systemId` 和目标 `machineId` 定位。
 
+每个有生命周期的 Machine 还必须保存一个由 Foreman 指定的备用责任人。新 Machine 在 Foreman 创建时记录当前 Foreman。历史 Machine 可以通过 `machine.responsibility.assign_backup` 升级，参数为 `systemId`、`machineId` 以及可选的 `backupActor`、`backupContext`。只有 Foreman 能执行该操作，备用责任人必须属于当前业务系统，内部 `machine-supervisor` 不能充当备用责任人。缺少该字段时，配置、运行或本机生命周期的写入会失败，并返回 `MACHINE_RESPONSIBILITY_BACKUP_REQUIRED` 及补齐动作，避免系统把一个默认字符串当成真实责任人。
+
 具有目标业务范围的 viewer 只读身份可以调用所有声明为 read 的 Machine 操作，包括开发状态与历史、策略预览、实例检查以及 configuration、runtime 和 local lifecycle 检查。viewer 不能调用 Git 工作区、生命周期写入、实例控制或发布操作。只读结果仍按业务系统和项目范围过滤。
 
 配置监管使用 `machine.lifecycle.inspect`、`machine.lifecycle.create` 和 `machine.lifecycle.transition`。创建任务时明确 `taskId`、`mode=default|custom`、领取截止时间、进展截止时间和总截止时间。每次 transition 都必须提交当前 `expectedEpoch`，服务端执行 CAS 检查，旧配置回合不能继续写入新配置阶段。任务负责人从当前 Operator 或 Foreman 身份派生，不能在请求中伪造。`handoff` 只能把责任交给同一业务上下文的 Foreman。`approve` 固定 `revision`，`publish` 固定 `releaseId`。任务引用由 Machine 和任务编号计算，交接、失败重试、重新配置以及 `reconfigure_required -> start` 都会推进责任 epoch。重新配置会清理旧 executor/writer，新的 `start` 重新绑定执行者。退役任务进入历史清单。存在配置任务的 Machine 只有在任务为 `published`、修订匹配待发布提交且发布编号未被占用时才能上线。发布版本会携带同一 `configurationTaskRef`，实例检查结果和后续运行回执应沿用该引用。
@@ -100,6 +102,7 @@ Inside 和应用 MCP 通过统一的 capability runtime acquire 入口取得这�
 | `machine.lifecycle.inspect` | 返回当前配置任务、稳定 `ref` 和已退役任务历史 |
 | `machine.lifecycle.create`、`machine.lifecycle.transition` | 创建或推进 `default/custom` 配置任务。transition 需要 `expectedEpoch`。事件包括 `start`、`begin_testing`、`approve`、`publish`、`fail`、`reconfigure`、`retire` 和 `handoff` |
 | `machine.runtime.inspect`、`machine.runtime.create`、`machine.runtime.transition` | 管理所有 Machine capability kind 的统一运行生命周期、generation、配置引用、责任交接和历史记录 |
+| `machine.responsibility.assign_backup` | 由 Foreman 为当前 Machine 指定或补齐备用责任人。缺失时生命周期写入会被阻止，直到该操作完成 |
 
 Git 网关单独提供 `/git/<repo>.git` 和管理员接口 `/api/v1/git/`。管理请求使用 JSON，写请求须带 `requestId`、`repoId`。GET `repositories` 查询可用性和公开授权元数据。POST `repositories` 创建隔离仓库，`tokens` 签发限时读令牌，明确指定 `write=true` 才允许写。POST `revoke` 按 `tokenId` 撤销。Git 客户端使用独立 Basic 密码令牌或 Bearer 令牌。
 

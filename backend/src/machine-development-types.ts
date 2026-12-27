@@ -125,6 +125,10 @@ export type MachineDecision = {
 
 export type MachineDevelopmentState = {
   editors: string[];
+  /** Foreman-appointed recovery owner shared by every Machine lifecycle.
+   * Legacy Machines may omit this until a Foreman performs the explicit
+   * responsibility upgrade. */
+  backupOwner?: import("./machine-lifecycle-contract").LifecycleOwner;
   /** Optional configuration gate. Legacy Machines omit this field and retain
    * the existing approval path until a real configuration task is created. */
   configurationTask?: import("./machine-lifecycle-contract").ConfigurationTask;
@@ -190,8 +194,8 @@ export const machineIdentifier = (value: unknown): value is string =>
 export const machinePort = (value: unknown): value is number =>
   typeof value === "number" && Number.isSafeInteger(value) && value >= 1 && value <= 65_535;
 
-export function machineFailure(code: string, message: string): never {
-  throw new FactoryError(code, message);
+export function machineFailure(code: string, message: string, detail: Record<string, unknown> = {}): never {
+  throw new FactoryError(code, message, detail);
 }
 
 const reserved = new Set(["api", "assets", "_mao", "static", "robots.txt", "favicon.ico", "manifest.json", "health", "healthz", "readyz"]);

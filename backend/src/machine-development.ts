@@ -47,6 +47,7 @@ const readOperations = new Set(["machine.dev.list", "machine.dev.status", "machi
   "machine.policy.validate","machine.policy.simulate","machine.policy.diff","machine.policy.explain"]);
 const optionsRead = [...readOperations, "machine.dev.checkout"];
 const optionsWrite = ["machine.dev.create", "machine.dev.invite", "machine.dev.commit", "machine.dev.branch", "machine.dev.request", "machine.dev.decide", "machine.dev.publish", "machine.dev.rollback",
+  "machine.responsibility.assign_backup",
   "machine.lifecycle.create", "machine.lifecycle.transition",
   "machine.runtime.create", "machine.runtime.transition",
   "machine.policy.draft","machine.policy.publish","machine.policy.rollback",
@@ -70,6 +71,15 @@ export class MachineDevelopment {
 
   private get store() { return this.options.store; }
 
+  private requireBackupOwner(state: MachineDevelopmentState, machineId: string): void {
+    if (state.backupOwner?.role === "foreman" && state.backupOwner.actor && state.backupOwner.context) return;
+    machineFailure("MACHINE_RESPONSIBILITY_BACKUP_REQUIRED", "Machine 缺少 Foreman 指定的备用责任人，请先补齐后再启动生命周期", {
+      action: "machine.responsibility.assign_backup",
+      reason: "backup_owner_missing",
+      machineId,
+    });
+  }
+
   /**
    * Check every active lifecycle before it is persisted.  The proof is kept at
    * this boundary so capability adapters cannot create a record that has no
@@ -78,6 +88,18 @@ export class MachineDevelopment {
    */
   private assertResponsibilityClosure(state: MachineDevelopmentState): void {
     const lifecycles: MachineResponsibilityLifecycle[] = [];
+    if (state.backupOwner && state.backupOwner.role !== "foreman") {
+      machineFailure("MACHINE_RESPONSIBILITY_BACKUP_INVALID", "Machine 备用责任人必须是 Foreman", {
+        action: "machine.responsibility.assign_backup",
+        reason: "backup_owner_must_be_foreman",
+      });
+    }
+    if ((state.configurationTask || state.runtimeLifecycle || state.localLifecycle) && !state.backupOwner) {
+      machineFailure("MACHINE_RESPONSIBILITY_BACKUP_REQUIRED", "Machine 缺少 Foreman 指定的备用责任人，请先补齐后再启动生命周期", {
+        action: "machine.responsibility.assign_backup",
+        reason: "backup_owner_missing",
+      });
+    }
     if (state.configurationTask) lifecycles.push({
       status: state.configurationTask.status,
       accountableOwner: state.configurationTask.accountableOwner,
@@ -105,14 +127,14 @@ export class MachineDevelopment {
           origin: state.localLifecycle.script.id,
           authored: { ...state.localLifecycle.script.author },
           contextState: "resume",
-          businessForeman: { actor: "machine-supervisor", context: state.localLifecycle.owner.context },
+          businessForeman: { actor: state.backupOwner!.actor, context: state.backupOwner!.context },
           phase: "initial",
           assessed: "retry_script",
         },
       }),
     });
     for (const lifecycle of lifecycles) {
-      const proof = assertMachineResponsibilityClosure({ lifecycle });
+      const proof = assertMachineResponsibilityClosure({ lifecycle, backup: state.backupOwner });
       if (!lifecycle.evidence) continue;
       const last = lifecycle.evidence.at(-1);
       if (last?.type === "mrl_responsibility_closure" && last.graphDigest === proof.receipt.graphDigest) continue;
@@ -207,6 +229,7 @@ export class MachineDevelopment {
       record = await this.get(machineId);
     }
     if (!record) machineFailure("MACHINE_RUNTIME_LIFECYCLE_REQUIRED", "本机 Machine 生命周期迁移失败");
+    this.requireBackupOwner(record.state, machineId);
     const configurationTask = record.state.configurationTask;
     if (configurationTask && configurationTask.status !== "retired" && configurationTask.status !== "published") {
       machineFailure("MACHINE_CONFIGURATION_REQUIRED", "当前配置任务尚未发布，不能启动本机运行时");
@@ -314,6 +337,7 @@ export class MachineDevelopment {
       record = await this.get(machineId);
     }
     if (!record) machineFailure("MACHINE_RUNTIME_LIFECYCLE_REQUIRED", "Machine 生命周期迁移失败");
+    this.requireBackupOwner(record.state, machineId);
     const configurationTask = record.state.configurationTask;
     if (configurationTask && configurationTask.status !== "retired" && configurationTask.status !== "published") {
       machineFailure("MACHINE_CONFIGURATION_REQUIRED", "当前配置任务尚未发布，不能启动 Machine 能力运行时");
@@ -463,10 +487,25 @@ export class MachineDevelopment {
       if (existing) machineFailure("MACHINE_DEVELOPMENT_FORBIDDEN", "已有自编 Machine 由厂长初始化 Git 仓库后方可分配开发权限");
     }
     const name = existing?.name ?? detail(args.name, 160, "需要填写 Machine 名称");
-    if (existing && await this.row(existing.id)) return this.get(existing.id);
+    const existingRow = existing && await this.row(existing.id);
+    if (existing && existingRow) {
+      // Opening a legacy Machine from a real Foreman session is an explicit
+      // upgrade. Internal supervisors cannot silently appoint themselves.
+      if (actor.role === "foreman" && actor.id !== "machine-supervisor") {
+        const existingState = JSON.parse(existingRow.state) as MachineDevelopmentState;
+        if (!existingState.backupOwner) {
+          existingState.backupOwner = lifecycleContext(actor, `business:${systemId}`, existing.id);
+          await this.update(existing.id, existingRow, existingState, actor, projectId);
+        }
+      }
+      return this.get(existing.id);
+    }
     const machineId = existing?.id ?? `machine-${randomUuid()}`;
     const git = new MachineGit(this.options.root, machineId, this.options.blob, false);
-    const state: MachineDevelopmentState = { editors: actor.role === "operator" ? [actor.id] : [], releases: [], decisions: [] };
+    const backupOwner = actor.role === "foreman" && actor.id !== "machine-supervisor"
+      ? lifecycleContext(actor, `business:${systemId}`, machineId) : undefined;
+    const state: MachineDevelopmentState = { editors: actor.role === "operator" ? [actor.id] : [], releases: [], decisions: [],
+      ...(backupOwner && { backupOwner }) };
     await git.openVersions(state,true);
     const definition = existing && authoredMachineDefinition(existing);
     if (definition && !await git.head()) {
@@ -541,24 +580,44 @@ export class MachineDevelopment {
       await this.checkOperator(actor.id, systemId, unit.projectId);
       if (!canDevelop(actor, state)) machineFailure("MACHINE_DEVELOPMENT_FORBIDDEN", "该 Machine 尚未授予当前 Operator 开发权限");
     }
+    if (op === "machine.responsibility.assign_backup") {
+      this.requireForeman(actor);
+      const backupActor = args.backupActor === undefined ? actor.id : detail(args.backupActor, 192, "需要备用 Foreman 编号");
+      if (backupActor === "machine-supervisor") {
+        machineFailure("MACHINE_RESPONSIBILITY_BACKUP_INVALID", "不能将内部 supervisor 指定为备用责任人", {
+          action: "machine.responsibility.assign_backup",
+          reason: "backup_owner_internal_actor",
+        });
+      }
+      const backupContext = args.backupContext === undefined ? `business:${systemId}` : detail(args.backupContext, 192, "需要备用责任人上下文");
+      if (backupContext !== `business:${systemId}` && !backupContext.startsWith(`business:${systemId}:`)) {
+        machineFailure("MACHINE_RESPONSIBILITY_BACKUP_INVALID", "备用责任人必须属于当前业务系统", {
+          action: "machine.responsibility.assign_backup",
+          reason: "backup_owner_out_of_scope",
+        });
+      }
+      state.backupOwner = { role: "foreman", actor: backupActor, context: backupContext };
+      await this.update(machineId, row, state, actor, unit.projectId);
+      return this.get(machineId);
+    }
     if (op === "machine.dev.status") return record;
     if (op === "machine.lifecycle.inspect") {
       const task = state.configurationTask;
-      return { machineId,
+      return { machineId, backupOwner: state.backupOwner,
         task: task && { ...task, ref: configurationTaskRef(task) },
         history: (state.configurationHistory ?? []).map(item => ({ ...item, ref: configurationTaskRef(item) })),
       };
     }
     if (op === "machine.runtime.inspect") {
       const runtime = state.runtimeLifecycle;
-      return { machineId,
+      return { machineId, backupOwner: state.backupOwner,
         runtime: runtime && { ...runtime, ref: machineRuntimeLifecycleRef(runtime) },
         history: (state.runtimeLifecycleHistory ?? []).map(item => ({ ...item, ref: machineRuntimeLifecycleRef(item) })),
       };
     }
     if (op === "machine.local.inspect") {
       const local = state.localLifecycle;
-      return { machineId, local: local && { ...local, ref: localMachineLifecycleRef(local) },
+      return { machineId, backupOwner: state.backupOwner, local: local && { ...local, ref: localMachineLifecycleRef(local) },
         history: (state.localLifecycleHistory ?? []).map(item => ({ ...item, ref: localMachineLifecycleRef(item) })) };
     }
     if (op === "machine.local.create") {

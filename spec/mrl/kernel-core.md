@@ -310,6 +310,8 @@ the kernel implementation or selected theorems.
 
 Production Machine lifecycle boundaries call `backend/src/mrl-responsibility-runtime.ts#assertMachineResponsibilityClosure` before accepting a lifecycle snapshot or transition. The adapter converts the snapshot to a finite responsibility graph, runs `proveResponsibilityClosure`, and fails closed with `MACHINE_RESPONSIBILITY_CLOSURE_FAILED` when an obligation is missing. Invalid input is reported as `MACHINE_RESPONSIBILITY_CLOSURE_INVALID`. A deterministic `mao.mrl.responsibility-closure/1` receipt is appended to lifecycle evidence, while failed `MRL-PROOF-*` obligations are also returned for audit. Script frames are evaluated by the compiled responsibility policy, so an unavailable or unknown script effect is assigned to the business Foreman. Generation invalidation adds a dispatch fence for the previous generation. A principal may also carry scoped `context` and selected `dispatch` fields, which are retained in the receipt and included in owner and handoff identity checks.
 
+The production adapter does not synthesize a backup principal. `backup` must be a Foreman principal supplied by the Machine state. Missing or non-Foreman values fail with `MACHINE_RESPONSIBILITY_BACKUP_REQUIRED` or `MACHINE_RESPONSIBILITY_BACKUP_INVALID`, and include `machine.responsibility.assign_backup` as the corrective action.
+
 The lifecycle graph is proved per configuration or runtime generation. A
 published, stopped, failed, removed or reconfigure-required record closes that
 generation. A later restart or reconfiguration creates a new epoch and is

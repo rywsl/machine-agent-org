@@ -45,6 +45,16 @@ export type ConfigurationTaskEvent =
  * desktop, Inside and application-MCP adapters use the same contract even
  * when their concrete supervisors differ. */
 export type MachineCapabilityKind = "web" | "desktop" | "inside" | "application_mcp" | "native_app" | "local";
+/** A non-sensitive summary of the lease or connection fence that admitted a
+ * runtime.  Bearer tokens never belong in a Machine lifecycle record. */
+export type MachineRuntimeFencing = {
+  source: string;
+  leaseEpoch?: number;
+  connectionEpoch?: number;
+  generation?: number;
+  tokenDigest?: string;
+  evidenceRef?: string;
+};
 export type MachineRuntimeStatus = "declared" | "starting" | "ready" | "degraded" | "blocked" | "stopping" | "stopped" | "retired";
 export type MachineRuntimeLifecycle = {
   id: string;
@@ -57,6 +67,8 @@ export type MachineRuntimeLifecycle = {
   /** Independent capability binding revision.  This must never substitute for
    * the published configuration task reference. */
   bindingDigest?: string;
+  /** Non-sensitive lease fencing summary. Never store a bearer token. */
+  fencing?: MachineRuntimeFencing;
   releaseId?: string;
   incidentId?: string;
   nextWakeAt: string;
@@ -65,7 +77,7 @@ export type MachineRuntimeLifecycle = {
 };
 export type MachineRuntimeLifecycleEvent =
   | { type: "start"; actor: LifecycleOwner; expectedGeneration: number; at?: string }
-  | { type: "ready"; actor: LifecycleOwner; expectedGeneration: number; configurationRef: string; bindingDigest?: string; releaseId?: string; at?: string }
+  | { type: "ready"; actor: LifecycleOwner; expectedGeneration: number; configurationRef: string; bindingDigest?: string; fencing?: MachineRuntimeFencing; releaseId?: string; at?: string }
   | { type: "degrade"; actor: LifecycleOwner; expectedGeneration: number; reason: string; at?: string }
   | { type: "block"; actor: LifecycleOwner; expectedGeneration: number; incidentId: string; reason: string; at?: string }
   | { type: "stop"; actor: LifecycleOwner; expectedGeneration: number; at?: string }
@@ -128,6 +140,49 @@ function checkDeadline(claimBy: string, progressBy: string, totalDeadline: strin
 function actorCanOperate(task: Pick<ConfigurationTask, "accountableOwner">, actor: LifecycleOwner): boolean {
   return actor.role === task.accountableOwner.role && actor.actor === task.accountableOwner.actor
     && actor.context === task.accountableOwner.context;
+}
+
+const fencingKeys = new Set(["source", "leaseEpoch", "connectionEpoch", "generation", "tokenDigest", "evidenceRef"]);
+const trustedFencingSources = new Set(["mcp2cli", "crossdesk", "cluster", "desktop"]);
+
+/** Normalize an adapter-provided fencing summary and reject ambiguous shapes.
+ * This is intentionally exported so management adapters and lifecycle
+ * transitions apply the same validation before persistence. */
+export function normalizeMachineRuntimeFencing(value: unknown): MachineRuntimeFencing | undefined {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
+  const input = value as Record<string, unknown>;
+  if (Object.keys(input).some(key => !fencingKeys.has(key))) return undefined;
+  if (typeof input.source !== "string" || !/^[A-Za-z0-9][A-Za-z0-9_.:@/-]{0,191}$/.test(input.source)) return undefined;
+  const result: MachineRuntimeFencing = { source: input.source };
+  for (const key of ["leaseEpoch", "connectionEpoch", "generation"] as const) {
+    if (input[key] === undefined) continue;
+    if (!Number.isSafeInteger(input[key]) || Number(input[key]) < 0) return undefined;
+    result[key] = Number(input[key]);
+  }
+  if (input.tokenDigest !== undefined) {
+    if (typeof input.tokenDigest !== "string" || !/^sha256:[0-9a-f]{64}$/.test(input.tokenDigest)) return undefined;
+    result.tokenDigest = input.tokenDigest;
+  }
+  if (input.evidenceRef !== undefined) {
+    if (typeof input.evidenceRef !== "string" || !input.evidenceRef || input.evidenceRef.length > 512
+      || /[\u0000-\u001f\u007f]/.test(input.evidenceRef)) return undefined;
+    result.evidenceRef = input.evidenceRef;
+  }
+  // A source label by itself is not evidence.  Require at least one concrete
+  // epoch, digest, or durable evidence reference before accepting the summary.
+  if (result.leaseEpoch === undefined && result.connectionEpoch === undefined && result.generation === undefined
+    && result.tokenDigest === undefined && result.evidenceRef === undefined) return undefined;
+  return result;
+}
+
+/** Trusted adapters must bind their summary to a durable evidence reference
+ * owned by the same adapter.  The management surface intentionally cannot
+ * assert this predicate for a caller. */
+export function isTrustedMachineRuntimeFencing(value: unknown): value is MachineRuntimeFencing {
+  const normalized = normalizeMachineRuntimeFencing(value);
+  return !!normalized && trustedFencingSources.has(normalized.source)
+    && typeof normalized.evidenceRef === "string"
+    && normalized.evidenceRef.startsWith(`${normalized.source}:`);
 }
 
 export function createConfigurationTask(input: {
@@ -231,6 +286,7 @@ export function createMachineRuntimeLifecycle(input: {
   totalDeadline: string;
   configurationRef?: string;
   bindingDigest?: string;
+  fencing?: MachineRuntimeFencing;
   releaseId?: string;
   evidence?: Record<string, unknown>[];
 }): MachineRuntimeLifecycle {
@@ -239,12 +295,15 @@ export function createMachineRuntimeLifecycle(input: {
     || !instant(input.now) || !instant(input.totalDeadline) || Date.parse(input.totalDeadline) < Date.parse(input.now)
     || input.configurationRef !== undefined && !/^sha256:[0-9a-f]{64}$/.test(input.configurationRef)
     || input.bindingDigest !== undefined && !/^sha256:[0-9a-f]{64}$/.test(input.bindingDigest)
+    || input.fencing !== undefined && !normalizeMachineRuntimeFencing(input.fencing)
     || input.releaseId !== undefined && !identifier(input.releaseId)) invalid("runtime_lifecycle_fields");
+  const fencing = input.fencing === undefined ? undefined : normalizeMachineRuntimeFencing(input.fencing);
   return {
     id: input.id, machineId: input.machineId, kind: input.kind, status: "declared", accountableOwner: { ...input.owner },
     generation: 0, nextWakeAt: input.now, totalDeadline: input.totalDeadline,
     ...(input.configurationRef && { configurationRef: input.configurationRef }),
     ...(input.bindingDigest && { bindingDigest: input.bindingDigest }),
+    ...(fencing && { fencing: { ...fencing } }),
     ...(input.releaseId && { releaseId: input.releaseId }),
     evidence: input.evidence ? input.evidence.map(item => ({ ...item })) : [],
   };
@@ -253,7 +312,8 @@ export function createMachineRuntimeLifecycle(input: {
 export function transitionMachineRuntimeLifecycle(record: MachineRuntimeLifecycle, event: MachineRuntimeLifecycleEvent): MachineRuntimeLifecycle {
   if (!identifier(record.id) || !identifier(record.machineId) || !owner(record.accountableOwner)
     || !Number.isSafeInteger(record.generation) || record.generation < 0 || !runtimeTransitions[record.status]
-    || !instant(record.nextWakeAt) || !instant(record.totalDeadline)) invalid("runtime_lifecycle_state");
+    || !instant(record.nextWakeAt) || !instant(record.totalDeadline)
+    || record.fencing !== undefined && !normalizeMachineRuntimeFencing(record.fencing)) invalid("runtime_lifecycle_state");
   if (!owner(event.actor) || !Number.isSafeInteger(event.expectedGeneration) || event.expectedGeneration !== record.generation
     || !instant(event.at ?? record.nextWakeAt)) invalid("runtime_lifecycle_event");
   if (!actorCanOperate(record, event.actor)) invalid("runtime_actor_not_accountable");
@@ -267,6 +327,12 @@ export function transitionMachineRuntimeLifecycle(record: MachineRuntimeLifecycl
   if (event.type === "ready" && record.configurationRef && event.configurationRef !== record.configurationRef) invalid("runtime_configuration_mismatch");
   if (event.type === "ready" && event.bindingDigest !== undefined && !/^sha256:[0-9a-f]{64}$/.test(event.bindingDigest)) invalid("runtime_binding_digest");
   if (event.type === "ready" && record.bindingDigest && event.bindingDigest !== record.bindingDigest) invalid("runtime_binding_mismatch");
+  const eventFencing = event.type === "ready" && event.fencing !== undefined
+    ? normalizeMachineRuntimeFencing(event.fencing) : undefined;
+  if (event.type === "ready" && event.fencing !== undefined && !eventFencing) invalid("runtime_fencing_evidence");
+  if (event.type === "ready" && record.fencing && (!eventFencing || JSON.stringify(record.fencing) !== JSON.stringify(eventFencing))) {
+    invalid("runtime_fencing_mismatch");
+  }
   if (event.type === "block" && (!identifier(event.incidentId) || !event.reason)) invalid("runtime_block_evidence");
   if ((event.type === "degrade" || event.type === "block" || event.type === "handoff"
     || event.type === "failure" || event.type === "timeout" || event.type === "unknown_effect") && !event.reason) invalid("runtime_reason");
@@ -284,6 +350,7 @@ export function transitionMachineRuntimeLifecycle(record: MachineRuntimeLifecycl
     ...record, status: next, generation, nextWakeAt: at, evidence,
     ...(event.type === "ready" && { configurationRef: event.configurationRef,
       ...(event.bindingDigest && { bindingDigest: event.bindingDigest }),
+      ...(eventFencing && { fencing: { ...eventFencing } }),
       ...(event.releaseId && { releaseId: event.releaseId }) }),
     ...(event.type === "block" && { incidentId: event.incidentId }),
   };

@@ -82,6 +82,10 @@ export function inProcessClusterCapabilityRelayClient(
       const grant = await target.acquireLease(registration.projectionId, { holderId: input?.holderId ?? "mao-cluster-relay", kind: "agent", ttlMs: input?.ttlMs });
       return { ...grant.lease, token: grant.token };
     },
+    renewLease: async (lease, ttlMs) => ({
+      ...(await target.renewLease(registration.projectionId, { ...lease, ttlMs })),
+      token: lease.token,
+    }),
     releaseLease: async lease => { await target.releaseLease(registration.projectionId, lease); },
   };
 }

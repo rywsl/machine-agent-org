@@ -10,7 +10,8 @@ export function encodeSshPacket(payload: Uint8Array, blockSize = 8, padding?: Ui
     throw new SshTransportError(sshErrorCodes.protocol, "invalid SSH packet size");
   }
   const minimum = 1 + payload.length + 4;
-  const paddingLength = Math.max(4, blockSize - (minimum % blockSize) || blockSize);
+  let paddingLength = blockSize - (minimum % blockSize);
+  if (paddingLength < 4) paddingLength += blockSize;
   const pad = padding ? Buffer.from(padding) : Buffer.from(randomBytesForTransport(paddingLength));
   if (pad.length !== paddingLength) throw new SshTransportError(sshErrorCodes.protocol, "invalid SSH padding");
   const packetLength = 1 + payload.length + pad.length;

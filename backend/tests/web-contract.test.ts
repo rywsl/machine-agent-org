@@ -126,11 +126,11 @@ test("web graph projects interactive interfaces as virtual bindings", async () =
     app.store.createBusinessUnit({ id: "ii-machine", businessSystemId: system.id, kind: "machine", name: "Machine", status: "ready", metadata: {} });
     const interactive = app.store.createInteractiveInterface({ id: "ii-dashboard", name: "Operations dashboard", status: "published", desiredStatus: "running", metadata: {} });
     const binding = app.store.bindInteractiveInterface({ id: "ii-binding", interfaceId: interactive.id, businessSystemId: system.id, productionUnitId: operator.id, role: "required", access: "read", metadata: {} });
-    app.store.setInteractiveInterfaceRuntime({ interfaceId: interactive.id, generation: 1, observedStatus: "ready" });
+    app.store.setInteractiveInterfaceRuntime({ interfaceId: interactive.id, generation: 1, observedStatus: "ready", publicEndpoint: "https://ui.example.test/interfaces/ii-dashboard" });
     const response = await app.fetch(new Request(`http://localhost/api/web/graph?scope=workarea&workarea=${system.id}`));
     expect(response.status).toBe(200);
-    const graph = await response.json() as { nodes: Array<{ id: string; type: string }>; edges: Array<{ source: string; target: string; kind: string; metadata?: Record<string, unknown> }> };
-    expect(graph.nodes.find((node) => node.id === interactive.id)).toMatchObject({ type: "interactive_interface" });
+    const graph = await response.json() as { nodes: Array<{ id: string; type: string; metadata?: Record<string, unknown> }>; edges: Array<{ source: string; target: string; kind: string; metadata?: Record<string, unknown> }> };
+    expect(graph.nodes.find((node) => node.id === interactive.id)).toMatchObject({ type: "interactive_interface", metadata: { publicEndpoint: "https://ui.example.test/interfaces/ii-dashboard" } });
     expect(graph.edges.find((edge) => edge.source === interactive.id && edge.target === operator.id)).toMatchObject({
       kind: "interactive_interface", metadata: { virtual: true, bindingId: binding.id, productionUnitId: operator.id },
     });

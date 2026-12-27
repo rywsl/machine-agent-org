@@ -37,6 +37,8 @@ export type InteractiveInterfaceSnapshot = {
   observed: "starting" | "ready" | "degraded" | "blocked" | "stopping" | "stopped";
   releaseId?: string;
   generation: string;
+  /** Explicit user-facing deployment address. Internal loopback endpoints never cross this contract. */
+  publicEndpoint?: string;
   bindings: InteractiveInterfaceBinding[];
   state: Record<string, unknown>;
   updatedAt: string;

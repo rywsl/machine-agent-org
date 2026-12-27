@@ -138,6 +138,15 @@ curves. These edges must carry `metadata.virtual = true`, must not participate
 in the production material DAG, and must not be editable as production
 connections.
 
+If the authored release is intended to be opened directly by a user, its
+deployment manifest may provide an explicit absolute `publicEndpoint`. The
+control plane keeps this address separate from the supervisor's loopback health
+endpoint and never derives a public URL from an internal port. Non-loopback
+HTTP addresses are rejected. A missing public endpoint means the interface can
+still be healthy and usable through its approved integration, but the
+orchestration UI must not invent or display a link. Stopped, blocked and stale
+generations must clear the public endpoint from projections.
+
 Keep visualization, inspection and control as distinct actions. A chart,
 assistant response, voice prompt or other surface may summarize a state, but a
 control affordance must identify the affected production units and the current

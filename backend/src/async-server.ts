@@ -1726,7 +1726,7 @@ export function createAsyncApp(options: AsyncBusinessAppOptions = {}): AsyncBusi
           const where = businessSystemId ? "WHERE b.business_system_id=?" : "";
           const rows = await business.db.query<any>(`SELECT i.id,i.name,i.description,i.status,i.desired_status,i.active_release_id,i.metadata,
             i.created_at,i.updated_at,b.id AS binding_id,b.business_system_id,b.production_unit_id,b.binding_role,b.access_mode,
-            r.generation,r.instance_ref,r.release_id,r.observed_status,r.runtime_error,r.next_wake_at,r.updated_at AS runtime_updated_at
+            r.generation,r.instance_ref,r.release_id,r.observed_status,r.runtime_error,r.next_wake_at,r.public_endpoint,r.updated_at AS runtime_updated_at
             FROM interactive_interfaces i JOIN interactive_interface_bindings b ON b.interface_id=i.id
             LEFT JOIN interactive_interface_runtime r ON r.interface_id=i.id ${where}
             ORDER BY i.created_at,i.id,b.created_at,b.id`).all(...(businessSystemId ? [businessSystemId] : []));
@@ -1739,7 +1739,8 @@ export function createAsyncApp(options: AsyncBusinessAppOptions = {}): AsyncBusi
               catch { /* malformed optional metadata does not invalidate the interface projection */ }
               item = { id: String(row.id), name: String(row.name), description: row.description ? String(row.description) : undefined,
                 status: row.status, desiredStatus: row.desired_status, metadata, bindings: [], runtime: row.observed_status ? { observedStatus: row.observed_status,
-                  generation: Number(row.generation ?? 0), runtimeError: row.runtime_error ? String(row.runtime_error) : undefined } : undefined };
+                  generation: Number(row.generation ?? 0), runtimeError: row.runtime_error ? String(row.runtime_error) : undefined,
+                  publicEndpoint: row.observed_status === "ready" && row.public_endpoint ? String(row.public_endpoint) : undefined } : undefined };
               byId.set(item.id, item);
             }
             item.bindings.push({ id: String(row.binding_id), businessSystemId: String(row.business_system_id), productionUnitId: String(row.production_unit_id),
@@ -1770,7 +1771,8 @@ export function createAsyncApp(options: AsyncBusinessAppOptions = {}): AsyncBusi
           const interfaces = await readInteractiveInterfaces();
           const interfaceNodes = interfaces.map((item, offset) => ({ id: item.id, type: "interactive_interface", group: "factory", label: item.name,
             status: item.runtime?.observedStatus ?? item.status, position: position(systems.length + offset),
-            metadata: { description: item.description, interfaceId: item.id, binding_count: item.bindings.length, desiredStatus: item.desiredStatus } }));
+            metadata: { description: item.description, interfaceId: item.id, binding_count: item.bindings.length, desiredStatus: item.desiredStatus,
+              ...(item.runtime?.observedStatus === "ready" && item.runtime.publicEndpoint ? { publicEndpoint: item.runtime.publicEndpoint } : {}) } }));
           const ids = new Set([...nodes, ...interfaceNodes].map((node) => node.id));
           const interfaceEdges = interfaces.flatMap(item => item.bindings.map((binding: any) => ({ id: `interactive-interface:${item.id}:${binding.id}`, source: item.id,
             target: binding.businessSystemId, kind: "interactive_interface", metadata: { virtual: true, interfaceId: item.id, bindingId: binding.id,
@@ -1802,7 +1804,8 @@ export function createAsyncApp(options: AsyncBusinessAppOptions = {}): AsyncBusi
           const interfaces = await readInteractiveInterfaces(system.id);
           const interfaceNodes = interfaces.map((item: any, offset: number) => ({ id: item.id, type: "interactive_interface", group: system.id,
             label: item.name, status: item.runtime?.observedStatus ?? item.status, position: { x: 780, y: 130 + offset * 180 },
-            metadata: { description: item.description, interfaceId: item.id, binding_count: item.bindings.length, desiredStatus: item.desiredStatus } }));
+            metadata: { description: item.description, interfaceId: item.id, binding_count: item.bindings.length, desiredStatus: item.desiredStatus,
+              ...(item.runtime?.observedStatus === "ready" && item.runtime.publicEndpoint ? { publicEndpoint: item.runtime.publicEndpoint } : {}) } }));
           const interfaceEdges = interfaces.flatMap((item: any) => item.bindings.flatMap((binding: any) => {
             const target = nodes.find((node: any) => node.metadata?.productionUnitId === binding.productionUnitId || node.id === binding.productionUnitId)?.id;
             return target ? [{ id: `interactive-interface:${item.id}:${binding.id}`, source: item.id, target, kind: "interactive_interface",

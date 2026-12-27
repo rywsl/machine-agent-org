@@ -35,7 +35,7 @@ Interactive interface 是独立于生产单元、Operator 和 Machine 的用户�
 
 ## 3. 接口
 
-控制面持久化接口身份、发布、绑定和运行状态。同步和异步业务仓储均提供交互界面列表、详情、发布、绑定和期望运行状态写入。运行记录在 `ready` 时才包含由 supervisor 健康检查证明的 loopback `endpoint`、内部 `port`、`generation`、`instanceRef` 和 `releaseId`。阻断、停止或探活失败时清除 endpoint 和 port，不能写入假 ready 证明。
+控制面持久化接口身份、发布、绑定和运行状态。同步和异步业务仓储均提供交互界面列表、详情、发布、绑定和期望运行状态写入。运行记录在 `ready` 时才包含由 supervisor 健康检查证明的 loopback `endpoint`、内部 `port`、`generation`、`instanceRef` 和 `releaseId`。用户访问地址使用发布清单显式提供的 `publicEndpoint`，它与内部健康地址分开保存，不能由 loopback 地址推导。非本机 HTTP 地址必须使用 HTTPS，地址不能带凭据、查询参数或片段。阻断、停止或探活失败时清除 endpoint、port 和 publicEndpoint，不能写入假 ready 证明。未配置 publicEndpoint 时，系统不生成或展示假链接。
 
 Next.js 应用只通过服务端 Bridge 读取交互界面快照和提交操作。快照至少包含交互界面标识、生命周期、观测状态、代次、更新时间、绑定列表和交互界面状态。控制操作必须携带 `interfaceId`、`bindingId`、`productionUnitId`、`machineId`、`instanceRef`、`apiRevision` 和 `requestId`。写操作还要通过 MAO 现有授权、审批、幂等和回执边界。
 
@@ -50,7 +50,7 @@ Machine 返回 `accepted` 时，控制面会以相同 `requestId` 写入 `action
 
 交互界面身份包含 `id`、`name`、`description`、`status`、`desiredStatus`、可选的活动发布标识、元数据和创建更新时间。发布包含源码 CAS 引用、Bun 或容器运行方式、入口清单、可选镜像摘要、发布人和发布时间。
 
-绑定包含 `bindingId`、`interfaceId`、`businessSystemId`、`productionUnitId`、`role`、`access`、元数据和创建时间。`role` 为 `required` 或 `optional`，`access` 为 `read` 或 `control`。运行记录包含 interface generation、instanceRef、releaseId、观测状态、运行错误、下次检查时间和更新时间。
+绑定包含 `bindingId`、`interfaceId`、`businessSystemId`、`productionUnitId`、`role`、`access`、元数据和创建时间。`role` 为 `required` 或 `optional`，`access` 为 `read` 或 `control`。运行记录包含 interface generation、instanceRef、releaseId、观测状态、运行错误、下次检查时间和更新时间。`ready` 运行记录可以包含 `publicEndpoint`。它必须来自发布清单的显式部署地址，不能当作内部 supervisor endpoint 的别名。
 
 图节点类型增加 `interactive_interface`。绑定边使用 `kind=interactive_interface`，并在 metadata 中携带 `virtual=true`、`interfaceId`、`bindingId`、`productionUnitId`、`role` 和 `access`。这类边是投影关系，不属于生产物料 DAG，也不能通过编排编辑器修改。
 
@@ -67,6 +67,7 @@ Machine 返回 `accepted` 时，控制面会以相同 `requestId` 写入 `action
 9. 交互界面发布为一个 Next.js full-stack 应用版本。UI、BFF、服务端 Bridge 和界面状态访问部署在一个 Bun 进程或一个固定摘要容器中。
 10. `InteractiveInterfaceSupervisor` 按 `desiredStatus` 监督活动 release。Bun release 使用受管本机进程，container release 使用固定镜像摘要和受控端口。入口、源码摘要、镜像摘要或健康检查无效时记录 `blocked` 与稳定错误，旧代次先停止后才能启动新代次。
 11. 基线 Next.js 模板只提供空挂载点、Bridge、BFF、SSE、类型、状态工具和可选 primitives。没有发布内容时不渲染固定文字、默认导航、摘要卡、生产单元列表、操作面板或控制面板。需求不清晰时，开发代理必须先提出具体澄清问题，再按确认的业务独立定制发布内容。
+12. 直接用户访问必须由部署清单的 `publicEndpoint` 与实际网关或端口映射共同提供。控制面不把内部 loopback `endpoint` 直接返回给浏览器，也不根据 `port` 自动拼接公开地址。编排图只在 `ready` 且存在 `publicEndpoint` 时显示可打开的用户访问入口。
 
 ## 6. 错误
 
@@ -92,6 +93,8 @@ Machine 返回 `accepted` 时，控制面会以相同 `requestId` 写入 `action
 - 验收：`backend/tests/interactive-interface-supervisor.test.ts#interactive interface supervisor blocks a running interface without an active release`
 - 验收：`backend/tests/interactive-interface-supervisor.test.ts#interactive interface supervisor persists ready endpoint and fences generations`
 - 验收：`backend/tests/interactive-interface-supervisor.test.ts#interactive interface supervisor records a stable blocked failure without a ready proof`
+- 验收：`backend/tests/interactive-interface-supervisor.test.ts#interactive interface supervisor persists an explicit public endpoint separately from its loopback health endpoint`
+- 验收：`backend/tests/interactive-interface-supervisor.test.ts#interactive interface supervisor rejects an insecure non-loopback public endpoint`
 - 验收：`apps/interactive-interface/tests/contracts.test.ts#interactive interface contracts preserve binding identity and lifecycle state`
 - 验收：`apps/interactive-interface/tests/components.test.ts#interactive interface surface localizes lifecycle and dependency states`
 - 验收：`apps/interactive-interface/tests/components.test.ts#interactive interface surface exposes receipt and uncertainty feedback`

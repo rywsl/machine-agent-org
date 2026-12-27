@@ -658,6 +658,7 @@ export class AsyncBusinessStore {
       `ALTER TABLE action_receipts ADD COLUMN correlation_id ${legacyColumnType}`,
       `ALTER TABLE interactive_interface_runtime ADD COLUMN endpoint ${legacyColumnType}`,
       "ALTER TABLE interactive_interface_runtime ADD COLUMN port INTEGER",
+      `ALTER TABLE interactive_interface_runtime ADD COLUMN public_endpoint ${legacyColumnType}`,
       `ALTER TABLE async_harness_profiles ADD COLUMN interface_type ${this.dbDialect === "mysql" ? "VARCHAR(32)" : "TEXT"} NOT NULL DEFAULT 'openai'`,
       "ALTER TABLE async_harness_profiles ADD COLUMN image_origin VARCHAR(16)",
       `ALTER TABLE async_harness_profiles ADD COLUMN harness_access ${this.dbDialect === "mysql" ? "VARCHAR(32)" : "TEXT"} NOT NULL DEFAULT 'standard'`,

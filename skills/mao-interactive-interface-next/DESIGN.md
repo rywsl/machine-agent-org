@@ -16,6 +16,9 @@ visualization that best fits the production task.
 
 The browser never chooses a Machine endpoint or credential. The server-side
 Bridge resolves the binding and current Machine generation for every request.
+The browser-visible `publicEndpoint`, when configured, is an explicit deployment
+address from the release manifest. It is never the supervisor's loopback health
+endpoint and is only projected while the serving generation is `ready`.
 
 ## 2. Lifecycle and dependency state matrix
 

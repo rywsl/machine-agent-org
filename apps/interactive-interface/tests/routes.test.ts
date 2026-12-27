@@ -8,14 +8,14 @@ const { POST: operationsPost } = await import("../app/api/interactive-interfaces
 
 test("Next.js BFF route contracts preserve no-store snapshot and reject malformed operations", async () => {
   setInteractiveInterfaceBridgeForTests({
-    getSnapshot: async () => ({ interfaceId: "ui-1", name: "Orders", lifecycle: "ready", observed: "ready", generation: "g-2", bindings: [], state: {}, updatedAt: "2026-12-27T00:00:00.000Z" }),
+    getSnapshot: async () => ({ interfaceId: "ui-1", name: "Orders", lifecycle: "ready", observed: "ready", generation: "g-2", publicEndpoint: "https://ui.example.test/interfaces/orders", bindings: [], state: {}, updatedAt: "2026-12-27T00:00:00.000Z" }),
     execute: async (_id, _actor, operation) => ({ state: "returned", receiptId: operation.requestId, result: { ok: true } }),
   });
   try {
     const snapshot = await snapshotGet(new Request("http://localhost"), { params: Promise.resolve({ id: "ui-1" }) });
     expect(snapshot.status).toBe(200);
     expect(snapshot.headers.get("cache-control")).toBe("no-store");
-    expect(await snapshot.json()).toMatchObject({ interfaceId: "ui-1", generation: "g-2" });
+    expect(await snapshot.json()).toMatchObject({ interfaceId: "ui-1", generation: "g-2", publicEndpoint: "https://ui.example.test/interfaces/orders" });
     const invalid = await operationsPost(new Request("http://localhost", { method: "POST", body: "{}" }), { params: Promise.resolve({ id: "ui-1" }) });
     expect(invalid.status).toBe(400);
     expect(await invalid.json()).toMatchObject({ code: "INTERACTIVE_INTERFACE_OPERATION_INVALID" });

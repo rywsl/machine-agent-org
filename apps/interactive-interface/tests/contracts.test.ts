@@ -8,6 +8,7 @@ test("interactive interface contracts preserve binding identity and lifecycle st
     lifecycle: "published",
     observed: "ready",
     generation: "g-1",
+    publicEndpoint: "https://ui.example.test/interfaces/orders",
     bindings: [{
       bindingId: "binding:orders",
       productionUnitId: "unit:orders",

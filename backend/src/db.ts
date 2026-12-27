@@ -522,6 +522,7 @@ export class SqliteStore {
     this.db.exec(interactiveInterfaceSchema);
     this.addColumnIfMissing("interactive_interface_runtime", "endpoint", "TEXT");
     this.addColumnIfMissing("interactive_interface_runtime", "port", "INTEGER");
+    this.addColumnIfMissing("interactive_interface_runtime", "public_endpoint", "TEXT");
     if ((this.db.dialect ?? "sqlite") === "sqlite") {
       for (const statement of sqliteEventIndexes) this.db.exec(statement);
     }

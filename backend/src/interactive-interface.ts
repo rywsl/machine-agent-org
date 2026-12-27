@@ -28,7 +28,10 @@ export type InteractiveInterfaceBinding = {
 export type InteractiveInterfaceRuntime = {
   interfaceId: string; generation: number; instanceRef?: string; releaseId?: string;
   observedStatus: InteractiveInterfaceObservedStatus; runtimeError?: string; nextWakeAt?: string;
+  /** Internal loopback endpoint used only by the supervisor health probe. */
   endpoint?: string; port?: number;
+  /** Explicit deployment URL that a browser may open. It is never derived from endpoint. */
+  publicEndpoint?: string;
   updatedAt: string;
 };
 export type InteractiveInterfaceProjection = InteractiveInterface & {
@@ -61,7 +64,7 @@ CREATE TABLE IF NOT EXISTS interactive_interface_bindings (
 CREATE TABLE IF NOT EXISTS interactive_interface_runtime (
   interface_id TEXT PRIMARY KEY, generation INTEGER NOT NULL DEFAULT 0,
   instance_ref TEXT, release_id TEXT, observed_status TEXT NOT NULL,
-  runtime_error TEXT, next_wake_at TEXT, endpoint TEXT, port INTEGER, updated_at TEXT NOT NULL
+  runtime_error TEXT, next_wake_at TEXT, endpoint TEXT, port INTEGER, public_endpoint TEXT, updated_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS interactive_interface_bindings_system
   ON interactive_interface_bindings(business_system_id, production_unit_id, interface_id);
@@ -104,7 +107,8 @@ export function parseInteractiveInterfaceRuntimeRow(row: any): InteractiveInterf
     ...(typeof row.release_id === "string" && row.release_id ? { releaseId: row.release_id } : {}), observedStatus: row.observed_status as InteractiveInterfaceObservedStatus,
     ...(typeof row.runtime_error === "string" && row.runtime_error ? { runtimeError: row.runtime_error } : {}), ...(typeof row.next_wake_at === "string" && row.next_wake_at ? { nextWakeAt: row.next_wake_at } : {}),
     ...(typeof row.endpoint === "string" && row.endpoint ? { endpoint: row.endpoint } : {}),
-    ...(Number.isSafeInteger(Number(row.port)) && Number(row.port) > 0 ? { port: Number(row.port) } : {}), updatedAt: String(row.updated_at) };
+    ...(Number.isSafeInteger(Number(row.port)) && Number(row.port) > 0 ? { port: Number(row.port) } : {}),
+    ...(typeof row.public_endpoint === "string" && row.public_endpoint ? { publicEndpoint: row.public_endpoint } : {}), updatedAt: String(row.updated_at) };
 }
 
 function assertCreateInput(input: CreateInteractiveInterfaceInput) {
@@ -203,7 +207,7 @@ export function setInteractiveInterfaceRuntimeSync(db: StateDatabase, input: Set
   assertRuntimeInput(input); const existing = db.query("SELECT generation FROM interactive_interface_runtime WHERE interface_id=?").get(input.interfaceId) as { generation?: number } | undefined;
   if (!db.query("SELECT id FROM interactive_interfaces WHERE id=?").get(input.interfaceId)) throw new Error("INTERACTIVE_INTERFACE_NOT_FOUND");
   if (existing && Number(input.generation) < Number(existing.generation)) throw new Error("INTERACTIVE_INTERFACE_STALE_GENERATION");
-  db.query("INSERT INTO interactive_interface_runtime(interface_id,generation,instance_ref,release_id,observed_status,runtime_error,next_wake_at,endpoint,port,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?) ON CONFLICT(interface_id) DO UPDATE SET generation=excluded.generation,instance_ref=excluded.instance_ref,release_id=excluded.release_id,observed_status=excluded.observed_status,runtime_error=excluded.runtime_error,next_wake_at=excluded.next_wake_at,endpoint=excluded.endpoint,port=excluded.port,updated_at=excluded.updated_at").run(input.interfaceId,input.generation,input.instanceRef ?? null,input.releaseId ?? null,input.observedStatus,input.runtimeError ?? null,input.nextWakeAt ?? null,input.endpoint ?? null,input.port ?? null,timestamp);
+  db.query("INSERT INTO interactive_interface_runtime(interface_id,generation,instance_ref,release_id,observed_status,runtime_error,next_wake_at,endpoint,port,public_endpoint,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(interface_id) DO UPDATE SET generation=excluded.generation,instance_ref=excluded.instance_ref,release_id=excluded.release_id,observed_status=excluded.observed_status,runtime_error=excluded.runtime_error,next_wake_at=excluded.next_wake_at,endpoint=excluded.endpoint,port=excluded.port,public_endpoint=excluded.public_endpoint,updated_at=excluded.updated_at").run(input.interfaceId,input.generation,input.instanceRef ?? null,input.releaseId ?? null,input.observedStatus,input.runtimeError ?? null,input.nextWakeAt ?? null,input.endpoint ?? null,input.port ?? null,input.publicEndpoint ?? null,timestamp);
   return { ...input, updatedAt: timestamp };
 }
 export async function setInteractiveInterfaceRuntimeAsync(db: AsyncStateDatabase, input: SetInteractiveInterfaceRuntimeInput, timestamp: string): Promise<InteractiveInterfaceRuntime> {
@@ -211,9 +215,9 @@ export async function setInteractiveInterfaceRuntimeAsync(db: AsyncStateDatabase
   if (!await db.query("SELECT id FROM interactive_interfaces WHERE id=?").get(input.interfaceId)) throw new Error("INTERACTIVE_INTERFACE_NOT_FOUND");
   if (existing && Number(input.generation) < Number(existing.generation)) throw new Error("INTERACTIVE_INTERFACE_STALE_GENERATION");
   const statement = db.dialect === "mysql"
-    ? "INSERT INTO interactive_interface_runtime(interface_id,generation,instance_ref,release_id,observed_status,runtime_error,next_wake_at,endpoint,port,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?) ON DUPLICATE KEY UPDATE generation=VALUES(generation),instance_ref=VALUES(instance_ref),release_id=VALUES(release_id),observed_status=VALUES(observed_status),runtime_error=VALUES(runtime_error),next_wake_at=VALUES(next_wake_at),endpoint=VALUES(endpoint),port=VALUES(port),updated_at=VALUES(updated_at)"
-    : "INSERT INTO interactive_interface_runtime(interface_id,generation,instance_ref,release_id,observed_status,runtime_error,next_wake_at,endpoint,port,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?) ON CONFLICT(interface_id) DO UPDATE SET generation=excluded.generation,instance_ref=excluded.instance_ref,release_id=excluded.release_id,observed_status=excluded.observed_status,runtime_error=excluded.runtime_error,next_wake_at=excluded.next_wake_at,endpoint=excluded.endpoint,port=excluded.port,updated_at=excluded.updated_at";
-  await db.query(statement).run(input.interfaceId,input.generation,input.instanceRef ?? null,input.releaseId ?? null,input.observedStatus,input.runtimeError ?? null,input.nextWakeAt ?? null,input.endpoint ?? null,input.port ?? null,timestamp); return { ...input, updatedAt: timestamp };
+    ? "INSERT INTO interactive_interface_runtime(interface_id,generation,instance_ref,release_id,observed_status,runtime_error,next_wake_at,endpoint,port,public_endpoint,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?) ON DUPLICATE KEY UPDATE generation=VALUES(generation),instance_ref=VALUES(instance_ref),release_id=VALUES(release_id),observed_status=VALUES(observed_status),runtime_error=VALUES(runtime_error),next_wake_at=VALUES(next_wake_at),endpoint=VALUES(endpoint),port=VALUES(port),public_endpoint=VALUES(public_endpoint),updated_at=VALUES(updated_at)"
+    : "INSERT INTO interactive_interface_runtime(interface_id,generation,instance_ref,release_id,observed_status,runtime_error,next_wake_at,endpoint,port,public_endpoint,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(interface_id) DO UPDATE SET generation=excluded.generation,instance_ref=excluded.instance_ref,release_id=excluded.release_id,observed_status=excluded.observed_status,runtime_error=excluded.runtime_error,next_wake_at=excluded.next_wake_at,endpoint=excluded.endpoint,port=excluded.port,public_endpoint=excluded.public_endpoint,updated_at=excluded.updated_at";
+  await db.query(statement).run(input.interfaceId,input.generation,input.instanceRef ?? null,input.releaseId ?? null,input.observedStatus,input.runtimeError ?? null,input.nextWakeAt ?? null,input.endpoint ?? null,input.port ?? null,input.publicEndpoint ?? null,timestamp); return { ...input, updatedAt: timestamp };
 }
 export { parseJsonValue };
 

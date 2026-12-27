@@ -13,10 +13,10 @@ function instance(releaseId: string, generation: number, port = 4100): Interacti
   };
 }
 
-function release(id: string) {
+function release(id: string, manifest: Record<string, unknown> = {}, interfaceId = "ui-supervisor") {
   return {
-    id, interfaceId: "ui-supervisor", sourceRef: "cas://sha256:" + "a".repeat(64), runtime: "bun" as const,
-    manifest: { entrypoint: "server.ts", healthPath: "/health" }, publishedBy: "test", publishedAt: new Date().toISOString(),
+    id, interfaceId, sourceRef: "cas://sha256:" + "a".repeat(64), runtime: "bun" as const,
+    manifest: { entrypoint: "server.ts", healthPath: "/health", ...manifest }, publishedBy: "test", publishedAt: new Date().toISOString(),
   };
 }
 
@@ -71,6 +71,36 @@ test("interactive interface supervisor records a stable blocked failure without 
     expect(app.store.getInteractiveInterface("ui-supervisor")?.runtime).toMatchObject({ observedStatus: "blocked", runtimeError: "INTERACTIVE_INTERFACE_HEALTH_FAILED", generation: 1, releaseId: "release-failed" });
     expect(app.store.getInteractiveInterface("ui-supervisor")?.runtime?.endpoint).toBeUndefined();
     expect(app.store.getInteractiveInterface("ui-supervisor")?.runtime?.port).toBeUndefined();
+    await supervisor.close();
+  } finally { app.store.close(); }
+});
+
+test("interactive interface supervisor persists an explicit public endpoint separately from its loopback health endpoint", async () => {
+  const app = createApp({ dbPath: ":memory:", dispatchWork: false });
+  try {
+    app.store.createInteractiveInterface({ id: "ui-public", name: "Public", status: "published", desiredStatus: "running", metadata: {} });
+    app.store.createInteractiveInterfaceRelease(release("release-public", { publicEndpoint: "https://ui.example.test/interfaces/public" }, "ui-public"));
+    const supervisor = new InteractiveInterfaceSupervisor({
+      store: app.store, root: ".", start: async input => ({ ...instance(input.release.id, input.generation, 4300 + input.generation), publicEndpoint: String(input.release.manifest.publicEndpoint) }),
+    });
+    const runtime = await supervisor.start("ui-public");
+    expect(runtime).toMatchObject({ observedStatus: "ready", endpoint: "http://127.0.0.1:4301", publicEndpoint: "https://ui.example.test/interfaces/public" });
+    expect(app.store.getInteractiveInterface("ui-public")?.runtime).toMatchObject({ observedStatus: "ready", endpoint: "http://127.0.0.1:4301", publicEndpoint: "https://ui.example.test/interfaces/public" });
+    await supervisor.stop("ui-public");
+    expect(app.store.getInteractiveInterface("ui-public")?.runtime?.publicEndpoint).toBeUndefined();
+    await supervisor.close();
+  } finally { app.store.close(); }
+});
+
+test("interactive interface supervisor rejects an insecure non-loopback public endpoint", async () => {
+  const app = createApp({ dbPath: ":memory:", dispatchWork: false });
+  try {
+    app.store.createInteractiveInterface({ id: "ui-public-invalid", name: "Public", status: "published", desiredStatus: "running", metadata: {} });
+    app.store.createInteractiveInterfaceRelease(release("release-public-invalid", { publicEndpoint: "http://ui.example.test/interfaces/public" }, "ui-public-invalid"));
+    const supervisor = new InteractiveInterfaceSupervisor({ store: app.store, root: ".", blob: { get: async () => new Uint8Array() } as any });
+    await supervisor.reconcile("ui-public-invalid");
+    expect(app.store.getInteractiveInterface("ui-public-invalid")?.runtime).toMatchObject({ observedStatus: "blocked", runtimeError: "INTERACTIVE_INTERFACE_MANIFEST_INVALID" });
+    expect(app.store.getInteractiveInterface("ui-public-invalid")?.runtime?.publicEndpoint).toBeUndefined();
     await supervisor.close();
   } finally { app.store.close(); }
 });

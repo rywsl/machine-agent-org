@@ -28,6 +28,7 @@ export type InteractiveInterfaceInstance = {
   generation: number;
   endpoint: string;
   port: number;
+  publicEndpoint?: string;
   alive(): Promise<boolean>;
   close(): Promise<void>;
 };
@@ -73,7 +74,19 @@ function fail(code: string, message: string, detail: Record<string, unknown> = {
   throw new FactoryError(code, message, detail);
 }
 
-function validateRelease(release: InteractiveInterfaceRelease): { entrypoint?: string; healthPath: string; port: number; image?: string } {
+function validatePublicEndpoint(value: string): string {
+  let url: URL;
+  try { url = new URL(value); } catch { fail("INTERACTIVE_INTERFACE_MANIFEST_INVALID", "交互界面用户访问地址无效"); }
+  if (!["https:", "http:"].includes(url.protocol) || url.username || url.password || url.search || url.hash || url.pathname === "") {
+    fail("INTERACTIVE_INTERFACE_MANIFEST_INVALID", "交互界面用户访问地址必须是无凭据的 HTTP(S) URL");
+  }
+  if (url.protocol === "http:" && !["localhost", "127.0.0.1", "[::1]"].includes(url.hostname)) {
+    fail("INTERACTIVE_INTERFACE_MANIFEST_INVALID", "非本机交互界面用户访问地址必须使用 HTTPS");
+  }
+  return url.href;
+}
+
+function validateRelease(release: InteractiveInterfaceRelease): { entrypoint?: string; healthPath: string; port: number; image?: string; publicEndpoint?: string } {
   const entrypoint = manifestString(release.manifest, "entrypoint");
   if (entrypoint !== undefined && !entrypointReference.test(entrypoint)) {
     fail("INTERACTIVE_INTERFACE_MANIFEST_INVALID", "交互界面入口必须是源码归档内的相对路径");
@@ -87,7 +100,8 @@ function validateRelease(release: InteractiveInterfaceRelease): { entrypoint?: s
   if (release.runtime === "container" && release.imageDigest && image && image.split("@").at(-1) !== release.imageDigest) {
     fail("INTERACTIVE_INTERFACE_MANIFEST_INVALID", "交互界面清单镜像摘要与发布摘要不一致");
   }
-  return { ...(entrypoint && { entrypoint }), healthPath, port: portValue(release.manifest.port, 3000), ...(image && { image }) };
+  const publicEndpoint = manifestString(release.manifest, "publicEndpoint");
+  return { ...(entrypoint && { entrypoint }), healthPath, port: portValue(release.manifest.port, 3000), ...(image && { image }), ...(publicEndpoint && { publicEndpoint: validatePublicEndpoint(publicEndpoint) }) };
 }
 
 async function allocateLocalPort(): Promise<number> {
@@ -182,7 +196,7 @@ async function startLocalBunInteractiveInterface(options: InteractiveInterfaceSu
   try {
     await child.ready();
     await waitForHealth(clock, () => child.alive(), endpoint, manifest.healthPath);
-    return ownedProcessInstance(child, directory, endpoint, manifest.healthPath, port, localInstanceRef(input.interfaceId, input.release.id, input.generation), input.release.id, input.generation);
+    return { ...ownedProcessInstance(child, directory, endpoint, manifest.healthPath, port, localInstanceRef(input.interfaceId, input.release.id, input.generation), input.release.id, input.generation), ...(manifest.publicEndpoint ? { publicEndpoint: manifest.publicEndpoint } : {}) };
   } catch (error) {
     child.stop();
     await child.wait().catch(() => undefined);
@@ -212,6 +226,7 @@ async function startContainerInteractiveInterface(options: InteractiveInterfaceS
   try {
     await waitForHealth(clock, () => sandbox.alive ? sandbox.alive() : true, endpoint, manifest.healthPath);
     return { instanceRef: localInstanceRef(input.interfaceId, input.release.id, input.generation), releaseId: input.release.id, generation: input.generation, endpoint, port,
+      ...(manifest.publicEndpoint ? { publicEndpoint: manifest.publicEndpoint } : {}),
       alive: async () => Boolean((!sandbox.alive || await sandbox.alive()) && await healthy(endpoint, manifest.healthPath)), close: () => sandbox.close() };
   } catch (error) {
     await sandbox.close().catch(() => undefined);
@@ -275,7 +290,7 @@ export class InteractiveInterfaceSupervisor {
     }
     if (current && current.releaseId === release.id && current.generation === persisted?.generation && await current.instance.alive()) {
       return this.setRuntime({ interfaceId: id, generation: current.generation, releaseId: current.releaseId, instanceRef: current.instance.instanceRef,
-        observedStatus: "ready", endpoint: current.instance.endpoint, port: current.instance.port });
+        observedStatus: "ready", endpoint: current.instance.endpoint, port: current.instance.port, ...(current.instance.publicEndpoint ? { publicEndpoint: current.instance.publicEndpoint } : {}) });
     }
     if (current) {
       await this.setRuntime({ interfaceId: id, generation: current.generation, releaseId: current.releaseId, observedStatus: "stopping" });
@@ -293,7 +308,7 @@ export class InteractiveInterfaceSupervisor {
         return latest?.runtime;
       }
       this.instances.set(id, { releaseId: release.id, generation, instance });
-      return this.setRuntime({ interfaceId: id, generation, releaseId: release.id, instanceRef: instance.instanceRef, observedStatus: "ready", endpoint: instance.endpoint, port: instance.port });
+      return this.setRuntime({ interfaceId: id, generation, releaseId: release.id, instanceRef: instance.instanceRef, observedStatus: "ready", endpoint: instance.endpoint, port: instance.port, ...(instance.publicEndpoint ? { publicEndpoint: instance.publicEndpoint } : {}) });
     } catch (error) {
       const runtimeError = error instanceof FactoryError ? error.code : "INTERACTIVE_INTERFACE_RUNTIME_FAILED";
       return this.setRuntime({ interfaceId: id, generation, releaseId: release.id, observedStatus: "blocked", runtimeError });

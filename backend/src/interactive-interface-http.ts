@@ -279,6 +279,7 @@ export function interactiveInterfaceSnapshot(projection: InteractiveInterfacePro
     observed,
     ...(projection.activeReleaseId && { releaseId: projection.activeReleaseId }),
     generation: runtime ? String(runtime.generation) : "0",
+    ...(runtime?.observedStatus === "ready" && runtime.publicEndpoint ? { publicEndpoint: runtime.publicEndpoint } : {}),
     bindings,
     state: projection.metadata,
     updatedAt: runtime?.updatedAt ?? projection.updatedAt,

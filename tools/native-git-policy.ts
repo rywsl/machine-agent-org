@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
+import { fileURLToPath } from "node:url";
 import { listFiles } from "../backend/mrl/factory/paths";
 
 /**
@@ -48,7 +49,7 @@ export function nativeGitPolicyProblems(root: string): string[] {
 export const nativeGitPolicyRules = rules.map(({ name, message }) => ({ name, message }));
 
 if (import.meta.main) {
-  const root = new URL("..", import.meta.url).pathname.replace(/^\/(?:[A-Za-z]):/, (value) => value.slice(1));
+  const root = fileURLToPath(new URL("..", import.meta.url));
   const problems = nativeGitPolicyProblems(root);
   if (problems.length) {
     console.error(problems.join("\n"));

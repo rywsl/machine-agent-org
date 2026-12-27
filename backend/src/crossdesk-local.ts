@@ -12,7 +12,7 @@ export function desktopPlatformTitle(platform = process.platform) {
 }
 export type ControlGeometry={role:string;box:number[];enabled:boolean;checked?:boolean};
 export type CheckboxEnable={type:"enable_checkbox";box:[number,number,number,number]};
-type Reply = { status?:string; elements?:unknown; ok:boolean; epoch:number; writer?:string; frame?:number; format?:string; width?:number; height?:number; pixels?:string };
+type Reply = { status?:string; selectionPending?:boolean; selectionArmed?:boolean; selectionError?:string; elements?:unknown; ok:boolean; epoch:number; writer?:string; frame?:number; format?:string; width?:number; height?:number; pixels?:string };
 export type DesktopFrame = { elements?:ControlGeometry[]; width:number; height:number; frame:number; pixels:Uint8Array; generation:string };
 export type DesktopCommand = (op:string, args:Record<string,unknown>) => Promise<Reply>;
 export type DesktopTab = {accountId:string; id:string; title:string; url:string; desktop:true};
@@ -34,6 +34,7 @@ export type DesktopControl = {
   applicationCatalog?: CrossDeskApplicationCatalog;
   applicationBinding?: () => DesktopApplicationBinding;
   relay?(request:Record<string,unknown>):Promise<Record<string,unknown>>;
+  select?():Promise<void>;
   enable():Promise<void>;
   disable(failed?:boolean):Promise<void>;
 };
@@ -196,10 +197,11 @@ function wire(input:BrowserInput | {type:"clipboard";action:"paste";text:string}
 }
 
 export class LocalDesktop {
-  private mode: "off"|"connecting"|"watch"|"paused"|"failed" = "off";
+  private mode: "off"|"connecting"|"selecting"|"watch"|"paused"|"failed" = "off";
   private generation = "";
   private pipe?: Pipe;
   private connecting?: Promise<void>;
+  private selecting?: Promise<void>;
   private tail:Promise<unknown> = Promise.resolve();
   private epoch = 1;
   private seq = 0;
@@ -465,6 +467,35 @@ export class LocalDesktop {
     return this.connecting = work;
   }
 
+  select() {
+    if (this.mode === "watch" || this.mode === "paused") return Promise.resolve();
+    if (this.mode !== "selecting") return Promise.reject(new FactoryError("CROSSDESK_WINDOW_SELECTION_REQUIRED", "请先开启桌面，再在 MAO 中确认要共享的窗口"));
+    if (this.selecting) return this.selecting;
+    const generation = this.generation;
+    const work = this.serial(async () => {
+      const reply = await this.send("select");
+      if (reply.selectionPending === true) {
+        this.changed();
+        if (reply.selectionError) throw new FactoryError("CROSSDESK_WINDOW_SELECTION_REQUIRED", "窗口选择未完成，请切换到目标窗口并按 Ctrl+Shift+F10 后重试");
+        return;
+      }
+      if (this.generation !== generation) throw unavailable();
+      this.mode = "watch";
+      await this.read();
+      await this.deviceLease?.start();
+      if (this.runtimeLifecycleStarted && this.runtimeLifecycleHook) await this.runtimeLifecycleHook("ready");
+      this.changed();
+    }).catch(async error => {
+      if (error instanceof FactoryError && error.code === "CROSSDESK_WINDOW_SELECTION_REQUIRED") {
+        this.changed();
+        throw error;
+      }
+      if (this.generation === generation) await this.disable(true);
+      throw error instanceof FactoryError ? error : unavailable();
+    }).finally(() => { if (this.selecting === work) this.selecting = undefined; });
+    return this.selecting = work;
+  }
+
   private async start(generation:string) {
     const lifecycleHook = this.runtimeLifecycleHook;
     if (!lifecycleHook) throw new FactoryError("MACHINE_RUNTIME_LIFECYCLE_REQUIRED", "本机桌面必须绑定 Machine 生命周期监管器");
@@ -476,10 +507,15 @@ export class LocalDesktop {
       const pipe = this.pipe = this.launch(path);
       pipe.setApplicationProvider?.((request) => this.applicationProviderRequest(request));
       void pipe.exited.finally(() => { if (this.pipe === pipe) void this.disable(true); });
-      const bound = await pipe.send("bind",{protocol:crossDeskProtocol,human:true,agent:this.agentAllowed});
+      const bound = await pipe.send("bind",{protocol:crossDeskProtocol,human:true,agent:this.agentAllowed,selection:"web"});
       if (this.pipe !== pipe || bound.epoch !== 1) throw unavailable();
       this.epoch = 1;
       this.seq = 0;
+      if (bound.selectionPending === true) {
+        this.mode = "selecting";
+        this.changed();
+        return;
+      }
       this.mode = "watch";
       await this.frame();
       if (this.pipe !== pipe) throw unavailable();
@@ -504,6 +540,7 @@ export class LocalDesktop {
     this.token = undefined;
     this.last = undefined;
     this.connecting = undefined;
+    this.selecting = undefined;
     this.capture = undefined;
     this.applicationProviders.clear();
     clearInterval(this.pulse);

@@ -93,6 +93,7 @@
 - 实现：`backend/src/browser-workbench.ts#BrowserWorkbench`
 - 实现：`backend/src/browser-control.ts#BrowserControl`
 - 实现：`backend/src/crossdesk-release.ts#CrossDeskRelease`
+- 实现：`backend/src/crossdesk-dev-release.ts#prepareLocalCrossDeskRelease`
 - 实现：`backend/src/crossdesk-device-registry.ts#CrossDeskDeviceRegistry`
 - 实现：`backend/src/crossdesk-release.ts#preflightHost`
 - 实现：`backend/src/crossdesk-mcu.ts#crossDeskMcu`
@@ -210,7 +211,7 @@ Operator 将 `browser.research.open` 返回的 `id` 作为后续操作的 `sessi
 
 人工接管先等待标签串行队列，确认后才签发租约。心跳每 8 秒续期，30 秒无续期即停写。导航、关闭、键鼠、中文输入、上传分块和弹窗答复都要持有效授权。失焦清理已按下的键鼠，隐藏、换页或断线撤回本连接的控制权并保留持久暂停。手势结束没有自动交还。重新接管后须明确交还，旧的 Agent 令牌始终失效。交还后重新取得标签控制权与业务效果核对是独立步骤，不能据此重放未知效果。
 
-本机 Windows 窗口的开关使用独立的管理员入口 `POST /api/v1/browser/desktop`，只接受布尔 enabled。要求有效来源并禁止邮箱请求。首次准备本机桌面时，服务端在隐藏的平台业务系统中幂等创建 Machine 和 `kind=desktop` 运行生命周期。`MAO_DESKTOP_MACHINE_ID` 可指定身份，缺少时使用稳定的 `desktop.local`。签名发行清单已配置时服务启动入口默认恢复本机桌面，`MAO_DESKTOP_AUTOSTART=1` 强制恢复，`MAO_DESKTOP_AUTOSTART=0` 关闭自动恢复，设置中的显式关闭会持久化。未开启时不访问制品源、缓存或宿主进程。宿主校验可信公钥对规范 JSON 清单的签名及系统、架构、协议、长度和摘要。并发开启合并，撤销使所有未完成的启动回调失效。启用后父子进程使用匿名管道，受控端在本机选择和确认单个窗口并能独立停止共享。关闭、断开和进程重启会保留可恢复的 Machine 生命周期状态。启用请求会等待本机启用完成，失败时返回受限的稳定错误码、可执行的处理说明和当前桌面状态，网页端保留状态并提供重试。远端桌面启用失败不会掩盖本机失败，也不会阻断其他健康桌面。
+本机 Windows 窗口的开关使用独立的管理员入口 `POST /api/v1/browser/desktop`，只接受布尔 enabled。要求有效来源并禁止邮箱请求。首次准备本机桌面时，服务端在隐藏的平台业务系统中幂等创建 Machine 和 `kind=desktop` 运行生命周期。`MAO_DESKTOP_MACHINE_ID` 可指定身份，缺少时使用稳定的 `desktop.local`。本机桌面默认懒启动，只有管理员点击开启或调用该入口时才准备发行配置、校验并启动 Host。服务启动时不访问制品源、生成本地开发发行清单、启动宿主或采集画面。`MAO_DESKTOP_AUTOSTART=1` 显式启用启动时恢复，`MAO_DESKTOP_AUTOSTART=0` 保持懒启动。Windows Host 绑定后进入 `selection_pending`。第一次调用 `POST /api/v1/browser/desktop/select` 只会准备本机 `Ctrl+Shift+F10` 热键，管理员切换到目标窗口后按下该热键，再次调用该入口完成选择。Host 在本机进程内复核前台窗口、进程、线程和创建时间，父端永远不提交 HWND 或窗口清单。宿主校验可信公钥对规范 JSON 清单的签名及系统、架构、协议、长度和摘要。并发开启合并，撤销使所有未完成的启动回调失效。启用后父子进程使用匿名管道，受控端能在 MAO Web 中确认单个窗口并能通过 Ctrl+Shift+F12 在本机独立停止共享。关闭、断开和进程重启会保留可恢复的 Machine 生命周期状态。启用请求会等待本机启用完成，失败时返回受限的稳定错误码、可执行的处理说明和当前桌面状态，网页端保留状态并提供重试。远端桌面启用失败不会掩盖本机失败，也不会阻断其他健康桌面。
 
 使用 crossDeskMcu 时，授权回调绑定业务、工位、尝试、来源和权限代次。观察不申请输入。Windows 受控端按显式请求收集同进程可见子控件类型、相对位置和启用状态，最多 256 个。不查询控件名称、内容和系统句柄，不向 Agent 发布原始像素。密码输入框不进入控件列表，窗口图像仍可能包含敏感信息。仅同序号独立新鲜帧允许关联。交并比达到 0.8 且双向唯一的相容记录可补充视觉区域。歧义单列，保留模型下标，结构单独不能提供输入权。无标注视觉对象的空来源、零组号和否定的可选标记可以省略，保留权限和所有非默认事实。
 
@@ -361,6 +362,9 @@ MAO 持有标签页、租约和长期经验。同步和异步仓储共用 `ui_ex
 
 ## 7. 验收测试
 
+- 验收：`backend/tests/crossdesk-dev-release.test.ts#local development release is signed from the detected host and remains stable`
+- 验收：`backend/tests/crossdesk-dev-release.test.ts#CrossDesk release can stage an explicitly trusted local file envelope`
+
 - 验收：`backend/tests/crossdesk-local.test.ts#signed host upgrades preflight before activation and only fall back to a freshly authorized digest`
 - 验收：`backend/tests/crossdesk-local.test.ts#the distribution binary can pass preflight without opening a desktop session`
 
@@ -368,6 +372,7 @@ MAO 持有标签页、租约和长期经验。同步和异步仓储共用 `ui_ex
 - 验收：`backend/tests/crossdesk-local.test.ts#the native MCU model observes an authorized CrossDesk window and retains geometric controls`
 
 - 验收：`backend/tests/crossdesk-local.test.ts#desktop installation is opt-in, coalesced, pinned to the platform and cancelled by revocation`
+- 验收：`backend/tests/crossdesk-local.test.ts#desktop selection stays pending until the parent confirms the foreground window`
 - 验收：`backend/tests/crossdesk-local.test.ts#a desktop-only workbench streams a real frame format, gates input on source confirmation and pauses on viewer loss`
 - 验收：`backend/tests/crossdesk-local.test.ts#desktop takeover invalidates the old MCU source and requires a new observation before agent input`
 

@@ -12,6 +12,7 @@ export * from "./acp";
 export * from "./foreman";
 export * from "./operator";
 export * from "./storage";
+export * from "./crossdesk-dev-release";
 // The Bun control plane exposes the MRL boundary so business projections and
 // Foreman adapters can validate predicates without importing the Python tree.
 export * from "../mrl";
@@ -37,7 +38,11 @@ import { startAsyncServer } from "./async-server";
 if (import.meta.main) {
   // MAO_ASYNC_SQL selects the Promise-only control plane and its built-in
   // Foreman, Operator and Registry workers.
-  const app = controlPlaneMode() === "async" ? await startAsyncServer() : startServer();
+  const { resolve } = await import("node:path");
+  const { prepareLocalCrossDeskRelease } = await import("./crossdesk-dev-release");
+  const storageRoot = resolve(process.env.FACTORY_ROOT ?? ".factory");
+  const options = { crossdeskRelease: () => prepareLocalCrossDeskRelease(storageRoot) };
+  const app = controlPlaneMode() === "async" ? await startAsyncServer(options) : startServer(options);
   console.log(`backend listening on ${app.server.url}`);
 }
 

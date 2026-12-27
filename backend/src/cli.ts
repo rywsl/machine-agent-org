@@ -39,6 +39,7 @@ import { managementCapabilities, managementCapabilityDocument } from "./manageme
 import { generateReleaseSigningKeyPair, signReleaseManifest, verifyReleaseManifest } from "./release-signing";
 import { Mcp2CliLedger, type Mcp2CliPrincipalRole } from "./mcp2cli-ledger";
 import { ManagedDatabase } from "./sqlite";
+import { prepareLocalCrossDeskRelease } from "./crossdesk-dev-release";
 export { CliUsageError } from "./station-cli";
 
 const redactText = (text: string) => text.replace(/(api[_-]?key|secret|token|password|authorization|cookie)\s*[:=]\s*\S+/gi, (match) => `${match.split(/[:=]/, 1)[0]}=[REDACTED]`);
@@ -646,12 +647,14 @@ async function runCommand(argv: string[]): Promise<number> {
     const config = resolveStorageProviderConfig(process.env);
     requireAsyncRemoteProductionState();
     const options = { port: Number(process.env.PORT ?? 3000), hostname: command === "web" ? "127.0.0.1" : undefined };
+    const storageRoot = resolve(process.env.FACTORY_ROOT ?? ".factory");
+    const releaseOptions = { crossdeskRelease: () => prepareLocalCrossDeskRelease(storageRoot) };
     if (config.state !== "sqlite" || process.env.MAO_ASYNC_SQL === "1") {
-      const started = await startAsyncServer(options);
+      const started = await startAsyncServer({ ...options, ...releaseOptions });
       console.log(cliText("listeningAsync", String(started.server.url)));
       return 0;
     }
-    const started = startServer(options);
+    const started = startServer({ ...options, ...releaseOptions });
     console.log(cliText("listening", String(started.server.url)));
     return 0;
   }

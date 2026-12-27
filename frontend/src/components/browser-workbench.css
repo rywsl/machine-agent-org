@@ -1,6 +1,7 @@
 .browser-monitor-icon{display:inline-block;width:1.18em;height:.82em;border:1.6px solid currentColor;border-radius:3px;position:relative;margin:0 .06em .18em;vertical-align:middle}
 .browser-monitor-icon::after{content:"";position:absolute;left:28%;right:28%;bottom:-.3em;height:.12em;background:currentColor;border-radius:2px}
 .browser-monitor-icon::before{content:"";position:absolute;left:46%;bottom:-.25em;height:.2em;border-left:1.6px solid currentColor}
+.desktop-workstation-icon{display:inline-block;width:1.25em;height:1.25em;flex:none;vertical-align:middle}
 .browser-setting,.browser-accounts,.browser-toolbar,.browser-auth-strip,.browser-page form{display:flex;align-items:center;gap:12px}
 .browser-setting{min-height:58px;padding:4px 0;flex-wrap:wrap}
 .browser-setting-child { display:flex; align-items:center; justify-content:space-between; gap:12px; margin-left:52px; padding:12px 0 4px; border-top:1px solid var(--border-subtle); font-size:14px; }
@@ -27,7 +28,7 @@ button.browser-switch:hover:enabled { box-shadow: var(--control-ring); }
 }
 .browser-titlebar { height: 64px; flex: none; display: flex; gap: 10px; align-items: center; padding-right: 150px; }
 .browser-titlebar h1 { margin: 0; font-size: 16px; font-weight: 600; color: var(--text-secondary); }
-.browser-titlebar .browser-monitor-icon { color: var(--accent-primary); }
+.browser-titlebar :is(.browser-monitor-icon,.desktop-workstation-icon) { color: var(--accent-primary); }
 .browser-page button { font-family: inherit; }
 .browser-page button:focus-visible { outline: 2px solid var(--accent-primary); outline-offset: -2px; }
 .browser-back, .browser-tab-add, .browser-tab-close, .browser-omnibox button {

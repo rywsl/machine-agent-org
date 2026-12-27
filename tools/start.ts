@@ -1,6 +1,7 @@
 import { cliText } from "../backend/src/cli-messages";
 import { existsSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { prepareLocalCrossDeskRelease } from "../backend/src/crossdesk-dev-release";
 
 const root = resolve(import.meta.dir, "..");
 
@@ -20,6 +21,8 @@ export async function prepareFactory() {
 if (import.meta.main) {
   await prepareFactory();
   const { controlPlaneMode, startServer, startAsyncServer } = await import("../backend/src/index");
-  const app = controlPlaneMode() === "async" ? await startAsyncServer() : startServer();
+  const storageRoot = resolve(process.env.FACTORY_ROOT ?? join(root, ".factory"));
+  const options = { crossdeskRelease: () => prepareLocalCrossDeskRelease(storageRoot) };
+  const app = controlPlaneMode() === "async" ? await startAsyncServer(options) : startServer(options);
   console.log(`MAO ${app.server.url}`);
 }

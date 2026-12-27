@@ -1,0 +1,79 @@
+import { createPublicKey, generateKeyPairSync, sign, verify } from "node:crypto";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { expect, test } from "bun:test";
+import { canonicalBytes, digestBytes } from "../src/legacy/foundation";
+import { CrossDeskRelease, crossDeskProtocol, type HostRelease } from "../src/crossdesk-release";
+import { prepareLocalCrossDeskRelease } from "../src/crossdesk-dev-release";
+
+test("local development release is signed from the detected host and remains stable", () => {
+  const root = mkdtempSync(join(tmpdir(), "mao-crossdesk-dev-release-"));
+  try {
+    const host = join(root, "mao-crossdesk-host.exe");
+    writeFileSync(host, Buffer.from("real host build"));
+    const env = { MAO_CROSSDESK_DEV_HOST: host, MAO_CROSSDESK_DEV_SOURCE: "0123456789012345678901234567890123456789" };
+    const first = prepareLocalCrossDeskRelease(join(root, "state"), env);
+    expect(first).toMatchObject({ requireChannel: true, allowLocalFiles: true });
+    const envelope = JSON.parse(readFileSync(fileURLToPath(first!.manifest), "utf8")) as { manifest: HostRelease; signature: string; url: string };
+    expect(envelope.url).toBe(pathToFileURL(host).href);
+    expect(envelope.manifest).toMatchObject({ component: "host", protocol: crossDeskProtocol, digest: digestBytes(Buffer.from("real host build")) });
+    expect(verify(null, canonicalBytes(envelope.manifest), createPublicKey(first!.publicKey), Buffer.from(envelope.signature, "base64"))).toBe(true);
+    const second = prepareLocalCrossDeskRelease(join(root, "state"), env);
+    const repeat = JSON.parse(readFileSync(fileURLToPath(second!.manifest), "utf8")) as { signature: string };
+    expect(repeat.signature).toBe(envelope.signature);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("local development auto-config is disabled for production and refreshes a moved host URL", () => {
+  const root = mkdtempSync(join(tmpdir(), "mao-crossdesk-dev-release-policy-"));
+  try {
+    const host = join(root, "host-a.exe"), moved = join(root, "host-b.exe");
+    writeFileSync(host, Buffer.from("same host bytes"));
+    writeFileSync(moved, Buffer.from("same host bytes"));
+    const source = "0123456789012345678901234567890123456789";
+    expect(prepareLocalCrossDeskRelease(join(root, "state"), { MAO_CROSSDESK_DEV_HOST: host, MAO_CROSSDESK_DEV_SOURCE: source, MAO_STORAGE_MODE: "production" })).toBeUndefined();
+    const first = prepareLocalCrossDeskRelease(join(root, "state"), { MAO_CROSSDESK_DEV_HOST: host, MAO_CROSSDESK_DEV_SOURCE: source });
+    const second = prepareLocalCrossDeskRelease(join(root, "state"), { MAO_CROSSDESK_DEV_HOST: moved, MAO_CROSSDESK_DEV_SOURCE: source });
+    const envelope = JSON.parse(readFileSync(fileURLToPath(second!.manifest), "utf8")) as { url: string };
+    expect(first).toBeDefined();
+    expect(envelope.url).toBe(pathToFileURL(moved).href);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("CrossDesk release can stage an explicitly trusted local file envelope", async () => {
+  const root = mkdtempSync(join(tmpdir(), "mao-crossdesk-local-file-"));
+  try {
+    const host = join(root, "host.exe");
+    const bytes = Buffer.from("signed local host");
+    writeFileSync(host, bytes);
+    const keys = generateKeyPairSync("ed25519", {
+      publicKeyEncoding: { type: "spki", format: "pem" },
+      privateKeyEncoding: { type: "pkcs8", format: "pem" },
+    });
+    const manifest: HostRelease = {
+      component: "host", platform: process.platform, arch: process.arch === "arm64" ? "arm64" : process.arch === "ia32" ? "ia32" : "x64",
+      version: "local-test", source: "0123456789012345678901234567890123456789", protocol: crossDeskProtocol,
+      digest: digestBytes(bytes), size: bytes.length, channel: { sequence: 1, expiresAt: "2099-01-01T00:00:00.000Z" },
+    };
+    const envelope = join(root, "manifest.json");
+    writeFileSync(envelope, JSON.stringify({ manifest, signature: sign(null, canonicalBytes(manifest), keys.privateKey).toString("base64"), url: pathToFileURL(host).href }));
+    let resolved = 0;
+    const installedRelease = new CrossDeskRelease(() => {
+      resolved++;
+      return { key: keys.publicKey, manifest: pathToFileURL(envelope).href,
+        cache: join(root, "cache"), requireChannel: true, allowLocalFiles: true };
+    }, async () => {});
+    expect(resolved).toBe(0);
+    const installed = await installedRelease.enable();
+    expect(resolved).toBeGreaterThan(0);
+    expect(readFileSync(installed)).toEqual(bytes);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});

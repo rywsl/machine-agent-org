@@ -11,7 +11,15 @@ export type HostRelease = {
   protocol: string; digest: string; size: number;
   channel?:{sequence:number;expiresAt:string;fallbackDigest?:string};
 };
-type Settings = { key: string; manifest: string; cache: string; requireChannel?:boolean };
+export type CrossDeskReleaseConfig = {
+  publicKey: string;
+  manifest: string;
+  requireChannel?: boolean;
+  cache?: string;
+  allowLocalFiles?: boolean;
+};
+export type CrossDeskReleaseConfigSource = CrossDeskReleaseConfig | (() => CrossDeskReleaseConfig | undefined);
+type Settings = { key: string; manifest: string; cache: string; requireChannel?:boolean; allowLocalFiles?:boolean };
 type Signed = {manifest:HostRelease;signature:string};
 type Health = (path:string,signal:AbortSignal)=>Promise<void>;
 export async function preflightHost(path:string,signal:AbortSignal) {
@@ -54,8 +62,20 @@ function approved(manifest: HostRelease, signature: string, key: string) {
       || !Number.isSafeInteger(manifest.size) || manifest.size <= 0 || manifest.size > 128 * 1024 * 1024) throw invalid();
 }
 
-async function download(value: string, limit: number, signal: AbortSignal) {
+async function download(value: string, limit: number, signal: AbortSignal, allowLocalFiles = false) {
   const url = new URL(value);
+  if (url.protocol === "file:") {
+    if (!allowLocalFiles || url.username || url.host && url.host !== "localhost" || url.search || url.hash) throw invalid();
+    let path: string;
+    try {
+      path = decodeURIComponent(url.pathname);
+      if (process.platform === "win32" && /^\/[A-Za-z]:\//.test(path)) path = path.slice(1);
+      if (!path) throw new Error("empty file URL");
+    } catch { throw invalid(); }
+    const bytes = readFileSync(path);
+    if (bytes.length > limit) throw invalid();
+    return bytes as Uint8Array;
+  }
   if (url.username || url.password || url.hash || (url.protocol !== "https:" &&
     !(url.protocol === "http:" && ["127.0.0.1", "[::1]"].includes(url.hostname)))) throw invalid();
   const response = await fetch(url, { redirect:"error", signal:AbortSignal.any([signal, AbortSignal.timeout(60_000)]) });
@@ -100,8 +120,9 @@ export class CrossDeskRelease {
   }
 
   private async install(signal: AbortSignal) {
-    const { key, manifest: address, cache,requireChannel } = this.settings();
-    const raw = await download(address, 32 * 1024, signal);
+    const settings = this.settings();
+    const { key, manifest: address, cache,requireChannel,allowLocalFiles } = settings;
+    const raw = await download(address, 32 * 1024, signal, allowLocalFiles);
     const { manifest, signature, url } = JSON.parse(new TextDecoder().decode(raw)) as {manifest:HostRelease;signature:string;url:string};
     approved(manifest, signature, key);
     signal.throwIfAborted();
@@ -109,7 +130,7 @@ export class CrossDeskRelease {
     const selected=join(cache,"channel.sqlite");
     if(!channel){
       if(requireChannel || existsSync(selected))throw invalid();
-      return this.stage(manifest,cache,url,signal);
+      return this.stage(manifest,cache,url,signal,allowLocalFiles);
     }
     if(Object.keys(channel).some(field=>!["sequence","expiresAt","fallbackDigest"].includes(field)) ||
       !Number.isSafeInteger(channel.sequence) || channel.sequence<1 || typeof channel.expiresAt!=="string" ||
@@ -152,7 +173,7 @@ export class CrossDeskRelease {
       const allowed=prior && prior.manifest.digest===channel.fallbackDigest ? prior:undefined;
       save(allowed);
       const verifyCached=async (item:HostRelease,link?:string)=>{
-        const path=await this.stage(item,cache,link,signal);
+        const path=await this.stage(item,cache,link,signal,allowLocalFiles);
         await this.probe(path,signal);
         if(!this.valid(path,item))throw invalid();
         return path;
@@ -177,14 +198,14 @@ export class CrossDeskRelease {
     return info.isFile() && info.nlink === 1 && info.size === manifest.size && digestFileSync(path) === manifest.digest;
   }
 
-  private async stage(manifest:HostRelease,cache:string,url:string|undefined,signal:AbortSignal) {
+  private async stage(manifest:HostRelease,cache:string,url:string|undefined,signal:AbortSignal,allowLocalFiles = false) {
     const directory = join(cache, manifest.digest.slice(7));
     const path = join(directory, process.platform === "win32" ? "mao-crossdesk-host.exe" : "mao-crossdesk-host");
     if (existsSync(directory) && !lstatSync(directory).isDirectory())throw invalid();
     const valid = () => this.valid(path,manifest);
     if (valid()) return path;
     if (!url) throw invalid();
-    const bytes = await download(url, manifest.size, signal);
+    const bytes = await download(url, manifest.size, signal, allowLocalFiles);
     signal.throwIfAborted();
     if (bytes.length !== manifest.size || digestBytes(bytes) !== manifest.digest) throw invalid();
     mkdirSync(directory, {recursive:true, mode:0o700});
@@ -203,12 +224,15 @@ export class CrossDeskRelease {
   }
 }
 
-export function hostRelease(root: string, env: NodeJS.ProcessEnv, configured?: { publicKey: string; manifest: string; requireChannel?: boolean }) {
+export function hostRelease(root: string, env: NodeJS.ProcessEnv, configured?: CrossDeskReleaseConfigSource) {
   return new CrossDeskRelease(() => {
-    const keyPath = configured?.publicKey ?? env.MAO_CROSSDESK_PUBLIC_KEY;
-    const manifest = configured?.manifest ?? env.MAO_CROSSDESK_MANIFEST;
+    const resolved = typeof configured === "function" ? configured() : configured;
+    const keyPath = resolved?.publicKey ?? env.MAO_CROSSDESK_PUBLIC_KEY;
+    const manifest = resolved?.manifest ?? env.MAO_CROSSDESK_MANIFEST;
     if (!keyPath || !manifest) throw invalid();
-    return { key: configured ? keyPath : readFileSync(keyPath,"utf8"), manifest,
-      cache:join(root,"crossdesk","releases"),requireChannel:configured?.requireChannel ?? true };
+    return { key: resolved ? keyPath : readFileSync(keyPath,"utf8"), manifest,
+      cache:resolved?.cache ?? join(root,"crossdesk","releases"),
+      requireChannel:resolved?.requireChannel ?? true,
+      allowLocalFiles:resolved?.allowLocalFiles === true };
   });
 }

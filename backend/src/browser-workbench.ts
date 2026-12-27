@@ -21,6 +21,7 @@ const workbenchHidden = () => json({code:"BROWSER_WORKBENCH_HIDDEN",error:"浏�
 const desktopEnableMessages: Record<string,string> = {
   MACHINE_RUNTIME_LIFECYCLE_REQUIRED: "本机桌面尚未绑定可用的 desktop Machine 运行生命周期，请先登记并启用该 Machine 后重试",
   CROSSDESK_RELEASE_INVALID: "桌面组件发行清单或签名校验失败，请检查受信发行配置后重试",
+  CROSSDESK_WINDOW_SELECTION_REQUIRED: "选择未完成，请切到目标窗口并按 Ctrl+Shift+F10 后再点完成选择",
   CROSSDESK_DEVICE_INVALID: "桌面设备配置无效，请检查设备登记信息后重试",
   CROSSDESK_DEVICE_REGISTRATION_FAILED: "桌面设备登记失败，请检查引导地址和一次性凭据后重试",
   CROSSDESK_DEVICE_NOT_FOUND: "桌面设备已撤销或不存在，请重新登记设备后重试",
@@ -70,8 +71,7 @@ export class BrowserWorkbench {
       if (this.stopped) return;
       this.showWorkbench = saved?.value.showWorkbench === true;
       if (saved?.value.enabled === true) chrome.setEnabled(true);
-      const desktopEnabled = saved?.value.desktopEnabled;
-      if (options.desktop && (desktopEnabled === true || desktopEnabled === undefined && options.desktopAutoStart === true)) {
+      if (options.desktop && options.desktopAutoStart === true) {
         if (options.desktopReady) await options.desktopReady().catch(() => undefined);
         if (!this.stopped) await options.desktop.enable().catch(() => undefined);
       }
@@ -412,6 +412,16 @@ export class BrowserWorkbench {
         try {
           await this.options.desktopReady?.();
           await this.options.desktop.enable();
+          return json({ desktop:this.options.desktop.status() });
+        } catch (error) {
+          return json({ ...desktopEnableError(error), desktop:this.options.desktop.status() }, 409);
+        }
+      }
+      if (op === "desktop" && id === "select" && method === "POST") {
+        if (!this.options.desktop?.select || !browserOrigin || this.stopped) return denied();
+        await body();
+        try {
+          await this.options.desktop.select();
           return json({ desktop:this.options.desktop.status() });
         } catch (error) {
           return json({ ...desktopEnableError(error), desktop:this.options.desktop.status() }, 409);

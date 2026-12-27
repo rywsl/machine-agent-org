@@ -127,8 +127,17 @@ export const reserved=(task:Allocation)=>assigned.includes(task.state)||!!task.h
 
 export function localCapacity(): Capacity {
   const api = os as typeof os & { availableParallelism():number; totalmem():number };
-  const capabilities = ["cas.verify", "machine.bun", "machine.checkpoint.v1"];
-  for (const name of ["git","podman","kiri","chromium","google-chrome","chrome","codex","claude","kimi","qwen","agy","pi","dsh-acp","zcode"]) {
+  // Git is provided by the built-in TypeScript engine. It must not be inferred
+  // from PATH because production images intentionally omit native Git.
+  const capabilities = [
+    "cas.verify",
+    "machine.bun",
+    "machine.checkpoint.v1",
+    "capability.git-core",
+    "capability.git-http",
+    "capability.git-ssh",
+  ];
+  for (const name of ["podman","kiri","chromium","google-chrome","chrome","codex","claude","kimi","qwen","agy","pi","dsh-acp","zcode"]) {
     if (Bun.which(name)) capabilities.push("executable." + name);
   }
   return { platform:process.platform, arch:process.arch, bun:Bun.version, cpu:api.availableParallelism(),

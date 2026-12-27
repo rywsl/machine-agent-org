@@ -106,6 +106,34 @@ test("desktop lifecycle hook follows CrossDesk enable and disable", async () => 
   } finally { await desktop.disable(); }
 });
 
+test("desktop selection stays pending until the parent confirms the foreground window", async () => {
+  const events: string[] = [];
+  let selections = 0;
+  const desktop = new LocalDesktop({enable: async () => "signed", disable() {}}, () => ({
+    send: async (op) => {
+      if (op === "bind") return {ok:true, epoch:1, selectionPending:true};
+      if (op === "select" && selections++ === 0) return {ok:true, epoch:1, selectionPending:true, selectionArmed:true};
+      if (op === "select") return {ok:true, epoch:1, selectionPending:false};
+      if (op === "capture") return {ok:true, epoch:1, width:1, height:1, pixels:"AQIDBA==", frame:1, format:"bgrx32"};
+      throw new Error(`unexpected ${op}`);
+    },
+    exited: new Promise(() => {}),
+    close: async () => {},
+  }));
+  desktop.setRuntimeLifecycleHook(async type => { events.push(type); });
+  try {
+    await desktop.enable();
+    expect(desktop.status()).toBe("selecting");
+    expect(events).toEqual(["start"]);
+    await desktop.select();
+    expect(desktop.status()).toBe("selecting");
+    expect(events).toEqual(["start"]);
+    await desktop.select();
+    expect(desktop.status()).toBe("watch");
+    expect(events).toEqual(["start", "ready"]);
+  } finally { await desktop.disable(); }
+});
+
 test("desktop lifecycle hook degrades when CrossDesk startup fails", async () => {
   const events: string[] = [];
   const desktop = new LocalDesktop({enable: async () => "signed", disable() {}}, () => ({

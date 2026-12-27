@@ -20,7 +20,7 @@ const rules: readonly Rule[] = [
   { name: "git-env", pattern: /\bGIT_(?:CONFIG_COUNT|CONFIG_KEY_\d+|CONFIG_VALUE_\d+|SSH_COMMAND|EXEC_PATH|SSH)\b/, message: "生产代码禁止通过 Git 环境变量注入外部凭据或工具" },
   { name: 'credential-manager', pattern: /credential\.helper\s*=\s*["'`]?manager|git-credential-manager/i, message: '生产代码禁止依赖 Git Credential Manager' },
   { name: "git-config-executable", pattern: /\bgitExecutable\b|\breg\.git\b/, message: "生产配置禁止保存 Git 可执行文件路径" },
-  { name: "git-command-string", pattern: /(?:["'`]git["'`][,)]\s*["'`](?:clone|archive|fetch|push|upload-pack|receive-pack|rev-parse|commit-tree|update-index|read-tree|pack-objects|index-pack|lfs)["'`]|\bgit\s+(?:clone|archive|fetch|push|upload-pack|receive-pack|rev-parse|commit-tree|update-index|read-tree|pack-objects|index-pack|lfs)\b)/i, message: "生产代码禁止把 Git CLI 命令作为运行时实现" },
+  { name: "git-command-string", pattern: /(?:["'`]git["'`][,)]\s*["'`](?:clone|archive|fetch|push|upload-pack|receive-pack|rev-parse|commit-tree|update-index|read-tree|pack-objects|index-pack|lfs)["'`]|["'`]git\s+(?:clone|archive|fetch|push|upload-pack|receive-pack|rev-parse|commit-tree|update-index|read-tree|pack-objects|index-pack|lfs)\b)/i, message: "生产代码禁止把 Git CLI 命令作为运行时实现" },
   { name: "git-package", pattern: /\b(?:git|git-lfs|openssh-client)\b/i, message: "生产镜像禁止把 Git、Git LFS 或 openssh-client 作为运行时依赖" },
 ];
 

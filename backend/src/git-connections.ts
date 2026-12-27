@@ -1,6 +1,10 @@
 import { hostname } from "node:os";
+import { join } from "node:path";
+import { rm } from "node:fs/promises";
 import { GitAuthorization,type Authorization,type GitHttp } from "./git-authorization";
 import { GitProjection, gitOid, type GitEnv } from "./git-projection";
+import { HttpGitTransport } from "./git-http-transport";
+import type { GitAuthMaterial } from "./git-credentials";
 import { deliverGitPush } from "./git-delivery";
 import { resolveGitBinding, transferGit, verifyGitBinding } from "./git-host-transfer";
 import type { GitBinding } from "./host-git-protocol";
@@ -57,7 +61,7 @@ export class GitConnections {
   }
 
   private async check(db:DB,repo:Repository,expected:Connection,write=false,locked=false) {
-    if(expected.login==="manager")rejectManagement("GIT_CREDENTIAL_PROVIDER_UNSUPPORTED");
+    if(expected.login==="manager"&&!expected.hostBinding)rejectManagement("GIT_CREDENTIAL_PROVIDER_UNSUPPORTED");
     // SSH credentials are consumed by the paired-host structured transport.
     // A direct repository connection must never fall through to an empty
     // environment and accidentally invoke a workstation helper.
@@ -76,6 +80,14 @@ export class GitConnections {
     if(!token)return forbidden();
     const account=remote.login==="github-app"?"x-access-token":remote.login==="gitlab-oauth"?"oauth2":remote.account;
     return "Basic "+Buffer.from(account+":"+token).toString("base64");
+  }
+
+  private async authMaterial(id:string,remote:Connection):Promise<GitAuthMaterial> {
+    if(remote.login === "public") return {kind:"anonymous"};
+    const token=remote.auth ? await this.authorization.access(id,remote) : remote.secretRef && await this.secret.get(remote.secretRef);
+    if(!token)return forbidden();
+    const username=remote.login === "github-app" ? "x-access-token" : remote.login === "gitlab-oauth" ? "oauth2" : remote.account;
+    return {kind:"http-basic",identityId:remote.id,credential:{kind:"basic",username,secret:token}};
   }
 
   private async environment(id:string,remote:Connection):Promise<GitEnv> {
@@ -172,26 +184,22 @@ export class GitConnections {
     }
     return GitProjection.with(blob,{bundleRef:repo.bundleRef,refs:repo.refs},async git=>{
       if(connection.hostBinding)return transferGit(this.gateway,git,repo,connection,op,requestId,data,verify);
-      const env=await this.environment(repo.id,connection);
       if(op==="fetch") {
         await verify(db);
-        await git.run(["fetch","--no-tags","--no-write-fetch-head",connection.url,"refs/heads/*:refs/remotes/origin/*"],{env});
+        const cacheRoot=join(this.gateway.root,"git-transport-cache",repo.id,randomUuid());
+        const auth=await this.authMaterial(repo.id,connection);
+        const fetched=await new HttpGitTransport(this.gateway.http??fetch).fetch(connection.url,auth,cacheRoot);
+        if(!fetched.repository||!fetched.refs)rejectManagement("GIT_TRANSPORT_UNSUPPORTED");
+        await git.importRepository(fetched.repository,[...fetched.refs.values()]);
+        for(const [sourceRef,oid] of fetched.refs) {
+          const branch=sourceRef.replace(/^refs\/heads\//,"");
+          if(branch===sourceRef||!branch)continue;
+          await git.run(["update-ref","refs/remotes/origin/"+branch,oid,repo.refs["refs/remotes/origin/"+branch]??"0".repeat(40)]);
+        }
+        await rm(cacheRoot,{recursive:true,force:true,maxRetries:4});
         return this.gateway.publish(repo,await git.snapshot("fetch"),"git.fetch",requestId,"administrator",verify);
       }
-      const observed=async(ref:string):Promise<string|null>=>{
-        const raw:string=(await git.run(["ls-remote","--refs",connection.url,ref],{env})).toString().trim();
-        if(!raw)return null;
-        const [id,name]=raw.split("\t");
-        if(name!==ref || !gitOid.test(id)) rejectManagement("GIT_REF_INVALID");
-        return id;
-      };
-      return deliverGitPush(this.gateway.resources,repo,connection,op==="push"?"push":"reconcile",requestId,data,verify,{
-        observe:observed,
-        includes:async(ancestor,id)=>Boolean(await git.run(["merge-base","--is-ancestor",ancestor,id],{allowedFailure:true})),
-        send:async(ref,id,prior)=>{
-          await git.run(["push","--porcelain","--force-with-lease="+ref+":"+(prior??""),connection.url,id+":"+ref],{env});
-        },
-      });
+      return rejectManagement("GIT_TRANSPORT_UNSUPPORTED");
     });
   }
 

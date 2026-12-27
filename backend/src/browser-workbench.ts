@@ -72,7 +72,7 @@ export class BrowserWorkbench {
       if (saved?.value.enabled === true) chrome.setEnabled(true);
       const desktopEnabled = saved?.value.desktopEnabled;
       if (options.desktop && (desktopEnabled === true || desktopEnabled === undefined && options.desktopAutoStart === true)) {
-        await options.desktopReady?.().catch(() => undefined);
+        if (options.desktopReady) await options.desktopReady().catch(() => undefined);
         if (!this.stopped) await options.desktop.enable().catch(() => undefined);
       }
       this.auth.startWatching();

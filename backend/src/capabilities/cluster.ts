@@ -443,9 +443,10 @@ export class ClusterCapabilityRegistry {
       }
       try {
         const result = await action.invoke(request.input ?? {}, requestId, { revision, sourceGeneration: row.source_generation, requestId });
+        const persistedResult = result === undefined ? null : result;
         await this.db.query("UPDATE cluster_capability_relay_calls SET status='completed',result_json=?,updated_at=? WHERE projection_id=? AND request_id=?")
-          .run(JSON.stringify(result === undefined ? null : result), this.clock.now().toISOString(), row.projection_id, requestId);
-        return result;
+          .run(JSON.stringify(persistedResult), this.clock.now().toISOString(), row.projection_id, requestId);
+        return persistedResult;
       } catch (error) {
         await this.db.query("UPDATE cluster_capability_relay_calls SET status='unknown',updated_at=? WHERE projection_id=? AND request_id=?")
           .run(this.clock.now().toISOString(), row.projection_id, requestId);

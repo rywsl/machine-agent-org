@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { gitBundle, readGitBundle, sha1, type GitObject, type GitObjects } from "../machine-git-pack";
+import { gitBundle, readGitBundle, SHA256_PACK_FORMAT, SHA1_PACK_FORMAT, type GitObject, type GitObjects } from "../machine-git-pack";
 import { LooseObjectStore, parseCommitBody, parseTreeBody } from "./object-store";
 import { assertObjectId, assertRefName, GitCoreError, isObjectId, isValidRefName, SHA1_FORMAT, type ArchiveOptions, type BundleOptions, type BundleReceipt, type CommitInput, type CommitNode, type FileEntry, type GitObjectFormat, type HeadState, type ObjectId, type RefChange, type RefName, type TreeChange } from "./types";
 
@@ -62,8 +62,32 @@ export class GitRefStore {
     if (!this.validator(ref)) throw new GitCoreError("GIT_REF_INVALID", "ref is outside the repository policy");
     return join(this.root, ref);
   }
-  async list(namespace?: string) {
+  private async packedRefs(): Promise<Map<RefName, ObjectId>> {
     const result = new Map<RefName, ObjectId>();
+    const packed = await readFile(join(this.root, "packed-refs"), "utf8").catch(() => null);
+    if (packed === null) return result;
+    let previous: RefName | undefined;
+    for (const raw of packed.split(/\r?\n/)) {
+      const line = raw.trim();
+      if (!line || line.startsWith("#")) continue;
+      if (line.startsWith("^")) {
+        const peeled = line.slice(1);
+        if (!previous || !isObjectId(peeled, this.format)) throw new GitCoreError("GIT_REF_INVALID", "packed-refs peeled object id is invalid");
+        continue;
+      }
+      const match = /^([0-9a-f]+) (refs\/[A-Za-z0-9][A-Za-z0-9._\/-]{0,249})$/.exec(line);
+      if (!match || !isObjectId(match[1], this.format) || !this.validator(match[2])) {
+        throw new GitCoreError("GIT_REF_INVALID", "packed-refs entry is invalid");
+      }
+      previous = match[2];
+      result.set(match[2], match[1]);
+    }
+    return result;
+  }
+  async list(namespace?: string) {
+    const result = await this.packedRefs();
+    const inNamespace = (ref: string) => !namespace || ref === namespace || ref.startsWith(namespace + "/");
+    for (const ref of [...result.keys()]) if (!inNamespace(ref)) result.delete(ref);
     const base = join(this.root, "refs");
     const visit = async (directory: string) => {
       if (!existsSync(directory)) return;
@@ -72,7 +96,7 @@ export class GitRefStore {
         if (item.isDirectory()) await visit(path);
         else {
           const ref = path.slice(this.root.length + 1).replaceAll("\\", "/");
-          if (this.validator(ref)) {
+          if (this.validator(ref) && inNamespace(ref)) {
             const oid = (await readFile(path, "utf8")).trim();
             if (!isObjectId(oid, this.format)) throw new GitCoreError("GIT_REF_INVALID", "ref object id is invalid");
             result.set(ref, oid);
@@ -83,7 +107,17 @@ export class GitRefStore {
     await visit(namespace ? join(this.root, namespace) : base);
     return result;
   }
-  async read(ref: RefName) { return (await readFile(this.refPath(ref), "utf8").catch(() => "")).trim() || null; }
+  async read(ref: RefName) {
+    const path = this.refPath(ref);
+    const loose = await readFile(path, "utf8").catch(() => null);
+    if (loose !== null) {
+      const oid = loose.trim();
+      if (!oid) return null;
+      if (!isObjectId(oid, this.format)) throw new GitCoreError("GIT_REF_INVALID", "ref object id is invalid");
+      return oid;
+    }
+    return (await this.packedRefs()).get(ref) ?? null;
+  }
   async update(ref: RefName, next: ObjectId, expected: ObjectId | null) {
     assertRefName(ref); assertObjectId(next, this.format);
     await mkdir(dirname(this.refPath(ref)), { recursive: true });
@@ -199,15 +233,15 @@ export class GitRepository {
       if (oid) refs.set("HEAD", oid);
     }
     const objects = await this.objects.reachable([...refs.values()]);
-    return gitBundle(refs, objects);
+    return gitBundle(refs, objects, this.objectFormat.name === "sha256" ? SHA256_PACK_FORMAT : SHA1_PACK_FORMAT);
   }
-  async importBundle(bundle: Uint8Array) { const parsed = readGitBundle(bundle, ref => ref === "HEAD" || isValidRefName(ref)); for (const [id, object] of parsed.objects) await this.objects.write(object); return { refs: parsed.refs, objects: parsed.objects } satisfies BundleReceipt; }
-  async exportPack(roots: readonly ObjectId[]) { const objects = await this.objects.reachable(roots); const refs = new Map<RefName, ObjectId>(roots.map((id, index) => ["refs/heads/root-" + index, id])); const bundle = gitBundle(refs, objects); const start = bundle.indexOf(Buffer.from("PACK")); if (start < 0) throw new GitCoreError("GIT_PACK_INVALID", "generated bundle has no pack"); return bundle.subarray(start); }
+  async importBundle(bundle: Uint8Array) { const parsed = readGitBundle(bundle, ref => ref === "HEAD" || isValidRefName(ref), this.objectFormat.name === "sha256" ? SHA256_PACK_FORMAT : SHA1_PACK_FORMAT); for (const [id, object] of parsed.objects) await this.objects.write(object); return { refs: parsed.refs, objects: parsed.objects } satisfies BundleReceipt; }
+  async exportPack(roots: readonly ObjectId[]) { const objects = await this.objects.reachable(roots); const refs = new Map<RefName, ObjectId>(roots.map((id, index) => ["refs/heads/root-" + index, id])); const bundle = gitBundle(refs, objects, this.objectFormat.name === "sha256" ? SHA256_PACK_FORMAT : SHA1_PACK_FORMAT); const start = bundle.indexOf(Buffer.from("PACK")); if (start < 0) throw new GitCoreError("GIT_PACK_INVALID", "generated bundle has no pack"); return bundle.subarray(start); }
   async importPack(pack: Uint8Array) {
     const { unpackGit } = await import("../machine-git-pack");
     const refs = await this.refs.list();
     const externalBases = refs.size ? await this.objects.reachable([...refs.values()]) : undefined;
-    const objects = unpackGit(Buffer.from(pack), true, externalBases);
+    const objects = unpackGit(Buffer.from(pack), true, externalBases, this.objectFormat.name === "sha256" ? SHA256_PACK_FORMAT : SHA1_PACK_FORMAT);
     for (const object of objects.values()) await this.objects.write(object);
     return { objects, bytes: pack.byteLength };
   }

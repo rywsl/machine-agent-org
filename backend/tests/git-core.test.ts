@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { GitRepository } from "../src/git-core/repository";
@@ -31,6 +31,29 @@ test("refs use compare and swap and reject invalid names", async () => {
     await repo.refs.update("refs/heads/main", blob, null);
     await expect(repo.refs.update("refs/heads/main", blob, null)).rejects.toMatchObject({ code: "GIT_REF_MOVED" });
     await expect(repo.refs.update("refs/heads/../escape", blob, null)).rejects.toBeInstanceOf(GitCoreError);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test("refs read packed-refs and let loose refs override packed values", async () => {
+  const { root, repo } = await repository();
+  try {
+    const packedHead = "a".repeat(40);
+    const packedTag = "b".repeat(40);
+    const peeledTag = "c".repeat(40);
+    writeFileSync(join(repo.root, "packed-refs"), [
+      "# pack-refs with: peeled fully-peeled",
+      `${packedHead} refs/heads/packed`,
+      `${packedTag} refs/tags/release`,
+      `^${peeledTag}`,
+      "",
+    ].join("\n"));
+    expect(await repo.refs.read("refs/heads/packed")).toBe(packedHead);
+    expect(await repo.refs.read("refs/tags/release")).toBe(packedTag);
+    expect([...await repo.refs.list("refs/heads")]).toEqual([["refs/heads/packed", packedHead]]);
+    const looseHead = "d".repeat(40);
+    await repo.refs.update("refs/heads/packed", looseHead, packedHead);
+    expect(await repo.refs.read("refs/heads/packed")).toBe(looseHead);
+    expect((await repo.refs.list()).get("refs/heads/packed")).toBe(looseHead);
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 

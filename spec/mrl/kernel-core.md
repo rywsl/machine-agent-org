@@ -193,10 +193,12 @@ direct recursive fields.
 
 ## Stage 9 parser soundness hardening
 
-All dependent-kernel, proof-term, legacy-kernel and universe tokenizers now use
+All dependent-kernel, proof-term, legacy-kernel, universe and rule tokenizers now use
 cursor-based scanning. Unknown characters are rejected with a stable MRL syntax
 diagnostic, and the legacy term parser rejects trailing tokens instead of
 silently discarding them. The expression lexer accepts only ASCII space, tab,
 carriage return and line feed as source whitespace. This closes a parser
 soundness gap where malformed source could previously be truncated before
-checking. It does not expand the supported language syntax.
+checking. Rule source uses the same ASCII whitespace boundary and rejects
+unrecognized punctuation before parsing. It does not expand the supported
+language syntax.

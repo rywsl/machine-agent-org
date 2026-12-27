@@ -2,6 +2,10 @@ import { describe, expect, test } from "bun:test";
 import { MrlRuleError, buildRuleProgram, parseRuleModule } from "./index";
 
 describe("TypeScript MRL rule programs", () => {
+  test("rejects non-ASCII whitespace and illegal rule punctuation", () => {
+    expect(() => parseRuleModule("module demo.\nrel flag(name: string).\nflag(\"x\") ?.")).toThrow(/illegal character|expected|statement/);
+    expect(() => parseRuleModule("module\u00a0demo.\nrel flag(name: string).\nflag(\"x\").")).toThrow(/illegal character/);
+  });
   test("parses declarations, facts and clauses", () => {
     const module = parseRuleModule(`module demo.\n@input rel parent(parent: string, child: string).\nrel grandparent(grand: string, child: string).\ngrandparent(G, C) :- parent(G, P), parent(P, C).`);
     expect(module.name).toBe("demo");

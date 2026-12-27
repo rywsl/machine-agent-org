@@ -63,7 +63,7 @@ function lex(source: string): Lexeme[] {
   };
   while (index < source.length) {
     const character = source[index];
-    if (/\s/.test(character)) { index += 1; continue; }
+    if (character === " " || character === "\t" || character === "\r" || character === "\n") { index += 1; continue; }
     if (source.startsWith("//", index)) { const end = source.indexOf("\n", index + 2); index = end < 0 ? source.length : end + 1; continue; }
     if (/[A-Za-z_]/.test(character)) { const start = index++; while (/[A-Za-z0-9_]/.test(source[index] ?? "")) index += 1; push("identifier", start); continue; }
     if (/[0-9]/.test(character) || (character === "-" && /[0-9]/.test(source[index + 1] ?? ""))) {
@@ -82,7 +82,9 @@ function lex(source: string): Lexeme[] {
     }
     const pair = source.slice(index, index + 2);
     const start = index;
-    index += [":-", "==", "!=", "<=", ">=", "&&", "||"].includes(pair) ? 2 : 1;
+    if ([":-", "==", "!=", "<=", ">=", "&&", "||"].includes(pair)) index += 2;
+    else if ("(){}[],:.@<>!=+-*/%?".includes(character)) index += 1;
+    else throw new MrlRuleError("MRL-SYNTAX", `illegal character ${JSON.stringify(character)}`);
     push("symbol", start);
   }
   push("eof", index);

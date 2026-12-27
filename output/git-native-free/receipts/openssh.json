@@ -1,0 +1,16 @@
+{
+  "platform": "Ubuntu 22.04 WSL2 x64",
+  "bun": "1.3.14",
+  "tests": 1,
+  "assertions": 12,
+  "failures": 0,
+  "skipped": 0,
+  "cases": [
+    {
+      "file": "backend/tests/git-openssh-external.test.ts",
+      "name": "OpenSSH and native Git exchange SHA-1 and SHA-256 packs with deploy and agent keys",
+      "assertions": 12
+    }
+  ],
+  "reportedAt": "2026-12-27T21:25:56.7822542Z"
+}

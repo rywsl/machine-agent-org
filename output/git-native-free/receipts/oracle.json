@@ -1,0 +1,82 @@
+{
+  "platform": "Windows x64 and isolated WSL agent",
+  "bun": "1.5.0",
+  "startedAt": "2026-12-27T21:25:55.764Z",
+  "tests": 11,
+  "assertions": 135,
+  "failures": 0,
+  "skipped": 0,
+  "cases": [
+    {
+      "file": "backend/tests/git-hosted-external.test.ts",
+      "name": "fetches a public v2 project from github.com",
+      "assertions": 13
+    },
+    {
+      "file": "backend/tests/git-hosted-external.test.ts",
+      "name": "fetches a public v2 project from gitlab.com",
+      "assertions": 13
+    },
+    {
+      "file": "backend/tests/git-sha256-external.test.ts",
+      "name": "native SHA-256 Git repositories round-trip through the TypeScript repository",
+      "assertions": 14
+    },
+    {
+      "file": "backend/tests/git-sha256-external.test.ts",
+      "name": "native Git and TypeScript exchange incremental SHA-1 v2/v3 and SHA-256 v3 bundles",
+      "assertions": 9
+    },
+    {
+      "file": "backend/tests/git-http-backend-external.test.ts",
+      "name": "Git HTTP backend interoperates with TypeScript fetch, push and observe over SHA-1",
+      "assertions": 13
+    },
+    {
+      "file": "backend/tests/git-http-backend-external.test.ts",
+      "name": "Git HTTP backend interoperates with TypeScript fetch, push and observe over SHA-256",
+      "assertions": 13
+    },
+    {
+      "file": "backend/tests/git-gateway-v2-external.test.ts",
+      "name": "native Git negotiates v2 clone, fetch, shallow and partial reads with the TypeScript gateway over sha1",
+      "assertions": 11
+    },
+    {
+      "file": "backend/tests/git-gateway-v2-external.test.ts",
+      "name": "native Git negotiates v2 clone, fetch, shallow and partial reads with the TypeScript gateway over sha256",
+      "assertions": 11
+    },
+    {
+      "file": "backend/tests/git-signature-external.test.ts",
+      "name": "verifies native Git SSH signatures in SHA-1 and SHA-256 commits",
+      "assertions": 12
+    },
+    {
+      "file": "backend/tests/git-signature-external.test.ts",
+      "name": "verifies GnuPG Ed25519Legacy and ECDSA P-256 signatures over Git commit bytes",
+      "assertions": 6
+    },
+    {
+      "file": "backend/tests/git-ssh-pipe-external.test.ts",
+      "name": "Windows named pipe forwards only the disposable identity to an isolated OpenSSH agent",
+      "assertions": 20
+    }
+  ],
+  "hosted": [
+    {
+      "url": "https://github.com/octocat/Hello-World.git",
+      "protocol": 2,
+      "revision": "7fd1a60b01f91b314f59955a4e4d4e80d8edf11d",
+      "refs": 3,
+      "objects": 13
+    },
+    {
+      "url": "https://gitlab.com/gitlab-examples/nodejs.git",
+      "protocol": 2,
+      "revision": "892a1f16725e56cc3a2cb0d677be42935c8fc262",
+      "refs": 1,
+      "objects": 180
+    }
+  ]
+}

@@ -6,6 +6,11 @@ test("universe parser normalizes numeric successors and max", () => {
   expect(universeEqual(parseUniverse("max(0, 1)"), parseUniverse("max(1, 0)"))).toBe(true);
 });
 
+test("universe parser rejects invalid characters and preserves identifier boundaries", () => {
+  expect(universeText(parseUniverse("maxx"))).toBe("maxx");
+  expect(() => parseUniverse("1 ? 2")).toThrow(/invalid character/);
+});
+
 test("universe ordering is cumulative for successor levels", () => {
   expect(universeLeq(parseUniverse("0"), parseUniverse("2"))).toBe(true);
   expect(universeLeq(parseUniverse("1"), parseUniverse("max(0, 2)"))).toBe(true);

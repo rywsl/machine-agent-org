@@ -30,9 +30,21 @@ export type ProofTerm =
 export type ProofTheorem = { name: string; proposition: DTerm; proof: ProofTerm };
 export type ElaboratedProof = { name: string; proposition: DTerm; proof: ProofTerm; proofType: DTerm };
 
-const proofTokens = (source: string): string[] => source
-  .replace(/--.*$/gm, "")
-  .match(/=>|[A-Za-z_][A-Za-z0-9_.]*|[():,]/g) ?? [];
+function proofTokens(source: string): string[] {
+  const input = source.replace(/--.*$/gm, "");
+  const result: string[] = [];
+  const pattern = /\s+|=>|[A-Za-z_][A-Za-z0-9_.]*|[():,]/y;
+  let offset = 0;
+  while (offset < input.length) {
+    pattern.lastIndex = offset;
+    const match = pattern.exec(input);
+    if (!match) proofError("MRL-PROOF-SYNTAX", `invalid character at offset ${offset}`);
+    offset = pattern.lastIndex;
+    const checked = match!;
+    if (!/^\s+$/.test(checked[0])) result.push(checked[0]);
+  }
+  return result;
+}
 
 class ProofParser {
   private index = 0;

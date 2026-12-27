@@ -23,7 +23,9 @@ export function tokenize(source: string): Token[] {
   const push = (kind: TokenKind, text: string, value?: unknown, offset = i) => out.push({ kind, text, value, offset });
   while (i < source.length) {
     const c = source[i];
-    if (/\s/.test(c)) { i++; continue; }
+    // MRL accepts only ASCII space, tab, CR and LF as source whitespace.
+    // Unicode spaces must fail closed instead of changing token boundaries.
+    if (c === " " || c === "\t" || c === "\r" || c === "\n") { i++; continue; }
     if (source.startsWith("//", i)) {
       const end = source.indexOf("\n", i + 2);
       i = end < 0 ? source.length : end + 1;

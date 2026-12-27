@@ -52,6 +52,10 @@ def loop (n : Nat) : Nat := loop n`);
   try { new MrlKernel([module]); } catch (error) { expect((error as MrlKernelError).code).toBe("MRL-KERNEL-TERMINATION"); }
 });
 
+test("MRL kernel rejects dropped punctuation and trailing tokens", () => {
+  expect(() => parseKernelModule(`module BadSyntax.\ndef broken : Nat := zero ? true`)).toThrow(/invalid character|unexpected token/);
+});
+
 test("MRL kernel accepts structural recursion with constructor-bound variables", () => {
   const module = parseKernelModule(`module Recursion.
 inductive Nat where

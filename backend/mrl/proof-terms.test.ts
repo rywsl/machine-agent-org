@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { parseDependentTerm } from "./dependent";
-import { elaborateTheorem, ProofElaborator, type ProofTerm } from "./proof-terms";
+import { elaborateTheorem, parseProofTerm, ProofElaborator, type ProofTerm } from "./proof-terms";
 
 const term = (source: string) => parseDependentTerm(source);
 
@@ -60,4 +60,8 @@ test("proof elaborator reports proof-specific failures", () => {
   expect(() => elaborator.check({ kind: "rfl" }, term("Eq Nat zero true"))).toThrow(/rfl/);
   expect(() => elaborator.check({ kind: "var", name: "missing" }, term("Nat"))).toThrow(/unbound proof variable/);
   expect(() => elaborator.check({ kind: "rfl" }, term("Nat"))).toThrow(/equality proposition/);
+});
+
+test("proof parser rejects dropped punctuation", () => {
+  expect(() => parseProofTerm("rfl ?")).toThrow(/invalid character/);
 });

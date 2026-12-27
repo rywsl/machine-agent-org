@@ -190,3 +190,13 @@ not unfold aliases, reason about arbitrary type constructors, or prove Lean4's
 full strict-positivity theorem. Nested positive occurrences are admitted for
 declaration typing, while the existing induction surface still exposes only
 direct recursive fields.
+
+## Stage 9 parser soundness hardening
+
+All dependent-kernel, proof-term, legacy-kernel and universe tokenizers now use
+cursor-based scanning. Unknown characters are rejected with a stable MRL syntax
+diagnostic, and the legacy term parser rejects trailing tokens instead of
+silently discarding them. The expression lexer accepts only ASCII space, tab,
+carriage return and line feed as source whitespace. This closes a parser
+soundness gap where malformed source could previously be truncated before
+checking. It does not expand the supported language syntax.

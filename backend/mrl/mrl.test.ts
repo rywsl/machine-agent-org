@@ -5,6 +5,9 @@ describe("TypeScript MRL compatibility layer", () => {
   test("lexes literals, comments and operators", () => {
     expect(tokenize("1 + // comment\n 2").map((token) => token.text)).toEqual(["1", "+", "2", ""]);
   });
+  test("rejects non-ASCII whitespace", () => {
+    expect(() => tokenize("1\u00a0+\u00a02")).toThrow(/illegal character/);
+  });
   test("evaluates arithmetic, records, lists and access", () => {
     expect(evaluate("{\"items\": [1, 2, 3]}.items[1] * 2")).toBe(4);
     expect(evaluate("r.name + \"!\"", { r: { name: "MRL" } })).toBe("MRL!");

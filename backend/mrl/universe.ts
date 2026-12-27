@@ -21,7 +21,18 @@ const zero = (): Universe => ({ kind: "zero" });
 const succ = (level: Universe): Universe => ({ kind: "succ", level });
 
 function tokenize(source: string): string[] {
-  return source.match(/max|[A-Za-z_][A-Za-z0-9_]*|[0-9]+|[(),+]/g) ?? [];
+  const tokens: string[] = [];
+  const pattern = /\s+|[A-Za-z_][A-Za-z0-9_]*|[0-9]+|[(),+]/y;
+  let offset = 0;
+  while (offset < source.length) {
+    pattern.lastIndex = offset;
+    const match = pattern.exec(source);
+    if (!match) error(`invalid character at offset ${offset}`);
+    offset = pattern.lastIndex;
+    const checked = match!;
+    if (!/^\s+$/.test(checked[0])) tokens.push(checked[0]);
+  }
+  return tokens;
 }
 
 class UniverseParser {

@@ -40,9 +40,21 @@ export type KernelModule = {
 };
 
 type Token = string;
-const tokenise = (source: string): Token[] => source
-  .replace(/--.*$/gm, "")
-  .match(/=>|:=|[A-Za-z_][A-Za-z0-9_.]*|[0-9]+|[(){}:,|]/g) ?? [];
+const tokenise = (source: string): Token[] => {
+  const input = source.replace(/--.*$/gm, "");
+  const tokens: Token[] = [];
+  const pattern = /\s+|=>|:=|[A-Za-z_][A-Za-z0-9_.]*|[0-9]+|[(){}:,|]/y;
+  let offset = 0;
+  while (offset < input.length) {
+    pattern.lastIndex = offset;
+    const match = pattern.exec(input);
+    if (!match) throw new MrlKernelError("MRL-KERNEL-SYNTAX", `invalid character at offset ${offset}`);
+    offset = pattern.lastIndex;
+    const checked = match!;
+    if (!/^\s+$/.test(checked[0])) tokens.push(checked[0]);
+  }
+  return tokens;
+};
 
 class TermParser {
   private i = 0;
@@ -53,7 +65,11 @@ class TermParser {
     if (!token || expected && token !== expected) throw new MrlKernelError("MRL-KERNEL-SYNTAX", `expected ${expected ?? "token"}`);
     return token;
   }
-  parse(): Term { return this.parseMatch(); }
+  parse(): Term {
+    const result = this.parseMatch();
+    if (this.peek()) throw new MrlKernelError("MRL-KERNEL-SYNTAX", `unexpected token ${this.peek()}`);
+    return result;
+  }
   private parseMatch(): Term {
     if (this.peek() !== "match") return this.parseApplication();
     this.take("match"); const scrutinee = this.parseApplication(); this.take("with");

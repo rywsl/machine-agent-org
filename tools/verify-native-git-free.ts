@@ -119,10 +119,12 @@ export async function runNativeFreeSmoke() {
   const report = join(temp, "report.xml");
   const startedAt = new Date().toISOString();
   try {
+    const ci = process.env.GITHUB_ACTIONS === "true";
     const child = spawnNativeFree([process.execPath, "test", "--timeout=30000", "--reporter=junit",
       "--reporter-outfile=" + report, ...nativeFreeSmokeFiles.map(path => "./" + path)],
-      { cwd: root, stdout: "inherit", stderr: "inherit" }, trace);
-    const exitCode = await child.exited;
+      { cwd: root, stdout: "inherit", stderr: ci ? "pipe" : "inherit" }, trace);
+    const diagnostic = ci && child.stderr instanceof ReadableStream ? watchSmokeProgress(child.stderr) : undefined;
+    const [exitCode] = await Promise.all([child.exited, diagnostic]);
     const events: string[] = existsSync(trace) ? readFileSync(trace, "utf8").trim().split("\n") : [];
     const cases = existsSync(report) ? parseAcceptanceReport(root, readFileSync(report, "utf8")) : [];
     return {
@@ -135,10 +137,45 @@ export async function runNativeFreeSmoke() {
   }
 }
 
+/** Report a stalled file even if a CI runner stops before JUnit is flushed. */
+async function watchSmokeProgress(stderr: ReadableStream<Uint8Array>) {
+  const reader = stderr.getReader();
+  const decoder = new TextDecoder();
+  let tail = "";
+  let active = "";
+  let alarm: ReturnType<typeof setTimeout> | undefined;
+  try {
+    for (;;) {
+      const chunk = await reader.read();
+      if (chunk.done) break;
+      const text = decoder.decode(chunk.value, { stream: true });
+      process.stderr.write(text);
+      const lines = (tail + text).split(/\r?\n/);
+      tail = lines.pop()!.slice(-512);
+      for (const line of lines) {
+        const file = line.trim().replace(/^::group::/, "").replaceAll("\\", "/").replace(/:$/, "");
+        if (nativeFreeSmokeFiles.includes(file)) active = file;
+        if (!active) continue;
+        if (line.startsWith("(fail)")) console.error("::error file=" + active + "::Native-free Git test failed");
+        if (alarm) clearTimeout(alarm);
+        alarm = setTimeout(() => console.error("::warning file=" + active + "::No Git test progress for 90 seconds"), 90_000);
+      }
+    }
+  } finally {
+    if (alarm) clearTimeout(alarm);
+    reader.releaseLock();
+  }
+}
+
 if (import.meta.main) {
   const argv = Bun.argv.slice(2);
   if (!argv.length || (argv.length === 2 && argv[0] === "--receipt")) {
     const result = await runNativeFreeSmoke();
+    if (process.env.GITHUB_ACTIONS === "true") {
+      console.log("::" + (result.ok ? "notice" : "error") + "::Git smoke on " + result.platform + "/" + result.arch
+        + " passed " + result.cases.filter(item => item.passed).length + " of " + result.cases.length
+        + ", missing files " + result.missing.length + ", blocked launches " + result.blocked.length);
+    }
     const receipt = JSON.stringify(result, null, 2);
     if (argv[1]) await Bun.write(argv[1], receipt + "\n");
     console.log(receipt);

@@ -170,7 +170,7 @@ test("source fetcher tries registered Git identities and records the successful 
   try {
     const fetcher = new SourceFetcher({
       cacheRoot: root,
-      authResolver: async () => [{ identityId: "identity-1", kind: "http-basic", credential: { kind: "basic", username: "user", secret: "secret" } }],
+      authResolver: async () => [{ identityId: "identity-1", kind: "http-basic", origin: new URL(repository).origin, credential: { kind: "basic", username: "user", secret: "secret" } }],
       identitySuccess: async (_url, identityId) => { successes.push(identityId); },
       transport: checkoutTransport({ attempts, successful: "identity-1" }),
     });
@@ -188,7 +188,7 @@ test("source fetcher falls back to anonymous access only after registered identi
   try {
     const fetcher = new SourceFetcher({
       cacheRoot: root,
-      authResolver: async () => [{ identityId: "identity-1", kind: "http-basic", credential: { kind: "basic", username: "user", secret: "secret" } }],
+      authResolver: async () => [{ identityId: "identity-1", kind: "http-basic", origin: new URL(repository).origin, credential: { kind: "basic", username: "user", secret: "secret" } }],
       transport: checkoutTransport({ attempts, successful: "anonymous", revision: "c".repeat(40) }),
     });
     await fetcher.fetch(repository);
@@ -204,7 +204,7 @@ test("project source preparation forwards a manually selected Git identity", asy
       cacheRoot: root,
       authResolver: async (_url, identityId) => {
         selected = identityId;
-        return [{ identityId: identityId ?? "unexpected", kind: "http-basic", credential: { kind: "basic", username: "user", secret: "selected" } }];
+        return [{ identityId: identityId ?? "unexpected", kind: "http-basic", origin: new URL(repository).origin, credential: { kind: "basic", username: "user", secret: "selected" } }];
       },
       transport: checkoutTransport({ successful: "identity-manual", revision: "b".repeat(40) }),
     });
@@ -254,7 +254,7 @@ test("manual source identities cannot fall back to another identity or an anonym
     const fetcher = new SourceFetcher({
       cacheRoot: root,
       authResolver: async () => ["first", "second"].map(identityId => ({
-        identityId, kind: "http-basic", credential: { kind: "basic", username: "user", secret: "fixture" },
+        identityId, kind: "http-basic", origin: new URL(repository).origin, credential: { kind: "basic", username: "user", secret: "fixture" },
       })),
       transport: checkoutTransport({ attempts, successful: "anonymous" }),
     });
@@ -274,7 +274,7 @@ test("source pack failure stops retries without caching or exposing another cred
     const fetcher = new SourceFetcher({
       cacheRoot: root,
       authResolver: async () => ["first", "second"].map(identityId => ({
-        identityId, kind: "http-basic", credential: { kind: "basic", username: "user", secret: "fixture" },
+        identityId, kind: "http-basic", origin: new URL(repository).origin, credential: { kind: "basic", username: "user", secret: "fixture" },
       })),
       transport: { fetch: async (_url, auth) => {
         attempts.push(auth && "identityId" in auth ? auth.identityId : "anonymous");

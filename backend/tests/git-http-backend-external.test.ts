@@ -74,7 +74,6 @@ async function roundTrip(format: "sha1" | "sha256") {
   const remote = join(root, "remote.git");
   const calls: string[] = [];
   const secret = randomUUID();
-  const auth = { kind: "http-basic", identityId: "fixture", credential: { kind: "basic", username: "fixture", secret } } as const;
   let backendError: unknown;
   const server = serveGit(root, secret, calls, error => { backendError = error; });
   try {
@@ -88,6 +87,7 @@ async function roundTrip(format: "sha1" | "sha256") {
 
     const transport = new HttpGitTransport();
     const url = new URL("/remote.git", server.url).href;
+    const auth = { kind: "http-basic", origin: new URL(url).origin, identityId: "fixture", credential: { kind: "basic", username: "fixture", secret } } as const;
     const fetched = await transport.fetch(url, auth, join(root, "cache"));
     expect(calls).toEqual([
       "GET git-upload-pack version=2",

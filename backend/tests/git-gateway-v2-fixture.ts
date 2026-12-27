@@ -33,7 +33,6 @@ export async function gitGatewayFixture(format: GitObjectFormat = SHA1_FORMAT) {
   };
   await send("repositories", { objectFormat: format.name });
   const grant = await send("tokens", { write: true });
-  const auth = { kind: "http-bearer", identityId: "fixture", credential: { kind: "bearer", secret: grant.token } } as const;
   const headers = { authorization: "Bearer " + grant.token, "git-protocol": "version=2" };
   const calls: string[] = [];
   const server = Bun.serve({ hostname: "127.0.0.1", port: 0, async fetch(request) {
@@ -49,6 +48,7 @@ export async function gitGatewayFixture(format: GitObjectFormat = SHA1_FORMAT) {
     return (await gateway.handle(request, false)) ?? new Response(null, { status: 404 });
   } });
   const url = new URL("/git/orders.git", server.url).href;
+  const auth = { kind: "http-bearer", origin: new URL(url).origin, identityId: "fixture", credential: { kind: "bearer", secret: grant.token } } as const;
   const state = () => loadRepository(db, "orders");
   const source = await GitRepository.init(join(root, "source"), format);
   const append = async (name: string) => {

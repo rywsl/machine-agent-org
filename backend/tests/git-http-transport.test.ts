@@ -17,6 +17,19 @@ async function repository(root: string, message: string) {
   return { repo, commit };
 }
 
+test("HTTP credentials are bound to the exact HTTPS origin before any request", async () => {
+  let sent = 0;
+  const transport = new HttpGitTransport(async () => { sent++; throw new Error("unexpected request"); });
+  const auth = { kind: "http-basic", origin: "https://example.org", identityId: "id",
+    credential: { kind: "basic", username: "user", secret: "fixture-token" } } as const;
+  for (const target of ["https://example.org:8443/project.git", "https://other.example.org/project.git", "http://example.org/project.git"]) {
+    await expect(transport.observe(target, auth, "refs/heads/main")).rejects.toThrow("GIT_REMOTE_ORIGIN_MISMATCH");
+  }
+  await expect(transport.fetch("http://example.org/project.git", { ...auth, origin: "http://example.org" }, "unused"))
+    .rejects.toThrow("GIT_REMOTE_ORIGIN_MISMATCH");
+  expect(sent).toBe(0);
+});
+
 test("HttpGitTransport pushes a TypeScript pack after expected-ref discovery and reconciles by observe", async () => {
   const root = await mkdtemp(join(tmpdir(), "mao-http-transport-"));
   try {
@@ -67,7 +80,7 @@ test("HttpGitTransport pushes a TypeScript pack after expected-ref discovery and
       throw new Error(`unexpected fixture request ${url}`);
     };
     const transport = new HttpGitTransport(request);
-    const auth = { kind: "http-basic" as const, identityId: "fixture", credential: { kind: "basic" as const, username: "fixture", secret: "token" } };
+    const auth = { kind: "http-basic" as const, origin: "https://fixture.invalid", identityId: "fixture", credential: { kind: "basic" as const, username: "fixture", secret: "token" } };
     const pushed = await transport.push("https://fixture.invalid/team/repo.git", auth, source.repo, "refs/heads/main", source.commit, old);
     expect(pushed).toEqual({ remoteOid: source.commit, ref: "refs/heads/main", status: "ok" });
     expect(await remote.repo.refs.read("refs/heads/main")).toBe(source.commit);

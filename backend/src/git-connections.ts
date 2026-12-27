@@ -150,7 +150,7 @@ export class GitConnections {
     const token=remote.auth ? await this.authorization.access(id,remote) : remote.secretRef && await this.secret.get(remote.secretRef);
     if(!token)return forbidden();
     const username=remote.login === "github-app" ? "x-access-token" : remote.login === "gitlab-oauth" ? "oauth2" : remote.account;
-    return {kind:"http-basic",identityId:remote.id,credential:{kind:"basic",username,secret:token}};
+    return {kind:"http-basic",origin:new URL(remote.url).origin,identityId:remote.id,credential:{kind:"basic",username,secret:token}};
   }
 
   // Use only the repository's own HTTPS connection. A paired workstation's

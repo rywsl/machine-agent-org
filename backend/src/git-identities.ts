@@ -139,8 +139,8 @@ export class GitIdentities {
     return receipt;
   }
 
-  /** @deprecated use authMaterials for TypeScript transports. */
-  async credentials(url: string, preferredId?: string): Promise<GitCredentialAttempt[]> {
+  /** Compatibility adapter for the original source header API. */
+  async legacyHeaders(url: string, preferredId?: string): Promise<GitCredentialAttempt[]> {
     const materials = await this.authMaterials(url, preferredId);
     return materials.filter((material): material is Extract<GitAuthMaterial, { kind: "http-basic" | "http-bearer" }> =>
       material.kind === "http-basic" || material.kind === "http-bearer").map(material => ({
@@ -151,18 +151,20 @@ export class GitIdentities {
     }));
   }
 
-  /**
-   * Resolve credentials for a TypeScript Git transport. This structured API is
-   * credentials remain scoped to the TypeScript transport call.
-   */
   async authMaterials(url: string, preferredId?: string): Promise<GitAuthMaterial[]> {
+    return this.credentials(url, preferredId);
+  }
+
+  /** A repository match outranks the most recent success on the same origin. */
+  async credentials(url: string, preferredId?: string): Promise<GitAuthMaterial[]> {
     const remote = gitRemote(url);
     const parsed = parseGitRemote(url);
     if (!remote || !parsed || parsed.protocol !== "https") return [];
     const cached = await this.db.query<{ identity_id: string }>("SELECT identity_id FROM management_git_identity_matches WHERE remote_key=?").get(remote.key);
+    const hostMatch = await this.db.query<{ identity_id: string }>("SELECT identity_id FROM management_git_identity_matches WHERE remote_key=?").get(remote.origin);
     const rows = await this.db.query<IdentityRow>("SELECT * FROM management_git_identities WHERE host=? AND enabled=1 ORDER BY created_at,id").all(remote.host);
     const byId = new Map(rows.map(row => [row.id, row]));
-    const order = preferredId ? [preferredId] : [cached?.identity_id ?? "", ...rows.map(row => row.id)];
+    const order = preferredId ? [preferredId] : [cached?.identity_id ?? "", hostMatch?.identity_id ?? "", ...rows.map(row => row.id)];
     const seen = new Set<string>();
     const result: GitAuthMaterial[] = [];
     for (const id of order) {
@@ -173,7 +175,7 @@ export class GitIdentities {
       const token = await this.secret.get(row.secret_ref);
       if (!token) continue;
       const username = row.provider === "gitlab" && !row.account ? "oauth2" : row.account;
-      result.push({ kind: "http-basic", identityId: row.id,
+      result.push({ kind: "http-basic", identityId: row.id, origin: remote.origin,
         credential: { kind: "basic", username, secret: token } });
     }
     return result;
@@ -185,9 +187,11 @@ export class GitIdentities {
     const row = await this.db.query<IdentityRow>("SELECT id FROM management_git_identities WHERE id=? AND host=? AND enabled=1").get(identityId, remote.host);
     if (!row) return;
     const now = await dbNow(this.db);
-    await this.db.query(upsert(this.db.dialect ?? "sqlite", "management_git_identity_matches",
-      ["remote_key", "identity_id", "last_used_at"], ["remote_key"], ["identity_id", "last_used_at"]))
-      .run(remote.key, identityId, now);
+    for (const key of [remote.key, remote.origin]) {
+      await this.db.query(upsert(this.db.dialect ?? "sqlite", "management_git_identity_matches",
+        ["remote_key", "identity_id", "last_used_at"], ["remote_key"], ["identity_id", "last_used_at"]))
+        .run(key, identityId, now);
+    }
     await this.db.query("UPDATE management_git_identities SET last_used_at=?,updated_at=? WHERE id=?").run(now, now, identityId);
   }
 }

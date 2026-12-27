@@ -33,8 +33,8 @@ export type GitSshSigner = {
 
 export type GitAuthMaterial =
   | { kind: "anonymous" }
-  | { kind: "http-basic"; identityId: string; credential: GitHttpCredential }
-  | { kind: "http-bearer"; identityId: string; credential: GitHttpCredential }
+  | { kind: "http-basic"; identityId: string; origin: string; credential: GitHttpCredential }
+  | { kind: "http-bearer"; identityId: string; origin: string; credential: GitHttpCredential }
   | { kind: "ssh-key"; identityId: string; signer: GitSshSigner; hostKeyPolicy: SshHostKeyPolicy }
   | { kind: "ssh-agent"; identityId: string; agent: SshAgentClient; hostKeyPolicy: SshHostKeyPolicy; fingerprint?: string };
 

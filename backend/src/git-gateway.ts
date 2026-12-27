@@ -121,7 +121,7 @@ export class GitGateway {
 
   async syncDue() {return this.connections.syncDue();}
   /** @deprecated use sourceAuthMaterials for TypeScript transports. */
-  async sourceCredentials(url:string,preferredId?:string) {return this.identities.credentials(url,preferredId);}
+  async sourceCredentials(url:string,preferredId?:string) {return this.identities.legacyHeaders(url,preferredId);}
   async sourceAuthMaterials(url:string,preferredId?:string) {return this.identities.authMaterials(url,preferredId);}
   async recordSourceCredential(url:string,identityId:string) {return this.identities.recordSuccess(url,identityId);}
 

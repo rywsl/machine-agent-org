@@ -49,11 +49,18 @@ test("Git identities are stored independently from repositories and cache succes
     const secondId = String(second.body.result.identityId);
     expect((await f.gateway.sourceCredentials("https://github.com/acme/project.git")).map(item => item.identityId)).toEqual([firstId, secondId]);
     await f.gateway.recordSourceCredential("https://github.com/acme/project.git", secondId);
+    expect((await f.gateway.identities.credentials("https://github.com/acme/other.git"))[0])
+      .toMatchObject({ kind: "http-basic", origin: "https://github.com", identityId: secondId });
+    expect(await f.gateway.identities.credentials("https://github.com:9443/acme/other.git")).toEqual([]);
+    await f.gateway.recordSourceCredential("https://github.com/acme/other.git", firstId);
+    expect((await f.gateway.identities.credentials("https://github.com/acme/third.git"))[0])
+      .toMatchObject({ identityId: firstId });
     expect((await f.gateway.sourceCredentials("https://github.com/acme/project.git")).map(item => item.identityId)).toEqual([secondId, firstId]);
     expect((await f.gateway.sourceCredentials("https://github.com/acme/project.git", firstId)).map(item => item.identityId)).toEqual([firstId]);
 
     const revoked = await post(f.gateway, "identity-revoke", { requestId: "identity-revoke", identityId: secondId });
     expect(revoked.status).toBe(200);
+    expect(await f.gateway.identities.credentials("https://github.com/acme/project.git", secondId)).toEqual([]);
     expect((await f.gateway.sourceCredentials("https://github.com/acme/project.git")).map(item => item.identityId)).toEqual([firstId]);
   } finally { await f.close(); }
 });

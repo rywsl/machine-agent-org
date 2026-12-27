@@ -38,7 +38,7 @@ export function hostGitNetwork(root: string, binding: ReturnType<typeof approved
     const value = secret && readHostGitSecret(root, secret.ref, secret.version);
     if (login === "token") {
       requireExecution(remote.protocol === "https" && secret && value, "GIT_LOGIN_REQUIRED");
-      const auth = { kind: "http-basic" as const, identityId: secret.ref, credential: { kind: "basic" as const, username: account, secret: value } };
+      const auth = { kind: "http-basic" as const, origin: new URL(remote.canonical).origin, identityId: secret.ref, credential: { kind: "basic" as const, username: account, secret: value } };
       const http = new HttpGitTransport(async (input, init) => {
         const endpoint = init?.method === "GET" ? infoRefsUrl(remote.canonical, service) : remote.canonical + "/" + service;
         requireExecution(input === endpoint && (init?.method === "GET" || init?.method === "POST" && action !== "git.read")

@@ -42,8 +42,12 @@ function capabilityFeatures(advertised: ReadonlySet<string>, command: string): S
   return new Set(value ? value.slice(command.length + 1).split(" ").filter(Boolean) : []);
 }
 
-function authHeaders(auth?: GitAuthMaterial): HeadersInit {
-  if (!auth || auth.kind === "anonymous" || !("credential" in auth)) return {};
+function authHeaders(remote: HttpRemote, auth?: GitAuthMaterial): HeadersInit {
+  if (!auth || auth.kind === "anonymous") return {};
+  if (!("credential" in auth) || auth.origin !== new URL(remote.canonical).origin ||
+    (remote.protocol !== "https" && !["localhost", "127.0.0.1", "[::1]"].includes(new URL(remote.canonical).hostname))) {
+    throw new Error("GIT_REMOTE_ORIGIN_MISMATCH");
+  }
   const credential = auth.credential;
   const value = credential.kind === "bearer"
     ? `Bearer ${credential.secret}`
@@ -133,7 +137,7 @@ export class HttpGitTransport implements GitRemoteTransport {
     for (const version of [2, 1]) {
       const response = await this.request(url, {
         method: "GET", redirect: "error", signal,
-        headers: { accept: "application/x-git-upload-pack-advertisement", ...authHeaders(auth), "git-protocol": "version=" + version },
+        headers: { accept: "application/x-git-upload-pack-advertisement", ...authHeaders(remote, auth), "git-protocol": "version=" + version },
       });
       if (version === 2 && response.status === 415) {
         await response.body?.cancel();
@@ -157,7 +161,7 @@ export class HttpGitTransport implements GitRemoteTransport {
       const response = await this.request(remote.canonical + "/git-upload-pack", {
         method: "POST", body: new Uint8Array(body), redirect: "error", signal,
         headers: { "content-type": "application/x-git-upload-pack-request", accept: "application/x-git-upload-pack-result",
-          ...authHeaders(auth), ...(v2 ? { "git-protocol": "version=2" } : {}) },
+          ...authHeaders(remote, auth), ...(v2 ? { "git-protocol": "version=2" } : {}) },
       });
       return responseBytes(response, "upload-pack-result", limit, signal);
     };
@@ -211,7 +215,7 @@ export class HttpGitTransport implements GitRemoteTransport {
     const remote = canonicalRemote(url);
     if (!isValidRefName(ref) || !/^refs\/(heads|tags|remotes\/origin)\//.test(ref)) throw new Error("GIT_REF_INVALID");
     const response = await this.request(infoRefsUrl(remote.canonical, service), {
-      method: "GET", headers: { accept: "application/x-" + service + "-advertisement", ...authHeaders(auth), "git-protocol": "version=1" }, redirect: "error", signal,
+      method: "GET", headers: { accept: "application/x-" + service + "-advertisement", ...authHeaders(remote, auth), "git-protocol": "version=1" }, redirect: "error", signal,
     });
     const advertisement = parseAdvertisement(await responseBytes(response, service.slice(4) + "-advertisement", 8 * 1024 * 1024, signal), service);
     if (advertisement.protocol === 2) throw new Error("GIT_PROTOCOL_UNSUPPORTED");
@@ -225,7 +229,7 @@ export class HttpGitTransport implements GitRemoteTransport {
     if (!isValidRefName(ref) || !ref.startsWith("refs/heads/") || !oidPattern(format).test(commit)
       || expected !== null && !oidPattern(format).test(expected)) throw new Error("GIT_REF_INVALID");
     const discoveryResponse = await this.request(infoRefsUrl(remote.canonical, "git-receive-pack"), {
-      method: "GET", headers: { accept: "application/x-git-receive-pack-advertisement", ...authHeaders(auth), "git-protocol": "version=1" }, redirect: "error", signal,
+      method: "GET", headers: { accept: "application/x-git-receive-pack-advertisement", ...authHeaders(remote, auth), "git-protocol": "version=1" }, redirect: "error", signal,
     });
     const advertisement = parseAdvertisement(await responseBytes(discoveryResponse, "receive-pack-advertisement", 8 * 1024 * 1024, signal), "git-receive-pack", format);
     const current = advertisement.refs.find(item => item.name === ref)?.oid ?? null;
@@ -241,7 +245,7 @@ export class HttpGitTransport implements GitRemoteTransport {
       requestedCapabilities, format);
     const response = await this.request(`${remote.canonical}/git-receive-pack`, {
       method: "POST",
-      headers: { "content-type": "application/x-git-receive-pack-request", accept: "application/x-git-receive-pack-result", ...authHeaders(auth) },
+      headers: { "content-type": "application/x-git-receive-pack-request", accept: "application/x-git-receive-pack-result", ...authHeaders(remote, auth) },
       body: new Uint8Array(body), redirect: "error", signal,
     });
     const bytes = await responseBytes(response, "receive-pack-result", this.maxPackBytes, signal);

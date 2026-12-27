@@ -180,6 +180,7 @@ export class InductiveKernel {
       names.add(item.name);
       constructorNames.add(item.name);
       const fieldNames = new Set<string>();
+      const constructorMembers = new Set(familyMembers);
       for (const field of item.fields) {
         if (field.name !== undefined) {
           if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(field.name) || fieldNames.has(field.name)) {
@@ -187,12 +188,12 @@ export class InductiveKernel {
           }
           fieldNames.add(field.name);
         }
-        this.validateField(field, declaration.name, familyMembers, recursiveNames);
-        if (field.name) familyMembers.add(field.name);
+        this.validateField(field, declaration.name, constructorMembers, recursiveNames);
+        if (field.name) constructorMembers.add(field.name);
       }
       if ((declaration.indices?.length ?? 0) > 0) {
         if (!item.result) error("MRL-IND-RESULT", `indexed constructor ${item.name} must declare a family result`);
-        this.validateFieldShape(item.result, new Set(), declaration.name, new Set([...familyMembers, declaration.name, ...constructorNames]));
+        this.validateFieldShape(item.result, new Set(), declaration.name, new Set([...constructorMembers, declaration.name, ...constructorNames]));
         const parts = applicationParts(item.result!);
         if (parts[0]?.kind !== "var" || parts[0].name !== declaration.name
           || parts.length !== (declaration.parameters?.length ?? 0) + (declaration.indices?.length ?? 0) + 1) {

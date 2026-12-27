@@ -291,3 +291,16 @@ test("indexed inductives check family arguments and constructor result indices",
   expect(() => kernel.infer({ kind: "ctor", name: "vnil", args: [], typeArgs: [boolType] })).toThrow(/expects 2/);
   expect(() => kernel.infer({ kind: "ctor", name: "vnil", args: [], typeArgs: [boolType, { kind: "ctor", name: "true", args: [] }] })).toThrow(/wrong type/);
 });
+
+test("indexed constructor result scope does not leak fields across constructors", () => {
+  const app = (fn: DTerm, arg: DTerm): DTerm => ({ kind: "app", fn, arg });
+  const variable = (name: string): DTerm => ({ kind: "var", name });
+  expect(() => new InductiveKernel([{
+    name: "ScopedVec",
+    indices: [{ name: "n", type: variable("Nat") }],
+    constructors: [
+      { name: "scopedHead", fields: [{ name: "x", type: variable("Nat") }], result: app(variable("ScopedVec"), variable("x")) },
+      { name: "scopedEmpty", fields: [], result: app(variable("ScopedVec"), variable("x")) },
+    ],
+  }])).toThrow(/unknown type x/);
+});

@@ -166,6 +166,13 @@ test("external acceptance files are discovered from source markers and stay insi
   expect(misplacedExternalAcceptanceMarkers(root)).toEqual([]);
 });
 
+test("external acceptance invocation excludes generated output copies", async () => {
+  const root = resolve(import.meta.dir, "../..");
+  const source = await Bun.file(join(root, "tools/external-acceptance.ts")).text();
+  expect(source).toContain('"--path-ignore-patterns"');
+  expect(source).toContain('"output/**"');
+});
+
 test("direct Git process tests are explicitly separated from the default suite", () => {
   const root = resolve(import.meta.dir, "../..");
   expect(unmarkedExternalCommandTests(root)).toEqual([]);

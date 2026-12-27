@@ -43,6 +43,11 @@ const result = Bun.spawnSync([
   "test",
   "--preload",
   join(root, "tools/test-windows.ts"),
+  // Bun recursively discovers test files under the working directory. The
+  // repository keeps generated validation copies under output/, so exclude
+  // that tree explicitly while still passing the exact marked source files.
+  "--path-ignore-patterns",
+  "output/**",
   "--timeout=15000",
   ...externalFiles,
 ], {

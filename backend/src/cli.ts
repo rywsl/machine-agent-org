@@ -137,7 +137,10 @@ export const factoryCommands = {
   talk: ["send TEXT", "reply TEXT --turn-id ID"],
   management: ["discover [--prefix PREFIX]", "help OP"],
   release: ["keygen --private PATH --public PATH", "sign MANIFEST --private PATH --output ENVELOPE", "verify ENVELOPE --public PATH"],
-  cluster: ["node config --node-id ID --cluster-id ID --state-root PATH --listen HOST:PORT [--peer NODE_ID=URL]..."],
+  cluster: [
+    "node config --node-id ID --cluster-id ID --state-root PATH --listen HOST:PORT [--peer NODE_ID=URL]...",
+    "reconcile ENDPOINT --payload FILE --auth-token TOKEN",
+  ],
   mcp2cli: ["begin|claim|renew|return|unknown|reconcile|get|events|expire|recover ... [--root PATH]"],
   maintenance: [
     "enroll",
@@ -174,7 +177,46 @@ function requireValue(args: string[], name: string): string {
   return result;
 }
 
-function runClusterCommand(args: string[]): number {
+async function runClusterCommand(args: string[]): Promise<number> {
+  if (args[0] === "reconcile") {
+    const endpoint = args[1];
+    const flags = args.slice(2);
+    const parsedFlags = new Map<string, string>();
+    for (let index = 0; index < flags.length; index++) {
+      const flag = flags[index]!;
+      if ((flag !== "--payload" && flag !== "--auth-token") || parsedFlags.has(flag)
+        || !flags[index + 1] || flags[index + 1]!.startsWith("--")) {
+        throw new CliUsageError(usage("cluster"));
+      }
+      parsedFlags.set(flag, flags[index + 1]!);
+      index++;
+    }
+    const payloadPath = parsedFlags.get("--payload");
+    const authToken = parsedFlags.get("--auth-token");
+    if (!endpoint || endpoint.startsWith("--") || !payloadPath || !authToken) {
+      throw new CliUsageError(usage("cluster"));
+    }
+    let url: URL;
+    try { url = new URL(endpoint); } catch { throw new CliUsageError(usage("cluster")); }
+    if (!["http:", "https:"].includes(url.protocol) || url.username || url.password || url.search || url.hash
+      || !url.pathname.endsWith("/reconcile")) throw new CliUsageError(usage("cluster"));
+    let document: unknown;
+    try { document = JSON.parse(readFileSync(resolve(payloadPath), "utf8")); }
+    catch { throw new CliUsageError(cliText("usage", "factory cluster reconcile ENDPOINT --payload FILE --auth-token TOKEN")); }
+    if (!document || typeof document !== "object" || Array.isArray(document)) {
+      throw new CliUsageError(cliText("usage", "factory cluster reconcile ENDPOINT --payload FILE --auth-token TOKEN"));
+    }
+    const response = await fetch(url, {
+      method: "POST",
+      headers: { "content-type": "application/json", authorization: `Bearer ${authToken}` },
+      body: JSON.stringify(document),
+    });
+    const body = await response.text();
+    let parsed: unknown;
+    try { parsed = body ? JSON.parse(body) : {}; } catch { parsed = { error: body }; }
+    console.log(JSON.stringify(parsed, null, 2));
+    return response.ok ? 0 : 1;
+  }
   if (args[0] !== "node" || args[1] !== "config") throw new CliUsageError(usage("cluster"));
   const flags = args.slice(2);
   const read = (name: string) => {

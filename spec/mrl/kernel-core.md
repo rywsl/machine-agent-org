@@ -60,6 +60,21 @@ automation.
 Definitional equality is alpha-aware for `Pi` and `fun` binders. Bound source
 names may differ without changing a term, while free names remain nominal.
 
+## Stage 3 first-class dependent modules
+
+`backend/mrl/dependent-module.ts` adds a checked declaration surface on top of
+the dependent kernel. `parseDependentModule` accepts one `module` declaration,
+optional imports, typed `def` declarations, and explicit proof-term
+`theorem` declarations. `DependentModuleKernel` admits each module atomically,
+checks declaration types and bodies, and rejects duplicate modules or names.
+Imports must already be admitted, so a failed declaration cannot partially
+extend the global environment. `resolveDependentModules` loads a bounded
+module graph below one resolver root, returns dependencies before dependants,
+and rejects missing, cyclic, duplicate, or outside-root modules. This surface
+is a checked module path for the current dependent slice. It does not claim
+Lean4-compatible syntax, elaboration, tactics, termination inference, or
+soundness/completeness proofs.
+
 ## Stage 4 proof-term elaborator vertical slice
 
 `backend/mrl/proof-terms.ts` checks an explicit proof-term AST against the

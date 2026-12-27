@@ -16,3 +16,4 @@ export * from "./proof-terms";
 export * from "./implicit";
 export * from "./pattern-coverage";
 export * from "./universe";
+export * from "./dependent-module";

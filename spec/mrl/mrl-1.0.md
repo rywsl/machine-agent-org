@@ -1264,6 +1264,10 @@ set until its soundness and elaboration stages are accepted.
 | MRL-DEP-TYPE | dependent kernel check | A dependent term has an invalid or mismatched type |
 | MRL-DEP-UNBOUND | dependent kernel check | A dependent term contains an unbound name |
 | MRL-DEP-APPLY | dependent kernel check | An application target is not a Pi type |
+| MRL-DEP-MODULE-SYNTAX | dependent module parse | A dependent module, import, definition, or theorem declaration is malformed |
+| MRL-DEP-MODULE-DUP | dependent module admission | A module or declaration name is duplicated |
+| MRL-DEP-MODULE-TYPE | dependent module admission | A declaration type is not universe-valued |
+| MRL-DEP-MODULE-IMPORT | dependent module resolution | A dependent module import is missing, cyclic, outside the resolver root, or not yet admitted |
 | MRL-IND-DECL | inductive kernel declaration | An inductive declaration is malformed |
 | MRL-IND-DUP | inductive kernel declaration | An inductive or constructor name is duplicated |
 | MRL-IND-FIELD | inductive kernel declaration | An inductive field type is malformed, references an unknown type, or is not universe-valued |

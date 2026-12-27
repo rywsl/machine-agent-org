@@ -53,6 +53,13 @@ test("project-scoped resource catalogs exclude resources from other projects", a
       { id: "machine-a", name: "Machine A", businessSystemId: system.id, projectId: project.id, kind: "machine", status: "ready", metadata: { authoredMachine: { usage: "a" } } },
       { id: "machine-b", name: "Machine B", businessSystemId: system.id, projectId: otherProject.id, kind: "machine", status: "ready", metadata: { authoredMachine: { usage: "b" } } },
     ],
+    getBusinessUnit: async (id: string) => id === "unit-a"
+      ? { id, businessSystemId: system.id, projectId: project.id, kind: "operator", status: "ready", metadata: {} }
+      : id === "machine-b"
+        ? { id, businessSystemId: system.id, projectId: otherProject.id, kind: "machine", status: "ready", metadata: { authoredMachine: { usage: "b" } } }
+        : undefined,
+    getBusinessSystem: async () => system,
+    getSecretRequest: async () => ({ id: "secret-b", name: "B_TOKEN", projectId: otherProject.id, status: "available", vaultRef: "vault://secret/b", metadata: {} }),
   } as any;
   const response = await businessResourceRoutes(new Request("https://example.invalid/api/v1/factory/resources"), {
     store,
@@ -70,6 +77,22 @@ test("project-scoped resource catalogs exclude resources from other projects", a
     "browser_account:account-a", "machine:machine-a", "secret:secret-a",
   ]);
   expect(accountScopes).toEqual([project.id]);
+
+  const bindSecret = await businessResourceRoutes(new Request("https://example.invalid/api/v1/factory/resources/bind", {
+    method: "POST", body: JSON.stringify({ systemId: system.id, unitId: "unit-a", kind: "secret", resourceId: "secret-b" }),
+  }), {
+    store, projectScope: project.id, readSecret: async () => "present", dispatch: () => undefined,
+  });
+  expect(bindSecret.status).toBe(409);
+  expect(await bindSecret.json()).toMatchObject({ code: "RESOURCE_SECRET_UNAVAILABLE" });
+
+  const bindMachine = await businessResourceRoutes(new Request("https://example.invalid/api/v1/factory/resources/bind", {
+    method: "POST", body: JSON.stringify({ systemId: system.id, unitId: "unit-a", kind: "machine", resourceId: "machine-b" }),
+  }), {
+    store, projectScope: project.id, readSecret: async () => "present", dispatch: () => undefined,
+  });
+  expect(bindMachine.status).toBe(409);
+  expect(await bindMachine.json()).toMatchObject({ code: "RESOURCE_MACHINE_UNAVAILABLE" });
 });
 
 test("archive credential bindings remap owned requests and ask for new credentials at ownership boundaries", async () => {

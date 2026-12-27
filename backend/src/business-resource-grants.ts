@@ -333,12 +333,14 @@ export async function businessResourceRoutes(request: Request, options: Business
   } else if (kind === "secret" && key(handle)) {
     const item = await store.getSecretRequest(handle);
     const variable = name ?? item?.name;
-    if (!item || item.status !== "available" || !projectBusinessSecret(item, secretProvider) || !isBusinessCredentialName(variable) || !await options.readSecret(item.vaultRef)) return reject("RESOURCE_SECRET_UNAVAILABLE", 409);
+    if (!item || item.status !== "available" || (projectScope && item.projectId !== projectScope)
+      || !projectBusinessSecret(item, secretProvider) || !isBusinessCredentialName(variable) || !await options.readSecret(item.vaultRef)) return reject("RESOURCE_SECRET_UNAVAILABLE", 409);
     binding = { name: variable, kind, resourceId: handle };
   } else if (kind === "machine" && key(handle)) {
     const machine = await store.getBusinessUnit(handle);
     const system = machine && await store.getBusinessSystem(machine.businessSystemId);
     if (unit.kind !== "operator" || machine?.kind !== "machine" || machine.status !== "ready" || system?.status !== "active"
+      || (projectScope && machine.projectId !== projectScope)
       || (!machine.metadata.authoredMachine && !machine.metadata.browserMachine)) return reject("RESOURCE_MACHINE_UNAVAILABLE", 409);
     binding = { name: key(name) ? name : `machine:${handle}`, kind, resourceId: handle };
   } else if (kind === "browser_account" && key(handle)) {

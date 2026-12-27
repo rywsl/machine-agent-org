@@ -28,6 +28,8 @@
 - 实现：`backend/src/machine-lifecycle-contract.ts#configurationTaskRef`
 - 实现：`backend/src/machine-lifecycle-contract.ts#createMachineRuntimeLifecycle`
 - 实现：`backend/src/machine-lifecycle-contract.ts#transitionMachineRuntimeLifecycle`
+- 实现：`backend/src/machine-lifecycle-contract.ts#normalizeMachineRuntimeFencing`
+- 实现：`backend/src/machine-lifecycle-contract.ts#isTrustedMachineRuntimeFencing`
 - 实现：`backend/src/machine-lifecycle-contract.ts#machineRuntimeReadyForUse`
 - 实现：`backend/src/machine-development.ts#execute`
 - 实现：`backend/src/machine-development-types.ts#MachineDevelopmentState`
@@ -88,6 +90,8 @@ Web Machine 的厂长使用 `machine.policy.validate` 读取基线和候选检�
 配置监管使用 `machine.lifecycle.inspect`、`machine.lifecycle.create` 和 `machine.lifecycle.transition`。创建任务时明确 `taskId`、`mode=default|custom`、领取截止时间、进展截止时间和总截止时间。每次 transition 都必须提交当前 `expectedEpoch`，服务端执行 CAS 检查，旧配置回合不能继续写入新配置阶段。任务负责人从当前 Operator 或 Foreman 身份派生，不能在请求中伪造。`handoff` 只能把责任交给同一业务上下文的 Foreman。`approve` 固定 `revision`，`publish` 固定 `releaseId`。任务引用由 Machine 和任务编号计算，交接、失败重试、重新配置以及 `reconfigure_required -> start` 都会推进责任 epoch。重新配置会清理旧 executor/writer，新的 `start` 重新绑定执行者。退役任务进入历史清单。存在配置任务的 Machine 只有在任务为 `published`、修订匹配待发布提交且发布编号未被占用时才能上线。发布版本会携带同一 `configurationTaskRef`，实例检查结果和后续运行回执应沿用该引用。
 
 Web、桌面、Inside、应用 MCP、本机原生应用和其他本机 Machine 能力共用运行时生命周期合同。每个能力记录 `kind`、责任人、generation、配置引用、可选 release 和证据。启动、就绪、降级、阻塞、停止、退役和责任交接都必须核对当前 generation、责任人和截止时间。存在活动 `configurationTask` 时，`machine.runtime.create` 在省略 `configurationRef` 时自动绑定该任务的 `configurationTaskRef`，显式提供的摘要必须一致。`ready` 只在配置引用经过摘要校验且不改变已有摘要时成立，旧 generation 不能恢复或写入新实例。
+
+运行生命周期可以保存租约或连接围栏的非敏感摘要，字段包括来源、租约或连接代次、token 摘要和持久证据引用，严禁写入原始 bearer token。只有内部 adapter 通过受信入口才能提交完整摘要，且来源必须与证据引用前缀一致、可选 generation 必须匹配当前运行代次。公开管理入口只接受 `evidenceRef`，会记录为 `management` 来源并在 MRL 回执中标记 `unverified`，不能伪造为已绑定的 lease/token fencing。已有 fencing 的 `ready` 事件必须逐字段复用同一摘要。
 
 Inside 和应用 MCP 通过统一的 capability runtime acquire 入口取得这条生命周期。历史 Machine 若没有 `machine_development` 记录，只有在业务单元仍带可信 `authoredMachineDefinition` 时才允许显式迁移。存在配置任务时，任务必须先达到 `published`，未发布的草稿、配置中、测试中、失败或重新配置状态不能启动新的本机或 capability runtime。acquire 会先建立 `starting` 记录，适配器完成 Catalog 或应用连接后调用 `ready`，并把本次 Inside/MCP binding revision 作为独立的能力绑定摘要保存。已发布配置任务的 `configurationTaskRef` 仍是运行生命周期的配置引用，能力绑定摘要不能冒充该引用。包含应用绑定的 Catalog 使用 `kind=application_mcp`，纯 Inside Catalog 使用 `kind=inside`。失败和关闭调用 `stop` 并最终写入 `stopped`。同一 Machine 的活动 generation 只能绑定一个 capability kind，`inside`、`application_mcp` 等能力不能借用另一个 kind 的记录。一个任务可以在已就绪的 `inside` 或 `application_mcp` generation 上调用 authored 本机入口，本机调用只取得非拥有型 lease，不能提前停止能力运行时。并发恢复时旧 lease 的 `ready` 和 `stop` 都必须经过 generation fencing，不能改变替代运行时。
 

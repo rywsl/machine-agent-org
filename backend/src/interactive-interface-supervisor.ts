@@ -91,14 +91,14 @@ function validateRelease(release: InteractiveInterfaceRelease): { entrypoint?: s
 }
 
 async function allocateLocalPort(): Promise<number> {
-  const server = createServer();
+  const server = createServer(() => undefined);
   await new Promise<void>((resolvePromise, reject) => {
     server.once("error", reject);
     server.listen({ host: "127.0.0.1", port: 0 }, () => resolvePromise());
   });
   const address = server.address();
   const port = typeof address === "object" && address ? (address as AddressInfo).port : 0;
-  await new Promise<void>((resolvePromise, reject) => server.close(error => error ? reject(error) : resolvePromise()));
+  await new Promise<void>(resolvePromise => server.close(() => resolvePromise()));
   if (!port) fail("INTERACTIVE_INTERFACE_RUNTIME_UNAVAILABLE", "无法分配交互界面本地端口");
   return port;
 }
@@ -167,7 +167,7 @@ async function startLocalBunInteractiveInterface(options: InteractiveInterfaceSu
   const launchDirectory = join(directory, "supervisor");
   const outputDirectory = join(directory, "logs");
   await mkdir(outputDirectory, { recursive: true, mode: 0o700 });
-  const process = startOwnedLocal({
+  const child = startOwnedLocal({
     directory: launchDirectory,
     generation: `${input.interfaceId}:${input.release.id}:${input.generation}`,
     cwd: source,
@@ -178,12 +178,12 @@ async function startLocalBunInteractiveInterface(options: InteractiveInterfaceSu
   });
   const endpoint = `http://127.0.0.1:${port}`;
   try {
-    await process.ready();
-    await waitForHealth(() => process.alive(), endpoint, manifest.healthPath);
-    return ownedProcessInstance(process, directory, endpoint, manifest.healthPath, port, localInstanceRef(input.interfaceId, input.release.id, input.generation), input.release.id, input.generation);
+    await child.ready();
+    await waitForHealth(() => child.alive(), endpoint, manifest.healthPath);
+    return ownedProcessInstance(child, directory, endpoint, manifest.healthPath, port, localInstanceRef(input.interfaceId, input.release.id, input.generation), input.release.id, input.generation);
   } catch (error) {
-    process.stop();
-    await process.wait().catch(() => undefined);
+    child.stop();
+    await child.wait().catch(() => undefined);
     await rm(directory, { recursive: true, force: true });
     throw error;
   }

@@ -5,17 +5,18 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { consumeFileRange } from "./file-chunks";
 import { LocalMachineGit } from "./machine-git-local";
-import { invalidGit, loose, sha1, validRef, type GitObject } from "./machine-git-pack";
+import { invalidGit, objectDigest, type GitObject } from "./machine-git-pack";
+import { isObjectId, SHA1_FORMAT, SHA256_FORMAT, type GitObjectFormat, type RefChange } from "./git-core/types";
 import {
   patchResourceTree, readResourceTree, resourceTreeObjects, writeResourceTree, StoredTreeFile, type TreeContent, type ResourceTreeStore,
 } from "./resource-tree";
 
 type Versions = NonNullable<MachineDevelopmentState["versions"]>;
-const validOid = /^[0-9a-f]{40}$/;
-const key = (kind: GitObject["kind"] | "root", id: string) => {
-  if (!validOid.test(id)) invalidGit();
-  return kind + "/" + id.slice(0,2) + "/" + id.slice(2);
-};
+export function machineVersionFormat(versions: Versions): GitObjectFormat {
+  if (versions.objectFormat === "sha256") return SHA256_FORMAT;
+  if (versions.objectFormat === undefined || versions.objectFormat === "sha1") return SHA1_FORMAT;
+  return invalidGit();
+}
 function treeDigest(bytes: Uint8Array) {
   const digest = new TextDecoder().decode(bytes);
   if (!/^sha256:[0-9a-f]{64}$/.test(digest)) invalidGit();
@@ -32,24 +33,30 @@ export class MachineRevisionStore extends LocalMachineGit {
   private base?: string;
   private projectionIncomplete=false;
 
-  constructor(path: string, private readonly blob: ResourceTreeStore) {
-    super(path);
-    this.disk = new LocalMachineGit(path);
+  constructor(path: string, private readonly blob: ResourceTreeStore, format?: GitObjectFormat) {
+    super(path, format);
+    this.disk = new LocalMachineGit(path, this.format());
+  }
+
+  private key(kind: GitObject["kind"] | "root", id: string) {
+    if (!this.acceptsOid(id) || kind === "tag") return invalidGit();
+    return kind + "/" + id.slice(0, 2) + "/" + id.slice(2);
   }
 
   async open(versions: Versions | undefined) {
     if (versions) {
+      if (machineVersionFormat(versions).name !== this.format().name) invalidGit();
       this.base = versions.objectRoot;
       if (!/^sha256:[a-f0-9]{64}$/.test(this.base)) invalidGit();
       for (const [ref, id] of Object.entries(versions.refs)) {
-        if (!validRef(ref) || !validOid.test(id)) invalidGit();
+        if (!this.acceptsRef(ref) || !this.acceptsOid(id)) invalidGit();
         this.heads.set(ref, id);
       }
     } else {
       // Existing repositories are ingested once, including detached conflict drafts.
       for (const [ref, id] of await this.disk.refs()) this.heads.set(ref, id);
       for (const [id, obj] of await this.disk.reachable(this.heads)) {
-        this.stagedObjects.set(key(obj.kind, id), obj.body);
+        this.stagedObjects.set(this.key(obj.kind, id), obj.body);
       }
     }
     for (const [ref, id] of this.heads) this.prior.set(ref, id);
@@ -57,13 +64,24 @@ export class MachineRevisionStore extends LocalMachineGit {
 
   override async refs() { return new Map(this.heads); }
 
-  override async update(ref: string, id: string, expected: string | null) {
-    if (!validRef(ref) || !validOid.test(id)) invalidGit();
-    if ((this.heads.get(ref) ?? null) !== expected) return false;
-    for (const existing of this.heads.keys()) {
-      if (existing.startsWith(ref + "/") || ref.startsWith(existing + "/")) invalidGit();
+  override async transact(changes: readonly RefChange[]) {
+    const staged = new Map(this.heads);
+    const seen = new Set<string>();
+    for (const { ref, next, expected } of changes) {
+      if (seen.has(ref) || !this.acceptsRef(ref) || (next !== null && !this.acceptsOid(next))
+        || (expected !== null && !this.acceptsOid(expected))) invalidGit();
+      if ((this.heads.get(ref) ?? null) !== expected) return false;
+      seen.add(ref);
+      if (next === null) staged.delete(ref);
+      else staged.set(ref, next);
     }
-    this.heads.set(ref, id);
+    for (const ref of staged.keys()) {
+      for (let slash = ref.lastIndexOf("/"); slash > 0; slash = ref.lastIndexOf("/", slash - 1)) {
+        if (staged.has(ref.slice(0, slash))) invalidGit();
+      }
+    }
+    this.heads.clear();
+    for (const [ref, id] of staged) this.heads.set(ref, id);
     return true;
   }
 
@@ -77,16 +95,16 @@ export class MachineRevisionStore extends LocalMachineGit {
   }
 
   override async object(id: string, kind: GitObject["kind"]): Promise<Buffer> {
-    const bytes = await this.lookup(key(kind, id));
+    const bytes = await this.lookup(this.key(kind, id));
     if (!bytes) return invalidGit();
     const body = Buffer.from(bytes);
-    if (sha1(loose({ kind, body })) !== id) invalidGit();
+    if (objectDigest({ kind, body }, this.format()) !== id) invalidGit();
     return body;
   }
 
   override async write(object: GitObject) {
-    const id = sha1(loose(object));
-    this.stagedObjects.set(key(object.kind, id), object.body);
+    const id = objectDigest(object, this.format());
+    this.stagedObjects.set(this.key(object.kind, id), object.body);
     return id;
   }
 
@@ -96,7 +114,7 @@ export class MachineRevisionStore extends LocalMachineGit {
     const dir=await mkdtemp(join(tmpdir(),"mao-source-object-"));
     const path=join(dir,"body");
     try {
-      const git=createHash("sha1").update("blob "+size+"\0");
+      const git=createHash(this.format().hashAlgorithm).update("blob "+size+"\0");
       const cas=createHash("sha256");
       const out=await open(path,"wx",0o600);
       try {
@@ -116,13 +134,13 @@ export class MachineRevisionStore extends LocalMachineGit {
       // the verified CAS write, and no local ref may point to a missing object.
       try {await this.disk.stageLooseFile(path,file);}
       catch {this.projectionIncomplete=true;}
-      this.stagedObjects.set(key("blob",file.gitOid),file);
+      this.stagedObjects.set(this.key("blob",file.gitOid),file);
       return file;
     } finally {await rm(dir,{recursive:true,force:true,maxRetries:3});}
   }
 
   async tree(commit: string) {
-    const mapping = key("root", commit);
+    const mapping = this.key("root", commit);
     const known = await this.lookup(mapping);
     if (known) return treeDigest(known);
     const modes=new Map<string,boolean>();
@@ -132,19 +150,19 @@ export class MachineRevisionStore extends LocalMachineGit {
   }
 
   remember(commit: string, digest: string) {
-    this.stagedObjects.set(key("root", commit), new TextEncoder().encode(digest));
+    this.stagedObjects.set(this.key("root", commit), new TextEncoder().encode(digest));
   }
 
   async seal(): Promise<Versions> {
     const objectRoot = this.base ? await patchResourceTree(this.blob, this.base, this.stagedObjects)
       : await writeResourceTree(this.blob, this.stagedObjects);
-    return { objectRoot, refs: Object.fromEntries(this.heads) };
+    return { objectRoot, refs: Object.fromEntries(this.heads), ...(this.format().name === "sha256" && { objectFormat: "sha256" }) };
   }
 
   async retainDraft(state: MachineDevelopmentState, commit: string) {
-    if (!state.versions || !this.stagedObjects.has(key("commit", commit))) invalidGit();
+    if (!state.versions || machineVersionFormat(state.versions).name !== this.format().name || !this.stagedObjects.has(this.key("commit", commit))) invalidGit();
     const objectRoot = await patchResourceTree(this.blob, state.versions.objectRoot, this.stagedObjects);
-    state.versions = { objectRoot, refs: { ...state.versions.refs, ["refs/mao/drafts/" + commit]: commit } };
+    state.versions = { ...state.versions, objectRoot, refs: { ...state.versions.refs, ["refs/mao/drafts/" + commit]: commit } };
   }
 
   /** A node-local Git mirror is disposable. Mirror publication cannot decide whether a SQL command committed. */
@@ -163,7 +181,7 @@ export class MachineRevisionStore extends LocalMachineGit {
       const lagged=observed!==before && observed!==null;
       if(lagged && (!current || !await current()))continue;
       if(!rebuild&&!present.has(id)) {
-        const staged=this.stagedObjects.get(key("commit",id));
+        const staged=this.stagedObjects.get(this.key("commit",id));
         if(staged instanceof StoredTreeFile)invalidGit();
         const dependencies=staged?this.parents(Buffer.from(staged)):[id];
         for(const parent of dependencies)if(!present.has(parent)&&await this.disk.object(parent,"commit").catch(()=>undefined))present.add(parent);
@@ -187,11 +205,11 @@ export class MachineRevisionStore extends LocalMachineGit {
 /** Verify every persisted head and every pinned commit against CAS, independent of a disposable bare mirror. */
 export async function verifyMachineHistory(blob: Pick<ResourceTreeStore,"get">, state: MachineDevelopmentState) {
   if (!state.versions) return invalidGit();
-  const history = new MachineRevisionStore("", { get: id=>blob.get(id), put: invalidGit, head: invalidGit });
+  const history = new MachineRevisionStore("", { get: id=>blob.get(id), put: invalidGit, head: invalidGit }, machineVersionFormat(state.versions));
   await history.open(state.versions);
   const roots = await history.refs();
   const pin = (id: string) => {
-    if (!validOid.test(id)) invalidGit();
+    if (!isObjectId(id, history.format())) invalidGit();
     roots.set(id, id);
   };
   for (const release of [...state.releases, state.active, state.restored, ...state.privateRevisions ?? []]) {

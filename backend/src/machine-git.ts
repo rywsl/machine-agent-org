@@ -11,14 +11,14 @@ import { machineFailure, type MachineWorkspace, type MachineDevelopmentState } f
 import type { BlobProvider } from "./providers";
 import { createZip } from "./zip";
 import { LocalMachineGit } from "./machine-git-local";
-import { MachineRevisionStore } from "./machine-git-store";
+import { MachineRevisionStore, machineVersionFormat } from "./machine-git-store";
+import { isObjectId, isValidRefName, type GitObjectFormat } from "./git-core/types";
 import { patchResourceTree, readResourceTree, resourceTreeIndex, writeResourceTree,StoredTreeFile,type TreeContent } from "./resource-tree";
 
-const oid = /^[0-9a-f]{40}$/;
 const refName = /^[A-Za-z0-9][A-Za-z0-9_-]{0,62}(?:\/[A-Za-z0-9][A-Za-z0-9_-]{0,62})*$/;
 
 const branchRef = (value: unknown) => {
-  if (typeof value !== "string" || value.length > 140 || !refName.test(value)) machineFailure("MACHINE_GIT_REF", "Git 分支名称无效");
+  if (typeof value !== "string" || value.length > 140 || !refName.test(value) || !isValidRefName("refs/heads/" + value)) machineFailure("MACHINE_GIT_REF", "Git 分支名称无效");
   return `refs/heads/${value}`;
 };
 
@@ -43,7 +43,7 @@ export class MachineGit {
     if (!initializing && !state.versions && !state.gitBundleRef && !await stat(join(this.path, "HEAD")).catch(()=>undefined)) {
       machineFailure("MACHINE_GIT_TREE", "缺少原 Machine 仓库，请先恢复完整备份");
     }
-    await this.ensure(state.versions ? undefined : state.gitBundleRef);
+    await this.ensure(state.versions ? undefined : state.gitBundleRef, state.versions ? machineVersionFormat(state.versions) : undefined);
     const versions = new MachineRevisionStore(this.path, this.blob);
     await versions.open(state.versions);
     this.local = this.versions = versions;
@@ -78,8 +78,11 @@ export class MachineGit {
     return writeResourceTree(this.blob,await this.files(commit,modes),modes);
   }
 
-  async ensure(bundle?: string) {
-    if (await stat(join(this.path, "HEAD")).catch(() => undefined)) return;
+  async ensure(bundle?: string, format?: GitObjectFormat) {
+    if (await stat(join(this.path, "HEAD")).catch(() => undefined)) {
+      if (format && this.local.format().name !== format.name) machineFailure("MACHINE_GIT_TREE", "Machine Git 仓库格式与修订记录不一致");
+      return;
+    }
     const parent = join(this.path, "..");
     await mkdir(parent, { recursive: true });
     const repo = mkdtempSync(join(parent, "init-"));
@@ -87,10 +90,13 @@ export class MachineGit {
       if (bundle && !/^cas:\/\/sha256:[a-f0-9]{64}$/.test(bundle)) machineFailure("MACHINE_GIT_TREE", "Git 归档引用不可用");
       const bytes = bundle ? await this.blob.get(bundle.slice(6)) : undefined;
       if (bytes && "cas://" + digestBytes(bytes) !== bundle) machineFailure("MACHINE_GIT_TREE", "Git 归档引用不可用");
-      await new LocalMachineGit(repo).init(bytes);
+      const staged = new LocalMachineGit(repo, format);
+      await staged.init(bytes);
       await rename(repo, this.path).catch(async error => {
         if (!(await stat(join(this.path, "HEAD")).catch(() => undefined))) throw error;
       });
+      this.local = new LocalMachineGit(this.path);
+      if (this.local.format().name !== staged.format().name) machineFailure("MACHINE_GIT_TREE", "Machine Git 仓库格式已变化");
     } finally { await rm(repo, { recursive: true, force: true }); }
   }
 
@@ -104,12 +110,10 @@ export class MachineGit {
   }
 
   async resolve(value: unknown = "main") {
-    const full = typeof value === "string" && oid.test(value) ? value : branchRef(value);
-    const id = oid.test(full) ? full : (await this.local.refs()).get(full);
+    const format = this.local.format();
+    const id = isObjectId(value, format) ? value : (await this.local.refs()).get(branchRef(value));
     if (!id || !await this.local.object(id, "commit").catch(() => undefined)) machineFailure("MACHINE_GIT_REF", "找不到 Machine 的 Git 提交");
-    const commit = id;
-    if (!commit || !oid.test(commit)) machineFailure("MACHINE_GIT_REF", "找不到 Machine 的 Git 提交");
-    return commit;
+    return id;
   }
 
   async branch(name: unknown, from: unknown) {
@@ -133,7 +137,7 @@ export class MachineGit {
   }
 
   async hasAncestor(ancestor:string,commit:string) {
-    if(!oid.test(ancestor) || !oid.test(commit))machineFailure("MACHINE_GIT_REF","提交编号无效");
+    if(!isObjectId(ancestor, this.local.format()) || !isObjectId(commit, this.local.format()))machineFailure("MACHINE_GIT_REF","提交编号无效");
     return this.local.hasAncestor(ancestor,commit);
   }
 
@@ -253,7 +257,7 @@ export class MachineGit {
     actor: string, active?: () => Promise<void>, deletedPaths: readonly string[] = [],modes?:ReadonlyMap<string,boolean>,
     baseline?:Awaited<ReturnType<typeof resourceTreeIndex>>) {
     const name = branchRef(branch);
-    if (expected !== null && (typeof expected !== "string" || !oid.test(expected))) {
+    if (expected !== null && !isObjectId(expected, this.local.format())) {
       machineFailure("MACHINE_GIT_REF", "提交需要签出时的 Git HEAD，空分支指定 null");
     }
     const parent = expected ? await this.resolve(expected) : null;

@@ -24,8 +24,9 @@ export const loose = ({ kind, body }: GitObject): Buffer => Buffer.concat([Buffe
 export const objectDigest = (object: GitObject, format: GitPackFormat = SHA1_PACK_FORMAT): string => createHash(format.hashAlgorithm).update(loose(object)).digest("hex");
 export function invalidGit(): never { machineFailure("MACHINE_GIT_TREE", "Machine Git 归档不完整或格式无效"); }
 export const publishedPrefix="refs/mao/releases/";
-export const validRef = (ref: string) => /^refs\/(?:heads\/[A-Za-z0-9][A-Za-z0-9_/-]{0,149}|mao\/(?:drafts|releases)\/[0-9a-f]{40})$/.test(ref)
-  && !ref.includes("//") && !ref.endsWith("/");
+export const validRef = (ref: string, format: GitPackFormat = SHA1_PACK_FORMAT) =>
+  /^refs\/heads\/[A-Za-z0-9][A-Za-z0-9_/-]{0,149}$/.test(ref) && !ref.includes("//") && !ref.endsWith("/")
+  || /^refs\/mao\/(?:drafts|releases)\/[0-9a-f]+$/.test(ref) && ref.slice(ref.lastIndexOf("/") + 1).length === format.oidHexLength;
 
 type PackEntry = { id: string; offset: number };
 
@@ -266,7 +267,7 @@ export function readGitBundleHeader(input: Uint8Array, gatewayRef?: (ref: string
       continue;
     }
     const id = line.slice(0, split), ref = line.slice(split + 1);
-    if (!oid.test(id) || !ref || /[\0\r\n ]/.test(ref) || !(gatewayRef ?? validRef)(ref) || refs.has(ref)) invalidGit();
+    if (!oid.test(id) || !ref || /[\0\r\n ]/.test(ref) || !(gatewayRef ? gatewayRef(ref) : validRef(ref, format)) || refs.has(ref)) invalidGit();
     // Only Machine bundles encode a release OID in the ref name.
     if (!gatewayRef && ref.startsWith(publishedPrefix) && ref !== publishedPrefix + id) invalidGit();
     refs.set(ref, id);
@@ -281,5 +282,5 @@ export function readGitBundle(input: Uint8Array, gatewayRef?: (ref: string) => b
   // imports are handled by GitRepository against a validated set of bases.
   if (prerequisites.size) invalidGit();
   const objects = unpackGit(pack, !!gatewayRef, undefined, format);
-  return { refs, objects };
+  return { refs, objects, format };
 }

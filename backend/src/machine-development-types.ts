@@ -143,7 +143,7 @@ export type MachineDevelopmentState = {
   /** @deprecated Legacy history retained only until migration. */
   localLifecycleHistory?: import("./machine-local-lifecycle").LocalMachineLifecycle[];
   /** SQL owns the heads. CAS retains the Git object index and immutable source trees. */
-  versions?: { refs: Record<string, string>; objectRoot: string };
+  versions?: { refs: Record<string, string>; objectRoot: string; objectFormat?: "sha1" | "sha256" };
   draftBases?: Record<string, { head: string; sharedBase: string | null }>;
   authoredBaseline?: { sourceRef: string; root: string };
   privateRevisions?: Array<{

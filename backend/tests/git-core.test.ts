@@ -3,7 +3,14 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { GitRepository } from "../src/git-core/repository";
-import { GitCoreError } from "../src/git-core/types";
+import { GitCoreError, SHA256_FORMAT } from "../src/git-core/types";
+import { LocalMachineGit } from "../src/machine-git-local";
+import { MachineGit } from "../src/machine-git";
+import { verifyMachineHistory } from "../src/machine-git-store";
+import { readGitBundle } from "../src/machine-git-pack";
+import { rewriteLinkedGitBundle } from "../src/archive-linked-git";
+import type { MachineDevelopmentState } from "../src/machine-development-types";
+import { LocalBlobProvider } from "../src/providers";
 
 async function repository() {
   const root = mkdtempSync(join(tmpdir(), "mao-git-core-"));
@@ -241,5 +248,70 @@ test("commit bytes and continuation headers round-trip while malformed identitie
     await expect(repo.readTree(unordered)).rejects.toMatchObject({ code: "GIT_OBJECT_INVALID" });
     writeFileSync(join(repo.root, "config"), "[extensions]\nobjectFormat = unsupported\n");
     expect(() => new GitRepository(repo.root)).toThrow("unsupported repository object format");
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test("Machine SHA-256 uses 32-byte trees and atomic narrow refs across merge, bundle and linked archive rewrite", async () => {
+  const root = mkdtempSync(join(tmpdir(), "mao-machine-sha256-"));
+  try {
+    const machine = new LocalMachineGit(join(root, "machine"), SHA256_FORMAT);
+    await machine.init();
+    const edit = (text: string) => new Map([["src/file", Buffer.from(text)]]);
+    const first = await machine.commit(edit("original"), null, "base", "user");
+    const other = await machine.commit(edit("change"), first, "other", "user");
+    const merged = await machine.commit(edit("combined"), [first, other], "merge", "user");
+    const ref = "refs/heads/main", side = "refs/heads/side";
+    expect(merged).toHaveLength(64);
+    expect((await machine.history(merged, 1))[0]?.parents).toEqual([first, other]);
+    expect(await machine.transact([{ ref, next: merged, expected: null }, { ref: side, next: other, expected: null }])).toBe(true);
+    expect(await machine.transact([{ ref, next: first, expected: merged }, { ref: side, next: first, expected: null }])).toBe(false);
+    expect((await machine.refs()).get(ref)).toBe(merged);
+    await expect(machine.update("refs/tags/not-deployable", merged, null)).rejects.toMatchObject({ code: "MACHINE_GIT_TREE" });
+    await expect(machine.update("refs/heads/invalid", "a".repeat(40), null)).rejects.toMatchObject({ code: "MACHINE_GIT_TREE" });
+    const portable = (await machine.bundle([], [first]))!;
+    const parsed = readGitBundle(portable);
+    expect(parsed.format.hashAlgorithm).toBe("sha256");
+    expect(parsed.refs.has(side)).toBe(false);
+    expect(parsed.refs.get("refs/mao/releases/" + first)).toBe(first);
+    const blob = new LocalBlobProvider(join(root, "cas"));
+    const rewritten = await rewriteLinkedGitBundle(blob, await blob.put(portable), bytes =>
+      Buffer.from(Buffer.from(bytes).toString().replaceAll("original", "updated")));
+    const imported = new MachineGit(root, "copy", blob);
+    await imported.ensure("cas://" + rewritten!.digest);
+    expect(await imported.head()).toBe(rewritten!.commits.get(merged));
+    expect(Buffer.from((await imported.readFiles(rewritten!.commits.get(first)!)).get("src/file")!).toString()).toBe("updated");
+    expect(new LocalMachineGit(imported.path).format()).toEqual(SHA256_FORMAT);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test("Machine revision CAS preserves SHA-256 through a cold node, a conflicting draft and projection rebuild", async () => {
+  const root = mkdtempSync(join(tmpdir(), "mao-machine-sha256-cas-"));
+  const blob = new LocalBlobProvider(join(root, "cas"));
+  const state: MachineDevelopmentState = { decisions: [], editors: [], releases: [] };
+  try {
+    const machine = new MachineGit(root, "work", blob);
+    await machine.ensure(undefined, SHA256_FORMAT);
+    await machine.openVersions(state, true);
+    const base = await machine.stageImport(new Map([["file", Buffer.from("base")]]), "main", null, "base");
+    expect(base.commit).toHaveLength(64);
+    await machine.seal(state);
+    expect(state.versions?.objectFormat).toBe("sha256");
+    await machine.project();
+    const next = new MachineGit(join(root, "cold"), "work", blob);
+    await next.openVersions(state);
+    expect(await next.resolve("main")).toBe(base.commit);
+    await next.checkout("main", { root, container: false }, "working");
+    writeFileSync(join(root, "working/file"), "updated");
+    const commit = (label: string) => next.commit({ root, container: false }, "working", "main", base.commit, label, "dev");
+    const second = await commit("advance"), draft = await commit("conflict");
+    expect(second.status).toBe("committed");
+    expect(draft.status).toBe("conflict");
+    await next.seal(state);
+    expect(state.versions?.refs["refs/mao/drafts/" + draft.commit]).toBe(draft.commit);
+    await verifyMachineHistory(blob, state);
+    await next.rebuildProjection(async () => true);
+    expect(await new MachineGit(join(root, "cold"), "work", blob).head()).toBe(second.commit);
+    const mixed = { ...state, versions: { ...state.versions!, objectFormat: "sha1" as const } };
+    await expect(verifyMachineHistory(blob, mixed)).rejects.toMatchObject({ code: "MACHINE_GIT_TREE" });
   } finally { rmSync(root, { recursive: true, force: true }); }
 });

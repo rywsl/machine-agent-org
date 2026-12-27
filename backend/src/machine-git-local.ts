@@ -1,139 +1,109 @@
 import { existsSync } from "node:fs";
-import { chmod, mkdir, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { inflateSync } from "node:zlib";
 import { SystemClock, randomUuid } from "./legacy/foundation";
 import { machineFailure } from "./machine-development-types";
 import { directoryPatch, StoredTreeFile, type TreeContent } from "./resource-tree";
 import { writeArchiveStream } from "./business-archive-files";
-import { deflate, gitBundle, invalidGit, loose, publishedPrefix, readGitBundle, sha1, unpackGit, validRef, type GitObject, type GitObjects } from "./machine-git-pack";
-
-const oid = /^[a-f0-9]{40}$/;
-function commitData(body: Buffer) {
-  const raw = body.toString("utf8") as string;
-  const end = raw.indexOf("\n\n");
-  const headers = raw.slice(0,end);
-  const tree = /^tree ([a-f0-9]{40})\n/.exec(headers)?.[1];
-  const author = /^author (.+) <[^>]*> (\d+) [+-]\d{4}$/m.exec(headers);
-  if (!author || !tree || end < 0) invalidGit();
-  const parents = Array.from(headers.matchAll(/^parent (.*)$/gm), m => m[1]);
-  if (parents.some(id => !oid.test(id))) invalidGit();
-  return { tree, parents, author: author[1], date: new Date(Number(author[2])*1000).toISOString(), message: raw.slice(end+2).split("\n")[0] };
-}
+import { gitBundle, invalidGit, publishedPrefix, readGitBundle, validRef, type GitObject, type GitObjects } from "./machine-git-pack";
+import { GitCoreError, isObjectId, isValidRefName, SHA1_FORMAT, SHA256_FORMAT, type GitObjectFormat, type RefChange } from "./git-core/types";
+import { GitRepository, GitRefStore } from "./git-core/repository";
+import { parseCommitBody, parseTreeBody } from "./git-core/object-store";
 
 type TreeEntry = { kind: "tree" | "blob"; id: string; mode: string };
-function treeEntries(bytes: Buffer) {
-  const entries = new Map<string,TreeEntry>();
-  for (let at = 0; at < bytes.length;) {
-    const space = bytes.indexOf(32,at);
-    const end = bytes.indexOf(0,at);
-    if (space <= at || end <= space+1 || end+21 > bytes.length) invalidGit();
-    const mode = bytes.toString("ascii",at,space);
-    const name = bytes.toString("utf8",space+1,end);
-    if (!["40000","100644","100755"].includes(mode) || /[\\/\0]/.test(name)
-      || [".","..",".git"].includes(name.toLowerCase()) || entries.has(name)) invalidGit();
-    entries.set(name,{kind:mode === "40000" ? "tree" : "blob",id:bytes.toString("hex",end+1,end+21), mode});
-    at = end+21;
-  }
-  return entries;
-}
 
-/** Bare SHA-1 repositories shared with Git. This implementation handles the
- * ordinary file trees and local branch updates used by Machine development. */
+/** Machine history uses ordinary Git objects. Its deployable trees and ref
+ * namespaces remain narrower than the general-purpose repository API. */
 export class LocalMachineGit {
-  private packed?: GitObjects;
-  constructor(private readonly root: string) {}
+  private repository: GitRepository;
+  constructor(private readonly root: string, private readonly requestedFormat?: GitObjectFormat) {
+    this.repository = new GitRepository(root, requestedFormat ?? (root ? undefined : SHA1_FORMAT));
+  }
+
+  format() { return this.repository.format(); }
+
+  protected acceptsRef(ref: string) { return isValidRefName(ref) && validRef(ref, this.format()); }
+  protected acceptsOid(id: unknown): id is string { return isObjectId(id, this.format()); }
+
+  private refStore() {
+    return new GitRefStore(this.root, ref => this.acceptsRef(ref), this.format());
+  }
+
+  private commitData(body: Buffer) {
+    let parsed;
+    try { parsed = parseCommitBody(body, this.format()); } catch { return invalidGit(); }
+    const author = /^(.+) <[^>]*> (\d+) [+-]\d{4}$/.exec(parsed.author);
+    if (!author) return invalidGit();
+    const date = new Date(Number(author[2]) * 1000);
+    if (!Number.isFinite(date.getTime())) return invalidGit();
+    return { tree: parsed.tree, parents: parsed.parents, author: author[1], date: date.toISOString(),
+      message: parsed.message.toString("utf8").split("\n")[0] };
+  }
+
+  private treeEntries(body: Buffer) {
+    const entries = new Map<string, TreeEntry>();
+    try {
+      for (const { name, kind, mode, oid } of parseTreeBody(body, this.format())) {
+        if ((kind !== "blob" && kind !== "tree") || name.toLowerCase() === ".git") return invalidGit();
+        entries.set(name, { kind, id: oid, mode });
+      }
+    } catch { return invalidGit(); }
+    return entries;
+  }
 
   async init(bundle?: Uint8Array) {
-    for (const dir of ["objects", "refs/heads"]) await mkdir(join(this.root, dir), {recursive:true});
-    await writeFile(join(this.root,"HEAD"),"ref: refs/heads/main\n","utf8");
-    await writeFile(join(this.root,"config"),"[core]\n\tbare = true\n\trepositoryformatversion = 0\n","utf8");
-    if (bundle) {
-      const { refs, objects } = readGitBundle(bundle);
-      const validated = await this.reachable(refs, objects);
+    const parsed = bundle ? readGitBundle(bundle, undefined, this.requestedFormat) : undefined;
+    if (parsed) this.repository = new GitRepository(this.root, parsed.format.hashAlgorithm === "sha256" ? SHA256_FORMAT : SHA1_FORMAT);
+    const validated = parsed && await this.reachable(parsed.refs, parsed.objects);
+    for (const dir of ["objects", "refs/heads"]) await mkdir(join(this.root, dir), { recursive: true });
+    const config = this.format().name === "sha256"
+      ? "[core]\n\tbare = true\n\trepositoryformatversion = 1\n[extensions]\n\tobjectFormat = sha256\n"
+      : "[core]\n\tbare = true\n\trepositoryformatversion = 0\n";
+    await writeFile(join(this.root, "config"), config, { encoding: "utf8", mode: 0o600 });
+    await this.refStore().setHead({ kind: "unborn", ref: "refs/heads/main" });
+    if (parsed && validated) {
       for (const obj of validated.values()) await this.write(obj);
-      for (const [ref,id] of refs) if (!await this.update(ref,id,null)) invalidGit();
+      const changes = Array.from(parsed.refs, ([ref, next]) => ({ ref, next, expected: null }));
+      if (!await this.transact(changes)) invalidGit();
     }
   }
 
   async refs() {
-    const result = new Map<string,string>();
-    const packed = join(this.root,"packed-refs");
-    if (existsSync(packed)) {
-      for (const line of (await readFile(packed,"utf8")).split("\n")) {
-        const [id,ref] = line.split(" ");
-        if (oid.test(id) && ref && validRef(ref)) result.set(ref,id);
-      }
-    }
-    const visit = async (parent:string) => {
-      for (const item of await readdir(join(this.root,parent),{withFileTypes:true})) {
-        const ref = parent + "/" + item.name;
-        if (item.isDirectory()) await visit(ref);
-        if (item.isFile() && validRef(ref)) {
-          const id = (await readFile(join(this.root,ref),"utf8")).trim();
-          if (!oid.test(id)) invalidGit();
-          result.set(ref,id);
-        }
-      }
-    };
-    await visit("refs");
-    return result;
+    try { return await this.refStore().list(); }
+    catch (error) { if (error instanceof GitCoreError) return invalidGit(); throw error; }
   }
 
-  async update(ref:string, id:string, expected:string|null) {
-    if (!validRef(ref) || !oid.test(id)) invalidGit();
-    const path = join(this.root,ref);
-    const lock = path + ".lock";
-    await mkdir(dirname(path),{recursive:true});
-    try { await writeFile(lock,id+"\n",{flag:"wx",encoding:"utf8"}); }
-    catch (error) { if ((error as {code?:string}).code === "EEXIST") return false; throw error; }
-    let moved = false;
-    try {
-      if (((await this.refs()).get(ref) ?? null) !== expected) return false;
-      await rename(lock,path);
-      moved = true;
-      return true;
-    } finally { if (!moved) await rm(lock,{force:true}); }
+  async transact(changes: readonly RefChange[]): Promise<boolean> {
+    for (const { ref, next, expected } of changes) {
+      if (!this.acceptsRef(ref) || next !== null && !this.acceptsOid(next) || expected !== null && !this.acceptsOid(expected)) invalidGit();
+    }
+    try { await this.refStore().transact(changes); return true; }
+    catch (error) {
+      if (error instanceof GitCoreError) {
+        if (error.code === "GIT_REF_MOVED" || error.code === "GIT_REF_LOCKED") return false;
+        return invalidGit();
+      }
+      throw error;
+    }
+  }
+
+  async update(ref: string, id: string, expected: string | null) {
+    return this.transact([{ ref, next: id, expected }]);
   }
 
   async write(object: GitObject): Promise<string> {
-    const raw = loose(object);
-    const id = sha1(raw);
-    const path = join(this.root,"objects",id.slice(0,2),id.slice(2));
-    if (!existsSync(path)) {
-      await mkdir(dirname(path), {recursive:true});
-      const temp = path + "." + randomUuid();
-      await writeFile(temp,deflate(raw),{mode:0o600});
-      try { await rename(temp,path); }
-      finally { await rm(temp,{force:true}); }
-    }
-    return id;
+    if (object.kind === "tag") return invalidGit();
+    return this.repository.objects.write(object);
   }
 
-  async object(id:string, kind:GitObject["kind"]): Promise<Buffer> {
-    if (!oid.test(id)) invalidGit();
-    const path = join(this.root,"objects",id.slice(0,2),id.slice(2));
-    if (existsSync(path)) {
-      const raw = inflateSync(await readFile(path),{maxOutputLength:512*1024*1024});
-      const at = raw.indexOf(0);
-      const body = raw.subarray(at+1);
-      if (at < 0 || raw.toString("ascii",0,at) !== kind + " " + body.length || sha1(raw) !== id) invalidGit();
-      return body;
-    }
-    if (!this.packed) {
-      const pack = join(this.root,"objects/pack");
-      this.packed = new Map();
-      if (existsSync(pack)) for (const file of await readdir(pack)) {
-        if (!/^pack-[0-9a-f]{40}\.pack$/.test(file)) continue;
-        for (const [hash,obj] of unpackGit(await readFile(join(pack,file)))) this.packed.set(hash,obj);
-      }
-    }
-    const obj = this.packed.get(id);
-    if (obj?.kind !== kind) invalidGit();
-    return obj.body;
+  async object(id: string, kind: GitObject["kind"]): Promise<Buffer> {
+    if (kind === "tag" || !this.acceptsOid(id)) return invalidGit();
+    try { return (await this.repository.objects.read(id, kind)).body; }
+    catch (error) { if (error instanceof GitCoreError) return invalidGit(); throw error; }
   }
 
   async stageLooseFile(source:string,file:StoredTreeFile) {
+    if (!this.acceptsOid(file.gitOid)) invalidGit();
     const path=join(this.root,"objects",file.gitOid.slice(0,2),file.gitOid.slice(2));
     if(existsSync(path))return;
     const tmp=path+"."+randomUuid();
@@ -147,10 +117,17 @@ export class LocalMachineGit {
     } finally {await rm(tmp,{force:true});}
   }
 
-  async commit(files: ReadonlyMap<string,TreeContent|null>, parent:string|null, message:string, actor:string, modes?:ReadonlyMap<string,boolean>) {
+  async commit(files: ReadonlyMap<string,TreeContent|null>, parent:string | readonly string[] | null, message:string, actor:string, modes?:ReadonlyMap<string,boolean>) {
+    const parents = typeof parent === "string" ? [parent] : parent ?? [];
+    if (new Set(parents).size !== parents.length) invalidGit();
+    let baseTree: string | undefined;
+    for (const id of parents) {
+      const item = this.commitData(await this.object(id, "commit"));
+      baseTree ??= item.tree;
+    }
     const root=directoryPatch(files,modes);
     const writeTree = async (tree:typeof root, previous?:string):Promise<string|undefined> => {
-      const entries = previous ? treeEntries(await this.object(previous,"tree")) : new Map<string,TreeEntry>();
+      const entries = previous ? this.treeEntries(await this.object(previous,"tree")) : new Map<string,TreeEntry>();
       for (const [name,{file,children,executable}] of tree) {
         if(file===null) {
           if(entries.get(name)?.kind!=="blob")invalidGit();
@@ -167,6 +144,7 @@ export class LocalMachineGit {
           const prior=entries.get(name);
           if (prior?.kind === "tree") invalidGit();
           const id = file instanceof StoredTreeFile ? file.gitOid : await this.write({kind:"blob",body:Buffer.from(file)});
+          if (!this.acceptsOid(id)) invalidGit();
           const mode=executable===undefined ? prior?.mode??"100644" : executable?"100755":"100644";
           entries.set(name,{kind:"blob",id,mode});
         }
@@ -180,11 +158,12 @@ export class LocalMachineGit {
       }
       return this.write({kind:"tree",body:Buffer.concat(chunks)});
     };
-    const tree = await writeTree(root, parent ? commitData(await this.object(parent,"commit")).tree : undefined);
+    const tree = await writeTree(root, baseTree);
     if (!tree) invalidGit();
     const stamp = Math.floor(new SystemClock().now().getTime()/1000);
     const author = actor.replace(/[<>\r\n\0]/g,"") + " <machine@factory.invalid> " + stamp + " +0000";
-    const body = ["tree "+tree,...(parent ? ["parent "+parent] : []),"author "+author,"committer "+author,"",message,""].join("\n");
+    const body = ["tree "+tree,...parents.map(id => "parent " + id),"author "+author,"committer "+author,"",message,""].join("\n");
+    if (Buffer.byteLength(body) > 8 * 1024 * 1024) invalidGit();
     return this.write({kind:"commit",body:Buffer.from(body)});
   }
 
@@ -192,7 +171,7 @@ export class LocalMachineGit {
     const files = new Map<string,Uint8Array>();
     const visit = async (tree:string, prefix:string, depth:number) => {
       if (depth > 64) invalidGit();
-      for (const [name,{kind,id,mode}] of treeEntries(await this.object(tree,"tree"))) {
+      for (const [name,{kind,id,mode}] of this.treeEntries(await this.object(tree,"tree"))) {
         const path = prefix + name;
         if (paths && !paths.some(p => p === path || path.startsWith(p + "/") || (kind === "tree" && p.startsWith(path + "/")))) continue;
         if (kind === "tree") await visit(id,prefix+name+"/",depth+1);
@@ -202,7 +181,7 @@ export class LocalMachineGit {
         }
       }
     };
-    await visit(commitData(await this.object(commit,"commit")).tree,"",0);
+    await visit(this.commitData(await this.object(commit,"commit")).tree,"",0);
     return files;
   }
 
@@ -213,12 +192,12 @@ export class LocalMachineGit {
       if(id===ancestor)return true;
       if(seen.has(id))continue;
       seen.add(id);
-      pending.push(...commitData(await this.object(id,"commit")).parents);
+      pending.push(...this.commitData(await this.object(id,"commit")).parents);
     }
     return false;
   }
 
-  protected parents(body:Buffer) {return commitData(body).parents;}
+  protected parents(body:Buffer) {return this.commitData(body).parents;}
 
   async history(head:string,limit:number) {
     const queue = [head], seen = new Set<string>();
@@ -227,7 +206,7 @@ export class LocalMachineGit {
       const commit = queue.shift()!;
       if (seen.has(commit)) continue;
       seen.add(commit);
-      const {parents,author,date,message} = commitData(await this.object(commit,"commit"));
+      const {parents,author,date,message} = this.commitData(await this.object(commit,"commit"));
       rows.push({commit,parents,author,date,message});
       queue.push(...parents);
     }
@@ -236,7 +215,7 @@ export class LocalMachineGit {
 
   async changes(before:string|undefined,after:string) {
     const changed=new Map<string,{left?:TreeEntry;right?:TreeEntry}>();
-    const entries=async(id?:string)=>id?treeEntries(await this.object(id,"tree")):new Map<string,TreeEntry>();
+    const entries=async(id?:string)=>id?this.treeEntries(await this.object(id,"tree")):new Map<string,TreeEntry>();
     const visit=async(a:string|undefined,b:string|undefined,prefix:string,depth:number)=>{
       if(a===b)return;
       if(depth>64)invalidGit();
@@ -250,7 +229,7 @@ export class LocalMachineGit {
         if(l?.kind==="tree"||r?.kind==="tree")await visit(l?.kind==="tree"?l.id:undefined,r?.kind==="tree"?r.id:undefined,path+"/",depth+1);
       }
     };
-    const tree=async(id:string)=>commitData(await this.object(id,"commit")).tree;
+    const tree=async(id:string)=>this.commitData(await this.object(id,"commit")).tree;
     await visit(before?await tree(before):undefined,await tree(after),"",0);
     const paths=[...changed.keys()].sort();
     const lines=async(entry?:TreeEntry)=>entry?(await this.object(entry.id,"blob")).toString("utf8").split("\n"):[];
@@ -281,11 +260,11 @@ export class LocalMachineGit {
       const body = source ? source.get(id)!.body : await this.object(id,kind);
       objects.set(id,{kind,body});
       if (kind === "commit") {
-        const {tree,parents} = commitData(body);
+        const {tree,parents} = this.commitData(body);
         pending.push({id:tree,kind:"tree"});
         for (const parent of parents) pending.push({id:parent,kind:"commit"});
       } else if (kind === "tree") {
-        for (const entry of treeEntries(body).values()) pending.push(entry);
+        for (const entry of this.treeEntries(body).values()) pending.push(entry);
       }
     }
     return objects;
@@ -300,7 +279,7 @@ export class LocalMachineGit {
         if(ref!=="refs/heads/main"&&ref!==publishedPrefix+id)refs.delete(ref);
       }
       for(const id of published){
-        if(!oid.test(id))invalidGit();
+        if(!this.acceptsOid(id))invalidGit();
         refs.set(publishedPrefix+id,id);
       }
     }
@@ -314,6 +293,6 @@ export class LocalMachineGit {
     for (const {body} of objects.values()) {
       if (secrets.some(value=>value && body.includes(value))) machineFailure("MACHINE_GIT_SECRET","Machine Git 历史包含已登记的密钥，无法导出");
     }
-    return gitBundle(refs,objects);
+    return gitBundle(refs,objects,this.format());
   }
 }

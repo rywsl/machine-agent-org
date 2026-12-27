@@ -3,9 +3,8 @@ import { readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { BlobProvider } from "./providers";
-import { gitBundle, loose, publishedPrefix, readGitBundle, sha1 as objectDigest, validRef, type GitObjects } from "./machine-git-pack";
+import { gitBundle, objectDigest, publishedPrefix, readGitBundle, validRef, type GitObjects } from "./machine-git-pack";
 
-const sha1 = /^[a-f0-9]{40}$/;
 const branchPrefix = "refs/heads/";
 const draftPrefix = "refs/mao/drafts/";
 const commitIdentity = /^(?:author|committer) (.+) -?\d+ [+-]\d{4}$/;
@@ -31,9 +30,11 @@ Promise<{ digest: string; size: number; commits: Map<string, string> } | undefin
     // Linked archives are self-contained. Parse and validate the bundle once,
     // then rewrite only its in-memory object graph.
     const local = readGitBundle(await readFile(original));
+    const { format } = local;
+    const validId = (id: string) => /^[a-f0-9]+$/.test(id) && id.length === format.oidHexLength;
     const refs = new Map<string, string>();
     for (const [ref, id] of local.refs) {
-      if (!sha1.test(id) || !validRef(ref) || ref.startsWith(publishedPrefix) && ref !== publishedPrefix + id || refs.has(ref)) invalid();
+      if (!validId(id) || !validRef(ref, format) || ref.startsWith(publishedPrefix) && ref !== publishedPrefix + id || refs.has(ref)) invalid();
       if (ref.startsWith(branchPrefix)) checkMetadata(Buffer.from(ref.slice(branchPrefix.length)));
       refs.set(ref, id);
     }
@@ -60,23 +61,23 @@ Promise<{ digest: string; size: number; commits: Map<string, string> } | undefin
         for (let offset = 0; offset < raw.length;) {
           const space = raw.indexOf(32, offset);
           const end = raw.indexOf(0, offset);
-          if (space <= offset || space >= end - 1 || end + 21 > raw.length) invalid();
+          if (space <= offset || space >= end - 1 || end + 1 + format.oidBytes > raw.length) invalid();
           const mode = raw.toString("ascii", offset, space);
           const name = raw.subarray(space + 1, end);
           checkMetadata(name);
-          offset = end + 21;
+          offset = end + 1 + format.oidBytes;
           if (mode === "160000") continue; // A gitlink names a commit in an external repository.
           if (!["40000", "100644", "100755", "120000"].includes(mode)) invalid();
           const previous = raw.toString("hex", end + 1, offset);
           const jsonFile = (mode === "100644" || mode === "100755") && jsonFilename.test(raw.toString("latin1", space + 1, end));
           const next = await rewrite(previous, mode === "40000" ? "tree" : "blob", jsonFile);
-          if (next !== previous) raw.write(next, end + 1, 20, "hex");
+          if (next !== previous) raw.write(next, end + 1, format.oidBytes, "hex");
         }
       } else {
         const boundary = raw.indexOf("\n\n");
-        if (boundary < 45) invalid();
+        if (boundary < 5 + format.oidHexLength) invalid();
         const headers = raw.toString("latin1", 0, boundary);
-        if (!/^tree [0-9a-f]{40}(?:\n|$)/.test(headers)) invalid();
+        if (!headers.startsWith("tree ")) invalid();
         const lines = headers.split("\n");
         for (const [index, line] of lines.entries()) {
           if (line.startsWith("author ") || line.startsWith("committer ")) {
@@ -86,14 +87,14 @@ Promise<{ digest: string; size: number; commits: Map<string, string> } | undefin
           }
           if (index !== 0 && !line.startsWith("parent ")) continue;
           const previous = line.slice(index === 0 ? 5 : 7);
-          if (!sha1.test(previous)) invalid();
+          if (!validId(previous)) invalid();
           const next = await rewrite(previous, index === 0 ? "tree" : "commit");
           if (next !== previous) lines[index] = (index === 0 ? "tree " : "parent ") + next;
         }
         // Latin-1 provides a one-to-one byte mapping for headers with a non-UTF-8 author name.
         updated = Buffer.concat([Buffer.from(lines.join("\n") + "\n\n", "latin1"), replace(raw.subarray(boundary + 2))]);
       }
-      const next = objectDigest(loose({ kind: type, body: updated }));
+      const next = objectDigest({ kind: type, body: updated }, format);
       rewritten.set(next, { kind: type, body: updated });
       mapping.set(id, next);
       active.delete(id);
@@ -110,7 +111,7 @@ Promise<{ digest: string; size: number; commits: Map<string, string> } | undefin
       changed ||= id !== next;
     }
     if (!changed) return undefined;
-    const bytes = gitBundle(updatedRefs, rewritten);
+    const bytes = gitBundle(updatedRefs, rewritten, format);
     return { digest: await blob.put(bytes), size: bytes.byteLength, commits: mappings.commit };
   } finally {
     await rm(root, { recursive: true, force: true, maxRetries: 3 });

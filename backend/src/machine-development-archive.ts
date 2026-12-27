@@ -7,7 +7,7 @@ import { webLifecycle } from "./machine-web-policy";
 
 const ref = /^cas:\/\/sha256:[0-9a-f]{64}$/;
 const digest = /^sha256:[0-9a-f]{64}$/;
-const commit = /^[0-9a-f]{40}$/;
+const commit = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 type SourceUnit = { id: string; projectId?: string };
 type PortableMachine = {
   machineId: string;

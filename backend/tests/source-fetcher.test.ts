@@ -120,7 +120,7 @@ test("only native Foreman execution without Git fetches a declared GitHub archiv
       return String(input).includes("api.github.com") ? Response.json({default_branch:"main"}) : new Response(new Uint8Array(await archive()));
     }});
   const sources = new ForemanSources();
-  const fetcher = provider("");
+  const fetcher = provider();
   const prepare = (container: boolean, plan: boolean, sourceFetcher = fetcher) =>
     sources.prepare(project, "s", container, plan, (p, opts) =>
       prepareProjectSources(p, () => undefined, [root], {...opts, sourceFetcher}), "en-US");

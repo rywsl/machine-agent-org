@@ -63,6 +63,8 @@ Next.js 应用只通过服务端 Bridge 读取交互界面快照和提交操作�
 - 验收：`backend/tests/interactive-interface-bridge.test.ts#interactive interface bridge authorizes and returns a machine result`
 - 验收：`backend/tests/interactive-interface-bridge.test.ts#interactive interface bridge records idempotent writes through the mcp2cli ledger`
 - 验收：`backend/tests/interactive-interface-bridge.test.ts#interactive interface bridge turns transport failures into unknown effects`
+- 验收：`backend/tests/interactive-interface-routes.test.ts#interactive interface snapshot and operation routes expose scoped state`
+- 验收：`backend/tests/interactive-interface-async-routes.test.ts#async interactive interface routes expose scoped snapshot, accepted control and SSE events`
 
 实现变更还必须通过交互界面的 Next.js type check、production build、Route Handler 合同测试、Playwright 桌面与窄屏流程、键盘可访问性和 SSE 重连验证。它们属于应用工作区交付检查，不能用控制面单元测试替代。
 
@@ -80,3 +82,4 @@ Next.js 应用只通过服务端 Bridge 读取交互界面快照和提交操作�
 Next.js 缓存不能跨用户、交互界面、业务系统或 Machine generation 共享生产状态。长任务不能占用页面请求，页面只提交请求并通过 SSE 或状态查询观察持久化进度。反向代理必须关闭 SSE 缓冲并限制请求大小和慢连接。
 
 Apple Human Interface Guidelines 用于层级、导航、直接操作和反馈原则。Material 3 用于设计 token、自适应布局、组件状态和动效原则。WCAG 2.2 与 WAI-ARIA Authoring Practices 用于键盘、焦点、语义名称、动态区域和错误反馈验收。应用可以形成自己的视觉语言，但不能削弱这些可访问性和状态表达要求。
+

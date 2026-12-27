@@ -71,6 +71,31 @@ test("lifecycle writes fail closed until Foreman assigns a backup owner", async 
   }
 });
 
+test("internal runtime acquisition reports the Foreman remediation action", async () => {
+  const root = mkdtempSync(join(tmpdir(), "mao-machine-backup-acquire-"));
+  const store = new SqliteStore(":memory:", ":memory:");
+  const blob = new LocalBlobProvider(join(root, "cas"));
+  try {
+    const system = store.createBusinessSystem({ name: "Backup acquire" });
+    const foreman: MachineActor = { role: "foreman", id: "foreman-acquire", businessSystemId: system.id };
+    const service = new MachineDevelopment({ root, store, blob });
+    const created = await service.execute("machine.dev.create", { systemId: system.id, name: "Acquire Machine" }, foreman) as MachineDevelopmentRecord;
+    const legacy = { ...created.state };
+    delete legacy.backupOwner;
+    await store.db.query("UPDATE machine_development SET state=? WHERE machine_id=?").run(JSON.stringify(legacy), created.machineId);
+    try {
+      await service.acquireLocalRuntime(created.machineId, `cas://sha256:${"a".repeat(64)}`);
+      throw new Error("expected backup owner gate");
+    } catch (error) {
+      expect(error).toMatchObject({ code: "MACHINE_RESPONSIBILITY_BACKUP_REQUIRED" });
+      expect((error as { detail?: { action?: string } }).detail?.action).toBe("machine.responsibility.assign_backup");
+    }
+  } finally {
+    store.close();
+    await rm(root, { recursive: true, force: true, maxRetries: 3 });
+  }
+});
+
 test("MRL rejects a missing or non-Foreman backup owner", () => {
   const codeOf = (run: () => unknown) => {
     try { run(); } catch (error) { return (error as { code?: string }).code; }

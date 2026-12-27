@@ -445,13 +445,19 @@ export class MachineWebPlatform {
         try {
           record = await this.development.migrateLegacyLocalLifecycle(record.machineId) ?? record;
         } catch (error) {
+          const code = error instanceof FactoryError ? error.code : undefined;
+          const missingBackup = code === "MACHINE_RESPONSIBILITY_BACKUP_REQUIRED";
           tasks.push({
             key: `legacy-local-upgrade:${record.machineId}`,
-            body: "Machine 仍使用旧的本机生命周期，且缺少 Foreman 指定的备用责任人。请 Foreman 先补齐备用责任人，系统才会继续升级并监督该 Machine。",
+            body: missingBackup
+              ? "Machine 仍使用旧的本机生命周期，且缺少 Foreman 指定的备用责任人。请 Foreman 先补齐备用责任人，系统才会继续升级并监督该 Machine。"
+              : "Machine 旧的本机生命周期升级失败。请 Foreman 核对迁移错误和当前 Machine 修订后再处理。",
             metadata: {
               source: "machine-lifecycle", kind: "legacy_local_upgrade", machineId: record.machineId,
               business_system_id: record.businessSystemId, ...(record.projectId && { project_id: record.projectId }),
               recovery: "blocked", dispatch: "foreman", ownerRole: "foreman", foremanRequired: true,
+              ...(missingBackup ? { reason: "backup_owner_missing" } : { reason: "legacy_local_upgrade_failed" }),
+              ...(code && { errorCode: code }),
               error: error instanceof Error ? error.message : String(error),
             },
           });

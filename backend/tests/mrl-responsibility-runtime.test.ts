@@ -119,12 +119,21 @@ test("production adapter proves the complete lifecycle domain and closes each ge
   expect(runtime.spec.states.find(item => item.name === "stopped")).toMatchObject({ terminal: true });
   expect(runtime.spec.states.find(item => item.name === "retired")).toMatchObject({ terminal: true });
   expect(runtime.spec.transitions.some(item => item.from === "starting" && item.event === "ready" && item.to === "ready")).toBe(true);
-  expect(runtime.spec.transitions.some(item => item.from === "stopped" && item.event === "start")).toBe(false);
+  expect(runtime.spec.transitions.some(item => item.from === "stopped" && item.event === "start" && item.to === "starting")).toBe(true);
   const configuration = proveMachineResponsibilityClosure({
     lifecycle: { status: "published", accountableOwner: owner, kind: "configuration" },
     backup,
   });
   expect(configuration.ok).toBe(true);
   expect(configuration.spec.states.find(item => item.name === "published")).toMatchObject({ terminal: true });
+  expect(configuration.spec.transitions.some(item => item.from === "published" && item.event === "reconfigure" && item.to === "reconfigure_required")).toBe(true);
+  expect(configuration.spec.transitions.some(item => item.from === "reconfigure_required" && item.event === "start" && item.to === "configuring")).toBe(true);
   expect(configuration.spec.transitions.some(item => item.from === "published" && item.event === "retire")).toBe(true);
+  const local = proveMachineResponsibilityClosure({
+    lifecycle: { status: "failed", accountableOwner: owner, kind: "local" },
+    backup,
+  });
+  expect(local.ok).toBe(true);
+  expect(local.spec.states.find(item => item.name === "failed")).toMatchObject({ terminal: true });
+  expect(local.spec.transitions.some(item => item.from === "failed" && item.event === "restart" && item.to === "starting")).toBe(true);
 });

@@ -50,7 +50,10 @@ An MRL domain package is complete only when the kernel can check and replay all
 of the following obligations for its declared scope.
 
 1. Every Machine lifecycle state has a permitted transition, a finite terminal
-   path and a lifecycle owner.
+   path and a lifecycle owner. A terminal state closes the current
+   responsibility case. If the concrete lifecycle permits restart or
+   reconfiguration, that reset edge remains in the proof and starts a new
+   epoch or generation with an accountable owner.
 2. Every Operator, Foreman and script action has one responsible identity. A
    script/Agent handoff records the author, the boundary and the next owner.
 3. Every MCP, CLI and CrossDesk route has a checked surface, Machine scope,

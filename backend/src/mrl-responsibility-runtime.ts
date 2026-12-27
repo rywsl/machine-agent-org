@@ -102,7 +102,11 @@ const lifecycleDomains: Record<LifecycleKind, LifecycleDomain> = {
       ["configuring", "testing", "begin_testing"], ["configuring", "failed", "fail"], ["configuring", "reconfigure_required", "reconfigure"], ["configuring", "retired", "retire"],
       ["testing", "approved", "approve"], ["testing", "failed", "fail"], ["testing", "reconfigure_required", "reconfigure"], ["testing", "retired", "retire"],
       ["approved", "published", "publish"], ["approved", "reconfigure_required", "reconfigure"], ["approved", "retired", "retire"],
-      ["published", "retired", "retire"],
+      // `published` closes the current responsibility case, but the concrete
+      // lifecycle still permits an explicit reconfiguration. Keep that reset
+      // edge in the proof so the next epoch has a visible accountable owner.
+      ["published", "reconfigure_required", "reconfigure"], ["published", "retired", "retire"],
+      ["reconfigure_required", "configuring", "start"],
       ["failed", "reconfigure_required", "reconfigure"], ["failed", "retired", "retire"],
     ],
   },
@@ -115,7 +119,9 @@ const lifecycleDomains: Record<LifecycleKind, LifecycleDomain> = {
       ["degraded", "blocked", "block"], ["degraded", "stopping", "stop"], ["degraded", "retired", "retire"],
       ["blocked", "stopping", "stop"], ["blocked", "retired", "retire"],
       ["stopping", "stopped", "stopped"],
-      ["stopped", "retired", "retire"],
+      // A stopped generation is terminal for its responsibility case, while
+      // the runtime contract can explicitly start a new generation.
+      ["stopped", "starting", "start"], ["stopped", "retired", "retire"],
     ],
   },
   local: {
@@ -126,7 +132,8 @@ const lifecycleDomains: Record<LifecycleKind, LifecycleDomain> = {
       ["running", "stopping", "stop"], ["running", "failed", "fail"], ["running", "removed", "remove"],
       ["stopping", "stopped", "stopped"], ["stopping", "failed", "fail"],
       ["stopped", "removed", "remove"],
-      ["failed", "removed", "remove"],
+      ["stopped", "starting", "start"], ["stopped", "starting", "restart"],
+      ["failed", "starting", "start"], ["failed", "starting", "restart"], ["failed", "removed", "remove"],
     ],
   },
 };

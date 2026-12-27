@@ -34,6 +34,7 @@ Bun 控制面按部署配置选择状态库、内容存储和密钥服务。默�
 - 实现：`backend/src/operator-faults.ts#faultExternalWake`
 - 实现：`backend/src/scheduled-tasks.ts#readScheduledTasks`
 - 实现：`backend/src/factory-maintenance.ts#verifyReleaseProbes`
+- 实现：`backend/src/factory-release-builder.ts#prepareSourceRelease`
 - 实现：`backend/src/factory-releases.ts#FactoryReleases`
 
 ## 3. 接口
@@ -91,6 +92,8 @@ Bun 控制面按部署配置选择状态库、内容存储和密钥服务。默�
 
 维护程序使用独立的 `MAO_MAINTENANCE_DIR`、服务登记和日志。只允许登记的本机服务和回环探针。宿主核对完整提交、期望的当前版本及独立授权，在固定镜像内离线验证候选，创建 SQLite 恢复点并验证实际恢复。切换后核对构建标识、宪法版本下限、就绪和业务探针。失败时恢复上一发布槽并重新探测。显式回滚也仅可选择上一槽。部署细节见 [宿主部署手册](../../deploy/README.md)。
 
+源码归档从受保护的 SHA-1 或 SHA-256 仓库通过内置 Git 读取。候选回执保存在维护服务自己的 SQLite 日志，发布清单另存源码归档摘要和封装后的文件摘要。候选引用与回执的恢复规则、源码审批和封装限制见[主机维护与发布](operability.md)。
+
 ## 6. 错误
 
 本地离线审计使用 `bun run tools/management-retention.ts <工厂目录> [数据库路径]`。按 SQLite 只读快照追踪完整修订历史、草稿、Git 映射与包、Machine 修订树、发布源、执行分配、输入、输出、检查点、回执、物料及授权。工厂备份复用管理引用枚举，备份时由复制过程验证文件内容。审计工具单独按流核对本地 CAS 的 SHA-256 和已知文件长度。检查 `mao.verify/1` 与 `mao.machine/1` 时区分进度证明摘要和应用状态对象。
@@ -127,6 +130,7 @@ Bun 控制面按部署配置选择状态库、内容存储和密钥服务。默�
 - 验收：`backend/tests/operator-faults.test.ts#async binding retry captures current configuration without redoing completed work and cancellation prevents notification replay`
 - 验收：`backend/tests/operator-faults.test.ts#a debug result verifies the original unit only when linked to the active fault and its output contract`
 - 验收：`backend/tests/factory-maintenance.test.ts#candidate identity and business probes gate publication and confirm rollback over HTTP`
+- 验收：`backend/tests/factory-release-native-free.test.ts#source release builds a packed ref and candidate, checks the sealed slot and rehearses rollback`
 
 验证本地隔离、异步接口、真实令牌探测语义、分片失败清理、迁移保护与失败不切换。工位验收覆盖显式重试和故障证据，宿主验收覆盖发布后业务探测及回滚。
 

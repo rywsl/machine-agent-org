@@ -13,6 +13,14 @@
 - 实现：`backend/src/factory-maintenance.ts#verifyReleaseProbes`
 - 实现：`backend/src/factory-releases.ts#releaseManifest`
 - 实现：`backend/src/factory-releases.ts#releaseHealth`
+- 实现：`backend/src/factory-source-candidates.ts#FactorySourceCandidates`
+- 实现：`backend/src/factory-source-candidates.ts#candidatePath`
+- 实现：`backend/src/factory-source-candidates.ts#writeTree`
+- 实现：`backend/src/factory-release-builder.ts#SourceReleaseRegistration`
+- 实现：`backend/src/factory-release-builder.ts#validateSourceRelease`
+- 实现：`backend/src/factory-release-builder.ts#registeredCandidate`
+- 实现：`backend/src/factory-release-builder.ts#authorizeCandidate`
+- 实现：`backend/src/factory-release-builder.ts#compile`
 - 实现：`backend/src/factory-release-builder.ts#checkBunReleaseArtifacts`
 - 实现：`backend/src/factory-release-builder.ts#stageArtifacts`
 - 实现：`backend/src/factory-release-builder.ts#prepareSourceRelease`
@@ -21,9 +29,15 @@
 
 设置 `MAO_MAINTENANCE_DIR` 后，通过 `bun run factory maintenance --help` 查看命令。`enroll` 登记，`serve` 启动维护进程，`launch` 启动已登记的发布。`resources`、`jobs` 和 `releases` 提供查询。`repair RESOURCE REQUEST_ID` 请求修复。
 
+维护邮箱异步处理 `maintenance.source.begin`、`maintenance.source.read` 和 `maintenance.source.commit`。工作区绑定 `owner`、`workspace` 和基线 `expected`。提交传入 `message` 和 1 至 16 份 `files` 编辑，每份包含相对路径 `path`、原文件的 `sha256:` 摘要 `expected` 和 UTF-8 文本 `content`。新建文件的摘要为 `null`，删除文件的内容为 `null`。
+
 ## 4. 数据格式
 
 维护注册指定受管服务与本地探针。`release`、`rollback` 依次接收目标修订、预期当前修订和请求 ID。受保护的发布清单记录修订、验证状态、文件、检查点和回滚兼容性。
+
+源码发布在 `resources.json` 的 `release` 下登记 Podman 绝对路径、按摘要固定的镜像，以及互不重叠的仓库、发布槽、清单、工厂、检查点和宪法授权目录。至少登记一个授权来源，可用受保护的 `sourceRef`（`refs/heads/` 或 `refs/remotes/` 下的完整名称）或独立的 `approvals` 目录。删除旧配置里的 `release.git`，即使值为空也会拒绝。源码仓库支持工作树下的 `.git` 目录或裸仓库。提交号为与仓库格式一致的 40 或 64 位小写十六进制字符串。
+
+新发布清单 `inventory/<revision>.json` 中的 `verification.source` 记录授权来源，`verification.archiveDigest` 记录送入构建容器的源码 TAR 的 SHA-256 摘要。`files` 独立记录封装后每个文件的路径与摘要。复用已有发布时验证原清单和文件，并为本次切换重新制作恢复点。
 
 ## 5. 行为
 
@@ -36,9 +50,19 @@
 
 7. 三系统 CI 在本机工作流后独立执行 `tools/management-inventory.test.ts`，验证只读盘点、排空检查和隔离副本的激活条件。副本验证和当前生产工厂的切换分别记录。
 
+### 候选源码与发布
+
+1. 候选仓库按来源的 SHA-1 或 SHA-256 格式初始化。维护服务导入基线的可达对象，以 `refs/workspaces/<id>` 固定基线。仅在 `candidatePaths` 内编辑不超过 128 KiB 的普通文本文件，拒绝敏感内容、保留路径、大小写重名和目录冲突。内置 Git 只重建受影响的树，保留文件可执行位、未改动的子树和子模块引用，不写源仓库的索引。
+2. 候选提交包含唯一父提交和本次请求摘要。维护服务仅在引用不存在时写入 `refs/candidates/<id>`，在 SQLite 事务中复查工作区归属和活动基线后保存回执。事务失败时按预期提交号撤销本次新增的引用。若进程在写引用与保存回执之间中止，相同请求会生成同一提交并补记回执，遇到其他提交则停止。
+3. 发布前从仓库读取受保护引用，包括打包引用。候选工作区直接发布要求唯一父提交等于当前活动版本，且全部差异均在 `candidateNonDataPaths` 内，并排除数据层、测试和规格路径。独立审批文件必须明确批准相同修订并确认可回滚，拒绝决定优先。
+4. 内置 Git 从提交生成源码 TAR，拒绝符号链接和子模块引用。构建器先检查 Podman 以 rootless 模式运行，再禁用网络和镜像拉取，将根目录和源码归档设为只读，执行隔离验证与 Web 构建。暂存区最多允许 20,000 个文件、合计 1 GiB，拒绝链接、非普通文件以及 Node、Git、Git LFS、SSH 和凭据辅助程序的可执行文件。
+5. 创建并验证本地检查点，在独立临时目录执行实际恢复。发布前复核授权及宪法版本下限，再发布封装目录，写入受保护的清单并重新读取校验。切换或回滚由维护日志和探针确认。
+
 ## 6. 错误
 
 未登记资源、非本地探针、修订与清单不符、检查点缺失或验收未完成时拒绝操作。候选身份或业务探针不符不能视为切换成功。
+
+旧 `git` 字段或把 Git、SSH 辅助程序填入 `podman` 时返回 `source-release-registration-invalid`。候选仓库与源仓库格式不一致时返回 `candidate-object-format-mismatch`。基线变更时返回 `candidate-base-changed`。候选越过直接发布范围时返回 `candidate-compatibility-receipt-required`，授权在构建期间消失时停止发布。
 
 ## 7. 验收测试
 
@@ -63,6 +87,9 @@
 - 验收：`backend/tests/factory-maintenance.test.ts#supervisor detects failure, reconciles a previous restart and verifies recovery with its own journal`
 - 验收：`backend/tests/factory-maintenance.test.ts#maintenance registration limits targets to enrolled local services and rejects remote probes`
 - 验收：`backend/tests/factory-maintenance.test.ts#candidate identity and business probes gate publication and confirm rollback over HTTP`
+- 验收：`backend/tests/factory-release-native-free.test.ts#candidate sha1 preserves modes and gitlinks, guards edits and reconciles its receipt`
+- 验收：`backend/tests/factory-release-native-free.test.ts#candidate sha256 preserves modes and gitlinks, guards edits and reconciles its receipt`
+- 验收：`backend/tests/factory-release-native-free.test.ts#source release builds a packed ref and candidate, checks the sealed slot and rehearses rollback`
 - 验收：`backend/tests/harness-verification.test.ts#checks a fresh ACP session and requires the official prompt to end normally`
 
 ### Release manifest signing
@@ -82,4 +109,6 @@
 ## 9. 风险与注意事项
 
 生产维护需要独立授权与目标配置。真实 Harness 见证可能消耗外部额度，缺少依赖时应记录未验证。超时后先查询回执，再决定是否重试。
+
+发布测试用受控进程替身模拟 Podman 的 `info` 和 `run`，其余步骤执行实际的源码归档、目录封装、检查点恢复和清单校验。部署前仍需在目标宿主验证 rootless Podman、固定镜像、离线缓存和实际业务探针。
 

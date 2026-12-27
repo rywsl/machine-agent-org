@@ -50,70 +50,71 @@ async function fixture(root: string, format: GitObjectFormat, submodule = false)
   return { source, reg, base: initial };
 }
 
-for (const format of [SHA1_FORMAT, SHA256_FORMAT]) {
-  test("candidate " + format.name + " preserves modes and gitlinks, guards edits and reconciles its receipt", { timeout: 30_000 }, async () => {
-    const root = realpathSync(mkdtempSync(join(tmpdir(), "mao-source-candidate-")));
-    const db = new ManagedDatabase(":memory:");
-    try {
-      const { source, reg, base } = await fixture(root, format, true);
-      const candidates = new FactorySourceCandidates(db, reg, () => base);
-      await candidates.begin("owner", "changes", base);
-      const local = new GitRepository(reg.candidateRepository!);
-      expect(local.format().name).toBe(format.name);
-      const ref = "refs/candidates/changes";
-      const receipt = () => db.query("SELECT revision,request FROM release_source_workspaces WHERE id='changes'").get();
-      const { digest } = await candidates.read("owner", "changes", file);
-      const edit = { path: file, expected: digest, content: "changed\n" };
-      const publish = () => candidates.commit("owner", "changes", base, "Repair", [edit,
-        { path: "src/sub/new.ts", expected: null, content: "new\n" },
-        { path: "src/obsolete.ts", expected: digest, content: null },
-      ]);
-      for (const path of ["src/.git/config", "src/.env", "src/secrets.pem", "src/../other", "src/con"]) {
-        await expect(candidates.read("owner", "changes", path)).rejects.toThrow("candidate-path-forbidden");
-      }
-      for (const [change, error] of [
-        [{ ...edit, expected: null }, "candidate-file-changed"],
-        [{ ...edit, content: "access_token=fixture-credential" }, "candidate-content-forbidden"],
-        [{ ...edit, path: "src/main.ts/new", expected: null }, "candidate-edit-conflict"],
-        [{ ...edit, path: "src/MAIN.ts", expected: null }, "candidate-edit-conflict"],
-      ] as const) {
-        await expect(candidates.commit("owner", "changes", base, "Repair", [change])).rejects.toThrow(error);
-      }
-      await local.refs.update(ref, base, null);
-      await expect(publish()).rejects.toThrow("candidate-workspace-conflict");
-      expect(await local.refs.read(ref)).toBe(base);
-      await local.refs.delete(ref, base);
-      db.exec("CREATE TRIGGER fail_receipt BEFORE UPDATE ON release_source_workspaces BEGIN SELECT RAISE(ABORT, 'receipt failed'); END");
-      await expect(publish()).rejects.toThrow("receipt failed");
-      expect(await local.refs.read(ref)).toBeNull();
-      expect(receipt()).toEqual({ revision: null, request: null });
-      db.exec("DROP TRIGGER fail_receipt");
-      const committed = await publish();
-      expect(committed.revision).toHaveLength(format.oidHexLength);
-      expect(await local.refs.read(ref)).toBe(committed.revision);
-      const commit = await local.readCommit(committed.revision);
-      expect(commit.parents).toEqual([base]);
-      expect((await local.readTree(commit.tree)).map(item => item.name)).toEqual(["src.txt", "src", "vendor", "z.txt"]);
-      const files = await local.files(committed.revision);
-      expect(files.get("vendor")).toMatchObject({ mode: "160000", oid: "a".repeat(format.oidHexLength) });
-      expect(files.get(file)?.mode).toBe("100755");
-      expect(files.get("src/sub/new.ts")?.mode).toBe("100644");
-      expect(files.has("src/obsolete.ts")).toBe(false);
-      expect(await source.resolve("HEAD")).toBe(base);
-      expect(existsSync(join(local.root, "index"))).toBe(false);
-      // Reproduce the crash window after the ref CAS but before the receipt.
-      db.exec("UPDATE release_source_workspaces SET revision=NULL,request=NULL");
-      expect(await publish()).toEqual(committed);
-      expect(receipt()?.revision).toBe(committed.revision);
-      expect(await publish()).toEqual(committed);
-      await local.refs.update(ref, base, committed.revision);
-      await expect(publish()).rejects.toThrow("candidate-workspace-conflict");
-    } finally {
-      db.close();
-      rmSync(root, { recursive: true, force: true, maxRetries: 4 });
+async function verifyCandidate(format: GitObjectFormat) {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "mao-source-candidate-")));
+  const db = new ManagedDatabase(":memory:");
+  try {
+    const { source, reg, base } = await fixture(root, format, true);
+    const candidates = new FactorySourceCandidates(db, reg, () => base);
+    await candidates.begin("owner", "changes", base);
+    const local = new GitRepository(reg.candidateRepository!);
+    expect(local.format().name).toBe(format.name);
+    const ref = "refs/candidates/changes";
+    const receipt = () => db.query("SELECT revision,request FROM release_source_workspaces WHERE id='changes'").get();
+    const { digest } = await candidates.read("owner", "changes", file);
+    const edit = { path: file, expected: digest, content: "changed\n" };
+    const publish = () => candidates.commit("owner", "changes", base, "Repair", [edit,
+      { path: "src/sub/new.ts", expected: null, content: "new\n" },
+      { path: "src/obsolete.ts", expected: digest, content: null },
+    ]);
+    for (const path of ["src/.git/config", "src/.env", "src/secrets.pem", "src/../other", "src/con"]) {
+      await expect(candidates.read("owner", "changes", path)).rejects.toThrow("candidate-path-forbidden");
     }
-  });
+    for (const [change, error] of [
+      [{ ...edit, expected: null }, "candidate-file-changed"],
+      [{ ...edit, content: "access_token=fixture-credential" }, "candidate-content-forbidden"],
+      [{ ...edit, path: "src/main.ts/new", expected: null }, "candidate-edit-conflict"],
+      [{ ...edit, path: "src/MAIN.ts", expected: null }, "candidate-edit-conflict"],
+    ] as const) {
+      await expect(candidates.commit("owner", "changes", base, "Repair", [change])).rejects.toThrow(error);
+    }
+    await local.refs.update(ref, base, null);
+    await expect(publish()).rejects.toThrow("candidate-workspace-conflict");
+    expect(await local.refs.read(ref)).toBe(base);
+    await local.refs.delete(ref, base);
+    db.exec("CREATE TRIGGER fail_receipt BEFORE UPDATE ON release_source_workspaces BEGIN SELECT RAISE(ABORT, 'receipt failed'); END");
+    await expect(publish()).rejects.toThrow("receipt failed");
+    expect(await local.refs.read(ref)).toBeNull();
+    expect(receipt()).toEqual({ revision: null, request: null });
+    db.exec("DROP TRIGGER fail_receipt");
+    const committed = await publish();
+    expect(committed.revision).toHaveLength(format.oidHexLength);
+    expect(await local.refs.read(ref)).toBe(committed.revision);
+    const commit = await local.readCommit(committed.revision);
+    expect(commit.parents).toEqual([base]);
+    expect((await local.readTree(commit.tree)).map(item => item.name)).toEqual(["src.txt", "src", "vendor", "z.txt"]);
+    const files = await local.files(committed.revision);
+    expect(files.get("vendor")).toMatchObject({ mode: "160000", oid: "a".repeat(format.oidHexLength) });
+    expect(files.get(file)?.mode).toBe("100755");
+    expect(files.get("src/sub/new.ts")?.mode).toBe("100644");
+    expect(files.has("src/obsolete.ts")).toBe(false);
+    expect(await source.resolve("HEAD")).toBe(base);
+    expect(existsSync(join(local.root, "index"))).toBe(false);
+    // Reproduce the crash window after the ref CAS but before the receipt.
+    db.exec("UPDATE release_source_workspaces SET revision=NULL,request=NULL");
+    expect(await publish()).toEqual(committed);
+    expect(receipt()?.revision).toBe(committed.revision);
+    expect(await publish()).toEqual(committed);
+    await local.refs.update(ref, base, committed.revision);
+    await expect(publish()).rejects.toThrow("candidate-workspace-conflict");
+  } finally {
+    db.close();
+    rmSync(root, { recursive: true, force: true, maxRetries: 4 });
+  }
 }
+
+test("candidate sha1 preserves modes and gitlinks, guards edits and reconciles its receipt", { timeout: 30_000 }, () => verifyCandidate(SHA1_FORMAT));
+test("candidate sha256 preserves modes and gitlinks, guards edits and reconciles its receipt", { timeout: 30_000 }, () => verifyCandidate(SHA256_FORMAT));
 
 const requiredArtifacts = [
   "backend/src/index.ts", "backend/src/cli.ts", "backend/src/legacy/factoryctl.ts",

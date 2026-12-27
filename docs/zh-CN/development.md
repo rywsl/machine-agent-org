@@ -38,7 +38,18 @@ bun run verify:bun
 
 Linux 真实浏览器验收为 Chrome 启动脚本单独提供系统中的 `readlink`、`dirname`、`mkdir`、`touch` 和 `cat`。测试分别检查普通环境和浏览器环境均找不到 Node、npm、npx、Git 和容器工具。
 
-本机验收还会检查平台与受管 Harness 的依赖清单和锁文件是否引入 Node 运行包。源码发布前核对实际文件，发现 Node 可执行文件或缺少 Harness 启动脚本时停止发布。已有版本仍可按原清单回滚。
+本机验收还会检查平台与受管 Harness 的依赖清单和锁文件是否引入 Node 运行包。源码发布前核对实际文件，发现 Node、Git、Git LFS、SSH 或凭据辅助程序的可执行文件，或缺少 Harness 启动脚本时停止发布。已有版本仍可按原清单回滚。
+
+### 宿主管理的源码发布
+
+升级维护服务前，在 `MAO_MAINTENANCE_DIR/resources.json` 中删除整个 `release.git` 字段。保留该字段会导致 `source-release-registration-invalid`。源码发布通过内置 Git 读取登记仓库，构建器仍要求配置 rootless Podman 的绝对路径、固定镜像摘要和离线包缓存。请按[宿主部署手册](../../deploy/README.md#host-managed-control-plane-releases)准备互不重叠的目录、独立授权与本机探针。
+
+1. 运行 `bun run factory maintenance releases`，核对活动版本和候选版本。提交号须与来源仓库格式相符，SHA-1 用 40 位，SHA-256 用 64 位。候选工作区只编辑授权的普通文本文件，每次至多 16 份，每份至多 128 KiB。提交中断后使用同一工作区和完全相同的请求查询或补记回执。基线已变化时，重新读取当前提交和文件摘要。
+2. 宿主通过受保护的引用、独立审批或限定目录内的候选变更确认发布资格。涉及存储、迁移、测试或规格的工作区变更需要独立审批。候选编辑会保留未改动的子模块引用，但构建源码归档时会拒绝包含子模块或符号链接的提交。
+3. 运行 `bun run factory maintenance release CANDIDATE CURRENT REQUEST_ID`，用实际提交号和请求编号替换参数。宿主在隔离容器中验证归档、构建 Web，核对封装文件，制作并实际恢复 SQLite 检查点，发布前再次检查授权。新清单的 `verification.archiveDigest` 对应源码 TAR，`files` 对应封装后的文件。
+4. 再查 `maintenance releases`，核对日志中的请求编号、活动版本、健康、就绪和业务探针。显式回滚只能选择上一发布槽，命令为 `bun run factory maintenance rollback PREVIOUS CURRENT REQUEST_ID`。
+
+运行 `bun test ./backend/tests/factory-release-native-free.test.ts` 可离线检查候选提交、发布清单、检查点恢复和回滚。此测试模拟 Podman 调用，部署前还要在目标宿主上验证固定镜像和真实探针。
 
 ## Harness 离线验收
 

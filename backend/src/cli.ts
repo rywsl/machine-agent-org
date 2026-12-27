@@ -1,5 +1,5 @@
 import { cliLocale, cliText, unknownCommand } from "./cli-messages";
-import { readFileSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { enrollRegisteredRelease, launchRegisteredRelease, runMaintenance } from "./factory-maintenance";
 import { request as maintenanceRequest } from "./legacy/factoryctl";
 import { basename, dirname, join, resolve } from "node:path";
@@ -37,6 +37,8 @@ import { prepareArchiveDocument, installWithArchiveResources, withArchiveCuts } 
 import { scopeArchiveLinks } from "./archive-continuity";
 import { managementCapabilities, managementCapabilityDocument } from "./management-capabilities";
 import { generateReleaseSigningKeyPair, signReleaseManifest, verifyReleaseManifest } from "./release-signing";
+import { Mcp2CliLedger, type Mcp2CliPrincipalRole } from "./mcp2cli-ledger";
+import { ManagedDatabase } from "./sqlite";
 export { CliUsageError } from "./station-cli";
 
 const redactText = (text: string) => text.replace(/(api[_-]?key|secret|token|password|authorization|cookie)\s*[:=]\s*\S+/gi, (match) => `${match.split(/[:=]/, 1)[0]}=[REDACTED]`);
@@ -136,6 +138,7 @@ export const factoryCommands = {
   management: ["discover [--prefix PREFIX]", "help OP"],
   release: ["keygen --private PATH --public PATH", "sign MANIFEST --private PATH --output ENVELOPE", "verify ENVELOPE --public PATH"],
   cluster: ["node config --node-id ID --cluster-id ID --state-root PATH --listen HOST:PORT [--peer NODE_ID=URL]..."],
+  mcp2cli: ["begin|claim|renew|return|unknown|reconcile|get|events|expire|recover ... [--root PATH]"],
   maintenance: [
     "enroll",
     "serve",
@@ -210,6 +213,109 @@ function runClusterCommand(args: string[]): number {
   const config = { nodeId, clusterId, stateRoot: resolve(stateRoot), listen: { hostname, port }, peers };
   console.log(JSON.stringify(config, null, 2));
   return 0;
+}
+
+function jsonArgument(value: string | undefined, flag: string): unknown {
+  if (!value || value.startsWith("--")) throw new CliUsageError(usage("mcp2cli"));
+  try { return JSON.parse(value); } catch { throw new CliUsageError(cliText("usage", `factory mcp2cli ${flag} JSON`)); }
+}
+
+function mcp2cliFlag(args: string[], name: string): string | undefined {
+  const index = args.indexOf(name);
+  if (index < 0) return undefined;
+  if (args.filter(item => item === name).length !== 1 || !args[index + 1] || args[index + 1]!.startsWith("--")) {
+    throw new CliUsageError(usage("mcp2cli"));
+  }
+  return args[index + 1];
+}
+
+function mcp2cliPositional(args: string[], flags: Set<string>): string[] {
+  return args.filter((item, index) => !item.startsWith("--") && (index === 0 || !flags.has(args[index - 1]!)));
+}
+
+function validateMcp2CliArguments(args: string[], positionalCount: number, allowedFlags: readonly string[]): string[] {
+  const positionals: string[] = [];
+  const allowed = new Set(allowedFlags);
+  const seen = new Set<string>();
+  for (let index = 1; index < args.length; index++) {
+    const item = args[index]!;
+    if (item.startsWith("--")) {
+      if (!allowed.has(item) || seen.has(item) || !args[index + 1] || args[index + 1]!.startsWith("--")) {
+        throw new CliUsageError(usage("mcp2cli"));
+      }
+      seen.add(item);
+      index++;
+      continue;
+    }
+    positionals.push(item);
+  }
+  if (positionals.length !== positionalCount) throw new CliUsageError(usage("mcp2cli"));
+  return positionals;
+}
+
+async function runMcp2CliCommand(args: string[]): Promise<number> {
+  const operation = args[0];
+  if (!operation || !["begin", "claim", "renew", "return", "unknown", "reconcile", "get", "events", "expire", "recover"].includes(operation)) {
+    throw new CliUsageError(usage("mcp2cli"));
+  }
+  const root = resolve(mcp2cliFlag(args, "--root") ?? process.env.FACTORY_ROOT ?? ".factory");
+  mkdirSync(root, { recursive: true });
+  const db = new ManagedDatabase(join(root, "mcp2cli.sqlite"), { create: true });
+  try {
+    const ledger = await new Mcp2CliLedger(db).open();
+    const output = (value: unknown) => { console.log(JSON.stringify(value, null, 2)); return 0; };
+    if (operation === "begin") {
+      validateMcp2CliArguments(args, 0, ["--root", "--request-id", "--source-id", "--machine-id", "--action-id", "--surface", "--revision", "--input", "--generation", "--now"]);
+      const requestId = mcp2cliFlag(args, "--request-id");
+      const sourceId = mcp2cliFlag(args, "--source-id");
+      const actionId = mcp2cliFlag(args, "--action-id");
+      const surface = mcp2cliFlag(args, "--surface") as "native" | "cli" | undefined;
+      const revision = mcp2cliFlag(args, "--revision");
+      const input = jsonArgument(mcp2cliFlag(args, "--input"), "--input");
+      if (!requestId || !sourceId || !actionId || !revision || (surface !== "native" && surface !== "cli")) throw new CliUsageError(usage("mcp2cli"));
+      return output(await ledger.begin({ requestId, sourceId, machineId: mcp2cliFlag(args, "--machine-id"), sourceGeneration: mcp2cliFlag(args, "--generation"), actionId, surface, revision, input, now: mcp2cliFlag(args, "--now") }));
+    }
+    if (operation === "claim") {
+      const [requestId] = validateMcp2CliArguments(args, 1, ["--root", "--owner", "--lease-seconds", "--role", "--now"]);
+      const owner = mcp2cliFlag(args, "--owner");
+      if (!requestId || !owner) throw new CliUsageError(usage("mcp2cli"));
+      const seconds = mcp2cliFlag(args, "--lease-seconds");
+      const role = (mcp2cliFlag(args, "--role") ?? "operator") as Mcp2CliPrincipalRole;
+      if (role !== "operator" && role !== "foreman") throw new CliUsageError(usage("mcp2cli"));
+      return output(await ledger.claim(requestId, owner, seconds === undefined ? 30 : Number(seconds), mcp2cliFlag(args, "--now"), role));
+    }
+    if (operation === "renew") {
+      const [leaseId] = validateMcp2CliArguments(args, 1, ["--root", "--owner", "--lease-seconds", "--now"]);
+      const owner = mcp2cliFlag(args, "--owner");
+      if (!leaseId || !owner) throw new CliUsageError(usage("mcp2cli"));
+      return output(await ledger.renew(leaseId, owner, Number(mcp2cliFlag(args, "--lease-seconds") ?? 30), mcp2cliFlag(args, "--now")));
+    }
+    if (operation === "return") {
+      const [leaseId] = validateMcp2CliArguments(args, 1, ["--root", "--owner", "--result", "--now"]);
+      const owner = mcp2cliFlag(args, "--owner");
+      if (!leaseId || !owner) throw new CliUsageError(usage("mcp2cli"));
+      return output(await ledger.returned(leaseId, owner, jsonArgument(mcp2cliFlag(args, "--result"), "--result"), mcp2cliFlag(args, "--now")));
+    }
+    if (operation === "unknown") {
+      const [leaseId] = validateMcp2CliArguments(args, 1, ["--root", "--owner", "--error-code", "--now"]);
+      const owner = mcp2cliFlag(args, "--owner");
+      if (!leaseId || !owner) throw new CliUsageError(usage("mcp2cli"));
+      await ledger.unknown(leaseId, owner, mcp2cliFlag(args, "--error-code") ?? "EFFECT_UNKNOWN", mcp2cliFlag(args, "--now"));
+      return output({ ok: true, leaseId });
+    }
+    if (operation === "reconcile") {
+      const [requestId] = validateMcp2CliArguments(args, 1, ["--root", "--reconciliation-id", "--reconciler-id", "--state", "--error-code", "--result", "--evidence", "--now"]);
+      const reconciliationId = mcp2cliFlag(args, "--reconciliation-id"), reconcilerId = mcp2cliFlag(args, "--reconciler-id");
+      const state = mcp2cliFlag(args, "--state") as "returned" | "failed" | undefined;
+      if (!requestId || !reconciliationId || !reconcilerId || (state !== "returned" && state !== "failed")) throw new CliUsageError(usage("mcp2cli"));
+      return output(await ledger.reconcile(requestId, { state, reconciliationId, reconcilerId, errorCode: mcp2cliFlag(args, "--error-code"), result: mcp2cliFlag(args, "--result") === undefined ? undefined : jsonArgument(mcp2cliFlag(args, "--result"), "--result"), evidence: jsonArgument(mcp2cliFlag(args, "--evidence"), "--evidence") as any }, mcp2cliFlag(args, "--now")));
+    }
+    if (operation === "get") { const [requestId] = validateMcp2CliArguments(args, 1, ["--root"]); return output(await ledger.get(requestId)); }
+    if (operation === "events") { const [requestId] = validateMcp2CliArguments(args, 1, ["--root"]); return output(await ledger.events(requestId)); }
+    if (operation === "expire") { validateMcp2CliArguments(args, 0, ["--root", "--now"]); return output({ expired: await ledger.expire(mcp2cliFlag(args, "--now")) }); }
+    validateMcp2CliArguments(args, 0, ["--root", "--now"]);
+    return output({ recovered: await ledger.recover(mcp2cliFlag(args, "--now")) });
+  } finally { db.close(); }
 }
 
 async function requestJson(app: ReturnType<typeof createApp>, path: string, init?: RequestInit): Promise<any> {
@@ -405,6 +511,7 @@ async function runCommand(argv: string[]): Promise<number> {
     throw new CliUsageError(usage("release"));
   }
   if (command === "cluster") return runClusterCommand(args);
+  if (command === "mcp2cli") return runMcp2CliCommand(args);
   if (command === "management") {
     const [action, value, prefix] = args;
     const locale = process.env.MAO_LOCALE?.trim() ? cliLocale() : undefined;

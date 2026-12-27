@@ -10,6 +10,7 @@
 - 实现：`backend/src/mcp2cli-ledger.ts#Mcp2CliCatalogBridge`
 - 实现：`backend/src/mcp2cli-ledger.ts#executeMcp2CliOperation`
 - 接线：`backend/src/capabilities/catalog.ts#Catalog` 的写 action 通过可选 `CatalogExecutionBoundary` 进入 `Mcp2CliCatalogBridge`。`InsideSession` 为每个受控会话注入同一业务数据库中的 ledger、machine scope、operator scope 和 source generation。读 action 继续使用原生快速路径。
+- CLI：`backend/src/cli.ts#runMcp2CliCommand` 提供 `factory mcp2cli` 的 begin、claim、renew、return、unknown、reconcile、get、events、expire 和 recover 入口。CLI 默认使用 `<FACTORY_ROOT|.factory>/mcp2cli.sqlite`，每次命令重新打开同一台账，因此进程重启不会丢失状态。
 
 ## 3. 接口
 
@@ -42,6 +43,7 @@
 17. 受控主机的 application MCP 目录通过 CrossDesk pipe 的 `application.catalog` 和 `application.call` 发现与调用。集群 relay 只转发已登记桌面、匹配当前 desktop generation 和 connection epoch 的请求，catalog 仅返回受限的 tools、resources、prompts，调用必须携带 application revision 和 generation。该路径不接受任意 URL、TCP 端口或未登记桌面。
 18. 本机 MAO 不在 Bun 进程内绕过 CrossDesk host。host 发现未随 bind manifest 固化的受管应用时，发送受限的 `application_provider.request`，父端只从当前桌面 generation 登记的 reviewed provider 返回 catalog 或一次工具结果，再以 `application_provider.response` 回写。父端复核 application、tool、revision、generation、接管状态和结果大小，host 收到异常或未登记应用时 fail closed。该回调只用于同一 CrossDesk pipe，不开放 URL、TCP、shell 或任意子进程。
 19. application provider 的登记和资源生命周期必须成对结束。应用重连、CrossDesk 握手失败、代次变化、会话关闭或 host 撤销时，先撤销 host 端登记，再关闭 provider 实例。清理错误不得覆盖原始故障，同一 provider 不得重复关闭。
+20. CLI 参数按命令白名单解析。重复 flag、未知 flag、缺少值、额外 positional、非法 JSON、非法 surface、非法 role 和非法 state 都在触及台账前返回 usage error。requestId 冲突与租约边界错误继续由 ledger 返回持久化错误码，不以 CLI 文本替代状态。
 
 ## 6. 错误
 
@@ -59,6 +61,9 @@
 - 验收：`backend/tests/crossdesk-application-catalog.test.ts#CrossDesk application catalog discovers tools and reads resources and prompts through the same pipe`
 - 验收：`backend/tests/crossdesk-local.test.ts#CrossDesk host parent provider callback keeps catalog and call fenced by revision and generation`
 - 验收：`backend/tests/desktop-sharing.test.ts#cluster desktop relay exposes only the registered CrossDesk application catalog`
+- 验收：`backend/tests/mcp2cli-cli.test.ts#mcp2cli CLI keeps the durable ledger across commands`
+- 验收：`backend/tests/mcp2cli-cli.test.ts#mcp2cli CLI records unknown effects and reconciles them`
+- 验收：`backend/tests/mcp2cli-cli.test.ts#mcp2cli CLI rejects malformed or conflicting arguments`
 
 ## 8. 错误示范与正确示范
 

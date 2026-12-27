@@ -157,6 +157,7 @@ export class A2ARegistry {
       await this.change(async (directory,db,ledger) => {
         if (input.action === "configure") {
           if (typeof input.enabled !== "boolean") reject("A2A_ARGUMENTS_INVALID");
+          if (input.publicUrl !== undefined && typeof input.publicUrl !== "string") reject("A2A_URL_INVALID");
           const publicUrl = typeof input.publicUrl === "string" && input.publicUrl.trim()
             ? input.publicUrl : input.enabled ? publicUrlFallback : "";
           directory.publicUrl = publicUrl ? https(publicUrl,true) : "";

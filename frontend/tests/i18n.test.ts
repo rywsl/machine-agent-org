@@ -96,6 +96,15 @@ test("application messages are unique, complete and interpolate opaque values on
   expect(itemCount("ru-RU", 25)).toBe("25 элементов");
 });
 
+test("reference badges stay at the upper-left of their title", () => {
+  const styles = readFileSync(join(import.meta.dir, "../src/styles.css"), "utf8").replaceAll("\r\n", "\n");
+  expect(styles).toContain(".inline-reference-title > .ask-foreman-btn {");
+  expect(styles).toContain("  align-self: flex-start;");
+  expect(styles).toContain("  transform: none;");
+  expect(styles).toContain(".page-reference-title {\n  align-items: flex-start;\n}");
+  expect(styles).not.toContain(".page-reference-title {\n  align-items: baseline;\n}");
+});
+
 test("every interface locale covers the catalog and preserves named parameters and deletion phrases", () => {
   const keys = Object.keys(messages["zh-CN"]).sort() as TranslationKey[];
   const name = "Unit $& {name} $1";

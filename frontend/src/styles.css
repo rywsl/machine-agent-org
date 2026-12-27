@@ -429,11 +429,12 @@ body:has(.app-shell.sidebar-open.dock-right)::before {
 }
 .inline-reference-title > .ask-foreman-btn {
   flex: 0 0 auto;
+  align-self: flex-start;
   gap: 0;
   margin-top: 2px;
   margin-right: 0;
   padding: 0;
-  transform: translateY(-1px);
+  transform: none;
 }
 .inline-reference-title h1,
 .inline-reference-title h2,
@@ -441,7 +442,7 @@ body:has(.app-shell.sidebar-open.dock-right)::before {
   min-width: 0;
 }
 .page-reference-title {
-  align-items: baseline;
+  align-items: flex-start;
 }
 .detail-title {
   margin-top: 6px;

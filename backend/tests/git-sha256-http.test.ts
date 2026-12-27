@@ -9,6 +9,11 @@ import { encodeAdvertisement, parseAdvertisement } from "../src/git-core/protoco
 import { buildReceivePackRequest, buildUploadPackRequest, parseReceivePackCommands, parseUploadPackRequest } from "../src/git-core/protocol/smart-http";
 import { encodePktLine, pktFlush } from "../src/git-core/protocol/pkt-line";
 import type { GitAdvertisement } from "../src/git-core/protocol/advertisement";
+import { GitProjection } from "../src/git-projection";
+import { LocalBlobProvider } from "../src/providers";
+import { digestBytes } from "../src/legacy/foundation";
+import { decodePktLines } from "../src/git-core/protocol/pkt-line";
+import { decodeSideBandPackets } from "../src/git-core/protocol/side-band";
 
 async function repository(root: string, message: string) {
   const repo = await GitRepository.init(root, SHA256_FORMAT);
@@ -99,6 +104,29 @@ test("HttpGitTransport pushes a SHA-256 pack with 64-byte ref commands", async (
     expect(pushed).toEqual({ remoteOid: source.commit, ref: "refs/heads/main", status: "ok" });
     expect(await remote.repo.refs.read("refs/heads/main")).toBe(source.commit);
     expect(calls).toHaveLength(2);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("internal GitProjection advertises and serves SHA-256 refs", async () => {
+  const root = await mkdtemp(join(tmpdir(), "mao-git-projection-sha256-"));
+  try {
+    const source = await repository(join(root, "source"), "gateway sha256");
+    const bundle = await source.repo.createBundle({ includeHead: true });
+    const blob = new LocalBlobProvider(join(root, "cas"));
+    const digest = digestBytes(bundle);
+    await blob.put(bundle, digest);
+    await GitProjection.with(blob, { bundleRef: `cas://${digest}`, refs: { "refs/heads/main": source.commit } }, async projection => {
+      const advertisement = parseAdvertisement(await projection.service("git-upload-pack", true), "git-upload-pack", "sha256");
+      expect(advertisement.objectFormat).toBe("sha256");
+      expect(advertisement.refs.find(ref => ref.name === "refs/heads/main")?.oid).toBe(source.commit);
+      const request = buildUploadPackRequest({ wants: [source.commit], objectFormat: "sha256" });
+      const response = await projection.service("git-upload-pack", false, request);
+      const decoded = decodeSideBandPackets(decodePktLines(response).filter(packet => packet.kind !== "data" || [1, 2, 3].includes(packet.payload[0] as number)));
+      expect(decoded.pack.subarray(0, 4).toString()).toBe("PACK");
+      expect(decoded.pack.subarray(-32).equals(await source.repo.exportPack([source.commit]).then(pack => pack.subarray(-32)))).toBe(true);
+    });
   } finally {
     await rm(root, { recursive: true, force: true });
   }

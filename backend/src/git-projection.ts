@@ -8,11 +8,22 @@ import { rejectManagement } from "./management-command";
 import type { BlobProvider } from "./providers";
 import { GitRepository } from "./git-core/repository";
 import { parseTreeBody } from "./git-core/object-store";
-import { GitCoreError } from "./git-core/types";
+import { GitCoreError, isObjectId, SHA1_FORMAT, SHA256_FORMAT, type GitObjectFormat } from "./git-core/types";
 import { encodeAdvertisement, encodePktLine, encodeSideBand, parseReceivePackCommands, parseUploadPackRequest, pktFlush, type GitAdvertisement } from "./git-core/protocol";
 
 const maxBytes = 128 * 1024 * 1024;
 export const gitOid = /^[0-9a-f]{40}$/;
+const repositoryOid = (repository: GitRepository, value: string) => isObjectId(value, repository.format());
+const repositoryFormatFromIds = (ids: Iterable<string>): GitObjectFormat => {
+  let format: GitObjectFormat | undefined;
+  for (const id of ids) {
+    if (!/^[0-9a-f]+$/.test(id) || id.length !== 40 && id.length !== 64) rejectManagement("GIT_REF_INVALID");
+    const next = id.length === 64 ? SHA256_FORMAT : SHA1_FORMAT;
+    if (format && format.name !== next.name) rejectManagement("GIT_OBJECT_FORMAT_UNSUPPORTED");
+    format = next;
+  }
+  return format ?? SHA1_FORMAT;
+};
 export const branchName = (value:unknown) => {
   if (typeof value !== "string" || value.length > 160 || !/^[a-zA-Z0-9][a-zA-Z0-9_./-]*$/.test(value)
     || value.split("/").some(part=>!part || part.startsWith(".") || part.endsWith(".") || part.endsWith(".lock") || part.includes(".."))) {
@@ -49,19 +60,24 @@ const optionsIdentity=(_args:string[],_name:string)=>"MAO";
 
 /** A fresh bare repository for one authorized SQL snapshot. Never shared across repositories or requests. */
 export class GitProjection {
-  private constructor(readonly dir:string, private readonly blob:BlobProvider, readonly base:Projection, private readonly repository:GitRepository) {}
+  private constructor(readonly dir:string, private readonly blob:BlobProvider, readonly base:Projection, readonly repository:GitRepository) {}
 
   static async with<T>(blob:BlobProvider, base:Projection, use:(git:GitProjection)=>Promise<T>) {
     const dir=await mkdtemp(join(tmpdir(),"mao-gateway-"));
     try {
-      const repository=await GitRepository.init(dir);
-      const git=new GitProjection(dir,blob,base,repository);
+      let bundle: Buffer | undefined;
+      let format = repositoryFormatFromIds(Object.values(base.refs));
       if (base.bundleRef) {
-        const bytes=await blob.get(base.bundleRef.slice(6));
-        if ("cas://"+digestBytes(bytes)!==base.bundleRef) rejectManagement("GIT_OBJECT_MISSING");
-        await repository.importBundle(bytes);
+        bundle = await blob.get(base.bundleRef.slice(6));
+        if (Buffer.from(bundle).subarray(0, bundle.indexOf(Buffer.from("\n\n"))).includes(Buffer.from("@object-format=sha256"))) format = SHA256_FORMAT;
+      }
+      const repository=await GitRepository.init(dir, format);
+      const git=new GitProjection(dir,blob,base,repository);
+      if (bundle) {
+        if ("cas://"+digestBytes(bundle)!==base.bundleRef) rejectManagement("GIT_OBJECT_MISSING");
+        await repository.importBundle(bundle);
         for (const [key,id] of Object.entries(base.refs)) {
-          if (!/^(?:refs\/heads|refs\/tags|refs\/remotes\/origin)\/[a-zA-Z0-9_./-]+$/.test(key) || !gitOid.test(id)) rejectManagement("GIT_REF_INVALID");
+          if (!/^(?:refs\/heads|refs\/tags|refs\/remotes\/origin)\/[a-zA-Z0-9_./-]+$/.test(key) || !repositoryOid(repository,id)) rejectManagement("GIT_REF_INVALID");
           await repository.refs.update(key,id,null).catch(error => { if (error instanceof GitCoreError && error.code === "GIT_REF_MOVED") return; throw error; });
         }
         const headRef = base.refs["refs/heads/main"]
@@ -110,7 +126,7 @@ export class GitProjection {
     if (command === "hash-object") return Buffer.from(await repository.objects.write({ kind:"blob", body:Buffer.from(input ?? []) }) + "\n");
     if (command === "mktree") {
       const rows=Buffer.from(input ?? []).toString("utf8").split("\n").filter(Boolean);
-      const body=Buffer.concat(rows.map(row=>{const m=/^(\d+) (?:blob|tree) ([0-9a-f]{40})\t(.+)$/.exec(row); if(!m)rejectManagement("GIT_OBJECT_INVALID"); return Buffer.concat([Buffer.from(m[1]+" "+m[3]+"\0"),Buffer.from(m[2],"hex")]);}));
+      const body=Buffer.concat(rows.map(row=>{const m=/^(\d+) (?:blob|tree) ([0-9a-f]+)\t(.+)$/.exec(row); if(!m || !repositoryOid(repository,m[2]!))rejectManagement("GIT_OBJECT_INVALID"); return Buffer.concat([Buffer.from(m[1]+" "+m[3]+"\0"),Buffer.from(m[2],"hex")]);}));
       return Buffer.from(await repository.objects.write({kind:"tree",body})+"\n");
     }
     if (command === "commit-tree") {
@@ -171,7 +187,7 @@ export class GitProjection {
       const targetPath=commandArgs.find(value=>!value.startsWith("-"));
       if (!targetPath) throw new GitCoreError("GIT_REF_INVALID","push target is missing");
       const target= new GitRepository(targetPath);
-      const updates=commandArgs.filter(value=>/^[0-9a-f]{40}:refs\//.test(value));
+      const updates=commandArgs.filter(value=>{const [oid,ref]=value.split(":",2);return Boolean(oid&&ref?.startsWith("refs/")&&repositoryOid(repository,oid));});
       for (const update of updates) {
         const [oid,ref]=update.split(":");
         if (!oid || !ref) continue;
@@ -200,10 +216,10 @@ export class GitProjection {
       ? new Set(["report-status","side-band-64k","ofs-delta","atomic"])
       : new Set(["report-status","report-status-v2","ofs-delta","atomic"]);
     if (symrefs.size) capabilities.add("symref=HEAD:"+symrefs.get("HEAD"));
-    const advertisement:GitAdvertisement={service,protocol:0,refs:advertisedRefs,capabilities,symrefs,shallow:new Set()};
+    const advertisement:GitAdvertisement={service,protocol:0,refs:advertisedRefs,capabilities,symrefs,shallow:new Set(),objectFormat:this.repository.format().name};
     if (advertise) return encodeAdvertisement(advertisement);
     if (service === "git-upload-pack") {
-      const request=parseUploadPackRequest(input ?? Buffer.alloc(0));
+      const request=parseUploadPackRequest(input ?? Buffer.alloc(0), this.repository.format().name);
       const pack=await this.repository.exportPack(request.wants);
       const frames:Buffer[]=[encodePktLine(Buffer.from("NAK\n"))];
       for (let offset=0;offset<pack.length;) {
@@ -214,7 +230,7 @@ export class GitProjection {
       frames.push(pktFlush());
       return Buffer.concat(frames);
     }
-    const parsed=parseReceivePackCommands(input ?? Buffer.alloc(0));
+    const parsed=parseReceivePackCommands(input ?? Buffer.alloc(0), this.repository.format().name);
     await this.repository.importPack(parsed.pack);
     const statuses:Buffer[]=[];
     const atomic=parsed.commands.some(command=>command.options?.includes("atomic"));
@@ -258,7 +274,7 @@ export class GitProjection {
     const refs:Record<string,string>={};
     for (const [ref,id] of await this.repository.refs.list()) {
       const name=/^refs\/(heads|tags|remotes\/origin)\/(.+)$/.exec(ref);
-      if(!name || !gitOid.test(id))rejectManagement("GIT_REF_INVALID");
+      if(!name || !repositoryOid(this.repository,id))rejectManagement("GIT_REF_INVALID");
       branchName(name[2]);
       const before=this.base.refs[ref];
       if (before!==id) {
@@ -284,20 +300,20 @@ export class GitProjection {
     const objects=await this.repository.objects.reachable([...((await this.repository.refs.list()).values())]);
     for (const object of objects.values()) {
       if (object.kind === "tree") {
-        for (const entry of parseTreeBody(object.body)) if (restrictedPath.test(entry.name)) forbidden();
+        for (const entry of parseTreeBody(object.body, this.repository.format())) if (restrictedPath.test(entry.name)) forbidden();
       } else if (object.kind === "blob" && secretContent.test(object.body.toString("utf8"))) forbidden();
     }
   }
 
   /** Git supplies topological ordering, including the original order of every merge's parents. */
   async ancestry(id:string) {
-    if(!gitOid.test(id))rejectManagement("GIT_REF_INVALID");
+    if(!repositoryOid(this.repository,id))rejectManagement("GIT_REF_INVALID");
     return (await this.repository.ancestry(id)).map(item=>({oid:item.id,tree:item.tree,parents:item.parents}));
   }
 
   /** Merge content is a diff against parent zero. All parents are independently retained as history. */
   async importTree(id:string,parent?:{oid:string;treeDigest:string}) {
-    if(!gitOid.test(id)||parent&&!gitOid.test(parent.oid))rejectManagement("GIT_REF_INVALID");
+    if(!repositoryOid(this.repository,id)||parent&&!repositoryOid(this.repository,parent.oid))rejectManagement("GIT_REF_INVALID");
     const modes=new Map<string,boolean>(),changes=new Map<string,Uint8Array|null>(),gitlinks=new Map<string,string>();
     const beforeFiles = parent
       ? (await this.repository.objects.read(parent.oid)).kind === "tree" ? new Map() : await this.repository.files(parent.oid)
@@ -320,7 +336,7 @@ export class GitProjection {
         continue;
       }
       const entry=change.after ?? afterFiles.get(path);
-      if (!entry || !gitOid.test(entry.oid)) rejectManagement("GIT_OBJECT_INVALID");
+      if (!entry || !repositoryOid(this.repository,entry.oid)) rejectManagement("GIT_OBJECT_INVALID");
       if (entry.kind === "gitlink") {
         gitlinks.set(path,entry.oid);
         changes.set(path,gitlinkBytes(entry.oid));
@@ -339,19 +355,19 @@ export class GitProjection {
 
   /** Transfer only the ancestry explicitly selected for this resource. No source refs are copied. */
   async copyHistory(source:GitProjection,oids:string[]) {
-    if(!oids.length||oids.some(id=>!gitOid.test(id)))rejectManagement("GIT_HISTORY_INVALID");
+    if(!oids.length||oids.some(id=>!repositoryOid(this.repository,id)))rejectManagement("GIT_HISTORY_INVALID");
     await this.repository.importPack(await source.repository.exportPack(oids));
   }
 
   /** Import a verified pack from a structured remote repository without exposing argv translation. */
   async importRepository(source:GitRepository,oids:readonly string[]) {
-    if(!oids.length||oids.some(id=>!gitOid.test(id)))rejectManagement("GIT_HISTORY_INVALID");
+    if(!oids.length||oids.some(id=>!repositoryOid(this.repository,id)))rejectManagement("GIT_HISTORY_INVALID");
     await this.repository.importPack(await source.exportPack(oids));
   }
 
   async exportRevision(files:Map<string,Uint8Array>, revisionId:string, parents:string[], modes:ReadonlyMap<string,boolean>,
     gitlinks:ReadonlyMap<string,string>=new Map()) {
-    if(parents.some(id=>!gitOid.test(id)))rejectManagement("GIT_HISTORY_INVALID");
+    if(parents.some(id=>!repositoryOid(this.repository,id)))rejectManagement("GIT_HISTORY_INVALID");
     type TreeNode={files:Map<string,{mode:string;oid:string}>; dirs:Map<string,TreeNode>};
     const root:TreeNode={files:new Map(),dirs:new Map()};
     const add=(path:string, mode:string, oid:string) => {
@@ -370,7 +386,7 @@ export class GitProjection {
     };
     for(const [path,oid] of gitlinks) {
       validateFileNames([path]);
-      if(files.has(path)||!gitOid.test(oid))rejectManagement("GIT_HISTORY_INVALID");
+      if(files.has(path)||!repositoryOid(this.repository,oid))rejectManagement("GIT_HISTORY_INVALID");
       add(path,"160000",oid);
     }
     for(const [path,bytes] of files) {
@@ -391,7 +407,7 @@ export class GitProjection {
     };
     const tree=await writeTree(root);
     const oid=await this.repository.commit({tree,parents,author:"MAO <mao@factory.invalid> 946684800 +0000",message:"MAO revision "+revisionId});
-    if(!gitOid.test(oid))rejectManagement("GIT_HISTORY_INVALID");
+    if(!repositoryOid(this.repository,oid))rejectManagement("GIT_HISTORY_INVALID");
     return oid as string;
   }
 }

@@ -75,7 +75,7 @@ export async function enqueueInteractiveInterfaceAction(
 export async function recordInteractiveInterfaceActionReceipt(
   db: InteractiveInterfaceActionDatabase,
   requestId: string,
-  outcome: "applied" | "returned" | "no_change" | "failed",
+  outcome: "applied" | "returned" | "no_change" | "failed" | "unknown",
   result: Record<string, unknown> = {},
   reason?: string,
   now = new Date().toISOString(),
@@ -93,7 +93,7 @@ export async function recordInteractiveInterfaceActionReceipt(
     const receipt = db.query(receiptSql).run(
       `receipt:${actionId}`, resolved.correlation_id ?? `corr:${requestId}`, actionId, outcome, actionJson(result), reason ?? null, now);
     if (actionPromise(receipt)) await receipt;
-    const status = outcome === "applied" ? "applied" : outcome === "returned" ? "resolved" : outcome === "no_change" ? "waiting_human" : "failed";
+    const status = outcome === "applied" ? "applied" : outcome === "returned" ? "resolved" : outcome === "no_change" ? "waiting_human" : outcome === "unknown" ? "unknown" : "failed";
     const updated = db.query("UPDATE action_requests SET status=?,updated_at=? WHERE id=?").run(status, now, actionId);
     if (actionPromise(updated)) await updated;
     return { actionId, outcome, status };
@@ -107,7 +107,7 @@ export async function recordInteractiveInterfaceActionReceipt(
   const receipt = db.query(receiptSql).run(
     `receipt:${actionId}`, row.correlation_id ?? `corr:${requestId}`, actionId, outcome, actionJson(result), reason ?? null, now);
   if (actionPromise(receipt)) await receipt;
-  const status = outcome === "applied" ? "applied" : outcome === "returned" ? "resolved" : outcome === "no_change" ? "waiting_human" : "failed";
+  const status = outcome === "applied" ? "applied" : outcome === "returned" ? "resolved" : outcome === "no_change" ? "waiting_human" : outcome === "unknown" ? "unknown" : "failed";
   const updated = db.query("UPDATE action_requests SET status=?,updated_at=? WHERE id=?").run(status, now, actionId);
   if (actionPromise(updated)) await updated;
   return { actionId, outcome, status };

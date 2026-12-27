@@ -1,7 +1,6 @@
 import { expect, test } from "bun:test";
 import { createApp } from "../src/server";
 import { FactoryError } from "../src/legacy/errors";
-import { FactoryError } from "../src/legacy/errors";
 
 test("interactive interface snapshot and operation routes expose scoped state", async () => {
   const previous = process.env.MAO_AUTH_TOKEN; const previousCsrf = process.env.MAO_CSRF_TOKEN;

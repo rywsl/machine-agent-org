@@ -2,7 +2,6 @@ import { createHash, timingSafeEqual } from "node:crypto";
 import { FactoryError } from "../legacy/errors";
 import { randomBearerToken, randomUuid, SystemClock, type Clock } from "../legacy/foundation";
 import type { AsyncStateDatabase } from "../state-database";
-import { validate } from "./common";
 import { validate, type Obj, type Provider, type Resource, type Prompt } from "./common";
 
 export type ClusterCapabilityProtocol = "mcp" | "openapi" | "graphql";
@@ -277,29 +276,29 @@ export class ClusterCapabilityRegistry {
       || request.runtimeId !== row.runtime_id || request.sourceId !== row.source_id || request.sourceRevision !== row.source_revision
       || request.sourceGeneration !== row.source_generation || request.catalogDigest !== row.catalog_digest || request.lifecycleRef !== row.lifecycle_ref
       || request.connectionEpoch !== Number(row.connection_epoch)) fail("CLUSTER_CAPABILITY_PROJECTION_STALE", "能力投影已变更或连接世代不一致");
-    if (!this.targetResolver) fail("CLUSTER_CAPABILITY_RELAY_UNAVAILABLE", "目标节点未配置能力中继");
-    const provider = await this.targetResolver(this.project(row), request.operation);
-    if (!provider) fail("CLUSTER_CAPABILITY_LIFECYCLE_UNAVAILABLE", "目标 Machine 生命周期不可用");
+    const resolver = required<ClusterCapabilityTargetResolver>(this.targetResolver, "CLUSTER_CAPABILITY_RELAY_UNAVAILABLE", "目标节点未配置能力中继");
+    const provider = required<Provider>(await resolver(this.project(row), request.operation), "CLUSTER_CAPABILITY_LIFECYCLE_UNAVAILABLE", "目标 Machine 生命周期不可用");
     if (request.operation === "catalog") {
       return { catalogDigest: row.catalog_digest, actions: provider.actions.map(action => ({ name: action.name, description: action.description.slice(0, 500), input: action.input,
         effect: (action.binding as { effect?: "read" | "write" } | undefined)?.effect,
         revision: `sha256:${digest(JSON.stringify([row.source_revision, row.source_generation, action.name, action.input]))}` })), resources: provider.resources ?? [], prompts: provider.prompts ?? [] } satisfies ClusterCapabilityRelayCatalog;
     }
     if (request.operation === "call") {
-      const action = provider.actions.find(item => item.name === request.actionId);
-      if (!action || !request.surface || !request.revision) fail("CLUSTER_CAPABILITY_ACTION_NOT_FOUND", "目标能力不存在");
-      if (!row.surfaces_json || !(JSON.parse(row.surfaces_json).actions as string[]).includes(request.surface)) fail("CLUSTER_CAPABILITY_SURFACE_FORBIDDEN", "动作表面未获授权");
+      const action = required(provider.actions.find(item => item.name === request.actionId), "CLUSTER_CAPABILITY_ACTION_NOT_FOUND", "目标能力不存在");
+      const surface = required(request.surface, "CLUSTER_CAPABILITY_ACTION_NOT_FOUND", "目标能力不存在");
+      const revision = required(request.revision, "CLUSTER_CAPABILITY_ACTION_NOT_FOUND", "目标能力不存在");
+      if (!row.surfaces_json || !(JSON.parse(row.surfaces_json).actions as string[]).includes(surface)) fail("CLUSTER_CAPABILITY_SURFACE_FORBIDDEN", "动作表面未获授权");
       const effect = (action.binding as { effect?: "read" | "write" } | undefined)?.effect ?? "read";
-      if (effect === "write" && !request.requestId) fail("WRITE_REQUEST_INVALID", "写入能力缺少请求 ID");
+      const requestId = effect === "write" ? required(request.requestId, "WRITE_REQUEST_INVALID", "写入能力缺少请求 ID") : request.requestId;
       const targetRevision = `sha256:${digest(JSON.stringify([row.source_revision, row.source_generation, action.name, action.input]))}`;
-      if (request.revision !== targetRevision) fail("CLUSTER_CAPABILITY_REVISION_STALE", "能力目录版本已变更");
+      if (revision !== targetRevision) fail("CLUSTER_CAPABILITY_REVISION_STALE", "能力目录版本已变更");
       validate(request.input ?? {}, action.input);
       if (effect === "write") await this.relayLease(row, request.lease);
-      if (effect !== "write") return await action.invoke(request.input ?? {}, request.requestId, { revision: request.revision, sourceGeneration: row.source_generation, requestId: request.requestId });
+      if (effect !== "write") return await action.invoke(request.input ?? {}, request.requestId, { revision, sourceGeneration: row.source_generation, requestId: request.requestId });
       const inputDigest = `sha256:${digest(JSON.stringify({ actionId: action.name, input: request.input ?? {} }))}`;
       const existing = await this.db.query<{ action_id:string; input_digest:string; status:string; result_json:string|null }>(
         "SELECT action_id,input_digest,status,result_json FROM cluster_capability_relay_calls WHERE projection_id=? AND request_id=?"
-      ).get(row.projection_id, request.requestId);
+      ).get(row.projection_id, requestId);
       if (existing) {
         if (existing.action_id !== action.name || existing.input_digest !== inputDigest) fail("CLUSTER_CAPABILITY_REQUEST_CONFLICT", "请求 ID 已绑定其他参数");
         if (existing.status === "completed") return existing.result_json === null ? null : JSON.parse(existing.result_json);
@@ -308,15 +307,15 @@ export class ClusterCapabilityRegistry {
       const now = this.clock.now().toISOString();
       await this.db.query(`INSERT INTO cluster_capability_relay_calls
         (projection_id,request_id,action_id,input_digest,status,result_json,created_at,updated_at)
-        VALUES(?,?,?,?,?,?,?,?)`).run(row.projection_id, request.requestId, action.name, inputDigest, "pending", null, now, now);
+        VALUES(?,?,?,?,?,?,?,?)`).run(row.projection_id, requestId, action.name, inputDigest, "pending", null, now, now);
       try {
-        const result = await action.invoke(request.input ?? {}, request.requestId, { revision: request.revision, sourceGeneration: row.source_generation, requestId: request.requestId });
+        const result = await action.invoke(request.input ?? {}, requestId, { revision, sourceGeneration: row.source_generation, requestId });
         await this.db.query("UPDATE cluster_capability_relay_calls SET status='completed',result_json=?,updated_at=? WHERE projection_id=? AND request_id=?")
-          .run(JSON.stringify(result === undefined ? null : result), this.clock.now().toISOString(), row.projection_id, request.requestId);
+          .run(JSON.stringify(result === undefined ? null : result), this.clock.now().toISOString(), row.projection_id, requestId);
         return result;
       } catch (error) {
         await this.db.query("UPDATE cluster_capability_relay_calls SET status='unknown',updated_at=? WHERE projection_id=? AND request_id=?")
-          .run(this.clock.now().toISOString(), row.projection_id, request.requestId);
+          .run(this.clock.now().toISOString(), row.projection_id, requestId);
         throw error;
       }
     }
@@ -325,15 +324,15 @@ export class ClusterCapabilityRegistry {
       const uri = required(request.uri, "CLUSTER_CAPABILITY_RESOURCE_INVALID", "资源地址缺失");
       const resource = provider.resources?.find(item => item.uri === uri);
       if (!resource) fail("CLUSTER_CAPABILITY_RESOURCE_NOT_FOUND", "目标资源不存在");
-      if (request.operation === "resource.read") { if (!provider.readResource) fail("RESOURCE_READ_UNAVAILABLE", "资源读取不可用"); return provider.readResource(uri); }
-      if (request.operation === "resource.subscribe") { if (!provider.subscribeResource) fail("RESOURCE_SUBSCRIBE_UNAVAILABLE", "资源订阅不可用"); return provider.subscribeResource(uri); }
-      if (!provider.unsubscribeResource) fail("RESOURCE_UNSUBSCRIBE_UNAVAILABLE", "资源取消订阅不可用"); return provider.unsubscribeResource(uri);
+      if (request.operation === "resource.read") { const read = required<NonNullable<Provider["readResource"]>>(provider.readResource, "RESOURCE_READ_UNAVAILABLE", "资源读取不可用"); return read(uri); }
+      if (request.operation === "resource.subscribe") { const subscribe = required<NonNullable<Provider["subscribeResource"]>>(provider.subscribeResource, "RESOURCE_SUBSCRIBE_UNAVAILABLE", "资源订阅不可用"); return subscribe(uri); }
+      const unsubscribe = required<NonNullable<Provider["unsubscribeResource"]>>(provider.unsubscribeResource, "RESOURCE_UNSUBSCRIBE_UNAVAILABLE", "资源取消订阅不可用"); return unsubscribe(uri);
     }
     if (!JSON.parse(row.surfaces_json).prompts) fail("CLUSTER_CAPABILITY_SURFACE_FORBIDDEN", "提示词表面未获授权");
     const name = required(request.promptName, "CLUSTER_CAPABILITY_PROMPT_INVALID", "提示词名称缺失");
     if (!provider.prompts?.some(item => item.name === name)) fail("CLUSTER_CAPABILITY_PROMPT_NOT_FOUND", "目标提示词不存在");
-    if (!provider.getPrompt) fail("PROMPT_GET_UNAVAILABLE", "提示词读取不可用");
-    return provider.getPrompt(name, request.input ?? {});
+    const getPrompt = required<NonNullable<Provider["getPrompt"]>>(provider.getPrompt, "PROMPT_GET_UNAVAILABLE", "提示词读取不可用");
+    return getPrompt(name, request.input ?? {});
   }
   async listEvents(input: { clusterId?: string; projectionId?: string; limit?: number; after?: string } = {}) {
     if (input.clusterId !== undefined) id(input.clusterId, "clusterId"); if (input.projectionId !== undefined) id(input.projectionId, "projectionId");
@@ -376,14 +375,14 @@ export async function handleClusterCapabilityApi(request: Request, registry: Clu
       if (!admin) return Response.json({ code: "FORBIDDEN_ROLE" }, { status: 403 });
       const query = new URL(request.url).searchParams;
       const rawLimit = query.get("limit");
-      const limit = rawLimit === null ? undefined : Number(rawLimit);
-      if (rawLimit !== null && (!Number.isSafeInteger(limit) || limit < 1 || limit > 1000))
+      const parsedLimit = rawLimit === null ? undefined : Number(rawLimit);
+      if (parsedLimit !== undefined && (!Number.isSafeInteger(parsedLimit) || parsedLimit < 1 || parsedLimit > 1000))
         return Response.json({ code: "CLUSTER_CAPABILITY_EVENT_INVALID" }, { status: 400 });
       return Response.json({ events: await registry.listEvents({
         clusterId: query.get("clusterId") ?? undefined,
         projectionId: query.get("projectionId") ?? undefined,
         after: query.get("after") ?? undefined,
-        ...(limit !== undefined && { limit }),
+        ...(parsedLimit !== undefined && { limit: parsedLimit }),
       }) });
     }
     if (operation === "relay") return Response.json(await registry.relay(value as unknown as ClusterCapabilityRelayRequest));

@@ -607,7 +607,7 @@ export class ClusterCapabilityRegistry {
       if (existing.status === "pending") {
         const currentLease = await tx.query<LeaseRow>("SELECT * FROM cluster_capability_leases WHERE projection_id=?").get(row.projection_id);
         const originalLeaseEpoch = existing.lease_epoch === null ? undefined : Number(existing.lease_epoch);
-        const leaseStillValid = currentLease !== undefined
+        const leaseStillValid = currentLease != null
           && originalLeaseEpoch !== undefined
           && Number(currentLease.epoch) === originalLeaseEpoch
           && Date.parse(currentLease.expires_at) > this.clock.now().getTime();
@@ -849,3 +849,4 @@ export async function clusterCapabilityProvider(source: import("./common").Sourc
     },
   };
 }
+

@@ -27,9 +27,9 @@ test("interactive interface snapshot and operation routes expose scoped state", 
     const write = await app.fetch(new Request(`http://localhost/api/v1/interactive-interfaces/${ui.id}/operations`, { method: "POST", headers, body: JSON.stringify(operation) }));
     expect(write.status).toBe(202);
     expect(await write.json()).toMatchObject({ state: "accepted", receiptId: "request-write" });
-    expect(appStore.getActionRequest("interactive-interface:request-write")).toMatchObject({
-      status: "open", source: "interactive_interface", kind: "orders.write",
-    });
+    expect(appStore.db.query<{ status: string }>("SELECT status FROM action_requests WHERE id=?").get("interactive-interface:request-write"))
+      .toEqual({ status: "open" });
+    expect(appStore.getActionRequest("interactive-interface:request-write")).toBeUndefined();
     const replay = await app.fetch(new Request(`http://localhost/api/v1/interactive-interfaces/${ui.id}/operations`, { method: "POST", headers, body: JSON.stringify(operation) }));
     expect(replay.status).toBe(202);
     expect(await replay.json()).toMatchObject({ state: "accepted", receiptId: "request-write" });

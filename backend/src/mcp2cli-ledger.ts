@@ -69,6 +69,12 @@ async function withTransaction<T>(db: Database, work: (tx: Database) => Promise<
   const probe = (db.query("SELECT 1") as unknown as Statement<unknown>).get();
   if (isPromise(probe)) return (db as AsyncStateDatabase).transaction(tx => work(tx));
   const sync = db as StateDatabase;
+  // SqliteStore may expose a writer-fenced database while startup recovery or
+  // another control-plane mutation already owns the physical transaction.
+  // Reusing that transaction avoids a nested BEGIN, which SQLite rejects and
+  // which would otherwise be reported as an unrelated transport-unknown
+  // interactive-interface result.
+  if ((sync as StateDatabase & { inTransaction?: boolean }).inTransaction) return work(sync);
   sync.exec(sync.dialect === "sqlite" ? "BEGIN IMMEDIATE" : "BEGIN");
   try {
     const value = await work(sync);

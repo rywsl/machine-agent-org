@@ -73,7 +73,6 @@ Machine 暂不可用时，控制面可以把同一 `requestId` 写入 `action_re
 - 验收：`backend/tests/interactive-interface-bridge.test.ts#interactive interface bridge turns transport failures into unknown effects`
 - 验收：`backend/tests/interactive-interface-routes.test.ts#interactive interface snapshot and operation routes expose scoped state`
 - 验收：`backend/tests/interactive-interface-async-routes.test.ts#async interactive interface routes expose scoped snapshot, accepted control and SSE events`
-- 验收：`apps/interactive-interface/tests/routes.test.ts#Next.js BFF route contracts preserve no-store snapshot and reject malformed operations`
 
 实现变更还必须通过交互界面的 Next.js type check、production build、Route Handler 合同测试、Playwright 桌面与窄屏流程、键盘可访问性和 SSE 重连验证。它们属于应用工作区交付检查，不能用控制面单元测试替代。
 

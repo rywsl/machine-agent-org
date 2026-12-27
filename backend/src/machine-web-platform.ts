@@ -545,6 +545,11 @@ export class MachineWebPlatform {
     const record = await this.development.get(input.machineId);
     if (!record) throw new FactoryError("MACHINE_UNAVAILABLE", "找不到交互界面绑定的 Machine");
     const current = await this.instance(record, false);
+    if (input.apiRevision !== "current" && input.apiRevision !== current.releaseId) {
+      throw new FactoryError("MACHINE_API_STALE", "交互界面绑定的 Machine API 版本已变更", {
+        machineId: input.machineId, expected: current.releaseId, received: input.apiRevision,
+      });
+    }
     if (input.instanceRef !== undefined && current.instanceRef !== input.instanceRef) {
       throw new FactoryError("MACHINE_INSTANCE_STALE", "交互界面绑定的 Machine 实例已变更", {
         machineId: input.machineId, expected: current.instanceRef, received: input.instanceRef,

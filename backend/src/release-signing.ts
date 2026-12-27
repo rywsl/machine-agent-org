@@ -1,7 +1,7 @@
 import { createHash, createPrivateKey, createPublicKey, generateKeyPairSync, sign, verify, type KeyObject } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync, chmodSync, statSync } from "node:fs";
 import { dirname, isAbsolute, resolve } from "node:path";
-import { canonicalBytes, digestBytes } from "./legacy/foundation";
+import { canonicalBytes, digestBytes, SystemClock, utcIso, type Clock } from "./legacy/foundation";
 
 export const releaseSigningSchema = "mao.release-signing/1";
 export type ReleaseFile = { path: string; digest: string; size: number };
@@ -63,8 +63,8 @@ export function generateReleaseSigningKeyPair(paths?: { privatePath?: string; pu
     if (!paths.privatePath || !paths.publicPath || !isAbsolute(paths.privatePath) || !isAbsolute(paths.publicPath)) fail("key-path-invalid");
     mkdirSync(dirname(paths.privatePath), { recursive: true, mode: 0o700 });
     mkdirSync(dirname(paths.publicPath), { recursive: true, mode: 0o755 });
-    writeFileSync(paths.privatePath, pair.privateKey, { mode: 0o600, flag: "wx" });
-    writeFileSync(paths.publicPath, pair.publicKey, { mode: 0o644, flag: "wx" });
+    writeFileSync(paths.privatePath, pair.privateKey, { mode: 0o600, flag: "wx", encoding: "utf8" });
+    writeFileSync(paths.publicPath, pair.publicKey, { mode: 0o644, flag: "wx", encoding: "utf8" });
     try { chmodSync(paths.privatePath, 0o600); chmodSync(paths.publicPath, 0o644); } catch { /* Windows ACLs are managed by the host. */ }
   }
   return { ...pair, keyId };
@@ -101,8 +101,8 @@ export function readReleaseSigningKey(path: string, kind: "private" | "public"):
   return text;
 }
 
-export function buildReleaseManifest(input: { releaseId: string; version: string; files: Array<{ path: string; digest: string; size: number }>; metadata?: Record<string, string>; createdAt?: string }): ReleaseManifest {
-  const manifest: ReleaseManifest = { schema: releaseSigningSchema, releaseId: input.releaseId, version: input.version, createdAt: input.createdAt ?? new Date().toISOString(), files: [...input.files].sort((a, b) => a.path.localeCompare(b.path)), ...(input.metadata ? { metadata: { ...input.metadata } } : {}) };
+export function buildReleaseManifest(input: { releaseId: string; version: string; files: Array<{ path: string; digest: string; size: number }>; metadata?: Record<string, string>; createdAt?: string }, clock: Clock = new SystemClock()): ReleaseManifest {
+  const manifest: ReleaseManifest = { schema: releaseSigningSchema, releaseId: input.releaseId, version: input.version, createdAt: input.createdAt ?? utcIso(clock.now()), files: [...input.files].sort((a, b) => a.path.localeCompare(b.path)), ...(input.metadata ? { metadata: { ...input.metadata } } : {}) };
   assertManifest(manifest);
   return manifest;
 }

@@ -353,7 +353,7 @@ async function runCommand(argv: string[]): Promise<number> {
       if (action === "sign") {
         const manifest = JSON.parse(readFileSync(inputPath, "utf8"));
         const signed = signReleaseManifest(manifest, readFileSync(pathFlag("--private"), "utf8"));
-        writeFileSync(pathFlag("--output"), JSON.stringify(signed, null, 2) + "\n", { flag: "wx", mode: 0o600 });
+        writeFileSync(pathFlag("--output"), JSON.stringify(signed, null, 2) + "\n", { flag: "wx", mode: 0o600, encoding: "utf8" });
         console.log(JSON.stringify({ manifestDigest: signed.manifestDigest, keyId: signed.keyId, output: pathFlag("--output") })); return 0;
       }
       const envelope = JSON.parse(readFileSync(inputPath, "utf8"));

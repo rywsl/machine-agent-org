@@ -233,3 +233,32 @@ test("SHA-256 pack permits fifty delta levels and rejects deeper chains and dupl
   expect(() => unpackGit(chain(51), true, undefined, SHA256_FORMAT)).toThrow();
   expect(() => unpackGit(chain(1, true), true, undefined, SHA256_FORMAT)).toThrow();
 });
+
+test("packed storage publishes verified SHA-1 and SHA-256 indexes and rejects tampered entries", async () => {
+  const root = await mkdtemp(join(tmpdir(), "mao-git-index-"));
+  try {
+    for (const format of [SHA1_FORMAT, SHA256_FORMAT]) {
+      const repo = await GitRepository.init(join(root, format.name), format);
+      const blobs = ["abc", "xyz", "def"].map(value => ({ kind: "blob" as const, body: Buffer.from(value) }));
+      const objects = new Map(blobs.map(blob => [objectDigest(blob, format), blob]));
+      const pack = gitPack(objects, format);
+      const packId = pack.subarray(-format.packChecksumBytes).toString("hex");
+      const path = join(repo.root, "objects", "pack", "pack-" + packId + ".idx");
+      await repo.importPack(pack, { storage: "packed" });
+      const index = await readFile(path);
+      expect(index.readUInt32BE(0)).toBe(0xff744f63);
+      expect(index.readUInt32BE(4)).toBe(2);
+      expect(index.readUInt32BE(8 + 255 * 4)).toBe(3);
+      const reopened = new GitRepository(repo.root);
+      for (const [id, object] of objects) expect(await reopened.objects.read(id)).toEqual(object);
+      const [id] = objects.keys();
+      // Recompute the index hash so this exercises CRC/entry correspondence.
+      index[8 + 256 * 4 + objects.size * format.oidBytes] ^= 1;
+      const body = index.subarray(0, -format.packChecksumBytes);
+      await writeFile(path, Buffer.concat([body, createHash(format.hashAlgorithm).update(body).digest()]));
+      const corrupt = new GitRepository(repo.root);
+      await expect(corrupt.objects.read(id)).rejects.toMatchObject({ code: "GIT_PACK_INVALID" });
+      await expect(corrupt.objects.read(id)).rejects.toMatchObject({ code: "GIT_PACK_INVALID" });
+    }
+  } finally { await rm(root, { recursive: true, force: true }); }
+});

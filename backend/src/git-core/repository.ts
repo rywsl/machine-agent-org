@@ -506,7 +506,7 @@ export class GitRepository {
     catch { throw new GitCoreError("GIT_PACK_INVALID", "invalid Git pack"); }
   }
 
-  private async publishChecked(objects: GitObjects, refs?: Map<string, string>, bases?: GitObjects) {
+  private async publishChecked(objects: GitObjects, refs?: Map<string, string>, bases?: GitObjects, storage?: PackOptions["storage"]) {
     const quarantine = new QuarantineObjectStore(this.objects, bases);
     try {
       for (const [id, object] of objects) {
@@ -518,7 +518,8 @@ export class GitRepository {
         }
       }
       await quarantine.reachable([...objects.keys()]);
-      await quarantine.publish();
+      if (storage === "packed") await this.objects.writePacked(objects);
+      else await quarantine.publish();
     } finally { await quarantine.discard(); }
   }
 
@@ -533,7 +534,7 @@ export class GitRepository {
     const refs = await this.refs.list();
     const externalBases = refs.size ? await this.objects.reachable([...refs.values()]) : undefined;
     const objects = this.unpack(Buffer.from(pack.buffer, pack.byteOffset, pack.byteLength), externalBases);
-    await this.publishChecked(objects);
+    await this.publishChecked(objects, undefined, undefined, options.storage);
     return { objects, bytes: pack.byteLength };
   }
   async fsck() { const refs = await this.refs.list(); const objects = await this.objects.reachable([...refs.values()]); return { refs: refs.size, objects: objects.size }; }

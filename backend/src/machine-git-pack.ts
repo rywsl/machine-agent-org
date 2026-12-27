@@ -27,7 +27,9 @@ export const publishedPrefix="refs/mao/releases/";
 export const validRef = (ref: string) => /^refs\/(?:heads\/[A-Za-z0-9][A-Za-z0-9_/-]{0,149}|mao\/(?:drafts|releases)\/[0-9a-f]{40})$/.test(ref)
   && !ref.includes("//") && !ref.endsWith("/");
 
-export function gitPack(objects: GitObjects, format: GitPackFormat = SHA1_PACK_FORMAT) {
+type PackEntry = { id: string; offset: number };
+
+export function gitPack(objects: GitObjects, format: GitPackFormat = SHA1_PACK_FORMAT, entries?: PackEntry[]) {
   if (objects.size > maxPackObjects) invalidGit();
   let remaining = maxInflated, bytes = 12 + format.packChecksumBytes;
   // Write ordinary entries so restores do not require a separate index.
@@ -36,7 +38,7 @@ export function gitPack(objects: GitObjects, format: GitPackFormat = SHA1_PACK_F
   start.writeUInt32BE(2, 4);
   start.writeUInt32BE(objects.size, 8);
   const chunks: Buffer[] = [start];
-  for (const {kind,body} of objects.values()) {
+  for (const [id, {kind,body}] of objects) {
     remaining -= body.byteLength;
     if (remaining < 0) invalidGit();
     let size = body.length;
@@ -47,6 +49,10 @@ export function gitPack(objects: GitObjects, format: GitPackFormat = SHA1_PACK_F
       byte = size & 127;
     }
     const entry = Buffer.from([...prefix,byte]), compressed = deflate(body);
+    if (entries) {
+      if (objectDigest({ kind, body }, format) !== id) invalidGit();
+      entries.push({ id, offset: bytes - format.packChecksumBytes });
+    }
     bytes += entry.length + compressed.length;
     if (bytes > maxGitPackBytes) invalidGit();
     chunks.push(entry, compressed);
@@ -114,7 +120,7 @@ function applyDelta(base: Buffer, data: Buffer, limit: number) {
   return result;
 }
 
-export function unpackGit(pack: Buffer, allowTags=false, externalBases?: GitObjects, format: GitPackFormat = SHA1_PACK_FORMAT) {
+export function unpackGit(pack: Buffer, allowTags=false, externalBases?: GitObjects, format: GitPackFormat = SHA1_PACK_FORMAT, entries?: PackEntry[]) {
   const checksumBytes = format.packChecksumBytes;
   if (pack.length > maxGitPackBytes || pack.length < 12 + checksumBytes || pack.toString("latin1",0,4) !== "PACK" || ![2,3].includes(pack.readUInt32BE(4))
     || createHash(format.hashAlgorithm).update(pack.subarray(0,-checksumBytes)).digest("hex") !== pack.toString("hex",pack.length-checksumBytes)) invalidGit();
@@ -127,6 +133,7 @@ export function unpackGit(pack: Buffer, allowTags=false, externalBases?: GitObje
   const store = (start: number, object: GitObject, deltaDepth = 0) => {
     const id = objectDigest(object, format);
     if (objects.has(id) || deltaDepth > 50 || (!allowTags && object.kind === "tag")) invalidGit();
+    entries?.push({ id, offset: start });
     offsets.set(start, object);
     depth.set(object, deltaDepth);
     objects.set(id, object);
@@ -181,6 +188,58 @@ export function unpackGit(pack: Buffer, allowTags=false, externalBases?: GitObje
     if (unresolved.length === pending.length) invalidGit();
     pending = unresolved;
   }
+  return objects;
+}
+
+/** Index entries are sorted by object name, while CRC spans are defined by
+ * physical pack order, including each entry's header and delta base. */
+function packIndex(pack: Buffer, entries: PackEntry[], format: GitPackFormat, version: 1 | 2) {
+  const width = format.oidBytes;
+  const v2 = version === 2;
+  const header = v2 ? 8 : 0;
+  const start = header + 256 * 4;
+  const tableSize = entries.length * (width + (v2 ? 8 : 4));
+  const body = Buffer.alloc(start + tableSize + format.packChecksumBytes);
+  if (v2) {
+    body.writeUInt32BE(0xff744f63, 0);
+    body.writeUInt32BE(2, 4);
+  }
+  const fanout = new Uint32Array(256);
+  const ordered = entries.sort((a, b) => a.offset - b.offset).map(({ id, offset }, i) => {
+    fanout[parseInt(id.slice(0, 2), 16)]++;
+    const end = entries[i + 1]?.offset ?? pack.length - format.packChecksumBytes;
+    return { id, offset, crc: v2 ? compression.crc32(pack.subarray(offset, end)) >>> 0 : 0 };
+  }).sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+  for (let byte = 0, total = 0; byte < 256; byte++) {
+    total += fanout[byte];
+    body.writeUInt32BE(total, header + 4 * byte);
+  }
+  ordered.forEach(({ id, offset, crc }, i) => {
+    if (v2) {
+      body.write(id, start + i * width, width, "hex");
+      body.writeUInt32BE(crc, start + entries.length * width + 4 * i);
+      body.writeUInt32BE(offset, start + entries.length * (width + 4) + 4 * i);
+    } else {
+      body.writeUInt32BE(offset, start + i * (width + 4));
+      body.write(id, start + i * (width + 4) + 4, width, "hex");
+    }
+  });
+  pack.copy(body, start + tableSize, pack.length - format.packChecksumBytes);
+  return Buffer.concat([body, createHash(format.hashAlgorithm).update(body).digest()]);
+}
+
+export function indexedGitPack(objects: GitObjects, format: GitPackFormat) {
+  const entries: PackEntry[] = [];
+  const pack = gitPack(objects, format, entries);
+  return { pack, index: packIndex(pack, entries, format, 2) };
+}
+
+export function readIndexedGitPack(pack: Buffer, index: Buffer, format: GitPackFormat) {
+  if (index.length < 1024 + 2 * format.packChecksumBytes) invalidGit();
+  const version = index.readUInt32BE(0) === 0xff744f63 ? 2 : 1;
+  const entries: PackEntry[] = [];
+  const objects = unpackGit(pack, true, undefined, format, entries);
+  if (!index.equals(packIndex(pack, entries, format, version))) invalidGit();
   return objects;
 }
 

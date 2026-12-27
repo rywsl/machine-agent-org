@@ -68,7 +68,7 @@ export type BundleImportOptions = {
   publishRefs?: boolean;
   expectedRefs?: ReadonlyMap<RefName, ObjectId | null>;
 };
-export type PackOptions = { maxBytes?: number };
+export type PackOptions = { maxBytes?: number; storage?: "loose" | "packed" };
 export type FsckReceipt = { objects: number; refs: number };
 export type BundleReceipt = { refs: Map<RefName, ObjectId>; objects: GitObjects; prerequisites: Set<ObjectId> };
 export type PackReceipt = { objects: GitObjects; bytes: number };

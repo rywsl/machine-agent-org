@@ -3,7 +3,7 @@ import { mkdir, readFile, readdir, rename, rm, writeFile } from "node:fs/promise
 import { dirname, join } from "node:path";
 import { inflateSync } from "node:zlib";
 import { createHash, randomUUID } from "node:crypto";
-import { deflate, loose, unpackGit, type GitObject, type GitObjects } from "../machine-git-pack";
+import { deflate, indexedGitPack, loose, readIndexedGitPack, unpackGit, type GitObject, type GitObjects } from "../machine-git-pack";
 import { assertObjectId, GitCoreError, SHA1_FORMAT, type GitObjectFormat, type GitObjectKind, type ObjectId } from "./types";
 
 const MAX_OBJECT_BYTES = 512 * 1024 * 1024;
@@ -121,6 +121,26 @@ export class LooseObjectStore implements GitObjectStore {
   }
 
   reachable(roots: readonly ObjectId[]) { return reachableObjects(this, roots); }
+  async writePacked(objects: GitObjects) {
+    if (!objects.size) return;
+    // Repack validated objects so thin network deltas never leave dangling
+    // external bases in an on-disk pack.
+    const { pack, index } = indexedGitPack(objects, this.format);
+    const digest = pack.subarray(-this.format.packChecksumBytes).toString("hex");
+    const directory = join(this.root, "objects", "pack");
+    await mkdir(directory, { recursive: true });
+    const file = join(directory, "pack-" + digest), temporary = file + "." + randomUUID();
+    try {
+      await writeFile(temporary + ".tmp-pack", pack, { mode: 0o600, flag: "wx" });
+      await writeFile(temporary + ".tmp-idx", index, { mode: 0o600, flag: "wx" });
+      await rename(temporary + ".tmp-idx", file + ".idx");
+      await rename(temporary + ".tmp-pack", file + ".pack");
+      this.packObjects = undefined;
+    } finally {
+      await rm(temporary + ".tmp-pack", { force: true });
+      await rm(temporary + ".tmp-idx", { force: true });
+    }
+  }
 
   private async packed(id: ObjectId) {
     const cached = (await this.packObjects?.objects)?.get(id);
@@ -138,7 +158,14 @@ export class LooseObjectStore implements GitObjectStore {
       const loaded: GitObjects = new Map();
       for (const file of files) {
         const bytes = await readFile(join(directory, file));
-        for (const [id, object] of unpackGit(bytes, true, undefined, this.format)) loaded.set(id, object);
+        const indexFile = join(directory, file.slice(0, -5) + ".idx");
+        const index = existsSync(indexFile) ? await readFile(indexFile) : undefined;
+        try {
+          const parsed = index ? readIndexedGitPack(bytes, index, this.format) : unpackGit(bytes, true, undefined, this.format);
+          for (const [id, object] of parsed) loaded.set(id, object);
+        } catch {
+          throw new GitCoreError("GIT_PACK_INVALID", "invalid Git object pack or index");
+        }
       }
       return loaded;
     })();

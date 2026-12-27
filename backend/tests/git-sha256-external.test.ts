@@ -81,6 +81,12 @@ test("native SHA-256 Git repositories round-trip through the TypeScript reposito
     const packId = pack.subarray(-32).toString("hex");
     const targetPack = join(target, "objects", "pack", `pack-${packId}.pack`);
     await gitWithInput(target, pack, "index-pack", "--stdin", targetPack);
+    const generated = await GitRepository.init(join(root, "indexed.git"), SHA256_FORMAT);
+    await generated.importPack(pack, { storage: "packed" });
+    const generatedIndex = join(generated.root, "objects", "pack", "pack-" + packId + ".idx");
+    expect(await readFile(generatedIndex)).toEqual(await readFile(targetPack.slice(0, -5) + ".idx"));
+    await git(generated.root, "verify-pack", generatedIndex);
+    expect((await git(generated.root, "cat-file", "-t", commit)).toString().trim()).toBe("commit");
     await git(target, "update-ref", "refs/heads/main", commit);
     expect((await git(target, "cat-file", "-t", commit)).toString().trim()).toBe("commit");
     expect((await git(target, "show", `${commit}:README.md`)).toString()).toBe("native SHA-256 source\n");

@@ -85,3 +85,36 @@ test("Machine Web watchdog applies a due timeout once and records the safe hold"
     await rm(root, { recursive: true, force: true, maxRetries: 3 });
   }
 });
+
+test("explicit unknown effect is delegated to Agent while lifecycle state stays unchanged", async () => {
+  const root = mkdtempSync(join(tmpdir(), "mao-machine-watchdog-unknown-"));
+  const clock = new FakeClock(new Date("2026-12-27T00:00:00.000Z"));
+  const store = new SqliteStore(":memory:", ":memory:", { clock });
+  const platform = new MachineWebPlatform({
+    root, store, blob: new LocalBlobProvider(join(root, "cas")), provider: () => new LocalProvider(),
+  });
+  try {
+    const system = store.createBusinessSystem({ name: "Watchdog unknown" });
+    const foreman: MachineActor = { role: "foreman", id: "unknown-foreman", businessSystemId: system.id };
+    const created = await platform.development.execute("machine.dev.create", { systemId: system.id, name: "Unknown Machine" }, foreman) as MachineDevelopmentRecord;
+    await platform.development.execute("machine.runtime.create", {
+      systemId: system.id, machineId: created.machineId, runtimeId: "unknown-runtime", kind: "local",
+      totalDeadline: "2026-12-27T00:00:10.000Z",
+    }, foreman);
+    await platform.development.transitionRuntimeLifecycle(created.machineId, "start", { at: "2026-12-27T00:00:01.000Z" });
+    const current = await platform.development.get(created.machineId);
+    const state = current!.state as Record<string, unknown>;
+    const runtime = { ...(state.runtimeLifecycle as Record<string, unknown>), recoveryEvent: "unknown_effect" };
+    store.db.query("UPDATE machine_development SET state=? WHERE machine_id=?").run(JSON.stringify({ ...state, runtimeLifecycle: runtime }), created.machineId);
+    clock.advance(20);
+    await platform.superviseLifecycles();
+    expect((await platform.development.get(created.machineId))?.state.runtimeLifecycle).toMatchObject({ status: "starting", generation: 0 });
+    const alerts = store.db.query<{ metadata: string }>("SELECT metadata FROM business_talk_messages WHERE metadata LIKE '%unknown_effect%'").all();
+    expect(alerts).toHaveLength(1);
+    expect(JSON.parse(alerts[0].metadata)).toMatchObject({ dispatch: "agent", ownerRole: "agent", delegated: true, foremanRequired: true });
+  } finally {
+    await platform.close();
+    store.close();
+    await rm(root, { recursive: true, force: true, maxRetries: 3 });
+  }
+});

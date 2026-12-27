@@ -1,6 +1,6 @@
 {
-  "startedAt": "2026-12-27T21:15:17.052Z",
-  "completedAt": "2026-12-27T21:16:02.825Z",
+  "startedAt": "2026-12-27T21:24:56.256Z",
+  "completedAt": "2026-12-27T21:25:43.801Z",
   "platform": "linux",
   "arch": "x64",
   "bun": "1.5.0",
@@ -20,6 +20,296 @@
     {
       "file": "backend/tests/git-native-free-smoke.test.ts",
       "name": "SourceFetcher checks out GitHub and GitLab PAT sources through Smart HTTP",
+      "passed": true
+    },
+    {
+      "file": "backend/tests/git-core.test.ts",
+      "name": "pure TypeScript repository writes objects, commits, resolves HEAD and reads files",
+      "passed": true
+    },
+    {
+      "file": "backend/tests/git-core.test.ts",
+      "name": "refs use compare and swap and reject invalid names",
+      "passed": true
+    },
+    {
+      "file": "backend/tests/git-core.test.ts",
+      "name": "ref transactions apply mixed changes as one update",
+      "passed": true
+    },
+    {
+      "file": "backend/tests/git-core.test.ts",
+      "name": "ref transaction failure restores refs already installed",
+      "passed": true
+    },
+    {
+      "file": "backend/tests/git-core.test.ts",
+      "name": "refs read packed-refs and let loose refs override packed values",
+      "passed": true
+    },
+    {
+      "file": "backend/tests/git-core.test.ts",
+      "name": "deleting a packed-only ref rewrites packed-refs and removes its peeled line",
+      "passed": true
+    },
+    {
+      "file": "backend/tests/git-core.test.ts",
+      "name": "repository computes ancestry, diff and deterministic archive",
+      "passed": true
+    },
+    {
+      "file": "backend/tests/git-core.test.ts",
+      "name": "symbolic refs compare their raw target without changing the target branch",
+      "passed": true
+    },
+    {
+      "file": "backend/tests/git-core.test.ts",
+      "name": "merge bases follow both parents and tag and abbreviated revisions resolve to the requested type",
+      "passed": true
+    },
+    {
+      "file": "backend/tests/git-core.test.ts",
+      "name": "checkout validates names and targets before archive materialization and enforces byte limits",
+      "passed": true
+    },
+    {
+      "file": "backend/tests/git-core.test.ts",
+      "name": "commit bytes and continuation headers round-trip while malformed identities, tree ordering and formats fail closed",
+      "passed": true
+    },
+    {
+      "file": "backend/tests/git-core.test.ts",
+      "name": "Machine SHA-256 uses 32-byte trees and atomic narrow refs across merge, bundle and linked archive rewrite",
+      "passed": true
+    },
+    {
+      "file": "backend/tests/git-core.test.ts",
+      "name": "Machine revision CAS preserves SHA-256 through a cold node, a conflicting draft and projection rebuild",
+      "passed": true
+    },
+    {
+      "file": "backend/tests/git-core.test.ts",
+      "name": "Machine CAS projection rechecks its generation and publishes changed and deleted refs as one transaction",
+      "passed": true
+    },
+    {
+      "file": "backend/tests/git-core.test.ts",
+      "name": "Machine SHA-256 streams large workspace files to a single CAS object and a verified Git mirror",
+      "passed": true
+    },
+    {
+      "file": "backend/tests/git-sha256-pack.test.ts",
+      "name": "SHA-256 bundles round-trip with v3 metadata and 32-byte checksums",
+      "passed": true
+    },
+    {
+      "file": "backend/tests/git-sha256-pack.test.ts",
+      "name": "SHA-256 exportPack/importPack preserves full objects and pack checksum",
+      "passed": true
+    },
+    {
+      "file": "backend/tests/git-sha256-pack.test.ts",
+      "name": "SHA-256 REF_DELTA and OFS_DELTA resolve against 32-byte object ids",
+      "passed": true
+    },
+    {
+      "file": "backend/tests/git-sha256-pack.test.ts",
+      "name": "SHA-256 pack files load from the object pack directory",
+      "passed": true
+    },
+    {
+      "file": "backend/tests/git-sha256-pack.test.ts",
+      "name": "bundle v2 and v3 restore incremental commits only against declared prerequisites and CAS refs",
+      "passed": true
+    },
+    {
+      "file": "backend/tests/git-sha256-pack.test.ts",
+      "name": "quarantine rejects incomplete and mistyped graphs before exposing any object",
+      "passed": true
+    },
+    {
+      "file": "backend/tests/git-sha256-pack.test.ts",
+      "name": "SHA-256 pack permits fifty delta levels and rejects deeper chains and duplicate objects",
+      "passed": true
+    },
+    {
+      "file": "backend/tests/git-sha256-pack.test.ts",
+      "name": "packed storage publishes verified SHA-1 and SHA-256 indexes and rejects tampered entries",
+      "passed": true
+    },
+    {
+      "file": "backend/tests/git-sha256-signature.test.ts",
+      "name": "SHA-256 repository writes and resolves 32-byte object ids",
+      "passed": true
+    },
+    {
+      "file": "backend/tests/git-sha256-signature.test.ts",
+      "name": "commit signature verifier rejects unsigned commits and validates SSHSIG Ed25519",
+      "passed": true
+    },
+    {
+      "file": "backend/tests/git-sha256-signature.test.ts",
+      "name": "SSHSIG enforces the Git namespace, trusted key, algorithm and envelope",
+      "passed": true
+    },
+    {
+      "file": "backend/tests/git-sha256-signature.test.ts",
+      "name": "commit signature verifier validates an in-process OpenPGP RSA signature",
+      "passed": true
+    },
+    {
+      "file": "backend/tests/git-sha256-signature.test.ts",
+      "name": "OpenPGP v4 verifies Ed25519, legacy EdDSA and ECDSA P-256 against trusted keys",
+      "passed": true
+    },
+    {
+      "file": "backend/tests/git-sha256-signature.test.ts",
+      "name": "OpenPGP v4 rejects unsupported algorithms, malformed packets and trailing signature data",
+      "passed": true
+    },
+    {
+      "file": "backend/tests/git-protocol.test.ts",
+      "name": "pkt-line encodes and decodes data and control packets",
+      "passed": true
+    },
+    {
+      "file": "backend/tests/git-protocol.test.ts",
+      "name": "streaming pkt-line decoder retains partial frames",
+      "passed": true
+    },
+    {
+      "file": "backend/tests/git-protocol.test.ts",
+      "name": "pkt-line rejects malformed and oversized frames",
+      "passed": true
+    },
+    {
+      "file": "backend/tests/git-protocol.test.ts",
+      "name": "side-band separates pack, progress and fatal frames",
+      "passed": true
+    },
+    {
+      "file": "backend/tests/git-protocol.test.ts",
+      "name": "advertisement round-trips refs, capabilities and symrefs",
+      "passed": true
+    },
+    {
+      "file": "backend/tests/git-protocol.test.ts",
+      "name": "upload-pack request builds and parses wants, haves and deepen",
+      "passed": true
+    },
+    {
+      "file": "backend/tests/git-protocol.test.ts",
+      "name": "receive-pack request parses command section and leaves pack bytes intact",
+      "passed": true
+    },
+    {
+      "file": "backend/tests/git-protocol.test.ts",
+      "name": "receive-pack command options preserve NUL-separated capabilities and push options",
+      "passed": true
+    },
+    {
+      "file": "backend/tests/git-protocol.test.ts",
+      "name": "report status and upload-pack response parse protocol results",
+      "passed": true
+    },
+    {
+      "file": "backend/tests/git-protocol.test.ts",
+      "name": "side-band report status unwraps before status parsing",
+      "passed": true
+    },
+    {
+      "file": "backend/tests/git-protocol.test.ts",
+      "name": "smart HTTP info refs URL preserves origin and replaces query",
+      "passed": true
+    },
+    {
+      "file": "backend/tests/git-protocol.test.ts",
+      "name": "receive-pack request carries expected old ref and report-status capabilities",
+      "passed": true
+    },
+    {
+      "file": "backend/tests/git-protocol.test.ts",
+      "name": "protocol v2 builds ls-refs and fetch requests and parses ls-refs response",
+      "passed": true
+    },
+    {
+      "file": "backend/tests/git-protocol-v2.test.ts",
+      "name": "protocol v2 advertisement contains capabilities without refs",
+      "passed": true
+    },
+    {
+      "file": "backend/tests/git-protocol-v2.test.ts",
+      "name": "v2 permits a single matching HTTP service preamble before the version packet",
+      "passed": true
+    },
+    {
+      "file": "backend/tests/git-protocol-v2.test.ts",
+      "name": "protocol v2 request framing carries capabilities and command arguments",
+      "passed": true
+    },
+    {
+      "file": "backend/tests/git-protocol-v2.test.ts",
+      "name": "protocol v2 ls-refs parses peeled, symref and unborn records",
+      "passed": true
+    },
+    {
+      "file": "backend/tests/git-protocol-v2.test.ts",
+      "name": "protocol v2 fetch response extracts packfile side-band section",
+      "passed": true
+    },
+    {
+      "file": "backend/tests/git-protocol-v2.test.ts",
+      "name": "protocol v2 rejects invalid object ids and malformed prefixes",
+      "passed": true
+    },
+    {
+      "file": "backend/tests/git-protocol-v2.test.ts",
+      "name": "protocol v2 requires a complete response with one ordered section sequence",
+      "passed": true
+    },
+    {
+      "file": "backend/tests/git-identities.test.ts",
+      "name": "Git identities are stored independently from repositories and cache successful remotes",
+      "passed": true
+    },
+    {
+      "file": "backend/tests/git-identities.test.ts",
+      "name": "Git identity validation rejects unsupported providers and hosts",
+      "passed": true
+    },
+    {
+      "file": "backend/tests/git-identities.test.ts",
+      "name": "GitLab identities accept a self-hosted host and an empty account",
+      "passed": true
+    },
+    {
+      "file": "backend/tests/git-identities.test.ts",
+      "name": "structured Git auth materials expose HTTP credentials without environment variables",
+      "passed": true
+    },
+    {
+      "file": "backend/tests/git-lfs.test.ts",
+      "name": "LFS recognizes only canonical pointers and exact HTTPS origins",
+      "passed": true
+    },
+    {
+      "file": "backend/tests/git-lfs.test.ts",
+      "name": "LFS sends repository credentials only to Batch and verifies the downloaded object",
+      "passed": true
+    },
+    {
+      "file": "backend/tests/git-lfs.test.ts",
+      "name": "LFS requires explicit external origins and refuses redirects and forwarded headers",
+      "passed": true
+    },
+    {
+      "file": "backend/tests/git-lfs.test.ts",
+      "name": "LFS rejects unrelated Batch replies and incomplete or corrupt content before CAS publication",
+      "passed": true
+    },
+    {
+      "file": "backend/tests/git-lfs.test.ts",
+      "name": "LFS rechecks revocation before download, during transfer and before confirmation",
       "passed": true
     },
     {
@@ -64,6 +354,11 @@
     },
     {
       "file": "backend/tests/source-fetcher.test.ts",
+      "name": "project sources retain the full SHA-256 Git revision independently from the checkout digest",
+      "passed": true
+    },
+    {
+      "file": "backend/tests/source-fetcher.test.ts",
       "name": "manual source identities cannot fall back to another identity or an anonymous cache",
       "passed": true
     },
@@ -85,6 +380,11 @@
     {
       "file": "backend/tests/source-fetcher.test.ts",
       "name": "project source preparation mounts a Foreman-adopted checkout without fetching again",
+      "passed": true
+    },
+    {
+      "file": "backend/tests/git-http-transport.test.ts",
+      "name": "HTTP credentials are bound to the exact HTTPS origin before any request",
       "passed": true
     },
     {
@@ -235,6 +535,11 @@
     {
       "file": "backend/tests/git-ssh.test.ts",
       "name": "SSH Git command and unsupported transport have stable errors",
+      "passed": true
+    },
+    {
+      "file": "backend/tests/git-ssh-tcp.test.ts",
+      "name": "SSH refuses to sign after a denied or mismatched public key probe",
       "passed": true
     },
     {

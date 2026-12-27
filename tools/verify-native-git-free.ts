@@ -76,6 +76,13 @@ export function spawnNativeFree(argv: readonly string[], options: Omit<Bun.Spawn
 // Keep exact paths. Bare file names also match stale copies inside output/.
 export const nativeFreeSmokeFiles = [
   "git-native-free-smoke",
+  "git-core",
+  "git-sha256-pack",
+  "git-sha256-signature",
+  "git-protocol",
+  "git-protocol-v2",
+  "git-identities",
+  "git-lfs",
   "source-fetcher",
   "git-http-transport",
   "git-http-transport-v2",

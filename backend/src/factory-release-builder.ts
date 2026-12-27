@@ -7,6 +7,7 @@ import { releaseManifest, revisionPattern, type ReleaseRegistration } from "./fa
 import { candidatePath } from "./factory-source-candidates";
 import { GitRepository } from "./git-core/repository";
 import { isValidRefName } from "./git-core/types";
+import { nativeHelper, runtimePath } from "./release-runtime";
 
 export type SourceReleaseRegistration = ReleaseRegistration & {
   repository: string;
@@ -30,7 +31,6 @@ export type SourceReleaseRegistration = ReleaseRegistration & {
 
 const imagePattern = /^(?:sha256:[a-f0-9]{64}|[a-zA-Z0-9._:/-]+@sha256:[a-f0-9]{64})$/;
 const sourceRefPattern = /^refs\/(?:heads|remotes)\/[A-Za-z0-9][A-Za-z0-9._/-]*$/;
-const nativeHelper = /(?:^|[\\/])(?:git(?:-lfs|-credential(?:-[\w-]+)?|-upload-pack|-receive-pack|-remote-https?)?|ssh(?:-agent|-add|-keygen)?)(?:\.exe|\.bat|\.cmd)?$/i;
 const gitRepository = (root: string) => new GitRepository(existsSync(join(root, ".git")) ? join(root, ".git") : root);
 
 export function validateSourceRelease(reg: SourceReleaseRegistration) {
@@ -113,15 +113,12 @@ const compile = [
   "BUN_INSTALL_CACHE_DIR=/tmp/mao-install-cache bun install --frozen-lockfile --ignore-scripts",
   "bun run verify:bun",
   "bun run build:web",
-  "mkdir -p /output/frontend /output/backend /tmp/mao-runtime/frontend",
+  "mkdir -p /tmp/mao-runtime/frontend /tmp/mao-runtime/apps/interactive-interface",
   "cp package.json bun.lock /tmp/mao-runtime/",
   "cp frontend/package.json /tmp/mao-runtime/frontend/",
-  "(cd /tmp/mao-runtime && BUN_INSTALL_CACHE_DIR=/tmp/mao-install-cache bun install --frozen-lockfile --ignore-scripts --production --linker hoisted)",
-  "cp -RL /tmp/mao-runtime/node_modules /output/node_modules",
-  "cp -R backend/src backend/runtime backend/mrl /output/backend/",
-  "cp -R " + runtimeTrees.join(" ") + " /output/",
-  "cp package.json bun.lock /output/",
-  "cp -R frontend/dist /output/frontend/dist",
+  "cp apps/interactive-interface/package.json /tmp/mao-runtime/apps/interactive-interface/",
+  "(cd /tmp/mao-runtime && BUN_INSTALL_CACHE_DIR=/tmp/mao-install-cache bun install --frozen-lockfile --ignore-scripts --production --linker hoisted --filter machine-agent-org-ui)",
+  "bun --no-env-file --no-install tools/stage-control-plane.ts /tmp/mao-runtime /output",
   // Resolve the candidate's own imports and skill mirrors before leaving the container.
   "cd /output",
   "bun --no-env-file --no-install tools/prompt-index.ts --check",
@@ -135,6 +132,7 @@ export function checkBunReleaseArtifacts(files: readonly { path: string }[]) {
   for (const path of paths) {
     if (/(?:^|\/)node(?:js)?(?:\.exe)?$/i.test(path)) throw new Error("source-release-node-runtime: " + path);
     if (nativeHelper.test(path)) throw new Error("source-release-native-helper: " + path);
+    if (!runtimePath(path)) throw new Error("source-release-development-file: " + path);
   }
   for (const name of ["native-release.ts", "container-launchers.mjs", "zcode-bun.mjs",
     "deepseek-bun.mjs", "deepseek-ptc.mjs", "deepseek-ptc-types.mjs"]) {
@@ -146,12 +144,14 @@ export function checkBunReleaseArtifacts(files: readonly { path: string }[]) {
   }
 }
 
-export function stageArtifacts(input: string, output: string) {
+export function stageArtifacts(input: string, output: string, dependencies = input) {
   const files: Array<{ path: string; digest: string }> = [];
   let bytes = 0;
   function copy(path: string) {
-    const source = join(input, path);
+    const source = join(path === "node_modules" || path.startsWith("node_modules/") ? dependencies : input, path);
     const stat = lstatSync(source);
+    if (stat.isFile() && nativeHelper.test(path)) throw new Error("source-release-native-helper: " + path);
+    if (!runtimePath(path)) return;
     if (stat.isSymbolicLink() || (!stat.isDirectory() && (!stat.isFile() || stat.nlink !== 1))
       || realpathSync(source) !== source) throw new Error("source-release-artifact-invalid");
     const target = join(output, path);

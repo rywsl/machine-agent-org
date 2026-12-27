@@ -11,6 +11,25 @@ export function desktopPlatformTitle(platform = process.platform) {
   return platform === "darwin" ? "macOS" : platform === "linux" ? "Linux" : platform === "win32" ? "Windows" : platform;
 }
 export type ControlGeometry={role:string;box:number[];enabled:boolean;checked?:boolean};
+const controlRoles = new Set(["button", "textbox", "combobox", "listbox", "list", "tree", "label", "checkbox"]);
+export function normalizeControlGeometry(elements: unknown, width: number, height: number): ControlGeometry[] | undefined {
+  if (elements === undefined) return undefined;
+  if (!Array.isArray(elements) || elements.length > 256) throw new Error("CROSSDESK_CONTROL_GEOMETRY_INVALID");
+  const controls: ControlGeometry[] = [];
+  for (const item of elements) {
+    if (!item || typeof item !== "object" || Array.isArray(item)) throw new Error("CROSSDESK_CONTROL_GEOMETRY_INVALID");
+    const value = item as Record<string, unknown>, box = value.box;
+    if (typeof value.role !== "string" || !controlRoles.has(value.role) || !Array.isArray(box) || box.length !== 4
+      || !box.every(Number.isSafeInteger) || box[0] < 0 || box[1] < 0 || box[2] <= box[0] || box[3] <= box[1]
+      || box[2] > width || box[3] > height || typeof value.enabled !== "boolean"
+      || (value.role === "checkbox" ? typeof value.checked !== "boolean" : value.checked !== undefined)) {
+      throw new Error("CROSSDESK_CONTROL_GEOMETRY_INVALID");
+    }
+    controls.push({ role: value.role, box: [...box] as number[], enabled: value.enabled,
+      ...(value.role === "checkbox" && { checked: value.checked as boolean }) });
+  }
+  return controls;
+}
 export type CheckboxEnable={type:"enable_checkbox";box:[number,number,number,number]};
 type Reply = { status?:string; selectionPending?:boolean; selectionArmed?:boolean; selectionError?:string; elements?:unknown; ok:boolean; epoch:number; writer?:string; frame?:number; format?:string; width?:number; height?:number; pixels?:string };
 export type DesktopFrame = { elements?:ControlGeometry[]; width:number; height:number; frame:number; pixels:Uint8Array; generation:string };
@@ -585,18 +604,10 @@ export class LocalDesktop {
         || width<1 || height<1 || width*height>16777216) throw unavailable();
     const bytes = Buffer.from(pixels,"base64");
     if (bytes.length !== width*height*4) throw unavailable();
-    const controls:ControlGeometry[]=[];
-    if (structure && elements!==undefined) {
-      if (!Array.isArray(elements) || elements.length>256) throw unavailable();
-      for (const item of elements) {
-        const box=item?.box;
-        if (!Array.isArray(box) || box.length!==4 || !box.every(Number.isSafeInteger) ||
-            box[0]<0 || box[1]<0 || box[2]<=box[0] || box[3]<=box[1] || box[2]>width || box[3]>height ||
-            !["button","textbox","combobox","listbox","list","tree","label","checkbox"].includes(item.role) ||
-            (item.role==="checkbox" ? typeof item.checked!=="boolean" : item.checked!==undefined) ||
-            typeof item.enabled!=="boolean") throw unavailable();
-        controls.push({role:item.role,box:[...box],enabled:item.enabled,...(item.role==="checkbox" && {checked:item.checked})});
-      }
+    let controls:ControlGeometry[]|undefined;
+    if (structure) {
+      try { controls = normalizeControlGeometry(elements, width, height); }
+      catch { throw unavailable(); }
     }
     return this.last = { width,height,frame,pixels:bytes,generation:this.generation,...(structure && {elements:controls}) };
   }

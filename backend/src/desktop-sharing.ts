@@ -1,5 +1,5 @@
 import type { BrowserInput } from "./managed-browser";
-import { desktopPlatformTitle, type ControlGeometry, type DesktopApplicationBinding, type DesktopBinding, type DesktopControl, type DesktopFrame, type DesktopObservation, type DesktopTab } from "./crossdesk-local";
+import { desktopPlatformTitle, normalizeControlGeometry, type ControlGeometry, type DesktopApplicationBinding, type DesktopBinding, type DesktopControl, type DesktopFrame, type DesktopObservation, type DesktopTab } from "./crossdesk-local";
 import { CrossDeskApplicationCatalog } from "./crossdesk-application-catalog";
 import type { CrossDeskDeviceRegistry } from "./crossdesk-device-registry";
 
@@ -538,17 +538,8 @@ export class RemoteDesktop implements DesktopControl {
     const pixels=Buffer.from(result.pixels,"base64");
     if (pixels.length!==width*height*4) return this.unavailable(new Error("远端桌面画面长度无效"));
     let elements:ControlGeometry[]|undefined;
-    if (result.elements !== undefined) {
-      if (!Array.isArray(result.elements) || result.elements.length > 256) return this.unavailable(new Error("远端桌面控件结构无效"));
-      elements=[];
-      for (const raw of result.elements) {
-        if (!raw || typeof raw !== "object" || Array.isArray(raw)) return this.unavailable(new Error("远端桌面控件结构无效"));
-        const item=raw as Record<string,unknown>, box=item.box;
-        if (typeof item.role!=="string" || !Array.isArray(box) || box.length!==4 || !box.every(value=>Number.isSafeInteger(value))
-          || typeof item.enabled!=="boolean") return this.unavailable(new Error("远端桌面控件结构无效"));
-        elements.push({role:item.role,box:box as number[],enabled:item.enabled,...(typeof item.checked === "boolean" && {checked:item.checked})});
-      }
-    }
+    try { elements = normalizeControlGeometry(result.elements, width, height); }
+    catch { return this.unavailable(new Error("远端桌面控件结构无效")); }
     const value=this.frameCache={width,height,frame,pixels,generation:this.generation,...(elements && {elements})};
     return value;
   }
@@ -563,15 +554,16 @@ export class RemoteDesktop implements DesktopControl {
       let result:Record<string,unknown>;
       try { result=await this.request({op:"application.observe",generation,applicationEpoch:epoch}); }
       catch(error) { return this.unavailable(error); }
-      if (result.sourceGeneration !== generation || (result.applicationEpoch!==undefined && !Number.isSafeInteger(Number(result.applicationEpoch)))) throw new Error("远程桌面应用观察代次无效");
+      if (result.sourceGeneration !== generation || (result.applicationEpoch!==undefined && (!Number.isSafeInteger(Number(result.applicationEpoch)) || Number(result.applicationEpoch)!==epoch))) throw new Error("远程桌面应用观察代次无效");
       const width=Number(result.width),height=Number(result.height),sequence=Number(result.sourceSequence);
       if (!Number.isSafeInteger(width)||!Number.isSafeInteger(height)||!Number.isSafeInteger(sequence)||width<1||height<1||sequence<1||typeof result.rgb!=="string") throw new Error("远程桌面应用观察无效");
       const rgb=Buffer.from(result.rgb,"base64");
       if (rgb.length!==width*height*3) throw new Error("远程桌面应用观察长度无效");
-      if (result.applicationEpoch!==undefined) this.applicationEpoch=Number(result.applicationEpoch);
       if (!await live() || this.mode!=="watch" || this.generation!==generation) throw new Error("远程桌面应用观察不可用");
       const rawElements=result.elements;
-      const elements=Array.isArray(rawElements) ? rawElements as ControlGeometry[] : [];
+      let elements:ControlGeometry[];
+      try { elements = normalizeControlGeometry(rawElements ?? [], width, height) ?? []; }
+      catch { throw new Error("远程桌面应用控件结构无效"); }
       return {input:{width,height,rgb:new Uint8Array(rgb)},sourceSequence:sequence,sourceGeneration:generation,independent:true,elements};
     };
     const open=async(generation:string,epoch:number,live:()=>Promise<boolean>,revoke:()=>void)=>{
@@ -587,7 +579,11 @@ export class RemoteDesktop implements DesktopControl {
         try { result=await this.request({op:"application.dispatch",generation,applicationEpoch:currentEpoch,value:input}); }
         catch(error) { return this.unavailable(error); }
         if (result.ok !== true) throw new Error("远程桌面应用输入失败");
-        if (result.applicationEpoch!==undefined) currentEpoch=this.applicationEpoch=Number(result.applicationEpoch);
+        if (result.applicationEpoch!==undefined) {
+          const nextEpoch=Number(result.applicationEpoch);
+          if (!Number.isSafeInteger(nextEpoch) || nextEpoch<currentEpoch) throw new Error("远端桌面应用连接代次回退");
+          currentEpoch=this.applicationEpoch=nextEpoch;
+        }
         if (!await live() || !active(generation,currentEpoch)) throw new Error("远程桌面应用控制不可用");
         return true;
       };

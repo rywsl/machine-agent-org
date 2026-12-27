@@ -245,6 +245,37 @@ test("cluster application bindings keep observe and repair input fenced by deskt
   await expect(binding.open("stale", source.authorityEpoch, async () => true, () => {})).rejects.toThrow();
 });
 
+test("remote application observations reuse local control geometry validation", async () => {
+  const remote = new RemoteDesktop(async request => {
+    if (request.op === "bind") return { generation: "remote-g1", applicationEpoch: 1 };
+    if (request.op === "capture") return { generation: "remote-g1", width: 2, height: 2, frame: 1, pixels: Buffer.alloc(16).toString("base64") };
+    if (request.op === "application.observe") return {
+      sourceGeneration: "remote-g1", applicationEpoch: 1, width: 2, height: 2, sourceSequence: 1,
+      rgb: Buffer.from([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]).toString("base64"),
+      elements: [{ role: "button", box: [-1, 0, 2, 1], enabled: true }],
+    };
+    return {};
+  }, { accountId: "::mao-desktop", surfaceId: "desktop.remote", title: "Linux", platform: "linux" });
+  await remote.enable();
+  const source = remote.applicationBinding().source()!;
+  await expect(remote.applicationBinding().observe(source.sourceGeneration, source.authorityEpoch, async () => true)).rejects.toThrow("控件结构");
+});
+
+test("remote application observations cannot roll back application epochs", async () => {
+  const remote = new RemoteDesktop(async request => {
+    if (request.op === "bind") return { generation: "remote-g1", applicationEpoch: 5 };
+    if (request.op === "capture") return { generation: "remote-g1", width: 1, height: 1, frame: 1, pixels: Buffer.alloc(4).toString("base64") };
+    if (request.op === "application.observe") return {
+      sourceGeneration: "remote-g1", applicationEpoch: 2, width: 1, height: 1, sourceSequence: 1,
+      rgb: Buffer.from([1, 2, 3]).toString("base64"), elements: [],
+    };
+    return {};
+  }, { accountId: "::mao-desktop", surfaceId: "desktop.remote", title: "Linux", platform: "linux" });
+  await remote.enable();
+  const source = remote.applicationBinding().source()!;
+  await expect(remote.applicationBinding().observe(source.sourceGeneration, source.authorityEpoch, async () => true)).rejects.toThrow("代次");
+});
+
 test("cluster application repair returns the new LocalDesktop authority epoch", async () => {
   let epoch = 1, frame = 0, inputs = 0;
   const target = new LocalDesktop({ enable: async () => "crossdesk", disable() {} }, () => ({

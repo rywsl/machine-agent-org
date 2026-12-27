@@ -6,7 +6,7 @@ import { dbNow, lockSuffix, type EffectClaim } from "./management-command";
 import type { BlobProvider } from "./providers";
 import type { AsyncStateDatabase } from "./state-database";
 import type { RemoteHarnessRun } from "./remote-harness";
-import { liveGitConnection, validateHostGitResult } from "./host-git-protocol";
+import { hostGitOid, liveGitConnection, validateHostGitResult } from "./host-git-protocol";
 
 export type OperatorClaim = {
   unitId:string; projectId:string; runId:string; unitRunId:string; attempt:number; releaseId:string;
@@ -93,7 +93,7 @@ export function hostResult(op:HostOperation,bytes:Uint8Array) {
   if(op.service==="git") {
     if(op.gitAction==="git.fetch"||op.gitAction==="git.push")validateHostGitResult(value,op.gitAction);
     else requireExecution(Object.keys(value).length===1 &&
-      (value.oid===null||typeof value.oid==="string" && /^[0-9a-f]{40}$/.test(value.oid)));
+      (value.oid===null||typeof value.oid==="string" && hostGitOid.test(value.oid)));
   }
   if(op.service==="browser"){
     const submit=browserRoute(op.resourceId)?.type==="submit";

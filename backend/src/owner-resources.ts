@@ -45,17 +45,20 @@ export class OwnerResources {
           else {
             const approved=(await import("./host-git")).approvedGit(row,context);
             action=approved.action;
+            loginVersion=approved.secret?.version;
+            if(approved.ssh?.agentPath)loginVersion=hash(approved.ssh.agentPath);
             if(action!=="git.read") {
               requireExecution(typeof approved.repoId==="string");
               git={repoId:approved.repoId,branch:approved.ref.slice("refs/heads/".length),login:approved.login};
               if(approved.identity) {
-                loginVersion=approved.identity.version;
+                const keyVersion=approved.identity.version;
+                loginVersion=loginVersion?hash([keyVersion,loginVersion]):keyVersion;
                 git.deploy=approved.identity.deploy;
                 // Multiple branches and actions may share a key for one repository only.
                 const repository=hash([approved.repoId,approved.url]);
-                if(owners.has(loginVersion)&&owners.get(loginVersion)!==repository)duplicates.add(loginVersion);
-                owners.set(loginVersion,repository);
-                keyByResource.set(resourceId,loginVersion);
+                if(owners.has(keyVersion)&&owners.get(keyVersion)!==repository)duplicates.add(keyVersion);
+                owners.set(keyVersion,repository);
+                keyByResource.set(resourceId,keyVersion);
               }
             }
           }

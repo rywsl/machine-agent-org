@@ -554,7 +554,10 @@ test("host checks use local approved targets and return only validated Git or br
     nodes.push(node);
     const {hostId}=await node.pair((await admin("hosts/invitations",{})).invitation);
     await admin("hosts/"+hostId+"/approve",{});
-    const policy={hostId,enabled:true,scope:"biz",account:"git",login:"ssh-agent",branch:"main",url:"ssh://git@forge.invalid/team/repo.git"};
+    const policy={hostId,enabled:true,scope:"biz",account:"git",login:"ssh-agent",branch:"main",url:"ssh://git@forge.invalid/team/repo.git",
+      agentPath:process.platform==="win32"?"\\\\.\\pipe\\fixture":"/tmp/fixture",
+      pin:{host:"forge.invalid",port:22,algorithm:"ssh-ed25519",fingerprint:"SHA256:"+"A".repeat(43)},
+      identity:{identityId:"owner",fingerprint:"SHA256:"+"A".repeat(43)}};
     await Bun.write(join(folder,"git.json"),JSON.stringify({repository:policy}));
     await Bun.write(join(folder,"browser.json"),JSON.stringify({account:{hostId,scope:"biz",accountId:"owner",
       target:"https://example.test/shop",marker:{selector:"#owner",text:"Only owner"}}}));

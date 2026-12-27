@@ -5,8 +5,8 @@ import type { AsyncStateDatabase as DB } from "./state-database";
 import type { Connection } from "./git-connections";
 import { deliverGitPush } from "./git-delivery";
 import { loadRepository, saveRepository, type GitGateway, type Repository } from "./git-gateway";
-import { branchName, gitOid, type GitProjection } from "./git-projection";
-import { gitChunk, gitLimit, gitTarget, type GitBinding } from "./host-git-protocol";
+import { branchName, type GitProjection } from "./git-projection";
+import { gitChunk, gitLimit, gitTarget, hostGitOid, type GitBinding } from "./host-git-protocol";
 
 const denied=()=>rejectManagement("GIT_HOST_GRANT_INVALID");
 
@@ -16,7 +16,7 @@ function bound(host:Host|undefined,grant:Binding,now:number) {
     ||grant.action!=="git.fetch"&&grant.action!=="git.push")return;
   const git=host.capability.ownerResources?.find(r=>r.resourceId===grant.resourceId&&r.ownerVersion===grant.ownerVersion
     &&r.scope===grant.scope&&r.action===grant.action)?.git;
-  if(!git||(git.login==="deploy-key")!==!!git.deploy)return;
+  if(!git||git.login==="manager"||(git.login==="deploy-key")!==!!git.deploy)return;
   const binding:GitBinding={hostId:host.hostId,resourceId:grant.resourceId,scope:grant.scope,expectedVersion:grant.version,
     ownerVersion:grant.ownerVersion,branch:git.branch,action:grant.action,...(git.deploy&&{deploy:git.deploy})};
   return {binding,repoId:git.repoId,login:git.login,name:host.name};
@@ -83,7 +83,7 @@ export async function transferGit(gateway:GitGateway,git:GitProjection,repo:Repo
     const done=await gateway.ledger.replay(cmd,verify);
     if(done)return done;
     const {oid,digest,size}=await invoke("fetch");
-    if(typeof oid!=="string"||!gitOid.test(oid)||typeof size!=="number"||size<1||size>gitLimit||typeof digest!=="string")return denied();
+    if(typeof oid!=="string"||!hostGitOid.test(oid)||typeof size!=="number"||size<1||size>gitLimit||typeof digest!=="string")return denied();
     const bytes=Buffer.alloc(size);
     for(let index=0;index*gitChunk<size;index++) {
       const part=await invoke("download",{oid,digest,size,index});
@@ -94,8 +94,8 @@ export async function transferGit(gateway:GitGateway,git:GitProjection,repo:Repo
     }
     if(digestBytes(bytes)!==digest)return denied();
     const tracking="refs/remotes/origin/"+b.branch;
-    await git.run(["index-pack","--stdin","--strict"],{input:bytes});
-    await git.run(["update-ref",tracking,oid,repo.refs[tracking]??"0".repeat(40)]);
+    await git.importPack(bytes,oid);
+    await git.repository.refs.update(tracking,oid,repo.refs[tracking]??null);
     const candidate=await git.snapshot("fetch");
     return gateway.ledger.run(cmd,async({db})=>{
       const current=await loadRepository(db,repo.id,true);
@@ -109,13 +109,14 @@ export async function transferGit(gateway:GitGateway,git:GitProjection,repo:Repo
     observe:async branch=>{
       if(branch!==ref)return denied();
       const result=await invoke("observe");
-      if(result.oid!==null&&typeof result.oid!=="string")return denied();
+      if(result.oid!==null&&(typeof result.oid!=="string"||!hostGitOid.test(result.oid)))return denied();
+      if(result.oid&&result.oid.length!==git.repository.format().oidHexLength)rejectManagement("GIT_OBJECT_FORMAT_UNSUPPORTED");
       return result.oid;
     },
-    includes:async(ancestor,id)=>Boolean(await git.run(["merge-base","--is-ancestor",ancestor,id],{allowedFailure:true})),
+    includes:async(ancestor,id)=>git.repository.isAncestor(ancestor,id).catch(()=>false),
     prepare:async(branch,oid)=>{
       if(branch!==ref)return denied();
-      const bytes=await git.run(["pack-objects","--stdout","--revs"],{input:Buffer.from(oid+"\n")});
+      const bytes=await git.repository.exportPack([oid]);
       const size=bytes.length,digest=digestBytes(bytes);
       for(let index=0;index*gitChunk<size;index++) {
         const chunk=bytes.subarray(index*gitChunk,(index+1)*gitChunk).toString("base64");

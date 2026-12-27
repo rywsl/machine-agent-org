@@ -5,6 +5,25 @@ import { activeWorker, changeWorker } from "./execution-update";
 
 const [, , command,address] = process.argv;
 const root=resolve(process.env.MAO_NODE_ROOT??".factory/execution-node");
+if(command==="git-secret"){
+  if(!address||process.argv.length!==4||process.stdin.isTTY) {
+    console.error("bun --no-env-file tools/execution-node.ts git-secret <resourceId>  请从标准输入提供凭据");
+    process.exit(2);
+  }
+  try {
+    const {provisionHostGitSecret}=await import("../backend/src/host-git-secret");
+    const {limitedBytes}=await import("../backend/src/git-projection");
+    const bytes=await limitedBytes(Bun.stdin.stream(),8194);
+    try {
+      provisionHostGitSecret(root,address,new TextDecoder("utf-8",{fatal:true}).decode(bytes).replace(/\r?\n$/,""));
+    } finally { bytes.fill(0); }
+    console.log("本机 Git 凭据已加密保存，请重新核对主机授权。");
+    process.exit(0);
+  } catch {
+    console.error("无法登记本机 Git 凭据，请核对节点策略和本机保险箱。");
+    process.exit(1);
+  }
+}
 if(command==="browser-login"){
   if(!address||process.argv.length!==4) {
     console.error("bun --no-env-file tools/execution-node.ts browser-login <resourceId>");

@@ -6,7 +6,7 @@ export type DeployTarget={target:string;branchId:string;accountId:string};
 export type GitBinding={hostId:string;scope:string;resourceId:string;expectedVersion:number;ownerVersion:string;branch:string;action:GitAction;deploy?:DeployTarget};
 export const gitChunk=512*1024;
 export const gitLimit=128*1024*1024;
-const oid=/^[a-f0-9]{40}$/;
+export const hostGitOid=/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
 export const gitTarget=(repoId:string,action:GitAction,login:string,account:string,url:string,ref:string)=>
   hash(["mao.git-host/1",repoId,action,login,account,url,ref]);
 
@@ -19,11 +19,11 @@ export function gitDestination(remote:string,account:string,branch:string) {
 
 export function validateHostGitResult(value:Record<string,unknown>,action:GitAction) {
   const fields=Object.keys(value).sort().join(",");
-  if(fields==="oid")return requireExecution(value.oid===null||typeof value.oid==="string"&&oid.test(value.oid));
+  if(fields==="oid")return requireExecution(value.oid===null||typeof value.oid==="string"&&hostGitOid.test(value.oid));
   digest(value.digest);
   if(action==="git.fetch"&&fields==="digest,oid,size"){
     positive(value.size,gitLimit);
-    return requireExecution(typeof value.oid==="string"&&oid.test(value.oid));
+    return requireExecution(typeof value.oid==="string"&&hostGitOid.test(value.oid));
   }
   requireExecution(typeof value.index==="number"&&Number.isInteger(value.index)&&value.index>=0&&value.index<gitLimit/gitChunk);
   if(action==="git.push")return requireExecution(fields==="digest,index");
@@ -39,7 +39,8 @@ export async function liveGitConnection(db:AsyncStateDatabase,spec:ExecutionSpec
   if(!row?.remote_json)return false;
   const remote=JSON.parse(row.remote_json);
   const binding=remote.hostBinding as GitBinding|undefined;
-  if(!binding||remote.id!==op.connectionId||remote.expiresAt<=await dbNow(db)||binding.scope!==spec.scope||
+  if(!binding||!["token","ssh-agent","deploy-key"].includes(remote.login)||(remote.login==="deploy-key")!==!!binding.deploy
+    ||remote.id!==op.connectionId||remote.expiresAt<=await dbNow(db)||binding.scope!==spec.scope||
     binding.action!==spec.action||binding.resourceId!==op.resourceId||binding.expectedVersion!==op.grantVersion||
     binding.hostId!==spec.requirements.hostId||binding.ownerVersion!==op.ownerVersion)return false;
   if(op.gitStep==="observe")return true;

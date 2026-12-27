@@ -2,10 +2,10 @@ import { lstat, mkdir, mkdtemp, open, readFile, realpath, rename, rm, writeFile,
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { digest, hash, positive, requireExecution } from "./execution-model";
-import { deployIdentity } from "./host-git-deploy";
-import { gitOid } from "./git-projection";
 import { GitRepository } from "./git-core/repository";
-import { gitChunk, gitLimit, gitTarget } from "./host-git-protocol";
+import { SHA1_FORMAT, SHA256_FORMAT } from "./git-core/types";
+import { gitChunk, gitLimit, gitTarget, hostGitOid as gitOid } from "./host-git-protocol";
+import { hostGitNetwork } from "./host-git-network";
 import type { approvedGit } from "./host-git";
 import type { HostServiceContext } from "./host-service";
 import { digestBytes, randomUuid, SystemClock } from "./legacy/foundation";
@@ -14,22 +14,15 @@ type Input = Record<string, unknown>;
 
 /** Credentials resolved on the paired owner. Private key bytes never cross this boundary. */
 export type HostGitAuth = {
-  login: "manager" | "ssh-agent" | "deploy-key";
+  login: "token" | "ssh-agent" | "deploy-key";
   account: string;
-  deployKey?: { path: string; version: string };
 };
 
 /** Structured host transport. It operates on refs and packs, never Git CLI argv. */
 export type GitNetwork = {
   observe(request: { url: string; ref: string; auth: HostGitAuth }, signal: AbortSignal): Promise<string | null>;
   fetch(request: { url: string; ref: string; auth: HostGitAuth }, signal: AbortSignal): Promise<{ oid: string; pack: Buffer }>;
-  push(request: { url: string; ref: string; oid: string; expected: string | null; pack: Buffer; auth: HostGitAuth }, signal: AbortSignal): Promise<{ oid: string }>;
-};
-
-const unsupportedNetwork: GitNetwork = {
-  async observe() { throw new Error("GIT_TRANSPORT_UNSUPPORTED"); },
-  async fetch() { throw new Error("GIT_TRANSPORT_UNSUPPORTED"); },
-  async push() { throw new Error("GIT_TRANSPORT_UNSUPPORTED"); },
+  push(request: { url: string; ref: string; oid: string; expected: string | null; pack: Buffer; auth: HostGitAuth; repository: GitRepository }, signal: AbortSignal): Promise<{ oid: string }>;
 };
 
 async function write(path: string, bytes: Buffer) {
@@ -69,21 +62,22 @@ async function prune(dir: string) {
   }
 }
 
-async function validatePack(pack: Buffer, oid: string, prior?: string) {
-  requireExecution(gitOid.test(oid) && pack.length > 0 && pack.length <= gitLimit, "GIT_PACK_INVALID");
+async function withValidatedPack<T>(pack: Buffer, oid: string, prior: string | null, run: (repository: GitRepository) => Promise<T>) {
+  requireExecution(gitOid.test(oid) && (prior === null || prior.length === oid.length) && pack.length > 0 && pack.length <= gitLimit, "GIT_PACK_INVALID");
   const stage = await mkdtemp(join(tmpdir(), "mao-host-git-"));
   try {
-    const repository = await GitRepository.init(stage);
+    const repository = await GitRepository.init(stage, oid.length === 64 ? SHA256_FORMAT : SHA1_FORMAT);
     await repository.importPack(pack);
     await repository.objects.read(oid, "commit");
     await repository.refs.update("refs/heads/incoming", oid, null);
     await repository.objects.reachable([oid]);
     if (prior) requireExecution(await repository.isAncestor(prior, oid), "GIT_REF_MOVED");
+    return await run(repository);
   } finally { await rm(stage, { recursive: true, force: true }); }
 }
 
 export async function hostTransfer(directory: string, binding: ReturnType<typeof approvedGit>, input: Input,
-  signal: AbortSignal, context: HostServiceContext, network: GitNetwork = unsupportedNetwork) {
+  signal: AbortSignal, context: HostServiceContext, network: GitNetwork = hostGitNetwork(directory, binding, context)) {
   const { action, account, login, url, ref, repoId } = binding;
   const { gitStep: step, connectionId, authorize } = context;
   requireExecution(action !== "git.read" && action === context.gitAction && repoId && context.repoId === repoId && connectionId && authorize && step);
@@ -117,11 +111,6 @@ export async function hostTransfer(directory: string, binding: ReturnType<typeof
   }
 
   const auth: HostGitAuth = { login, account };
-  if (login === "deploy-key") {
-    const key = deployIdentity(directory, repoId);
-    requireExecution(binding.identity?.version === key.version);
-    auth.deployKey = { path: key.path, version: key.version };
-  }
   const observe = async () => {
     await authorize();
     const oid = await network.observe({ url, ref, auth }, signal);
@@ -138,7 +127,7 @@ export async function hostTransfer(directory: string, binding: ReturnType<typeof
     const fetched = await network.fetch({ url, ref, auth }, signal);
     signal.throwIfAborted();
     const oid = fetched.oid, bytes = Buffer.from(fetched.pack);
-    await validatePack(bytes, oid);
+    await withValidatedPack(bytes, oid, null, async () => undefined);
     const key = digestBytes(bytes);
     await authorize();
     await write(prefix(oid) + "." + key.slice(7) + ".pack", bytes);
@@ -155,14 +144,15 @@ export async function hostTransfer(directory: string, binding: ReturnType<typeof
   for (let index = 0; index * gitChunk < size; index++) parts.push(await read(base + "." + key.slice(7) + "." + index, gitChunk));
   const bytes = Buffer.concat(parts);
   requireExecution(bytes.length === size && digestBytes(bytes) === key);
-  await validatePack(bytes, oid, prior === null ? undefined : prior);
-  const actual = await observe();
-  if (actual === oid) return { oid };
-  requireExecution(actual === prior, "GIT_REF_MOVED");
-  await authorize();
-  const pushed = await network.push({ url, ref, oid, expected: prior, pack: bytes, auth }, signal);
-  signal.throwIfAborted();
-  requireExecution(pushed.oid === oid, "GIT_REMOTE_UNCONFIRMED");
-  requireExecution(await observe() === oid, "GIT_REMOTE_UNCONFIRMED");
-  return { oid };
+  return withValidatedPack(bytes, oid, prior, async repository => {
+    const actual = await observe();
+    if (actual === oid) return { oid };
+    requireExecution(actual === prior, "GIT_REF_MOVED");
+    await authorize();
+    const pushed = await network.push({ url, ref, oid, expected: prior, pack: bytes, auth, repository }, signal);
+    signal.throwIfAborted();
+    requireExecution(pushed.oid === oid, "GIT_REMOTE_UNCONFIRMED");
+    requireExecution(await observe() === oid, "GIT_REMOTE_UNCONFIRMED");
+    return { oid };
+  });
 }

@@ -17,7 +17,8 @@ test("sync LocalDesktop auto-provisions its desktop Machine lifecycle", async ()
     await expect(local.enable()).rejects.toMatchObject({ code: "CROSSDESK_RELEASE_INVALID" });
     expect(local.status()).toBe("failed");
     const runtime = (await app.machineWeb.development.get("desktop.local"))?.state.runtimeLifecycle;
-    expect(runtime).toMatchObject({ kind: "desktop", status: "degraded", configurationRef: expect.stringMatching(/^sha256:/) });
+    expect(runtime).toMatchObject({ kind: "desktop", status: "degraded" });
+    expect(runtime?.configurationRef).toMatch(/^sha256:/);
   } finally {
     if (old === undefined) delete process.env.MAO_DESKTOP_MACHINE_ID;
     else process.env.MAO_DESKTOP_MACHINE_ID = old;
@@ -36,7 +37,8 @@ test("async LocalDesktop auto-provisions its desktop Machine lifecycle", async (
     await expect(local.enable()).rejects.toMatchObject({ code: "CROSSDESK_RELEASE_INVALID" });
     expect(local.status()).toBe("failed");
     const runtime = (await (await app.machineWeb).development.get("desktop.local"))?.state.runtimeLifecycle;
-    expect(runtime).toMatchObject({ kind: "desktop", status: "degraded", configurationRef: expect.stringMatching(/^sha256:/) });
+    expect(runtime).toMatchObject({ kind: "desktop", status: "degraded" });
+    expect(runtime?.configurationRef).toMatch(/^sha256:/);
   } finally {
     if (old === undefined) delete process.env.MAO_DESKTOP_MACHINE_ID;
     else process.env.MAO_DESKTOP_MACHINE_ID = old;

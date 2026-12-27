@@ -2317,7 +2317,9 @@ test("embedded and standalone nodes validate capacity files without importing de
     expect(host.capability.gpus).toEqual(cap.gpus);
     expect(host.capability.cpu).toBe(2);
     expect(host.capability.ownerResources).toBeUndefined();
-    expect(host.capability.capabilities).toEqual(["cas.verify","machine.bun"]);
+    const installedGit=cap.capabilities.filter(name=>name.startsWith("capability.git-"));
+    expect(installedGit).toContain("capability.git-core");
+    expect(host.capability.capabilities).toEqual([...installedGit,"cas.verify","machine.bun"].sort());
     await expect(plane.ledger.bind({hostId:host.hostId,scope,action:"harness.chat",kind:"harness",resourceId,ownerVersion,
       expiresAt:Date.now()+60000})).rejects.toHaveProperty("code","HOST_OWNER_REQUIRED");
   } finally {await management.close();await db.close();await rm(root,{recursive:true,force:true,maxRetries:3});}

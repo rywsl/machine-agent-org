@@ -18,15 +18,22 @@ function mpi(value: Uint8Array) {
   const output = Buffer.alloc(2 + body.length); output.writeUInt16BE(bits, 0); body.copy(output, 2); return output;
 }
 
-function openPgpSignature(commit: Buffer, privateKey: KeyObject) {
-  const hashed = Buffer.from([4, 0, 1, 8, 0, 0]);
+function openPgpSignature(commit: Buffer, privateKey: KeyObject, id = 1, options: {
+  hash?: number; subpackets?: Buffer; adjust?: (bytes: Buffer) => Buffer;
+} = {}) {
+  const { hash = 8, subpackets = Buffer.from([5, 2, 0, 0, 0, 1]) } = options;
+  const hashName = hash === 10 ? "sha512" : hash === 9 ? "sha384" : "sha256";
+  const hashed = Buffer.concat([Buffer.from([4, 0, id, hash, 0, subpackets.length]), subpackets]);
   const trailer = Buffer.alloc(6); trailer[0] = 4; trailer[1] = 0xff; trailer.writeUInt32BE(hashed.length, 2);
   const signedBytes = Buffer.concat([commit, hashed, trailer]);
-  const digest = createHash("sha256").update(signedBytes).digest();
-  const signature = sign("RSA-SHA256", signedBytes, privateKey);
-  const packet = Buffer.concat([hashed, Buffer.alloc(2), digest.subarray(0, 2), mpi(signature)]);
+  const digest = createHash(hashName).update(signedBytes).digest();
+  const raw = id === 1 ? sign(hashName, signedBytes, privateKey)
+    : id === 19 ? sign(hashName, signedBytes, { key: privateKey, dsaEncoding: "ieee-p1363" })
+    : sign(null, digest, privateKey);
+  const signature = id === 1 ? mpi(raw) : id === 27 ? raw : Buffer.concat([mpi(raw.subarray(0, 32)), mpi(raw.subarray(32))]);
+  const packet = Buffer.concat([hashed, Buffer.alloc(2), digest.subarray(0, 2), options.adjust ? options.adjust(signature) : signature]);
   const length = packet.length < 192 ? Buffer.from([packet.length]) : Buffer.from([255, packet.length >>> 24, packet.length >>> 16, packet.length >>> 8, packet.length]);
-  return `-----BEGIN PGP SIGNATURE-----\n\n${Buffer.concat([Buffer.from([0xc2]), length, packet]).toString("base64").replace(/(.{64})/g, "$1\n")}\n-----END PGP SIGNATURE-----`;
+  return "-----BEGIN PGP SIGNATURE-----\n\n" + Buffer.concat([Buffer.from([0xc2]), length, packet]).toString("base64").replace(/(.{64})/g, "$1\n") + "\n-----END PGP SIGNATURE-----";
 }
 
 test("SHA-256 repository writes and resolves 32-byte object ids", async () => {
@@ -102,12 +109,53 @@ test("SSHSIG enforces the Git namespace, trusted key, algorithm and envelope", a
 
 test("commit signature verifier validates an in-process OpenPGP RSA signature", async () => {
   const { privateKey, publicKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
-  const tree = "a".repeat(40);
-  const unsigned = Buffer.from(`tree ${tree}\nauthor Test <test@example.invalid> 0 +0000\ncommitter Test <test@example.invalid> 0 +0000\n\nmessage\n`);
-  const gpgsig = openPgpSignature(unsigned, privateKey);
-  const armoredLines = gpgsig.split("\n");
-  const signed = Buffer.from(`tree ${tree}\nauthor Test <test@example.invalid> 0 +0000\ncommitter Test <test@example.invalid> 0 +0000\ngpgsig ${armoredLines[0]}\n${armoredLines.slice(1).map(line => ` ${line}`).join("\n")}\n\nmessage\n`);
+  const signed = attach(openPgpSignature(unsigned, privateKey));
   const verifier = createGitSignatureVerifier();
-  await expect(verifier.verify({ body: signed, headers: [["gpgsig", gpgsig]] }, { required: true, publicKeys: [publicKey] })).resolves.toMatchObject({ status: "valid", format: "gpgsig", algorithm: "rsa-sha256" });
+  const policy = { required: true, publicKeys: [publicKey] };
+  const keyFingerprint = createHash("sha256").update(publicKey.export({ type: "spki", format: "der" })).digest("hex");
+  expect(await verifier.verify(signed, policy)).toMatchObject({ status: "valid", format: "gpgsig", algorithm: "rsa-sha256", keyFingerprint });
+});
+
+test("OpenPGP v4 verifies Ed25519, legacy EdDSA and ECDSA P-256 against trusted keys", async () => {
+  const verifier = createGitSignatureVerifier();
+  for (const [id, algorithm, hash] of [[27, "ed25519-sha512", 10], [22, "eddsa-legacy-sha384", 9], [19, "ecdsa-p256-sha256", 8]] as const) {
+    const makeKeys = () => id === 19 ? generateKeyPairSync("ec", { namedCurve: "prime256v1" }) : generateKeyPairSync("ed25519");
+    const { privateKey, publicKey } = makeKeys();
+    const wrongKey = makeKeys().publicKey;
+    const signature = openPgpSignature(unsigned, privateKey, id, { hash });
+    const policy = { required: true, allowedAlgorithms: [algorithm], publicKeys: [wrongKey, publicKey] };
+    const keyFingerprint = createHash("sha256").update(publicKey.export({ type: "spki", format: "der" })).digest("hex");
+    expect(await verifier.verify(attach(signature), policy)).toMatchObject({ status: "valid", format: "gpgsig", algorithm, keyFingerprint });
+    expect((await verifier.verify(attach(signature), { publicKeys: [wrongKey] })).status).toBe("invalid");
+    expect((await verifier.verify(attach(signature), { ...policy, allowedAlgorithms: ["rsa-sha256"] })).status).toBe("unsupported");
+    expect((await verifier.verify(attach(signature), {})).status).toBe("unsupported");
+    expect((await verifier.verify(attach(signature, Buffer.concat([unsigned, Buffer.from("!")])), policy)).status).toBe("invalid");
+    const corrupt = openPgpSignature(unsigned, privateKey, id, {
+      hash, adjust: bytes => { bytes[bytes.length - 1] ^= 1; return bytes; },
+    });
+    expect((await verifier.verify(attach(corrupt), policy)).status).toBe("invalid");
+  }
+});
+
+test("OpenPGP v4 rejects unsupported algorithms, malformed packets and trailing signature data", async () => {
+  const { privateKey, publicKey } = generateKeyPairSync("ed25519");
+  const verifier = createGitSignatureVerifier();
+  const check = async (signature: string) => (await verifier.verify(attach(signature), { publicKeys: [publicKey] })).status;
+  for (const id of [2, 17, 28]) expect(await check(openPgpSignature(unsigned, privateKey, id))).toBe("unsupported");
+  expect(await check(openPgpSignature(unsigned, privateKey, 27, { hash: 2 }))).toBe("unsupported");
+  expect(await check(openPgpSignature(unsigned, privateKey, 27, { subpackets: Buffer.from([1, 0xfe]) }))).toBe("unsupported");
+  expect(await check(openPgpSignature(unsigned, privateKey, 27, { subpackets: Buffer.from([2, 2]) }))).toBe("invalid");
+  for (const id of [22, 27]) {
+    expect(await check(openPgpSignature(unsigned, privateKey, id, { adjust: bytes => bytes.subarray(0, -1) }))).toBe("invalid");
+    expect(await check(openPgpSignature(unsigned, privateKey, id, { adjust: bytes => Buffer.concat([bytes, Buffer.from([0])]) }))).toBe("invalid");
+  }
+  expect(await check(openPgpSignature(unsigned, privateKey, 22, {
+    adjust: bytes => { bytes.writeUInt16BE(0xffff, 0); return bytes; },
+  }))).toBe("invalid");
+  const valid = openPgpSignature(unsigned, privateKey, 22);
+  const packet = Buffer.from(valid.split("\n").slice(2, -1).join(""), "base64");
+  const extra = Buffer.concat([packet, packet]).toString("base64");
+  expect(await check("-----BEGIN PGP SIGNATURE-----\n\n" + extra + "\n-----END PGP SIGNATURE-----")).toBe("invalid");
+  expect(await check("-----BEGIN SIGNED MESSAGE-----")).toBe("unsupported");
 });
 

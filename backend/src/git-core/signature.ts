@@ -136,95 +136,56 @@ function sshSignature(value: string, commit: Buffer, policy: GitSignaturePolicy)
   });
 }
 
-const openPgpHashAlgorithms: Record<number, { name: string; node: string }> = {
-  2: { name: "sha1", node: "sha1" },
-  8: { name: "sha256", node: "sha256" },
-  9: { name: "sha384", node: "sha384" },
-  10: { name: "sha512", node: "sha512" },
-  11: { name: "sha224", node: "sha224" },
-};
+const openPgpHashes: Record<number, string> = { 8: "sha256", 9: "sha384", 10: "sha512" };
+const openPgpSigners: Record<number, string> = { 1: "rsa", 3: "rsa", 19: "ecdsa-p256", 22: "eddsa-legacy", 27: "ed25519" };
 
 function decodeOpenPgpArmor(value: string): Buffer {
-  const match = /-----BEGIN PGP SIGNATURE-----([\s\S]*?)-----END PGP SIGNATURE-----/.exec(value.trim());
-  if (!match) throw new Error("invalid OpenPGP armor");
-  const lines = match[1]!.replace(/\r/g, "").split("\n");
-  let body = false;
-  const encoded: string[] = [];
-  for (const line of lines) {
-    if (!body) {
-      if (!line.trim()) body = true;
-      continue;
-    }
-    if (!line || line.startsWith("=")) continue;
-    encoded.push(line.trim());
+  const lines = value.trim().replace(/\r\n/g, "\n").split("\n");
+  if (lines.shift() !== "-----BEGIN PGP SIGNATURE-----" || lines.pop() !== "-----END PGP SIGNATURE-----") {
+    throw new Error("invalid OpenPGP armor");
   }
-  const text = encoded.join("");
-  if (!text || !/^[A-Za-z0-9+/]*={0,2}$/.test(text) || text.length % 4 === 1) throw new Error("invalid OpenPGP base64");
-  return Buffer.from(text, "base64");
+  const separator = lines.indexOf("");
+  if (separator < 0 || lines.slice(0, separator).some(line => !/^[\w-]+: /.test(line))) throw new Error("invalid OpenPGP armor headers");
+  // RFC 9580 section 6.1. CRC24 is optional and carries no signature authority.
+  if (/^=[A-Za-z0-9+/]{4}$/.test(lines.at(-1) ?? "")) lines.pop();
+  return decodeBase64(lines.slice(separator + 1).join(""));
 }
 
 function readOpenPgpPacket(input: Buffer): Buffer {
-  if (!input.length || !(input[0]! & 0x80)) throw new Error("invalid OpenPGP packet header");
-  const first = input[0]!;
-  if (first & 0x40) {
-    const tag = first & 0x3f;
-    if (tag !== 2) throw new Error("OpenPGP packet is not a signature");
-    let offset = 1;
-    const chunks: Buffer[] = [];
-    for (;;) {
-      if (offset >= input.length) throw new Error("truncated OpenPGP packet length");
-      const value = input[offset++]!;
-      if (value < 192) {
-        const end = offset + value;
-        if (end > input.length) throw new Error("truncated OpenPGP packet");
-        chunks.push(input.subarray(offset, end));
-        offset = end;
-        break;
-      }
-      if (value < 224) {
-        if (offset >= input.length) throw new Error("truncated OpenPGP packet length");
-        const length = ((value - 192) << 8) + input[offset++]! + 192;
-        const end = offset + length;
-        if (end > input.length) throw new Error("truncated OpenPGP packet");
-        chunks.push(input.subarray(offset, end));
-        offset = end;
-        break;
-      }
-      if (value === 255) {
-        if (offset + 4 > input.length) throw new Error("truncated OpenPGP packet length");
-        const length = input.readUInt32BE(offset); offset += 4;
-        const end = offset + length;
-        if (end > input.length) throw new Error("truncated OpenPGP packet");
-        chunks.push(input.subarray(offset, end));
-        offset = end;
-        break;
-      }
-      const length = 1 << (value & 0x1f);
-      const end = offset + length;
-      if (end > input.length) throw new Error("truncated OpenPGP partial packet");
-      chunks.push(input.subarray(offset, end));
-      offset = end;
-    }
-    return Buffer.concat(chunks);
+  // Accept exactly one signature packet. Partial lengths are not permitted
+  // for signatures, and the old-format indeterminate length is ambiguous.
+  const header = input[0];
+  let offset = 1, length: number;
+  if (header === 0xc2) {
+    const first = input.readUInt8(offset++);
+    if (first < 192) length = first;
+    else if (first < 224) length = ((first - 192) << 8) + input.readUInt8(offset++) + 192;
+    else if (first === 255) { length = input.readUInt32BE(offset); offset += 4; }
+    else throw new Error("partial OpenPGP signature packet length");
+  } else if (header === 0x88 || header === 0x89 || header === 0x8a) {
+    const width = 1 << (header & 3);
+    length = input.readUIntBE(offset, width);
+    offset += width;
+  } else throw new Error("invalid OpenPGP signature packet header");
+  if (offset + length !== input.length) throw new Error("invalid OpenPGP signature packet length");
+  return input.subarray(offset);
+}
+
+function checkOpenPgpSubpackets(bytes: Buffer): boolean {
+  for (let offset = 0; offset < bytes.length;) {
+    const first = bytes[offset++]!;
+    let length = first;
+    if (first === 255) {
+      length = bytes.readUInt32BE(offset);
+      offset += 4;
+    } else if (first >= 192) length = ((first - 192) << 8) + bytes.readUInt8(offset++) + 192;
+    if (!length || offset + length > bytes.length) throw new Error("invalid OpenPGP subpacket length");
+    const type = bytes[offset]!;
+    if ((type & 0x7f) === 2 && length !== 5) throw new Error("invalid OpenPGP creation time");
+    if ((type & 0x80) && (type & 0x7f) !== 2) return false;
+    offset += length;
   }
-  const tag = (first >> 2) & 0x0f;
-  if (tag !== 2) throw new Error("OpenPGP packet is not a signature");
-  const lengthType = first & 3;
-  let offset = 1;
-  let length: number;
-  if (lengthType === 0) {
-    if (offset >= input.length) throw new Error("truncated OpenPGP packet length");
-    length = input[offset++]!;
-  } else if (lengthType === 1) {
-    if (offset + 2 > input.length) throw new Error("truncated OpenPGP packet length");
-    length = input.readUInt16BE(offset); offset += 2;
-  } else if (lengthType === 2) {
-    length = input.length - offset;
-  } else {
-    throw new Error("indeterminate OpenPGP packet length");
-  }
-  if (offset + length > input.length) throw new Error("truncated OpenPGP packet");
-  return input.subarray(offset, offset + length);
+  return true;
 }
 
 function readMpi(input: Buffer, offset: number): { value: Buffer; next: number } {
@@ -234,57 +195,65 @@ function readMpi(input: Buffer, offset: number): { value: Buffer; next: number }
   const start = offset + 2;
   const end = start + length;
   if (end > input.length) throw new Error("truncated OpenPGP MPI");
+  if (!bits || !input[start] || bits !== 8 * (length - 1) + 32 - Math.clz32(input[start])) {
+    throw new Error("non-canonical OpenPGP MPI");
+  }
   return { value: input.subarray(start, end), next: end };
 }
 
-function rsaWidth(key: KeyObject, signature: Buffer): number {
-  const details = key.asymmetricKeyDetails as { modulusLength?: number } | undefined;
-  if (details?.modulusLength) return Math.ceil(details.modulusLength / 8);
-  try {
-    const jwk = key.export({ format: "jwk" }) as { n?: string };
-    if (jwk.n) return Math.ceil(Buffer.from(jwk.n, "base64url").length);
-  } catch { /* fall back to the MPI width below */ }
-  return signature.length;
+function openPgpSignatureBytes(input: Buffer, signer: string): Buffer {
+  // RFC 9580 sections 5.2.3.1–4. Legacy Ed25519 MPIs wrap the native
+  // octet strings, so restore stripped leading zeros without reversing them.
+  if (signer === "ed25519") {
+    if (input.length !== 64) throw new Error("invalid Ed25519 signature length");
+    return input;
+  }
+  const first = readMpi(input, 0);
+  if (signer === "rsa") {
+    if (first.next !== input.length) throw new Error("trailing RSA signature data");
+    return first.value;
+  }
+  const second = readMpi(input, first.next);
+  if (second.next !== input.length) throw new Error("trailing signature data");
+  return Buffer.concat([leftPad(first.value, 32), leftPad(second.value, 32)]);
 }
 
-function openPgpSignature(value: string, commit: Buffer, keys: readonly (string | KeyObject)[], policy: GitSignaturePolicy): GitSignatureResult {
-  let packet: Buffer;
-  try { packet = readOpenPgpPacket(decodeOpenPgpArmor(value)); }
-  catch (error) { return { status: "invalid", format: "gpgsig", reason: error instanceof Error ? error.message : "invalid OpenPGP signature" }; }
-  if (packet.length < 10 || packet[0] !== 4) return { status: "unsupported", format: "gpgsig", reason: "OpenPGP signature version is unsupported" };
-  const signatureType = packet[1]!;
-  const publicKeyAlgorithm = packet[2]!;
-  const hashAlgorithm = openPgpHashAlgorithms[packet[3]!];
-  if (signatureType !== 0) return { status: "unsupported", format: "gpgsig", reason: "non-document OpenPGP signature type is unsupported" };
-  if (!hashAlgorithm) return { status: "unsupported", format: "gpgsig", reason: "OpenPGP digest algorithm is unsupported" };
-  const algorithm = publicKeyAlgorithm === 1 || publicKeyAlgorithm === 2 ? `rsa-${hashAlgorithm.name}` : `openpgp-${publicKeyAlgorithm}-${hashAlgorithm.name}`;
-  if (policy.allowedAlgorithms && !policy.allowedAlgorithms.includes(algorithm)) return { status: "unsupported", format: "gpgsig", algorithm, reason: "algorithm is not allowed" };
-  if (publicKeyAlgorithm !== 1 && publicKeyAlgorithm !== 2) return { status: "unsupported", format: "gpgsig", algorithm, reason: "OpenPGP public-key algorithm is unsupported" };
-  const hashedLength = packet.readUInt16BE(4);
-  const hashedEnd = 6 + hashedLength;
-  if (hashedEnd + 2 > packet.length) return { status: "invalid", format: "gpgsig", algorithm, reason: "truncated OpenPGP hashed subpackets" };
-  const unhashedLength = packet.readUInt16BE(hashedEnd);
-  const signatureOffset = hashedEnd + 2 + unhashedLength;
-  if (signatureOffset + 2 > packet.length) return { status: "invalid", format: "gpgsig", algorithm, reason: "truncated OpenPGP unhashed subpackets" };
-  const digestPrefix = packet.subarray(0, hashedEnd);
-  const trailer = Buffer.alloc(6);
-  trailer[0] = 4; trailer[1] = 0xff; trailer.writeUInt32BE(digestPrefix.length, 2);
-  const signedBytes = Buffer.concat([commit, digestPrefix, trailer]);
-  const digest = createHash(hashAlgorithm.node).update(signedBytes).digest();
-  if (packet[signatureOffset] !== digest[0] || packet[signatureOffset + 1] !== digest[1]) return { status: "invalid", format: "gpgsig", algorithm, reason: "OpenPGP digest prefix mismatch" };
-  const mpi = readMpi(packet, signatureOffset + 2);
-  if (mpi.next !== packet.length) return { status: "invalid", format: "gpgsig", algorithm, reason: "trailing OpenPGP signature data" };
-  if (!keys.length) return { status: "unsupported", format: "gpgsig", algorithm, reason: "no public key policy" };
-  for (const material of keys) {
-    try {
-      const key = typeof material === "string" ? createPublicKey(material) : material;
-      const signature = Buffer.alloc(rsaWidth(key, mpi.value));
-      if (mpi.value.length > signature.length) continue;
-      mpi.value.copy(signature, signature.length - mpi.value.length);
-      if (cryptoVerify(hashAlgorithm.node, signedBytes, key, signature)) return { status: "valid", format: "gpgsig", algorithm };
-    } catch { /* try the next key */ }
+function openPgpSignature(value: string, commit: Buffer, policy: GitSignaturePolicy): GitSignatureResult {
+  const packet = readOpenPgpPacket(decodeOpenPgpArmor(value));
+  if (packet[0] !== 4) return { status: "unsupported", format: "gpgsig", reason: "OpenPGP signature version is unsupported" };
+  if (packet.length < 10) throw new Error("truncated OpenPGP signature");
+  if (packet[1] !== 0) return { status: "unsupported", format: "gpgsig", reason: "OpenPGP signature type is unsupported" };
+  const signer = openPgpSigners[packet[2]!];
+  const hash = openPgpHashes[packet[3]!];
+  if (!signer || !hash) return { status: "unsupported", format: "gpgsig", reason: "OpenPGP signature algorithm is unsupported" };
+  const algorithm = signer + "-" + hash;
+  const hashedEnd = 6 + packet.readUInt16BE(4);
+  if (hashedEnd + 2 > packet.length) throw new Error("truncated OpenPGP hashed subpackets");
+  const signatureOffset = hashedEnd + 2 + packet.readUInt16BE(hashedEnd);
+  if (signatureOffset + 2 > packet.length) throw new Error("truncated OpenPGP unhashed subpackets");
+  if (!checkOpenPgpSubpackets(packet.subarray(6, hashedEnd)) || !checkOpenPgpSubpackets(packet.subarray(hashedEnd + 2, signatureOffset))) {
+    return { status: "unsupported", format: "gpgsig", algorithm, reason: "unsupported critical OpenPGP subpacket" };
   }
-  return { status: "invalid", format: "gpgsig", algorithm, reason: "OpenPGP signature verification failed" };
+  const trailer = Buffer.alloc(6);
+  trailer[0] = 4; trailer[1] = 0xff; trailer.writeUInt32BE(hashedEnd, 2);
+  const signedBytes = Buffer.concat([commit, packet.subarray(0, hashedEnd), trailer]);
+  const digest = createHash(hash).update(signedBytes).digest();
+  if (!digest.subarray(0, 2).equals(packet.subarray(signatureOffset, signatureOffset + 2))) {
+    return { status: "invalid", format: "gpgsig", algorithm, reason: "OpenPGP digest prefix mismatch" };
+  }
+  const signature = openPgpSignatureBytes(packet.subarray(signatureOffset + 2), signer);
+  return checkWithTrustedKeys(policy, "gpgsig", algorithm, key => {
+    if (signer === "rsa") {
+      if (key.asymmetricKeyType !== "rsa") return false;
+      const modulus = key.export({ format: "jwk" }).n;
+      return !!modulus && cryptoVerify(hash, signedBytes, key, leftPad(signature, Buffer.from(modulus, "base64url").length));
+    }
+    if (signer === "ecdsa-p256") {
+      return key.asymmetricKeyType === "ec" && key.export({ format: "jwk" }).crv === "P-256"
+        && cryptoVerify(hash, signedBytes, { key, dsaEncoding: "ieee-p1363" }, signature);
+    }
+    return key.asymmetricKeyType === "ed25519" && cryptoVerify(null, digest, key, signature);
+  });
 }
 
 class DefaultGitSignatureVerifier implements GitSignatureVerifier {
@@ -306,7 +275,7 @@ class DefaultGitSignatureVerifier implements GitSignatureVerifier {
       if (value.startsWith("-----BEGIN ") && !value.startsWith("-----BEGIN PGP SIGNATURE-----")) {
         return { status: "unsupported", format, reason: "unsupported Git signature format" };
       }
-      return openPgpSignature(value, unsigned, policy.publicKeys ?? [], policy);
+      return openPgpSignature(value, unsigned, policy);
     } catch (error) {
       return { status: "invalid", format, reason: error instanceof Error ? error.message : "malformed Git signature" };
     }

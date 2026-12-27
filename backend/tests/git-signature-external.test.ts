@@ -54,3 +54,46 @@ if (git && signer) test("verifies native Git SSH signatures in SHA-1 and SHA-256
     await rm(root, { recursive: true, force: true, maxRetries: 3 });
   }
 });
+
+const gpgInGit = git && join(dirname(git), "../../usr/bin/gpg.exe");
+const gpg = gpgInGit && existsSync(gpgInGit) ? gpgInGit : Bun.which("gpg");
+const confInGit = gpg && join(dirname(gpg), "gpgconf.exe");
+const gpgconf = confInGit && existsSync(confInGit) ? confInGit : Bun.which("gpgconf");
+
+if (gpg && gpgconf) test("verifies GnuPG Ed25519Legacy and ECDSA P-256 signatures over Git commit bytes", { timeout: 120_000 }, async () => {
+  const root = await mkdtemp(join(tmpdir(), "mao-pgp-"));
+  const env = {
+    PATH: dirname(gpg) + (process.platform === "win32" ? ";" : ":") + (process.env.PATH ?? process.env.Path ?? ""),
+    SystemRoot: process.env.SystemRoot, TEMP: root, TMP: root, HOME: root, USERPROFILE: root, GNUPGHOME: root,
+  };
+  const run = (exe: string, args: string[], stdin?: Buffer) => {
+    const child = Bun.spawnSync([exe, "--homedir", ".", ...args], { cwd: root, env, stdin: stdin ?? "ignore", stdout: "pipe", stderr: "pipe", windowsHide: true, timeout: 20_000 });
+    if (child.exitCode !== 0) throw new Error(Buffer.from(child.stderr).toString());
+    return Buffer.from(child.stdout).toString("utf8");
+  };
+  const options = ["--batch", "--no-options", "--pinentry-mode", "loopback", "--passphrase", ""];
+  try {
+    const headers = "tree " + "a".repeat(40) + "\nauthor Test <test@example.invalid> 0 +0000\ncommitter Test <test@example.invalid> 0 +0000";
+    const message = "\n\nSigned using GnuPG\n";
+    for (const [curve, algorithm] of [["ed25519", "eddsa-legacy-sha256"], ["nistp256", "ecdsa-p256-sha256"]] as const) {
+      const uid = curve + "@example.invalid";
+      run(gpg, [...options, "--quick-generate-key", uid, curve, "sign", "0"]);
+      const list = run(gpg, ["--batch", "--with-colons", "--with-key-data", "--list-keys", uid]);
+      const point = Buffer.from(/^pkd:1:\d+:([0-9A-Fa-f]+):/m.exec(list)?.[1] ?? "", "hex");
+      expect(point.length).toBe(curve === "ed25519" ? 33 : 65);
+      const x = point.subarray(1, 33).toString("base64url");
+      const jwk = curve === "ed25519" ? { kty: "OKP", crv: "Ed25519", x }
+        : { kty: "EC", crv: "P-256", x, y: point.subarray(33).toString("base64url") };
+      const publicKey = createPublicKey({ format: "jwk", key: jwk });
+      const armor = run(gpg, [...options, "--armor", "--digest-algo", "SHA256", "--local-user", uid, "--detach-sign"], Buffer.from(headers + message)).trim().replace(/\r\n/g, "\n");
+      const body = Buffer.from(headers + "\ngpgsig " + armor.replaceAll("\n", "\n ") + message);
+      const verifier = createGitSignatureVerifier();
+      const policy = { required: true, publicKeys: [publicKey] };
+      expect(await verifier.verify({ body, headers: [] }, policy)).toMatchObject({ status: "valid", format: "gpgsig", algorithm });
+      expect((await verifier.verify({ body: Buffer.concat([body, Buffer.from("tamper")]), headers: [] }, policy)).status).toBe("invalid");
+    }
+  } finally {
+    try { run(gpgconf, ["--kill", "gpg-agent"]); }
+    finally { await rm(root, { recursive: true, force: true, maxRetries: 5 }); }
+  }
+});

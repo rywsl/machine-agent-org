@@ -685,17 +685,18 @@ export class MachineDevelopment {
     if (op === "machine.responsibility.assign_backup") {
       this.requireForeman(actor);
       const backupActor = args.backupActor === undefined ? actor.id : detail(args.backupActor, 192, "需要备用 Foreman 编号");
-      if (backupActor === "machine-supervisor") {
-        machineFailure("MACHINE_RESPONSIBILITY_BACKUP_INVALID", "不能将内部 supervisor 指定为备用责任人", {
+      if (backupActor === "machine-supervisor" || !machineIdentifier(backupActor)) {
+        machineFailure("MACHINE_RESPONSIBILITY_BACKUP_INVALID", "备用责任人编号无效或不能使用内部 supervisor", {
           action: "machine.responsibility.assign_backup",
-          reason: "backup_owner_internal_actor",
+          reason: backupActor === "machine-supervisor" ? "backup_owner_internal_actor" : "backup_owner_identifier_invalid",
         });
       }
       const backupContext = args.backupContext === undefined ? `business:${systemId}` : detail(args.backupContext, 192, "需要备用责任人上下文");
-      if (backupContext !== `business:${systemId}` && !backupContext.startsWith(`business:${systemId}:`)) {
+      if (!machineIdentifier(backupContext)
+        || backupContext !== `business:${systemId}` && !backupContext.startsWith(`business:${systemId}:`)) {
         machineFailure("MACHINE_RESPONSIBILITY_BACKUP_INVALID", "备用责任人必须属于当前业务系统", {
           action: "machine.responsibility.assign_backup",
-          reason: "backup_owner_out_of_scope",
+          reason: !machineIdentifier(backupContext) ? "backup_owner_context_invalid" : "backup_owner_out_of_scope",
         });
       }
       state.backupOwner = lifecycleContext({ role: "foreman", id: backupActor }, backupContext, machineId);

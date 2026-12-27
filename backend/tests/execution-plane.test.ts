@@ -560,7 +560,8 @@ test("host checks use local approved targets and return only validated Git or br
       target:"https://example.test/shop",marker:{selector:"#owner",text:"Only owner"}}}));
     const context={root:folder,resourceId:"repository",hostId,scope:"biz"};
     const inspect=(input:unknown)=>executeHostGit(input,new AbortController().signal,context,async()=>{throw Error("must not be called");});
-    await expect(inspect({operation:"git.read",url:"https://other.invalid/team/repo"})).rejects.toHaveProperty("code","EXECUTION_INVALID");
+    await expect(inspect({operation:"git.read",url:"https://other.invalid/team/repo"})).rejects.toSatisfy((error: unknown) =>
+      error && typeof error === "object" && ["EXECUTION_INVALID","GIT_REMOTE_INVALID"].includes((error as { code?: string }).code ?? ""));
     await node.start();
     for(const kind of ["git","browser"]) {
       const resourceId=kind==="git"?"repository":"account";

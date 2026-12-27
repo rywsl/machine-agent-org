@@ -32,6 +32,9 @@ type Configuration = {
 const notFound=()=>new Response(null,{status:404});
 const json=(value:unknown,status=200)=>Response.json(value,{status,headers:{"cache-control":"no-store"}});
 export const managementPath=/^\/api\/v1\/(?:hosts|nodes|resource-bindings|capabilities|allocations|checkpoints|resources|revisions|workspaces|conflicts|lineage|effects|releases|recovery|git)(?:\/|$)/;
+/** Cluster relay operations can be authenticated by the projection token and
+ * therefore remain reachable when the caller is not an admin. */
+export const managementCapabilityRelayPath=/^\/api\/(?:v1|async)\/capabilities\/(?:relay|reconcile|lease\/(?:acquire|renew|release))$/;
 // Native pack processing and delegated transfers can be idle while awaiting
 // the remote receipt. Bound the idle time even before authentication completes.
 export const gitRequestPath=/^\/(?:api\/v1\/git\/[a-z-]+|git\/(?:oauth\/[a-z0-9_-]+\/callback|[a-z0-9_-]+\.git\/(?:info\/refs|git-receive-pack|git-upload-pack)))$/;
@@ -206,7 +209,7 @@ export class ManagementPlane {
     return (await this.execution()).upgrade(request,server);
   }
   async admin(request:Request,allowed:boolean) {
-    const capabilityRelay = /^\/api\/(?:v1|async)\/capabilities\/(?:relay|lease\/(?:acquire|renew|release))$/.test(new URL(request.url).pathname);
+    const capabilityRelay = managementCapabilityRelayPath.test(new URL(request.url).pathname);
     if((!allowed && !capabilityRelay) || request.headers.has("x-mao-host") || /^Node /i.test(request.headers.get("authorization")??""))return json({code:"FORBIDDEN_ROLE"},403);
     try {
       const {resources,db,ledger,plane,git,capabilities}=await this.start();

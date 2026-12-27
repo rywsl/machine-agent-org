@@ -668,6 +668,7 @@ export class MachineDevelopment {
       const event: ConfigurationTaskEvent = {
         type: type as ConfigurationTaskEvent["type"],
         actor: lifecycleContext(actor, task.accountableOwner.context, machineId),
+        expectedEpoch: Number(args.expectedEpoch),
         ...(args.at !== undefined && { at: detail(args.at, 64, "事件时间无效") }),
         ...(type === "approve" && { revision: detail(args.revision, 192, "需要配置修订编号") }),
         ...(type === "publish" && { releaseId: detail(args.releaseId, 192, "需要发布编号") }),

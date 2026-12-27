@@ -282,7 +282,7 @@ function capabilityEntries(locale: PlatformLocale, library = prompts): Capabilit
     machine("machine.instance.restart","write","systemId machineId requestId expectedGeneration","","machine.instance.inspect"),
     machine("machine.lifecycle.inspect","read"),
     machine("machine.lifecycle.create","write","systemId machineId taskId claimBy progressBy totalDeadline","mode context incidentId evidence","machine.lifecycle.inspect"),
-    machine("machine.lifecycle.transition","write","systemId machineId type","at revision releaseId reason targetActor targetContext","machine.lifecycle.inspect"),
+    machine("machine.lifecycle.transition","write","systemId machineId type expectedEpoch","at revision releaseId reason targetActor targetContext","machine.lifecycle.inspect"),
     machine("machine.runtime.inspect","read"),
     machine("machine.runtime.create","write","systemId machineId kind totalDeadline","runtimeId context configurationRef releaseId","machine.runtime.inspect"),
     machine("machine.runtime.transition","write","systemId machineId type expectedGeneration","at configurationRef releaseId incidentId reason targetActor targetContext","machine.runtime.inspect"),

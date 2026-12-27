@@ -31,14 +31,14 @@ export type ConfigurationTask = {
 };
 
 export type ConfigurationTaskEvent =
-  | { type: "start"; actor: LifecycleOwner; at?: string }
-  | { type: "begin_testing"; actor: LifecycleOwner; at?: string }
-  | { type: "approve"; actor: LifecycleOwner; at?: string; revision: string }
-  | { type: "publish"; actor: LifecycleOwner; at?: string; releaseId: string }
-  | { type: "fail"; actor: LifecycleOwner; at?: string; reason: string }
-  | { type: "reconfigure"; actor: LifecycleOwner; at?: string; reason: string }
-  | { type: "retire"; actor: LifecycleOwner; at?: string; reason?: string }
-  | { type: "handoff"; actor: LifecycleOwner; target: LifecycleOwner; at?: string; reason: string };
+  | { type: "start"; actor: LifecycleOwner; expectedEpoch: number; at?: string }
+  | { type: "begin_testing"; actor: LifecycleOwner; expectedEpoch: number; at?: string }
+  | { type: "approve"; actor: LifecycleOwner; expectedEpoch: number; at?: string; revision: string }
+  | { type: "publish"; actor: LifecycleOwner; expectedEpoch: number; at?: string; releaseId: string }
+  | { type: "fail"; actor: LifecycleOwner; expectedEpoch: number; at?: string; reason: string }
+  | { type: "reconfigure"; actor: LifecycleOwner; expectedEpoch: number; at?: string; reason: string }
+  | { type: "retire"; actor: LifecycleOwner; expectedEpoch: number; at?: string; reason?: string }
+  | { type: "handoff"; actor: LifecycleOwner; expectedEpoch: number; target: LifecycleOwner; at?: string; reason: string };
 
 /** Common runtime lifecycle for every Machine-backed capability.  Web,
  * desktop, Inside and application-MCP adapters use the same contract even
@@ -171,7 +171,8 @@ export function configurationTaskRef(task: Pick<ConfigurationTask, "id" | "machi
 export function transitionConfigurationTask(task: ConfigurationTask, event: ConfigurationTaskEvent): ConfigurationTask {
   if (!statuses.has(task.status) || !owner(task.accountableOwner) || !Number.isSafeInteger(task.epoch) || task.epoch < 0
     || !instant(task.claimBy) || !instant(task.progressBy) || !instant(task.nextWakeAt) || !instant(task.totalDeadline)) invalid("task_state");
-  if (!owner(event.actor) || !instant(event.at ?? task.nextWakeAt)) invalid("event_fields");
+  if (!owner(event.actor) || !Number.isSafeInteger(event.expectedEpoch) || event.expectedEpoch !== task.epoch
+    || !instant(event.at ?? task.nextWakeAt)) invalid("event_fields");
   if (event.type !== "handoff" && !actorCanOperate(task, event.actor)) invalid("actor_not_accountable");
   if (event.type === "handoff" && !actorCanOperate(task, event.actor)) invalid("handoff_actor_not_accountable");
   const next = event.type === "handoff" ? task.status : transitions[task.status][event.type];
@@ -194,7 +195,7 @@ export function transitionConfigurationTask(task: ConfigurationTask, event: Conf
   if (event.type === "approve" && !identifier(event.revision)) invalid("revision");
   if (event.type === "publish" && !identifier(event.releaseId)) invalid("release_id");
   const advancesEpoch = event.type === "reconfigure"
-    || event.type === "start" && task.status === "failed";
+    || event.type === "start" && (task.status === "failed" || task.status === "reconfigure_required");
   return { ...task, status: next, nextWakeAt: task.progressBy,
     ...(advancesEpoch && { epoch: task.epoch + 1 }),
     ...(event.type === "reconfigure" && { executor: undefined, writer: undefined }),

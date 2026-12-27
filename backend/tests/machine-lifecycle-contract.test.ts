@@ -26,21 +26,21 @@ test("configuration tasks keep a bounded lifecycle and only publish approved rev
   expect(task.status).toBe("draft");
   expect(lifecycleReadyForProduction(task)).toBe(false);
   const initialRef = configurationTaskRef(task);
-  task = transitionConfigurationTask(task, { type: "start", actor: operator, at: times.claimBy });
-  task = transitionConfigurationTask(task, { type: "begin_testing", actor: operator, at: times.progressBy });
-  task = transitionConfigurationTask(task, { type: "approve", actor: operator, revision: "revision-7", at: times.progressBy });
+  task = transitionConfigurationTask(task, { type: "start", actor: operator, expectedEpoch: task.epoch, at: times.claimBy });
+  task = transitionConfigurationTask(task, { type: "begin_testing", actor: operator, expectedEpoch: task.epoch, at: times.progressBy });
+  task = transitionConfigurationTask(task, { type: "approve", actor: operator, expectedEpoch: task.epoch, revision: "revision-7", at: times.progressBy });
   expect(lifecycleReadyForProduction(task)).toBe(false);
-  task = transitionConfigurationTask(task, { type: "publish", actor: operator, releaseId: "release-7", at: times.progressBy });
+  task = transitionConfigurationTask(task, { type: "publish", actor: operator, expectedEpoch: task.epoch, releaseId: "release-7", at: times.progressBy });
   expect(lifecycleReadyForProduction(task)).toBe(true);
   expect(configurationTaskRef(task)).toBe(initialRef);
 });
 
 test("operator configuration failures hand off to the business Foreman with a new epoch", () => {
   let task = createConfigurationTask({ id: "config-2", machineId: "machine-orders", owner: operator, ...times });
-  task = transitionConfigurationTask(task, { type: "start", actor: operator, at: times.claimBy });
-  task = transitionConfigurationTask(task, { type: "fail", actor: operator, reason: "mcp_changed", at: times.progressBy });
+  task = transitionConfigurationTask(task, { type: "start", actor: operator, expectedEpoch: task.epoch, at: times.claimBy });
+  task = transitionConfigurationTask(task, { type: "fail", actor: operator, expectedEpoch: task.epoch, reason: "mcp_changed", at: times.progressBy });
   const previousEpoch = task.epoch;
-  task = transitionConfigurationTask(task, { type: "handoff", actor: operator, target: foreman, reason: "operator_unresolved", at: times.progressBy });
+  task = transitionConfigurationTask(task, { type: "handoff", actor: operator, expectedEpoch: task.epoch, target: foreman, reason: "operator_unresolved", at: times.progressBy });
   expect(task.accountableOwner).toEqual(foreman);
   expect(task.epoch).toBe(previousEpoch + 1);
   expect(task.executor).toBeUndefined();
@@ -50,19 +50,19 @@ test("operator configuration failures hand off to the business Foreman with a ne
 
 test("configuration retries and reconfiguration advance the responsibility epoch", () => {
   let failed = createConfigurationTask({ id: "config-retry", machineId: "machine-orders", owner: operator, ...times });
-  failed = transitionConfigurationTask(failed, { type: "start", actor: operator, at: times.claimBy });
-  failed = transitionConfigurationTask(failed, { type: "fail", actor: operator, reason: "probe_failed", at: times.progressBy });
+  failed = transitionConfigurationTask(failed, { type: "start", actor: operator, expectedEpoch: failed.epoch, at: times.claimBy });
+  failed = transitionConfigurationTask(failed, { type: "fail", actor: operator, expectedEpoch: failed.epoch, reason: "probe_failed", at: times.progressBy });
   const failedEpoch = failed.epoch;
-  failed = transitionConfigurationTask(failed, { type: "start", actor: operator, at: times.progressBy });
+  failed = transitionConfigurationTask(failed, { type: "start", actor: operator, expectedEpoch: failed.epoch, at: times.progressBy });
   expect(failed.epoch).toBe(failedEpoch + 1);
 
   let reconfigure = createConfigurationTask({ id: "config-reconfigure", machineId: "machine-orders", owner: operator, ...times });
-  reconfigure = transitionConfigurationTask(reconfigure, { type: "start", actor: operator, at: times.claimBy });
-  reconfigure = transitionConfigurationTask(reconfigure, { type: "reconfigure", actor: operator, reason: "schema_changed", at: times.progressBy });
+  reconfigure = transitionConfigurationTask(reconfigure, { type: "start", actor: operator, expectedEpoch: reconfigure.epoch, at: times.claimBy });
+  reconfigure = transitionConfigurationTask(reconfigure, { type: "reconfigure", actor: operator, expectedEpoch: reconfigure.epoch, reason: "schema_changed", at: times.progressBy });
   expect(reconfigure.epoch).toBe(1);
   expect(reconfigure.executor).toBeUndefined();
-  reconfigure = transitionConfigurationTask(reconfigure, { type: "start", actor: operator, at: times.progressBy });
-  expect(reconfigure.epoch).toBe(1);
+  reconfigure = transitionConfigurationTask(reconfigure, { type: "start", actor: operator, expectedEpoch: reconfigure.epoch, at: times.progressBy });
+  expect(reconfigure.epoch).toBe(2);
   expect(reconfigure.executor).toEqual(operator);
 });
 
@@ -72,23 +72,23 @@ test("a Foreman-authored task cannot be handed to an Operator and expired deadli
     try { fn(); } catch (error) { return (error as { code?: string }).code; }
     return undefined;
   };
-  expect(codeOf(() => transitionConfigurationTask(task, { type: "start", actor: operator, at: times.claimBy }))).toBe("MACHINE_CONFIGURATION_INVALID");
-  expect(codeOf(() => transitionConfigurationTask(task, { type: "start", actor: foreman, at: "2026-12-26T01:01:00.000Z" }))).toBe("MACHINE_CONFIGURATION_INVALID");
-  expect(codeOf(() => transitionConfigurationTask(task, { type: "handoff", actor: foreman, target: operator, reason: "delegate", at: times.claimBy }))).toBe("MACHINE_CONFIGURATION_INVALID");
+  expect(codeOf(() => transitionConfigurationTask(task, { type: "start", actor: operator, expectedEpoch: task.epoch, at: times.claimBy }))).toBe("MACHINE_CONFIGURATION_INVALID");
+  expect(codeOf(() => transitionConfigurationTask(task, { type: "start", actor: foreman, expectedEpoch: task.epoch, at: "2026-12-26T01:01:00.000Z" }))).toBe("MACHINE_CONFIGURATION_INVALID");
+  expect(codeOf(() => transitionConfigurationTask(task, { type: "handoff", actor: foreman, expectedEpoch: task.epoch, target: operator, reason: "delegate", at: times.claimBy }))).toBe("MACHINE_CONFIGURATION_INVALID");
 });
 
 test("published and retired configuration tasks cannot reopen accountability through handoff", () => {
   let published = createConfigurationTask({ id: "config-terminal-published", machineId: "machine-orders", owner: foreman, ...times });
-  published = transitionConfigurationTask(published, { type: "start", actor: foreman, at: times.claimBy });
-  published = transitionConfigurationTask(published, { type: "begin_testing", actor: foreman, at: times.progressBy });
-  published = transitionConfigurationTask(published, { type: "approve", actor: foreman, revision: "revision-terminal", at: times.progressBy });
-  published = transitionConfigurationTask(published, { type: "publish", actor: foreman, releaseId: "release-terminal", at: times.progressBy });
-  expect(() => transitionConfigurationTask(published, { type: "handoff", actor: foreman, target: foreman, reason: "late", at: times.progressBy }))
+  published = transitionConfigurationTask(published, { type: "start", actor: foreman, expectedEpoch: published.epoch, at: times.claimBy });
+  published = transitionConfigurationTask(published, { type: "begin_testing", actor: foreman, expectedEpoch: published.epoch, at: times.progressBy });
+  published = transitionConfigurationTask(published, { type: "approve", actor: foreman, expectedEpoch: published.epoch, revision: "revision-terminal", at: times.progressBy });
+  published = transitionConfigurationTask(published, { type: "publish", actor: foreman, expectedEpoch: published.epoch, releaseId: "release-terminal", at: times.progressBy });
+  expect(() => transitionConfigurationTask(published, { type: "handoff", actor: foreman, expectedEpoch: published.epoch, target: foreman, reason: "late", at: times.progressBy }))
     .toThrow();
 
   let retired = createConfigurationTask({ id: "config-terminal-retired", machineId: "machine-orders", owner: foreman, ...times });
-  retired = transitionConfigurationTask(retired, { type: "retire", actor: foreman, reason: "superseded", at: times.claimBy });
-  expect(() => transitionConfigurationTask(retired, { type: "handoff", actor: foreman, target: foreman, reason: "late", at: times.progressBy }))
+  retired = transitionConfigurationTask(retired, { type: "retire", actor: foreman, expectedEpoch: retired.epoch, reason: "superseded", at: times.claimBy });
+  expect(() => transitionConfigurationTask(retired, { type: "handoff", actor: foreman, expectedEpoch: retired.epoch, target: foreman, reason: "late", at: times.progressBy }))
     .toThrow();
 });
 

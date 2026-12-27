@@ -592,10 +592,10 @@ test("Machine configuration tasks persist through the lifecycle API and bind the
     }, foreman);
     await expect(service.execute("machine.dev.publish", { ...args, commit: committed.commit }, foreman))
       .rejects.toHaveProperty("code", "MACHINE_CONFIGURATION_REQUIRED");
-    await service.execute("machine.lifecycle.transition", { ...args, type: "start", at: at(10) }, foreman);
-    await service.execute("machine.lifecycle.transition", { ...args, type: "begin_testing", at: at(20) }, foreman);
-    await service.execute("machine.lifecycle.transition", { ...args, type: "approve", revision: committed.commit, at: at(20) }, foreman);
-    await service.execute("machine.lifecycle.transition", { ...args, type: "publish", releaseId: "release-lifecycle-1", at: at(20) }, foreman);
+    await service.execute("machine.lifecycle.transition", { ...args, type: "start", expectedEpoch: 0, at: at(10) }, foreman);
+    await service.execute("machine.lifecycle.transition", { ...args, type: "begin_testing", expectedEpoch: 0, at: at(20) }, foreman);
+    await service.execute("machine.lifecycle.transition", { ...args, type: "approve", expectedEpoch: 0, revision: committed.commit, at: at(20) }, foreman);
+    await service.execute("machine.lifecycle.transition", { ...args, type: "publish", expectedEpoch: 0, releaseId: "release-lifecycle-1", at: at(20) }, foreman);
     const published = await service.execute("machine.dev.publish", { ...args, commit: committed.commit }, foreman) as MachineDevelopmentRecord;
     expect(published.state.active?.id).toBe("release-lifecycle-1");
     expect(published.state.active?.configurationTaskRef).toMatch(/^sha256:[0-9a-f]{64}$/);

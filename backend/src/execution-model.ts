@@ -4,6 +4,7 @@ import type { HostOperation } from "./host-service";
 import type { MachinePortability, MachineReplica, Placement } from "./execution-portability";
 import { FactoryError } from "./legacy/errors";
 import { canonicalBytes, digestBytes } from "./legacy/foundation";
+import { gitRuntimeStatus } from "./git-runtime";
 
 export const executionProtocol = "mao.execution/1";
 export const executionVersion = "1.1";
@@ -44,7 +45,7 @@ function ids(input: unknown) {
 export type Gpu = { id: string; memoryMiB: number; backend: string };
 export type OwnerResource = {
   resourceId:string; scope:string; action:"git.read"|"git.fetch"|"git.push"|"browser.check"|"browser.operator"|"harness.chat"|"harness.operator"|"harness.login"; ownerVersion:string;
-  git?:{repoId:string;branch:string;login:"manager"|"ssh-agent"|"deploy-key";deploy?:import("./host-git-protocol").DeployTarget};
+  git?:{repoId:string;branch:string;login:"manager"|"token"|"ssh-agent"|"deploy-key";deploy?:import("./host-git-protocol").DeployTarget};
 };
 export type Capacity = {
   ownerResources?:OwnerResource[];
@@ -125,7 +126,16 @@ export const assigned: TaskState[] = ["allocated","preparing","running","pausing
 export const terminal: TaskState[] = ["cancelled","failed","completed","result_unknown"];
 export const reserved=(task:Allocation)=>assigned.includes(task.state)||!!task.hold;
 
-export function localCapacity(): Capacity {
+const legacyGitExecutable = /^executable\.(?:git(?:-[\w-]+)?|ssh(?:-agent|-add|-keygen|-keyscan)?)(?:\.exe)?$/i;
+
+export function localCapacity(configured?: Capacity): Capacity {
+  const builtIn = gitRuntimeStatus().capabilities;
+  if (configured) {
+    const value = capacity(configured);
+    // A capacity file cannot invent a transport or hide the installed implementation.
+    const custom = value.capabilities.filter(name => !/^capability\.git-(?:core|http|ssh)$/.test(name));
+    return { ...value, capabilities: ids([...custom, ...builtIn]) };
+  }
   const api = os as typeof os & { availableParallelism():number; totalmem():number };
   // Git is provided by the built-in TypeScript engine. It must not be inferred
   // from PATH because production images intentionally omit native Git.
@@ -133,9 +143,7 @@ export function localCapacity(): Capacity {
     "cas.verify",
     "machine.bun",
     "machine.checkpoint.v1",
-    "capability.git-core",
-    "capability.git-http",
-    "capability.git-ssh",
+    ...builtIn,
   ];
   for (const name of ["podman","kiri","chromium","google-chrome","chrome","codex","claude","kimi","qwen","agy","pi","dsh-acp","zcode"]) {
     if (Bun.which(name)) capabilities.push("executable." + name);
@@ -168,7 +176,7 @@ export function capacity(input: unknown): Capacity {
       requireExecution((item.action==="git.fetch"||item.action==="git.push")&&record(git)&&Object.keys(git).length===(git.login==="deploy-key"?4:3)
         &&typeof git.repoId==="string"&&/^[a-z0-9][a-z0-9_-]{0,95}$/.test(git.repoId)
         &&typeof git.branch==="string"&&/^[a-zA-Z0-9][a-zA-Z0-9_./-]{0,159}$/.test(git.branch)
-        &&(git.login==="manager"||git.login==="ssh-agent"||git.login==="deploy-key"));
+        &&(git.login==="manager"||git.login==="token"||git.login==="ssh-agent"||git.login==="deploy-key"));
       result.git={repoId:git.repoId,branch:git.branch,login:git.login};
       if(git.login==="deploy-key"){
         const deploy=git.deploy;
@@ -179,7 +187,9 @@ export function capacity(input: unknown): Capacity {
     return result;
   });
   requireExecution(new Set(ownerResources.map(item=>item.resourceId)).size===ownerResources.length);
-  return { cpu:positive(input.cpu,65536), memoryMiB:positive(input.memoryMiB), capabilities:ids(input.capabilities),
+  // Inbound reports are about the remote host. Never add this process's built-ins.
+  return { cpu:positive(input.cpu,65536), memoryMiB:positive(input.memoryMiB),
+    capabilities:ids(input.capabilities).filter(name => !legacyGitExecutable.test(name)),
     ...(input.ownerResources!==undefined&&{ownerResources}),
     platform:executionId(input.platform), arch:executionId(input.arch), bun:executionId(input.bun),
     speed:fraction(input.speed), bandwidth:fraction(input.bandwidth), cache:input.cache.map(digest), gpus };
@@ -196,7 +206,7 @@ export async function configuredCapacity(path?:string):Promise<Capacity|undefine
     delete value.ownerResources;
     value.capabilities=value.capabilities.filter(name=>!name.startsWith("host.")
       &&name!=="cas.snapshot"&&name!=="cas.verify.offline.1");
-    return value;
+    return localCapacity(value);
   } catch {
     throw new FactoryError("NODE_CAPACITY_INVALID","请检查 MAO_NODE_CAPABILITIES 指定的节点容量文件");
   }

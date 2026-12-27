@@ -285,7 +285,7 @@ export class ExecutionLedger {
     const create=async(tx:DB)=>{for(const sql of schema)await tx.exec(sql);};
     if(db.dialect==="sqlite")await db.transaction(create);
     else await create(db);
-    const entry=localEntry(this.localId,hostname(),capacity(this.options.localCapacity??localCapacity()));
+    const entry=localEntry(this.localId,hostname(),localCapacity(this.options.localCapacity));
     delete entry.host.capability.ownerResources;
     if(this.options.mode==="ha"&&this.options.localResources)
       entry.host.capability.ownerResources=nativeHarnessApprovals(this.options.localResources,this.localId);
@@ -479,12 +479,12 @@ export class ExecutionLedger {
       if(native) {
         const next=nativeHarnessApprovals(native,this.localId);
         const prior=entry.host.capability.ownerResources??[];
-        const value=cap?capacity(cap):entry.host.capability;
+        const value=cap?localCapacity(cap):entry.host.capability;
         entry.host.capability={...value,ownerResources:next};
         if(hash(prior)!==hash(next))await this.withdrawMissing(tx,entry.host);
         if(cap)await recheckOffers(tx,entry.host);
       } else if (cap) {
-        const next=capacity(cap);
+        const next=entry.host.local&&owner.hostId===this.localId?localCapacity(cap):capacity(cap);
         const prior=entry.host.capability;
         if(next.ownerResources!==undefined||prior.ownerResources!==undefined) {
           authorize(report&&next.ownerResources&&proof(entry.publicKey,

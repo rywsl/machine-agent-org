@@ -125,7 +125,7 @@ export class ExecutionPlane {
       },
       checkpoint:(authority,bytes)=>this.checkpoint(authority,bytes),
       output:(authority,bytes)=>this.output(authority,bytes),
-    },()=>options.localCapacity??localCapacity());
+    },()=>localCapacity(options.localCapacity));
   }
   private get remote() {return this.options.mode==="distributed"||this.options.mode==="ha";}
   get commands(){return this.options.commands;}

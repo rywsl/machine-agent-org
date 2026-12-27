@@ -19,6 +19,7 @@ import { projectCredentialName } from "./operator";
 import { VaultStore } from "./vault";
 import { CliUsageError, isStationFlag, isStationScope, runStationCli, stationCommands, stationErrorExit, stationUsage } from "./station-cli";
 import { selectedContainerProvider } from "../runtime/selected";
+import { gitRuntimeStatus } from "./git-runtime";
 import { createStorageProviders, probeStorageStatus, storageStatus } from "./storage-factory";
 import { ProviderError, migrateStorage, resolveStorageProviderConfig } from "./storage";
 import { inspectRemoteObjectiveMigration } from "./remote-storage-preflight";
@@ -682,7 +683,7 @@ async function runCommand(argv: string[]): Promise<number> {
         }
         const provider = selectedContainerProvider();
         const health = await provider.ensureReady();
-        const result: Record<string, unknown> = { provider: provider.name, health };
+        const result: Record<string, unknown> = { provider: provider.name, health, git: gitRuntimeStatus() };
         if (image) {
           try {
             if (provider.name === "local") throw new Error("本机模式不运行容器镜像");

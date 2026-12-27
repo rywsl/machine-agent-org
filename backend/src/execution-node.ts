@@ -5,7 +5,7 @@ import { hostname } from "node:os";
 import { join, resolve } from "node:path";
 import { FactoryError } from "./legacy/errors";
 import { canonicalBytes, digestBytes, randomUuid, SystemClock } from "./legacy/foundation";
-import { capacity, executionId, executionProtocol, executionVersion, frameLimit, heartbeatMs, localCapacity, record, requireExecution,
+import { executionId, executionProtocol, executionVersion, frameLimit, heartbeatMs, localCapacity, record, requireExecution,
   type Allocation, type Capacity, type ExecutionAuthority, type Owner } from "./execution-model";
 import { serviceCapability, type HostHandlers } from "./host-service";
 import { OwnerResources } from "./owner-resources";
@@ -59,7 +59,7 @@ export class ExecutionNode {
     this.offline=new OfflineJournal(this.root);
     const budget=TransferBudget.configured(process.env.MAO_NODE_TRANSFER_MIB_PER_SECOND);
     this.cache=new ExecutionCache(join(this.root,"cache"),options.cacheBytes,new ChunkSlots(budget));
-    this.cap=capacity(options.capability??localCapacity());
+    this.cap=localCapacity(options.capability);
     delete this.cap.ownerResources;
     if(!this.cap.capabilities.includes(offlineCapability)) this.cap.capabilities.push(offlineCapability);
     this.services={...options.services};

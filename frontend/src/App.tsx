@@ -134,6 +134,7 @@ import type {
   WorkareaDeletionScope,
 } from "./types";
 import { t, formatMessage, type Locale, type TranslationKey } from "./i18n";
+import { interactiveInterfaceUrlLabel, safeInteractiveInterfaceUrl } from "./interactive-interface-link";
 import { LocaleContext } from "./locale";
 import { isLocale } from "../../shared/locales";
 import { improvementDecisionLabel, runTriggerLabel, statusLabel } from "./status-labels";
@@ -327,6 +328,7 @@ function GraphNodeCard({ data, selected }: NodeProps<FlowNode>): ReactElement {
           : display(metadata.brief, tr(locale, "由现有产线聚合"));
   const effectiveHarness = node.operatorBinding?.harnessRuntime ?? metadata.harness;
   const effectiveModel = node.operatorBinding?.effectiveModel ?? node.operatorBinding?.model ?? metadata.model;
+  const publicEndpoint = node.type === "interactive_interface" ? safeInteractiveInterfaceUrl(metadata.publicEndpoint) : undefined;
   return (
     <div className={`graph-node graph-node-${node.type} ${selected ? "is-selected" : ""}`}>
       <Handle type="target" position={Position.Left} className="flow-handle" />
@@ -350,6 +352,7 @@ function GraphNodeCard({ data, selected }: NodeProps<FlowNode>): ReactElement {
         {node.type === "workarea" && <span>{workareaActivity(metadata, locale)}</span>}
         {node.type === "interactive_interface" && <span>{display(metadata.binding_count, "interface bindings")}</span>}
       </div>
+      {publicEndpoint && <a className="node-public-link" href={publicEndpoint} target="_blank" rel="noopener noreferrer" aria-label={tr(locale, "打开交互界面")} onClick={(event) => event.stopPropagation()}>{tr(locale, "打开交互界面")}</a>}
       <Handle type="source" position={Position.Right} className="flow-handle" />
     </div>
   );
@@ -2694,6 +2697,7 @@ function NodeDetail({
   const auditAssetsForNode = operator ? inputAssets : machine ? auditAssets : [];
   const entityId = machine && node.production ? node.production.station.machineId : node.id;
   const production = node.production && graph.metadata?.productionView;
+  const publicEndpoint = node.type === "interactive_interface" ? safeInteractiveInterfaceUrl(metadata.publicEndpoint) : undefined;
   return (
     <aside className="detail-panel node-detail-panel">
       <button className="icon-button" onClick={onClose} aria-label={tr(locale, "关闭节点详情")}>
@@ -2720,6 +2724,15 @@ function NodeDetail({
         <strong>{statusLabel(node.status, locale)}</strong>
         {!production && <small>{statusLabel(metadata.recent_status, locale, tr(locale, "最近状态待观测"))}</small>}
       </div>
+      {node.type === "interactive_interface" && publicEndpoint && (
+        <section className="detail-section interactive-interface-entry">
+          <span className="eyebrow">{tr(locale, "交互界面入口")}</span>
+          <a className="interactive-interface-entry-link" href={publicEndpoint} target="_blank" rel="noopener noreferrer" aria-label={tr(locale, "打开交互界面")}>
+            <span>{tr(locale, "打开交互界面")}</span>
+            <small className="mono breakable">{interactiveInterfaceUrlLabel(publicEndpoint)}</small>
+          </a>
+        </section>
+      )}
       {production ? <ProductionDetails graph={graph} node={node} view={production} locale={locale} /> : <>
       <div className="context-line">
         <span>{tr(locale, "输入")}</span>

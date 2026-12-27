@@ -146,6 +146,7 @@
 | `apps/interactive-interface/tests/contracts.test.ts` | Next.js 交互界面生命周期、绑定身份和操作合同类型 |
 | `apps/interactive-interface/tests/routes.test.ts` | Next.js BFF snapshot、operations 路由的 no-store、输入校验和回执合同 |
 | `apps/interactive-interface/tests/components.test.ts` | Next.js 无偏好挂载 surface 的 manifest、可选 context capability、状态工具和回执工具 |
+| `frontend/tests/interactive-interface-link.test.ts` | 编排图交互界面公开入口的 HTTP(S) URL 校验与安全地址标签 |
 | `backend/tests/mcp2cli-ledger.test.ts` | mcp2cli 持久台账的 requestId 与 surface 幂等、并发 claim、跨节点仲裁 token/epoch fencing、late-claim 过期租约回收、server clock skew 拒绝、事务状态转换、事件 counter、schema version、provisional recovery、对账证据身份、独立 machine/operator/foreman 授权回调、MCP/OpenAPI/GraphQL 统一 Catalog bridge、真实 Catalog 写 action 的台账接线与回放，以及 reviewed CrossDesk application 写调用的 requestId 回放和 unknown/reconcile fencing |
 | `backend/tests/mcp2cli-cli.test.ts` | mcp2cli CLI 的持久台账 begin/claim/return/get/events 命令、unknown effect 与 reconcile 回执，以及参数冲突和租约校验 |
 | `backend/mrl/kernel.test.ts` | MRL Kernel Stage 1 的模块/import、inductive、typed definition、归约、结构递归边界、函数签名应用类型检查、theorem equality 类型检查、`by decide` Bool 边界、dependent proof bridge 和文本 proof-term bridge 验证 |

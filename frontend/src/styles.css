@@ -1704,6 +1704,19 @@ body:has(.app-shell.sidebar-open.dock-right)::before {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.node-public-link {
+  display: inline-block;
+  max-width: 100%;
+  margin-top: 8px;
+  overflow: hidden;
+  color: var(--control-action);
+  font-size: 10px;
+  font-weight: 650;
+  text-overflow: ellipsis;
+  text-decoration: none;
+  white-space: nowrap;
+}
+.node-public-link:hover { color: var(--control-action-hover); text-decoration: underline; }
 
 /* Foreman Panel & Detail Panels */
 .foreman-panel,
@@ -3315,6 +3328,19 @@ details[open] > .foreman-trace-summary::before { transform: rotate(45deg); }
   padding: 14px 0;
   border-bottom: 1px solid var(--line-soft);
 }
+.interactive-interface-entry-link {
+  display: grid;
+  gap: 5px;
+  margin-top: 10px;
+  padding: 10px 11px;
+  border: 1px solid var(--line-soft);
+  border-radius: 8px;
+  color: var(--control-action);
+  background: var(--bg-surface-subtle);
+  text-decoration: none;
+}
+.interactive-interface-entry-link:hover { border-color: var(--control-action); }
+.interactive-interface-entry-link small { color: var(--faint); }
 .audit-evidence-heading {
   display: flex;
   align-items: center;

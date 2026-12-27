@@ -462,7 +462,7 @@ function TopActions({ theme, openBrowser, browserActive, pendingCount, foremanOp
     <div className="top-actions" role="group" aria-label={tr(locale, "全局操作")}>
       {openBrowser && (
         <button type="button" className={`top-action-icon top-action-browser ${browserActive ? "active" : ""}`}
-          aria-label={tr(locale, "打开浏览器工作台")} title={tr(locale, "浏览器工作台")} onClick={openBrowser}>
+          aria-label={tr(locale, "打开 Machine浏览")} title={tr(locale, "Machine浏览")} onClick={openBrowser}>
           <MonitorIcon />
         </button>
       )}
@@ -5582,7 +5582,7 @@ export function App(): ReactElement {
         onToggleForeman={() => setForemanOpen((value) => !value)}
       />
       <main className={`app-main ${page === "compose" ? "app-main-compose" : ""}`}>
-        {page === "browser" && (showBrowserWorkbench || browserAuthorization) && <ChromeWorkbench key={browserAuthorization} authorizationId={browserAuthorization} onClose={()=>navigate(priorPage.current)} />}
+        {page === "browser" && (showBrowserWorkbench || browserAuthorization) && <ChromeWorkbench key={browserAuthorization} authorizationId={browserAuthorization} onClose={()=>navigate(priorPage.current)} onAskForeman={handleAskForeman} />}
         {page === "compose" && scope === "workarea" && activeGraph && workareaLoadError && (
           <ErrorBanner message={workareaLoadError} onDismiss={() => setWorkareaLoadError("")} />
         )}

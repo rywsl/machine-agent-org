@@ -402,6 +402,8 @@
 
 `frontend/tests/browser-workbench.test.tsx` 检查桌面启用错误码映射为可执行的 Machine 生命周期、发行配置或设备登记处理说明，并保留安全服务端错误提示。
 
+该测试还检查 Machine浏览页面的页面级 `@` 入口和 Agent 创建页面的用户关闭按钮禁用语义。
+
 `frontend/tests/logs-mobile.test.ts` 检查移动端选中日志时上下文详情位于长列表之前，并释放桌面内部滚动限制。
 
 `frontend/tests/orchestration-detail.test.tsx` 检查工厂编排中的生产单元和节点详情提升到屏幕级层，避免被画布高度裁剪，并保留窄屏上下内边距。

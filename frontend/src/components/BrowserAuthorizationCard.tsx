@@ -143,7 +143,7 @@ export function BrowserAuthorizationCard({ authorizationId, cardStatus }: { auth
       </div>
       {status?.popup && <span className="auth-popup-label">{tr(locale, "授权弹窗")}</span>}
     </header>
-    {open && status?.dialog && <div className="auth-card-notice" role="status">{tr(locale, "请在 MAO 浏览器中处理")}{dialogLabels[locale][status.dialog]}</div>}
+    {open && status?.dialog && <div className="auth-card-notice" role="status">{tr(locale, "请在 MAO Machine浏览中处理")}{dialogLabels[locale][status.dialog]}</div>}
     {open && status?.humanVerification && <div className="auth-card-notice" role="status">{tr(locale, "请在授权页面完成站点验证")}</div>}
     {code && <div className="auth-device-code"><span>{tr(locale, "服务商设备码")}</span><code dir="ltr">{code}</code></div>}
     {(actionError || error) && <div className="auth-card-notice is-error" role="alert">{actionError || error}</div>}

@@ -121,6 +121,7 @@ import { validateOperatorSandboxGrant } from "./runtime-revisions";
 import { humanActionClaimTimeoutSeconds, humanActionCardTtlSeconds, redactHumanActionText, type HumanActionCard, type HumanActionCardKind } from "./human-action-cards";
 import { businessConversionIdentity as conversionIdentity, conversionRowsById, planConversionUpgrade, sqliteConversionsNeedUpgrade, uniqueConversionIndex, type ConversionIdentityRow } from "./business-conversions";
 import { ensureRegistryRunIndexes, latestForemanReply, sqliteBusinessIndexes, sqliteForemanHistoryIndexes } from "./sqlite-business-indexes";
+import { interactiveInterfaceSchema, createInteractiveInterfaceSync, createInteractiveInterfaceReleaseSync, bindInteractiveInterfaceSync, setInteractiveInterfaceRuntimeSync, getInteractiveInterfaceProjectionSync, listInteractiveInterfaceRowsSync, parseInteractiveInterfaceRow, type CreateInteractiveInterfaceInput, type CreateInteractiveInterfaceReleaseInput, type BindInteractiveInterfaceInput, type SetInteractiveInterfaceRuntimeInput, type InteractiveInterface, type InteractiveInterfaceRelease, type InteractiveInterfaceBinding, type InteractiveInterfaceRuntime, type InteractiveInterfaceProjection } from "./interactive-interface";
 
 export const BUSINESS_RECORD_SCHEMA = "mao.business-record/1";
 
@@ -518,6 +519,7 @@ export class SqliteStore {
       CREATE INDEX IF NOT EXISTS ingress_routes_system ON ingress_routes(business_system_id, route, id);
     `);
     this.db.exec(factoryRunInputSchema);
+    this.db.exec(interactiveInterfaceSchema);
     if ((this.db.dialect ?? "sqlite") === "sqlite") {
       for (const statement of sqliteEventIndexes) this.db.exec(statement);
     }
@@ -1489,6 +1491,22 @@ export class SqliteStore {
     return project;
   }
 
+  listInteractiveInterfaces(): InteractiveInterface[] { return listInteractiveInterfaceRowsSync(this.db); }
+  getInteractiveInterface(id: string): InteractiveInterfaceProjection | undefined { return getInteractiveInterfaceProjectionSync(this.db, id); }
+  createInteractiveInterface(input: CreateInteractiveInterfaceInput): InteractiveInterface { return this.db.transaction(() => createInteractiveInterfaceSync(this.db, input, this.timestamp())).immediate(); }
+  createInteractiveInterfaceRelease(input: CreateInteractiveInterfaceReleaseInput): InteractiveInterfaceRelease { return this.db.transaction(() => createInteractiveInterfaceReleaseSync(this.db, input)).immediate(); }
+  bindInteractiveInterface(input: BindInteractiveInterfaceInput): InteractiveInterfaceBinding { return this.db.transaction(() => bindInteractiveInterfaceSync(this.db, input, this.timestamp())).immediate(); }
+  setInteractiveInterfaceRuntime(input: SetInteractiveInterfaceRuntimeInput): InteractiveInterfaceRuntime { return this.db.transaction(() => setInteractiveInterfaceRuntimeSync(this.db, input, this.timestamp())).immediate(); }
+  setInteractiveInterfaceDesiredStatus(id: string, desiredStatus: "running" | "stopped"): InteractiveInterface | undefined {
+    if (!["running", "stopped"].includes(desiredStatus)) throw new FactoryError("INTERACTIVE_INTERFACE_DESIRED_STATUS_INVALID", "交互界面期望状态无效");
+    return this.db.transaction(() => {
+      const current = this.db.query("SELECT * FROM interactive_interfaces WHERE id=?").get(id);
+      if (!current) return undefined;
+      const updatedAt = this.timestamp();
+      this.db.query("UPDATE interactive_interfaces SET desired_status=?,updated_at=? WHERE id=?").run(desiredStatus, updatedAt, id);
+      const row = this.db.query("SELECT * FROM interactive_interfaces WHERE id=?").get(id); return row ? parseInteractiveInterfaceRow(row) : undefined;
+    }).immediate() as unknown as InteractiveInterface | undefined;
+  }
   listBusinessUnits(businessSystemId: string): BusinessUnit[] {
     return this.db.query(`SELECT * FROM business_units WHERE business_system_id=? AND NOT EXISTS (
       SELECT 1 FROM business_recycle_bin AS recycle WHERE recycle.business_system_id=business_units.business_system_id)
@@ -5520,3 +5538,4 @@ export class SqliteStore {
     }
   }
 }
+

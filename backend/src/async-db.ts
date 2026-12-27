@@ -1,4 +1,5 @@
 import { resourceTurnReply } from "./foreman-resource-reply";
+import { interactiveInterfaceSchema, createInteractiveInterfaceAsync, createInteractiveInterfaceReleaseAsync, bindInteractiveInterfaceAsync, setInteractiveInterfaceRuntimeAsync, getInteractiveInterfaceProjectionAsync, listInteractiveInterfaceRowsAsync, type CreateInteractiveInterfaceInput, type CreateInteractiveInterfaceReleaseInput, type BindInteractiveInterfaceInput, type SetInteractiveInterfaceRuntimeInput, type InteractiveInterface, type InteractiveInterfaceRelease, type InteractiveInterfaceBinding, type InteractiveInterfaceRuntime, type InteractiveInterfaceProjection } from "./interactive-interface";
 import type { PlatformLocale } from "./platform-settings";
 import { providerProfilesSchema, providerRunPlansSchema } from "./provider-business-schema";
 import { sqliteEventIndexes } from "./sqlite-event-log";
@@ -445,6 +446,7 @@ export class AsyncBusinessStore {
       ${providerRunPlansSchema}
       ${factoryRunSchema}
       ${factoryRunInputSchema}
+      ${interactiveInterfaceSchema}
       ${foremanExperienceSchema}
       CREATE TABLE IF NOT EXISTS async_unit_execution (
         unit_run_id TEXT PRIMARY KEY, binding TEXT NOT NULL, official_session_id TEXT, checkpoint_engine VARCHAR(64)
@@ -1659,6 +1661,20 @@ export class AsyncBusinessStore {
     return value;
   }
 
+  async listInteractiveInterfaces(): Promise<InteractiveInterface[]> { return listInteractiveInterfaceRowsAsync(this.db); }
+  async getInteractiveInterface(id: string): Promise<InteractiveInterfaceProjection | undefined> { return getInteractiveInterfaceProjectionAsync(this.db, id); }
+  async createInteractiveInterface(input: CreateInteractiveInterfaceInput): Promise<InteractiveInterface> { return this.atomic(async db => createInteractiveInterfaceAsync(db, input, this.timestamp())); }
+  async createInteractiveInterfaceRelease(input: CreateInteractiveInterfaceReleaseInput): Promise<InteractiveInterfaceRelease> { return this.atomic(async db => createInteractiveInterfaceReleaseAsync(db, input)); }
+  async bindInteractiveInterface(input: BindInteractiveInterfaceInput): Promise<InteractiveInterfaceBinding> { return this.atomic(async db => bindInteractiveInterfaceAsync(db, input, this.timestamp())); }
+  async setInteractiveInterfaceRuntime(input: SetInteractiveInterfaceRuntimeInput): Promise<InteractiveInterfaceRuntime> { return this.atomic(async db => setInteractiveInterfaceRuntimeAsync(db, input, this.timestamp())); }
+  async setInteractiveInterfaceDesiredStatus(id: string, desiredStatus: "running" | "stopped"): Promise<InteractiveInterface | undefined> {
+    if (!["running", "stopped"].includes(desiredStatus)) throw new Error("INTERACTIVE_INTERFACE_DESIRED_STATUS_INVALID");
+    return this.atomic(async db => {
+      if (!await db.query("SELECT id FROM interactive_interfaces WHERE id=?").get(id)) return undefined;
+      const updatedAt = this.timestamp(); await db.query("UPDATE interactive_interfaces SET desired_status=?,updated_at=? WHERE id=?").run(desiredStatus, updatedAt, id);
+      const row = await db.query("SELECT * FROM interactive_interfaces WHERE id=?").get(id); return row ? (await getInteractiveInterfaceProjectionAsync(db, id)) : undefined;
+    }).then(value => value as InteractiveInterface | undefined);
+  }
   async listBusinessUnits(businessSystemId: string): Promise<BusinessUnit[]> {
     const rows = await this.db.query(`SELECT * FROM business_units WHERE business_system_id=? AND NOT EXISTS (
       SELECT 1 FROM business_recycle_bin AS recycle WHERE recycle.business_system_id=business_units.business_system_id)
@@ -6413,3 +6429,4 @@ export async function openAsyncBusinessStore(storage: AsyncStorageProviders, opt
   const { AsyncProviderStateDatabase } = await import("./state-database");
   return AsyncBusinessStore.open(AsyncProviderStateDatabase.from(storage.state), options);
 }
+

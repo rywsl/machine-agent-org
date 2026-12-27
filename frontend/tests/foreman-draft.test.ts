@@ -12,6 +12,7 @@ import { approvedAccounts, registrationTitle, bindingScope, replacementGrant, ty
 import { gitGrant, gitHostKey } from "../src/components/GitConnections";
 import { RecoveryItem, reviewAction } from "../src/components/RecoveryInbox";
 import { delta, conflictActions, SessionList } from "../src/components/ForemanSessions";
+import { foremanDefaultWidthCss, foremanDefaultWidthPercent } from "../src/components/ForemanResizeHandle";
 import type { Locale } from "../src/i18n";
 import type { Graph } from "../src/types";
 
@@ -28,6 +29,13 @@ test("new Foreman session does not require a name", () => {
   }));
   expect(markup).toContain("会话名称（可选）");
   expect(markup).not.toContain("disabled");
+});
+
+test("Foreman chat starts near 465px while keeping the existing resize bounds", () => {
+  expect(foremanDefaultWidthCss).toBe("clamp(25vw, 465px, 50vw)");
+  expect(foremanDefaultWidthPercent(1366)).toBeCloseTo(34.04, 2);
+  expect(foremanDefaultWidthPercent(800)).toBe(50);
+  expect(foremanDefaultWidthPercent(1920)).toBe(25);
 });
 
 test("named drafts and late stream events stay with the selected session", () => {

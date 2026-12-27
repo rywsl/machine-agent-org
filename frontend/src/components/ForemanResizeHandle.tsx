@@ -4,17 +4,24 @@ import { useLayoutEffect, useRef, useState } from "react";
 
 const minWidth = 25;
 const maxWidth = 50;
+const defaultWidthPixels = 465;
+export const foremanDefaultWidthCss = `clamp(${minWidth}vw, ${defaultWidthPixels}px, ${maxWidth}vw)`;
 const clampWidth = (width: number) => Math.min(maxWidth, Math.max(minWidth, width));
+export const foremanDefaultWidthPercent = (viewportWidth: number) =>
+  clampWidth(defaultWidthPixels * 100 / Math.max(1, viewportWidth));
 
 export function ForemanResizeHandle({ open }: { open: boolean }) {
   const locale = useLocale();
-  const [width, setWidth] = useState(maxWidth);
-  const drag = useRef({ x: 0, width: maxWidth });
+  // Keep the first render in a pixel-based CSS clamp. Once the user resizes,
+  // preserve the existing percentage-based 25–50vw drag range.
+  const [width, setWidth] = useState<number>();
+  const currentWidth = width ?? (typeof window === "undefined" ? maxWidth : foremanDefaultWidthPercent(window.innerWidth));
+  const drag = useRef({ x: 0, width: currentWidth });
 
   // Drawers portalled to document.body must share the same panel boundary.
   useLayoutEffect(() => {
     if (!open) return;
-    document.body.style.setProperty("--foreman-width", `${width}vw`);
+    document.body.style.setProperty("--foreman-width", width === undefined ? foremanDefaultWidthCss : `${width}vw`);
     return () => { document.body.style.removeProperty("--foreman-width"); };
   }, [open, width]);
 
@@ -29,11 +36,11 @@ export function ForemanResizeHandle({ open }: { open: boolean }) {
       aria-orientation="vertical"
       aria-valuemin={minWidth}
       aria-valuemax={maxWidth}
-      aria-valuenow={Math.round(width)}
-      aria-valuetext={tr(locale, "窗口宽度的 {0}%", Math.round(width))}
+      aria-valuenow={Math.round(currentWidth)}
+      aria-valuetext={tr(locale, "窗口宽度的 {0}%", Math.round(currentWidth))}
       onPointerDown={(event) => {
         if (event.button !== 0 || !event.isPrimary) return;
-        drag.current = { x: event.clientX, width };
+        drag.current = { x: event.clientX, width: currentWidth };
         event.currentTarget.setPointerCapture(event.pointerId);
       }}
       onPointerMove={(event) => {
@@ -42,7 +49,7 @@ export function ForemanResizeHandle({ open }: { open: boolean }) {
         setWidth(clampWidth(drag.current.width + delta));
       }}
       onKeyDown={(event) => {
-        const next = { ArrowLeft: width + 1, ArrowRight: width - 1, Home: minWidth, End: maxWidth }[event.key];
+        const next = { ArrowLeft: currentWidth + 1, ArrowRight: currentWidth - 1, Home: minWidth, End: maxWidth }[event.key];
         if (next === undefined) return;
         event.preventDefault();
         setWidth(clampWidth(next));

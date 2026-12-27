@@ -111,6 +111,7 @@
 | `backend/tests/secret-validator.test.ts` | 两个入口按领取与失败代次重试厂长消息，项目密钥首次提交的多入口竞争、撤销、回滚、Vault 回读、验证摘要、失败重开与成功后请求可用 |
 | `backend/tests/crossdesk-local.test.ts` | 桌面组件按需获取、签名和缓存、工作台交接、旧代次拒绝。Windows 可选 MAO_CROSSDESK_TEST_HOST 和 MAO_CROSSDESK_TEST_WINDOW 运行 fork 实际 IPC 验收。再指定 MAO_MCU_TEST_MODULE、MAO_MCU_TEST_LIBRARY 和 MAO_MCU_TEST_ORT 验证模型、控件和单次获准输入。MAO_CROSSDESK_PREFLIGHT_HOST 指向发行构建，验证离线体检。设置 MAO_CROSSDESK_CANDIDATE_MANIFEST 后用临时测试签名验证本地候选的完整安装 |
 | `backend/tests/capability-registry.test.ts` | reviewed cluster projection 的 Machine capability registry 校验，拒绝把 relay、应用或生命周期令牌混入 source manifest |
+| `backend/tests/cluster-capability.test.ts` | 集群能力投影的本地 AsyncStateDatabase 注册、心跳、租约 fencing、撤销事件与受保护目录 API |
 | `backend/tests/crossdesk-lifecycle-registration.test.ts` | 同步与异步服务在缺少 `MAO_DESKTOP_MACHINE_ID` 时拒绝启用本机 CrossDesk，验证桌面不会绕过统一 Machine 生命周期监管器 |
 | `backend/tests/external-app-process.test.ts` | 独立外部应用进程的 CrossDesk 配置、应用故障、CrossDesk 修复、MCP 恢复、丢失客户端回执后的 effect evidence/reconcile，以及进程重启后 generation 变化、旧回执阻断和新实例空状态对账 |
 | `backend/tests/mcp2cli-ledger.test.ts` | mcp2cli 持久台账的 requestId 与 surface 幂等、并发 claim、late-claim 过期租约回收、server clock skew 拒绝、事务状态转换、事件 counter、schema version、provisional recovery、对账证据身份、独立 machine/operator/foreman 授权回调、MCP/OpenAPI/GraphQL 统一 Catalog bridge、真实 Catalog 写 action 的台账接线与回放，以及 reviewed CrossDesk application 写调用的 requestId 回放和 unknown/reconcile fencing |
@@ -121,7 +122,7 @@
 | `backend/mrl/pattern-coverage.test.ts` | MRL Kernel Stage 7 的有限构造器覆盖、嵌套模式、冗余分支、构造器元数和递归深度边界 |
 | `backend/mrl/proof-terms.test.ts` | MRL Kernel Stage 4 proof-term/elaborator vertical slice 的变量、lambda、应用、`rfl`、`Eq.rec`、theorem API 与稳定失败诊断 |
 | `backend/mrl/universe.test.ts` | MRL Kernel Stage 6 universe arithmetic 的显式 level、`max` 归一化、累积排序与参数上下文验证 |
-| `backend/tests/crossdesk-device-registry.test.ts` | CrossDesk 一次性设备引导凭据、平台范围、持久登记、撤销和重启恢复、设备令牌一次性回执、心跳续租、活动投影绑定的租约、确定性冲突仲裁、投影删除/过期时的租约清理、事务化控制面事件台账、过期 sweep、事件游标与令牌不泄漏 |
+| `backend/tests/crossdesk-device-registry.test.ts` | CrossDesk 一次性设备引导凭据、平台范围、持久登记、撤销和重启恢复、设备令牌一次性回执、心跳续租、活动投影绑定的租约、确定性冲突仲裁、投影删除/过期时的租约清理、自动撤销租约的 `lease_revoked` 事件、事务化控制面事件台账、过期 sweep、事件游标与令牌不泄漏 |
 | `backend/tests/crossdesk-device-source.test.ts` | MAO 节点间受管理员 Bearer 保护的 relay-projections 读取、集群筛选、地址校验、恶意投影回执拒绝，多 peer 相同回执合并和冲突拒绝，以及单 peer 暂时失联时保留最近成功投影、全 peer 失联时失败关闭 |
 | `backend/tests/crossdesk-device-route.test.ts` | 同步和异步 MAO HTTP 路由允许设备令牌完成注册、自身桌面投影和 lease acquire/renew/release，不把设备请求误判为缺少 MAO Bearer；同步 relay-projections 与 browser desktop relay 验证管理员 Bearer、投影脱敏和目标中继行为；事件查询验证管理员 Bearer、游标分页与凭据不泄漏，同时拒绝伪造凭据 |
 | `backend/tests/crossdesk-device-lease.test.ts` | 宿主持有注册回执的内存心跳客户端、首个心跳失败阻止 LocalDesktop ready、撤销停止续租、传输重试、可选 projection/self 自注册、桌面 Machine 绑定 fencing 和桌面停用清理 |

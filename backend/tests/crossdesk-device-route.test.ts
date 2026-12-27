@@ -7,6 +7,8 @@ import { createApp } from "../src/server";
 import { createAsyncApp } from "../src/async-server";
 import type { DesktopControl, DesktopFrame, DesktopTab } from "../src/crossdesk-local";
 
+const futureInvite = () => new Date(Date.now() + 60 * 60_000).toISOString();
+
 function routeDesktop(id = "remote"): DesktopControl {
   let mode = "watch", token: string | undefined, frame = 0, changed = () => {};
   const tab: DesktopTab = { accountId: "::mao-desktop", id, title: "Linux", url: "", desktop: true };
@@ -67,7 +69,7 @@ test("sync app exposes device-authenticated clustered desktop lease mutations", 
   const registry = new CrossDeskDeviceRegistry(":memory:");
   const app = createApp({ dbPath: ":memory:", legacyPath: ":memory:", crossdeskDevices: registry, dispatchWork: false });
   try {
-    const invite = registry.issue({ clusterId: "cluster-a", expiresAt: "2026-12-27T00:00:00.000Z" });
+    const invite = registry.issue({ clusterId: "cluster-a", expiresAt: futureInvite() });
     const device = registry.register(invite.token, { platform: "linux", arch: "x64" });
     registry.upsertDesktopProjection(device.device.deviceId, { nodeId: "node-a", machineId: "machine-a", surfaceId: "surface-a",
       title: "Linux", platform: "linux", endpoint: "https://node.example.invalid/relay", token: "relay-token" });
@@ -100,7 +102,7 @@ test("sync app exposes authenticated relay projections and browser desktop relay
   const registry = new CrossDeskDeviceRegistry(":memory:");
   const app = createApp({ dbPath: ":memory:", legacyPath: ":memory:", crossdeskDevices: registry, dispatchWork: false });
   try {
-    const device = registry.register(registry.issue({ clusterId: "cluster-a", expiresAt: "2026-12-27T00:00:00.000Z" }).token, { platform: "linux", arch: "x64" }).device;
+    const device = registry.register(registry.issue({ clusterId: "cluster-a", expiresAt: futureInvite() }).token, { platform: "linux", arch: "x64" }).device;
     registry.upsertDesktopProjection(device.deviceId, { nodeId: "node-a", machineId: "machine-a", surfaceId: "desktop-a", title: "Linux", platform: "linux", endpoint: "https://node.example.invalid/relay", token: "relay-secret" });
     const relay = await app.fetch(new Request("https://mao.example/api/v1/crossdesk/devices/relay-projections?clusterId=cluster-a", { headers: { authorization: "Bearer cluster-route-token" } }));
     expect(relay.status).toBe(200);
@@ -197,7 +199,7 @@ test("async app exposes device-authenticated clustered desktop lease mutations",
   const registry = new CrossDeskDeviceRegistry(":memory:");
   const app = createAsyncApp({ root, env: { MAO_STORAGE_MODE: "local", FACTORY_ROOT: root, MAO_SQLITE_DSN: "sqlite://:memory:" }, crossdeskDevices: registry });
   try {
-    const device = registry.register(registry.issue({ clusterId: "cluster-a", expiresAt: "2026-12-27T00:00:00.000Z" }).token, { platform: "linux", arch: "x64" });
+    const device = registry.register(registry.issue({ clusterId: "cluster-a", expiresAt: futureInvite() }).token, { platform: "linux", arch: "x64" });
     registry.upsertDesktopProjection(device.device.deviceId, { nodeId: "node-a", machineId: "machine-a", surfaceId: "surface-a", title: "Linux", platform: "linux", endpoint: "https://node.example.invalid/relay", token: "relay-token" });
     const body = (extra: object) => JSON.stringify({ deviceId: device.device.deviceId, authToken: device.authToken, machineId: "machine-a", surfaceId: "surface-a", holderId: "agent-a", ...extra });
     const acquire = await app.fetch(new Request("http://localhost/api/async/crossdesk/devices/lease/acquire", { method: "POST", headers: { "content-type": "application/json" }, body: body({ kind: "agent" }) }));

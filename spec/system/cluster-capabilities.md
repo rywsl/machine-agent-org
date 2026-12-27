@@ -1,0 +1,46 @@
+# 集群能力投影
+
+## 1. 目的与范围
+
+本组件登记由另一个 MAO 节点提供的 MCP、OpenAPI 或 GraphQL 能力。投影只携带 Machine、运行时、来源修订、来源代次和生命周期引用。中继地址和凭据保留在 registry 内部，公开目录不得泄露。
+
+## 2. 依赖
+
+- 实现：`backend/src/capabilities/cluster.ts#ClusterCapabilityRegistry`
+- 实现：`backend/src/capabilities/cluster.ts#handleClusterCapabilityApi`
+- 接线类型：`backend/src/capabilities/common.ts#ClusterCapabilityProjectionRef`
+
+## 3. 接口
+
+`register` 建立或更新投影并返回一次性认证凭据，`heartbeat` 校验凭据并推进来源代次，`revoke` 撤销投影。`list` 返回脱敏目录，`listRelayRegistrations` 仅供受保护的 MAO 节点中继读取。租约接口提供单一 holder、epoch、期限和 token fencing。事件接口支持集群或投影筛选及游标读取。
+
+## 4. 数据格式
+
+投影以 `projectionId` 标识，绑定 `clusterId`、`nodeId`、`machineId`、`runtimeId`、`sourceId`、协议、`sourceRevision`、`sourceGeneration`、`catalogDigest`、`lifecycleRef`、暴露表面、连接代次和心跳期限。`Source.clusterProjection` 只保存这些受控引用，不保存 URL、Bearer token 或授权回调。
+
+## 5. 行为
+
+1. 连接地址必须为 HTTPS 或本机回环 HTTP，投影凭据只出现在内部 relay listing。
+2. 来源修订、来源代次、生命周期引用、中继地址或表面变化会推进 `connectionEpoch` 并清理旧租约。
+3. 一个投影同一时间只有一个活动写租约。旧 epoch、错误 holder 或错误 token 均被拒绝。
+4. 撤销和心跳过期会清理租约并写入事件。事件可按集群或投影游标读取。
+5. 本阶段提供 AsyncStateDatabase 本地实现和 fixture API。生产网络接线、远程 Provider 和真实 MAO 集群部署另行接入，不由本组件伪造。
+
+## 6. 错误
+
+常见错误包括 `CLUSTER_CAPABILITY_INVALID`、`CLUSTER_CAPABILITY_FORBIDDEN`、`CLUSTER_CAPABILITY_NOT_FOUND`、`CLUSTER_CAPABILITY_LEASE_HELD`、`CLUSTER_CAPABILITY_LEASE_INVALID`、`CLUSTER_CAPABILITY_LEASE_STALE` 和 `CLUSTER_CAPABILITY_EVENT_INVALID`。
+
+## 7. 验收测试
+
+- 验收：`backend/tests/capability-registry.test.ts#capability registry accepts a reviewed cluster projection without relay credentials`
+- 验收：`backend/tests/capability-registry.test.ts#cluster capability registry persists redacted projections, heartbeats and revocation`
+- 验收：`backend/tests/capability-registry.test.ts#cluster capability registry fences one write lease and records event cursor`
+- 验收：`backend/tests/capability-registry.test.ts#cluster capability fixture API keeps relay credentials behind the protected listing`
+
+## 8. 错误示范与正确示范
+
+错误做法是把 relay URL、Bearer token 或任意应用端点写入 `Source`，或在来源代次变化后继续使用旧租约。正确做法是只保存投影引用，在目标 registry 中重新校验代次和生命周期后再取得租约。
+
+## 9. 风险与注意事项
+
+当前 registry 只负责投影身份、租约和台账，不代表目标 capability 已经处于 Machine runtime `ready`。远程 Provider 接入时必须在 relay 调用前复核 lifecycleRef、runtime 状态、sourceRevision、sourceGeneration 和 catalogDigest。

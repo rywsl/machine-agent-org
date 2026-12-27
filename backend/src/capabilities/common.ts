@@ -4,12 +4,19 @@ export type Obj = Record<string,any>;
 export type Grant = {effect:"read"|"write"; surface:"native"|"cli"; fields?:string[]};
 export type Surface = Grant["surface"];
 export type SurfaceRoute = Surface | {surface:Surface;allow:string[]};
+export type ClusterCapabilityProjectionRef = {
+  projectionId:string; clusterId:string; nodeId:string; runtimeId:string;
+  sourceRevision:string; sourceGeneration:string; lifecycleRef:string;
+};
 export type Source = {
   id:string; machine:string; protocol:"mcp"|"openapi"|"graphql";
   /** Resource and prompt surfaces are independently granted from tools. This
    * permits a trusted MCP source with no actions at all. */
   surfaces?:{resources?:SurfaceRoute;prompts?:SurfaceRoute};
   application?:{mode:"custom";template:"crossdesk_app_mcp";recipeRef:string;revision:string};
+  /** A reviewed capability projected by another MAO node. Relay credentials
+   * stay in the node registry and are never embedded in a Source manifest. */
+  clusterProjection?:ClusterCapabilityProjectionRef;
   url?:string; spec?:string|Obj; argv?:string[]; authorization?:()=>Promise<string>;
   version?:"2025-11-25"|"2026-07-28"; allow:Record<string,Grant>;
 };
@@ -88,9 +95,21 @@ export function validateSources(list:Source[]){
     if(s.application!==undefined) check(s.protocol==="mcp" && obj(s.application) && s.application.mode==="custom" &&
       s.application.template==="crossdesk_app_mcp" && safeName(s.application.recipeRef) &&
       /^sha256:[0-9a-f]{64}$/.test(s.application.revision) && Object.keys(s.application).length===4,"BAD_APPLICATION_BINDING");
+    if (s.clusterProjection !== undefined) {
+      const projection = s.clusterProjection;
+      check(obj(projection) && Object.keys(projection).length === 7
+        && typeof projection.projectionId === "string" && /^[A-Za-z0-9_.:@/-]{1,191}$/.test(projection.projectionId)
+        && typeof projection.clusterId === "string" && /^[A-Za-z0-9_.:@/-]{1,191}$/.test(projection.clusterId)
+        && typeof projection.nodeId === "string" && /^[A-Za-z0-9_.:@/-]{1,191}$/.test(projection.nodeId)
+        && typeof projection.runtimeId === "string" && /^[A-Za-z0-9_.:@/-]{1,191}$/.test(projection.runtimeId)
+        && typeof projection.sourceRevision === "string" && /^[A-Za-z0-9_.:@/-]{1,255}$/.test(projection.sourceRevision)
+        && typeof projection.sourceGeneration === "string" && /^[A-Za-z0-9_.:@/-]{1,191}$/.test(projection.sourceGeneration)
+        && typeof projection.lifecycleRef === "string" && /^sha256:[0-9a-f]{64}$/.test(projection.lifecycleRef), "BAD_CLUSTER_PROJECTION");
+      check(!s.url && !s.argv && !s.authorization && !s.application, "BAD_CLUSTER_PROJECTION");
+    }
     if(s.argv) check(s.protocol==="mcp"&&!s.url&&!s.authorization&&Array.isArray(s.argv)&&s.argv.length>0&&s.argv.every(v=>typeof v==="string")&&isAbsolute(s.argv[0]),"BAD_STDIO");
     else if (s.url !== undefined) address(s.url);
-    else check(s.application?.template === "crossdesk_app_mcp", "BAD_ENDPOINT");
+    else if (!s.clusterProjection) check(s.application?.template === "crossdesk_app_mcp", "BAD_ENDPOINT");
     if(s.authorization) check(typeof s.authorization==="function","BAD_AUTH_REF");
     if(s.version) check(["2025-11-25","2026-07-28"].includes(s.version),"BAD_MCP_VERSION");
     check(Object.keys(s.allow).length>0 || s.surfaces?.resources !== undefined || s.surfaces?.prompts !== undefined,"EMPTY_SOURCE");

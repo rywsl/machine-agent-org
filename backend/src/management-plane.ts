@@ -18,6 +18,7 @@ import { ResourceManager } from "./management-resources";
 import type { BlobProvider, SecretProvider } from "./providers";
 import { AsyncProviderStateDatabase, type AsyncStateDatabase, type StateDatabase } from "./state-database";
 import { BunSqliteStateProvider } from "./storage-bun-sql";
+import { ClusterCapabilityRegistry, handleClusterCapabilityApi } from "./capabilities/cluster";
 
 type Configuration = {
   releaseStore?:()=>Promise<SqliteStore|AsyncBusinessStore>;
@@ -153,7 +154,9 @@ export class ManagementPlane {
       if(!this.stopped) this.gitTimer=setInterval(()=>{
         this.fetching??=syncGit().catch(()=>undefined).finally(()=>{this.fetching=undefined;});
       },60_000);
-      return {db,ledger,resources,plane,git};
+      const capabilities = new ClusterCapabilityRegistry(db);
+      await capabilities.open();
+      return {db,ledger,resources,plane,git,capabilities};
     } catch (error) {if(this.options.ownsDatabase) await db.close();throw error;}
   }
   start() {
@@ -187,8 +190,10 @@ export class ManagementPlane {
   async admin(request:Request,allowed:boolean) {
     if(!allowed || request.headers.has("x-mao-host") || /^Node /i.test(request.headers.get("authorization")??""))return json({code:"FORBIDDEN_ROLE"},403);
     try {
-      const {resources,db,ledger,plane,git}=await this.start();
+      const {resources,db,ledger,plane,git,capabilities}=await this.start();
       if(new URL(request.url).pathname.startsWith("/api/v1/git/"))return await (await git()).handle(request,true)??notFound();
+      if(/^\/api\/(?:v1|async)\/capabilities\//.test(new URL(request.url).pathname))
+        return await handleClusterCapabilityApi(request,capabilities,allowed);
       const nodeResponse=await plane.admin(request);
       if(nodeResponse)return nodeResponse;
       const url=new URL(request.url);

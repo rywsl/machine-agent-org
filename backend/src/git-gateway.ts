@@ -112,7 +112,7 @@ export class GitGateway {
         // Git is provided by the built-in TypeScript engine. Keep the legacy
         // boolean for older clients, but do not derive it from PATH or a
         // machine executable probe.
-        return json({gitEngine:"typescript",gitAvailable:true,repositories:await Promise.all(rows.map(async r=>asPublic(await loadRepository(this.db,r.repo_id),choices.get(r.repo_id)??[])))});
+        return json({gitEngine:"typescript",repositories:await Promise.all(rows.map(async r=>asPublic(await loadRepository(this.db,r.repo_id),choices.get(r.repo_id)??[])))});
       }
       if(request.method==="GET" && match[1]==="identities") return json({identities:await this.identities.list()});
       if(request.method!=="POST" || !request.headers.get("content-type")?.toLowerCase().startsWith("application/json"))return json({code:"GIT_JSON_REQUIRED"},400);
@@ -133,7 +133,7 @@ export class GitGateway {
       if(url.pathname.startsWith("/git/oauth/"))return json({code:"GIT_LOGIN_REQUIRED"},401);
       if(url.pathname.startsWith("/git/") && ["GIT_FORBIDDEN","GIT_REPOSITORY_UNKNOWN"].includes(code))
         return new Response(null,{status:401,headers:{...headers,"WWW-Authenticate":'Basic realm="MAO Git"'}});
-      return json({code},code==="GIT_TOOL_REQUIRED"?503:code==="GIT_SIZE_LIMIT"?413:
+      return json({code},code==="GIT_SIZE_LIMIT"?413:
         ["GIT_REF_MOVED","GIT_REF_PROTECTED","MANAGEMENT_FENCED","GIT_RESULT_UNKNOWN","GIT_AUTH_BUSY"].includes(code)?409:400);
     }
   }

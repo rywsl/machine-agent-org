@@ -222,7 +222,7 @@ export async function exportGitHistory(gateway:GitGateway,repo:Repository,reques
       }
       if(rawParents.size)rejectManagement("GIT_HISTORY_INVALID");
     }
-    await git.run(["update-ref",ref,mapping.oid,before??"0".repeat(40)]);
+    await git.repository.refs.update(ref,mapping.oid,before);
     const candidate=await git.snapshot("export");
     return {mapping,published,candidate,complete};
   });

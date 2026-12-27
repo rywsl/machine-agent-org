@@ -825,7 +825,7 @@ if (chrome) {
         capability:{cpu:2,memoryMiB:1024,platform:"linux",arch:"x64",bun:"1",capabilities:["host.harness.1"],gpus:[],
           ownerResources:[registration,{...registration,scope:"other",ownerVersion:"not-approved"}]}}]});
       if(path==="/api/v1/business-systems/"+scope+"/units")return reply({items:[{id:"reports",kind:"operator",name:"报表工位"}]});
-      if(path==="/api/v1/git/repositories")return reply({gitAvailable:true,repositories:[{repoId:"ui",tokens:[],hostBindings:granted?[choice]:[]}]});
+      if(path==="/api/v1/git/repositories")return reply({gitEngine:"typescript",repositories:[{repoId:"ui",tokens:[],hostBindings:granted?[choice]:[]}]});
       return request.continue();
     });
     await page.goto(url,{waitUntil:"domcontentloaded"});

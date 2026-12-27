@@ -52,10 +52,7 @@ export async function limitedBytes(stream:ReadableStream<Uint8Array>|null, limit
   } finally { reader.releaseLock(); }
 }
 
-export type GitEnv = Record<string,string>;
-type Run = {signal?:AbortSignal;input?:Uint8Array; env?:GitEnv; allowedFailure?:boolean};
 const forbidden=()=>rejectManagement("GIT_SECRET_FORBIDDEN");
-const optionsIdentity=(_args:string[],_name:string)=>"MAO";
 
 /** A fresh bare repository for one authorized SQL snapshot. Never shared across repositories or requests. */
 export class GitProjection {
@@ -86,119 +83,6 @@ export class GitProjection {
       } else if (Object.keys(base.refs).length) rejectManagement("GIT_OBJECT_MISSING");
       return await use(git);
     } finally { await rm(dir,{recursive:true,force:true,maxRetries:4}); }
-  }
-
-  async run(args:string[], options?:Run & {allowedFailure?:false}):Promise<Buffer>;
-  async run(args:string[], options:Run):Promise<Buffer|undefined>;
-  async run(args:string[],options:Run={}):Promise<Buffer|undefined> {
-    options.signal?.throwIfAborted();
-    try { return await this.dispatch(args, options.input); }
-    catch (error) { if (options.allowedFailure) return undefined; if (error instanceof GitCoreError) rejectManagement(error.code); throw error; }
-  }
-
-  private async dispatch(args:string[], input?:Uint8Array):Promise<Buffer> {
-    const commands = new Set(["init","update-ref","rev-parse","hash-object","mktree","commit-tree","cat-file","ls-tree","show","merge-base","for-each-ref","rev-list","fsck","bundle","read-tree","update-index","write-tree","index-pack","pack-objects","push","ls-remote","fetch"]);
-    const commandIndex = args.findIndex(value => commands.has(value));
-    const command = commandIndex < 0 ? "" : args[commandIndex]!;
-    const commandArgs = commandIndex < 0 ? [] : args.slice(commandIndex + 1);
-    const gitDir = args.find(value => value.startsWith("--git-dir="))?.slice("--git-dir=".length);
-    const repository = gitDir ? new GitRepository(gitDir) : this.repository;
-    if (command === "init") {
-      const target = commandArgs.find(value => !value.startsWith("-"));
-      if (target) await GitRepository.init(target);
-      return Buffer.alloc(0);
-    }
-    if (command === "update-ref") {
-      const positional=args.filter(value => !value.startsWith("-") && value !== "update-ref");
-      if (args.includes("--stdin")) {
-        for (const line of Buffer.from(input ?? []).toString("utf8").trim().split("\n").filter(Boolean)) {
-          const [op,ref,id,old] = line.split(" "); if (op !== "create" || !ref || !id) rejectManagement("GIT_REF_INVALID");
-          await repository.refs.update(ref,id,old && !/^0+$/.test(old) ? old : null);
-        }
-      } else if (positional.length >= 2) {
-        const expected=positional[2];
-        await repository.refs.update(positional[0]!, positional[1]!, expected && /^0+$/.test(expected) ? null : expected ?? null);
-      }
-      return Buffer.alloc(0);
-    }
-    if (command === "rev-parse") {
-      const spec=args.at(-1)!; return Buffer.from(await repository.resolve(spec) + "\n");
-    }
-    if (command === "hash-object") return Buffer.from(await repository.objects.write({ kind:"blob", body:Buffer.from(input ?? []) }) + "\n");
-    if (command === "mktree") {
-      const rows=Buffer.from(input ?? []).toString("utf8").split("\n").filter(Boolean);
-      const body=Buffer.concat(rows.map(row=>{const m=/^(\d+) (?:blob|tree) ([0-9a-f]+)\t(.+)$/.exec(row); if(!m || !repositoryOid(repository,m[2]!))rejectManagement("GIT_OBJECT_INVALID"); return Buffer.concat([Buffer.from(m[1]+" "+m[3]+"\0"),Buffer.from(m[2],"hex")]);}));
-      return Buffer.from(await repository.objects.write({kind:"tree",body})+"\n");
-    }
-    if (command === "commit-tree") {
-      const tree=commandArgs[0]!; const parents:string[]=[]; const messages:string[]=[];
-      for(let i=1;i<commandArgs.length;i++) { if(commandArgs[i]==="-p") parents.push(commandArgs[++i]!); else if(commandArgs[i]==="-m") messages.push(commandArgs[++i]!); }
-      const oid=await repository.commit({tree,parents,author:optionsIdentity(args,"GIT_AUTHOR_NAME")+" <mao@factory.invalid> 946684800 +0000",message:messages.join("\n")||""});
-      return Buffer.from(oid+"\n");
-    }
-    if (command === "cat-file") {
-      const id=args.at(-1)!; const object=await repository.objects.read(id);
-      if (args.includes("-e")) return Buffer.alloc(0);
-      if (args.includes("-t")) return Buffer.from(object.kind+"\n");
-      return Buffer.from(object.body);
-    }
-    if (command === "ls-tree") {
-      const positional=commandArgs.filter(value => !value.startsWith("-"));
-      const spec=positional[0] ?? ""; const commit=await repository.resolve(spec.split(":")[0]!); const files=await repository.files(commit);
-      const path=positional[1] ?? (spec.includes(":")?spec.slice(spec.indexOf(":")+1):undefined);
-      const rows=[...files].filter(([name])=>!path||name===path||name.startsWith(path+"/")).map(([name,item])=>args.includes("--name-only")?name+"\n":`${item.mode} ${item.kind === "gitlink" ? "commit" : "blob"} ${item.oid}\t${name}\n`); return Buffer.from(rows.join(""));
-    }
-    if (command === "show") { const spec=args.at(-1)!; const [revision,path]=spec.split(":"); const files=await repository.files(await repository.resolve(revision!)); return Buffer.from(files.get(path!)?.data ?? []); }
-    if (command === "merge-base") {
-      const values=commandArgs.filter(value => !value.startsWith("-"));
-      const ancestor=values.at(-2)!, descendant=values.at(-1)!;
-      const ok=await repository.isAncestor(ancestor,descendant);
-      if (commandArgs.includes("--is-ancestor")) return ok ? Buffer.alloc(0) : rejectManagement("GIT_REF_MOVED");
-      return ok ? Buffer.from(ancestor+"\n") : rejectManagement("GIT_REF_MOVED");
-    }
-    if (command === "for-each-ref") { const refs=await repository.refs.list(); return Buffer.from([...refs].map(([ref,id])=>`${ref} ${id}\n`).join("")); }
-    if (command === "rev-list") {
-      const refs=await repository.refs.list();
-      const objects=await repository.objects.reachable([...refs.values()]);
-      return Buffer.from([...objects.keys()].map(id=>id+"\n").join(""));
-    }
-    if (command === "fsck") { await repository.fsck(); return Buffer.alloc(0); }
-    if (command === "bundle") { const path=args.at(-1)!; if(args.includes("create")) { const bytes=await repository.createBundle(); await Bun.write(path,bytes); return Buffer.alloc(0); } if(args.includes("unbundle")) { await repository.importBundle(await Bun.file(path).arrayBuffer().then(bytes=>new Uint8Array(bytes))); return Buffer.alloc(0); } }
-    if (command === "index-pack") { await repository.importPack(input ?? Buffer.alloc(0)); return Buffer.alloc(0); }
-    if (command === "pack-objects") { const roots=Buffer.from(input ?? []).toString("utf8").split(/\r?\n/).filter(Boolean).map(line=>line.trim().split(" ")[0]!).filter(Boolean); return repository.exportPack(roots); }
-    if (command === "ls-remote") {
-      const values=commandArgs.filter(value=>!value.startsWith("-"));
-      const targetPath=values[0], ref=values.at(-1)!;
-      if (!targetPath || !ref?.startsWith("refs/")) throw new GitCoreError("GIT_REF_INVALID","remote ref is invalid");
-      const target=new GitRepository(targetPath), oid=await target.refs.read(ref);
-      return oid ? Buffer.from(`${oid}\t${ref}\n`) : Buffer.alloc(0);
-    }
-    if (command === "fetch") {
-      const values=commandArgs.filter(value=>!value.startsWith("-"));
-      const targetPath=values[0], spec=values.at(-1)!;
-      const [sourceRef,localRef]=spec.split(":");
-      if (!targetPath || !sourceRef?.startsWith("refs/") || !localRef?.startsWith("refs/")) throw new GitCoreError("GIT_REF_INVALID","fetch ref is invalid");
-      const target=new GitRepository(targetPath), oid=await target.refs.read(sourceRef);
-      if (!oid) throw new GitCoreError("GIT_REF_UNKNOWN","remote ref is unknown");
-      await repository.importPack(await target.exportPack([oid]));
-      await repository.refs.update(localRef,oid,await repository.refs.read(localRef));
-      return Buffer.alloc(0);
-    }
-    if (command === "push") {
-      const targetPath=commandArgs.find(value=>!value.startsWith("-"));
-      if (!targetPath) throw new GitCoreError("GIT_REF_INVALID","push target is missing");
-      const target= new GitRepository(targetPath);
-      const updates=commandArgs.filter(value=>{const [oid,ref]=value.split(":",2);return Boolean(oid&&ref?.startsWith("refs/")&&repositoryOid(repository,oid));});
-      for (const update of updates) {
-        const [oid,ref]=update.split(":");
-        if (!oid || !ref) continue;
-        await target.importPack(await repository.exportPack([oid]));
-        await target.refs.update(ref,oid,null).catch(async error=>{ if (!(error instanceof GitCoreError && error.code === "GIT_REF_MOVED")) throw error; await target.refs.update(ref,oid,await target.refs.read(ref)); });
-      }
-      return Buffer.alloc(0);
-    }
-    if (command === "read-tree" || command === "update-index" || command === "write-tree") return Buffer.alloc(0);
-    throw new GitCoreError("GIT_OPERATION_UNSUPPORTED", "Git operation is not supported by the TypeScript engine");
   }
 
   async service(service:"git-receive-pack"|"git-upload-pack", advertise:boolean, input?:Uint8Array) {
@@ -280,7 +164,7 @@ export class GitProjection {
       const before=this.base.refs[ref];
       if (before!==id) {
         if ((mode==="fetch")!==(name[1]==="remotes/origin") || before && name[1]==="tags") rejectManagement("GIT_REF_PROTECTED");
-        if (before && !await this.run(["merge-base","--is-ancestor",before,id],{allowedFailure:true})) rejectManagement("GIT_REF_MOVED");
+        if (before && !await this.repository.isAncestor(before,id)) rejectManagement("GIT_REF_MOVED");
       }
       refs[ref]=id;
     }
@@ -306,7 +190,7 @@ export class GitProjection {
     }
   }
 
-  /** Git supplies topological ordering, including the original order of every merge's parents. */
+  /** Retain the original order of every merge parent. */
   async ancestry(id:string) {
     if(!repositoryOid(this.repository,id))rejectManagement("GIT_REF_INVALID");
     return (await this.repository.ancestry(id)).map(item=>({oid:item.id,tree:item.tree,parents:item.parents}));
@@ -316,9 +200,7 @@ export class GitProjection {
   async importTree(id:string,parent?:{oid:string;treeDigest:string}) {
     if(!repositoryOid(this.repository,id)||parent&&!repositoryOid(this.repository,parent.oid))rejectManagement("GIT_REF_INVALID");
     const modes=new Map<string,boolean>(),changes=new Map<string,Uint8Array|null>(),gitlinks=new Map<string,string>();
-    const beforeFiles = parent
-      ? (await this.repository.objects.read(parent.oid)).kind === "tree" ? new Map() : await this.repository.files(parent.oid)
-      : new Map();
+    const beforeFiles = parent ? await this.repository.files(parent.oid) : new Map();
     const afterFiles=await this.repository.files(id);
     const paths=new Set([...beforeFiles.keys(),...afterFiles.keys()]);
     const changeset=[...paths].sort().flatMap<TreeChange>(path=>{
@@ -360,7 +242,7 @@ export class GitProjection {
     await this.repository.importPack(await source.repository.exportPack(oids));
   }
 
-  /** Import a verified pack from a structured remote repository without exposing argv translation. */
+  /** Import a verified pack from a structured remote repository without invoking external tools. */
   async importRepository(source:GitRepository,oids:readonly string[]) {
     if(!oids.length||oids.some(id=>!repositoryOid(this.repository,id)))rejectManagement("GIT_HISTORY_INVALID");
     await this.repository.importPack(await source.exportPack(oids));

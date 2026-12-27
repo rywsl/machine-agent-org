@@ -8,7 +8,7 @@ import { branchName, GitProjection } from "./git-projection";
 import { canonicalJson, digestBytes, SystemClock } from "./legacy/foundation";
 import { dbNow, fingerprint, lockResources, lockSuffix, rejectManagement, requiredId } from "./management-command";
 import { recordLineage } from "./management-resources";
-import { resourceTreeIndex, writeResourceTree } from "./resource-tree";
+import { resourceTreeIndex } from "./resource-tree";
 import type { AsyncStateDatabase as DB } from "./state-database";
 
 export const referenceSchema=[
@@ -67,10 +67,9 @@ async function submodule(gateway:GitGateway,target:Repository,policy:Policy) {
   const tip=target.refs[policy.targetBranch!];
   return GitProjection.with(gateway.blob,target,async git=>{
     const oid=policy.oid;
-    const type=await git.run(["cat-file","-t",oid],{allowedFailure:true});
-    if(type?.toString().trim()!=="commit"||!await git.run(["merge-base","--is-ancestor",oid,tip],{allowedFailure:true}))return denied();
-    const empty=(await git.run(["mktree"],{input:Buffer.alloc(0)})).toString().trim();
-    return git.importTree(oid,{oid:empty,treeDigest:await writeResourceTree(gateway.blob,new Map())});
+    const object=await git.repository.objects.read(oid,"commit").catch(()=>undefined);
+    if(!object||!await git.repository.isAncestor(oid,tip).catch(()=>false))return denied();
+    return git.importTree(oid);
   });
 }
 

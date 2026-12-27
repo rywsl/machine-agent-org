@@ -53,7 +53,7 @@ async function referencedProject(f:Awaited<ReturnType<typeof fixture>>) {
     const repo=await loadRepository(db,id);
     return GitProjection.with(blob,repo,async git=>{
       const oid=await make(git);
-      await git.run(["update-ref","refs/heads/main",oid]);
+      await git.repository.refs.update("refs/heads/main",oid,null);
       await gateway.publish(repo,await git.snapshot("push"),"git.receive",randomUuid(),"administrator",async()=>{});
       return oid;
     });
@@ -98,9 +98,10 @@ test("gitlinks and LFS pointers survive type changes, sparse edits and isolated 
     verifyGatewayBundle(await blob.get(repo.bundleRef!.slice(6)),repo.refs,[expectedOid,head]);
     await GitProjection.with(blob,repo,async git=>{
       expect((await git.ancestry(head)).at(-1)!.parents).toEqual([expectedOid]);
-      expect((await git.run(["ls-tree",head,path])).toString()).toBe("160000 commit "+child+"\t"+path+"\n");
-      expect(pointer.equals(await git.run(["show",head+":asset.bin"]))).toBe(true);
-      expect(await git.run(["cat-file","-e",child],{allowedFailure:true})).toBeUndefined();
+      const files=await git.repository.files(head);
+      expect(files.get(path)).toMatchObject({mode:"160000",kind:"gitlink",oid:child});
+      expect(files.get("asset.bin")?.data).toEqual(pointer);
+      expect(await git.repository.objects.has(child)).toBe(false);
     });
     const removed=await resources.write({requestId:randomUuid(),workspaceId,expectedDraft:edited.revisionId,changes:{[path]:null},submit:false});
     expect((await resources.index(removed.result.revisionId))[path]).toBeUndefined();
@@ -146,7 +147,7 @@ test("submodule reads require a live grant for the pinned parent, branch, action
     const empty=await loadRepository(db,"empty");
     await GitProjection.with(blob,empty,async git=>{
       const oid=await git.exportRevision(new Map([["other.txt",Buffer.from("different")]]),"unrelated",[],new Map());
-      await git.run(["update-ref","refs/heads/main",oid]);
+      await git.repository.refs.update("refs/heads/main",oid,null);
       await gateway.publish(empty,await git.snapshot("push"),"git.receive",randomUuid(),"administrator",async()=>{});
     });
     const other={...request,targetRepoId:"empty"};
@@ -434,7 +435,11 @@ test("authorized history export preserves internal merge parents and isolates un
     const inspect=async(id:string,read:(repo:GitProjection)=>Promise<void>)=>GitProjection.with(blob,await loadRepository(db,id),read);
     await inspect("orders",async git=>{
       expect(await git.ancestry(snapshot.result.mapping.oid)).toHaveLength(1);
-      expect((await git.run(["rev-list","--objects","--all"])).toString()).not.toContain("discarded.txt");
+      const objects=await git.repository.objects.reachable([...(await git.repository.refs.list()).values()]);
+      for(const object of objects.values()) {
+        if(object.kind==="tree")expect(object.body.toString()).not.toContain("discarded.txt");
+        if(object.kind==="blob")expect(object.body.toString()).not.toBe("private");
+      }
     });
     const full=await send("export",{...request,approvedAncestors:[right.revisionId,privateDraft.revisionId]});
     expect(full).toMatchObject({status:200,result:{history:"complete",commits:5}});
@@ -445,8 +450,8 @@ test("authorized history export preserves internal merge parents and isolates un
       expect(chain).toHaveLength(5);
       expect(chain.at(-1)!.parents).toEqual([await oid(left.revisionId),await oid(right.revisionId)]);
       expect(chain[1].oid).toBe(await oid(initial.revisionId));
-      expect((await git.run(["ls-tree","-r","--name-only",chain[1].oid])).toString()).toBe("name.txt\n");
-      expect((await git.run(["show",full.result.mapping.oid+":name.txt"])).toString()).toBe("right");
+      expect([...(await git.repository.files(chain[1].oid)).keys()]).toEqual(["name.txt"]);
+      expect((await git.repository.files(full.result.mapping.oid)).get("name.txt")?.data).toEqual(Buffer.from("right"));
     });
     expect((await send("import",{resourceId,expectedOid:full.result.mapping.oid})).result.revisionId).toBe(merged);
     expect(await resources.history(resourceId)).toHaveLength(5);

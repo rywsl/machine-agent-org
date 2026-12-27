@@ -687,7 +687,7 @@ async function restoreRegistryBundle(stage: string, registry: RegistryBundle): P
           if (mode === "100755") chmodSync(target, 0o755);
         }
       }
-    at = end + 1 + oidBytes;
+      at = end + 1 + oidBytes;
     }
   };
   const commit = registryObject(objects, registry.head_oid, format);

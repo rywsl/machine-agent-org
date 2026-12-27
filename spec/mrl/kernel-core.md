@@ -63,7 +63,10 @@ of the following obligations for its declared scope.
    capability and lease credentials and produce replayable audit events.
 7. The checked result includes a deterministic proof receipt containing the
    normalized inputs, rule revision, diagnostics, owner, next action and
-   evidence references.
+   evidence references. The production `mao.mrl.responsibility-closure/1`
+   receipt records these as `normalizedInputs`, `ruleRevision`, `diagnostics`,
+   `nextActions` and `evidenceRefs`, alongside the graph digest and closure
+   outcome.
 
 The acceptance baseline for these obligations is the combined MRL lifecycle
 and responsibility tests (`backend/mrl/machine-v2-design.test.ts`,

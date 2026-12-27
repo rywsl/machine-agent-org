@@ -70,6 +70,31 @@ test("unknown script effects are assigned to the business Foreman", () => {
   expect(result.ok).toBe(true);
 });
 
+test("responsibility receipts preserve normalized inputs, rule revision, diagnostics and evidence references", () => {
+  const result = proveMachineResponsibilityClosure({
+    lifecycle: {
+      status: "starting",
+      accountableOwner: owner,
+      generation: 3,
+      evidence: [{ evidenceRef: "cas://proof-1" }, { evidenceRefs: ["frame:4", "cas://proof-1"] }],
+    },
+    backup,
+  });
+  expect(result.receipt).toMatchObject({
+    schema: "mao.mrl.responsibility-closure/1",
+    ruleRevision: "mrl-1.0",
+    normalizedInputs: {
+      lifecycle: { status: "starting", owner, generation: 3 },
+      backup,
+    },
+    evidenceRefs: ["cas://proof-1", "frame:4"],
+    ok: true,
+  });
+  expect(result.receipt.diagnostics).toEqual(result.obligations);
+  expect(result.receipt.normalizedInputs.transitions.length).toBe(result.spec.transitions.length);
+  expect(result.receipt.normalizedInputs.invalidations).toEqual(result.spec.invalidations);
+});
+
 test("production adapter proves the complete lifecycle domain and closes each generation", () => {
   const runtime = proveMachineResponsibilityClosure({
     lifecycle: { status: "stopped", accountableOwner: owner, generation: 2, kind: "runtime" },

@@ -48,12 +48,30 @@ export type MachineResponsibilityClosure = ResponsibilityClosureProof & {
 
 export type ResponsibilityProofReceipt = {
   schema: "mao.mrl.responsibility-closure/1";
+  /** Stable revision of the responsibility adapter rules used for this proof. */
+  ruleRevision: "mrl-1.0";
+  /** Canonical, replayable inputs that were normalized before proving. */
+  normalizedInputs: {
+    lifecycle: {
+      status: string;
+      kind?: LifecycleKind;
+      owner: ResponsibilityPrincipal;
+      generation?: number;
+    };
+    backup: ResponsibilityPrincipal;
+    requiredRecoveryEvents: Array<"failure" | "timeout" | "unknown_effect">;
+    terminalStatuses: string[];
+    transitions: ResponsibilityTransition[];
+    invalidations: ResponsibilityInvalidation[];
+  };
   graphDigest: string;
   state: string;
   owner: ResponsibilityPrincipal;
   backup: ResponsibilityPrincipal;
   nextActions: Array<{ event: string; target: string; deadlineSeconds?: number }>;
   obligationCodes: string[];
+  diagnostics: ResponsibilityProofClosure["obligations"];
+  evidenceRefs: string[];
   ok: boolean;
 };
 
@@ -128,6 +146,20 @@ function ownerOf(lifecycle: MachineResponsibilityLifecycle): ResponsibilityPrinc
 
 function ownerFromScript(decision: ResponsibilityDecision): ResponsibilityPrincipal {
   return { role: decision.role, actor: decision.actor };
+}
+
+function evidenceReferences(evidence: Record<string, unknown>[] | undefined): string[] {
+  const refs = new Set<string>();
+  for (const item of evidence ?? []) {
+    for (const key of ["evidenceRef", "evidenceRefs", "reference", "ref"]) {
+      const value = item[key];
+      if (typeof value === "string" && value.trim()) refs.add(value.trim());
+      if (Array.isArray(value)) {
+        for (const ref of value) if (typeof ref === "string" && ref.trim()) refs.add(ref.trim());
+      }
+    }
+  }
+  return [...refs].sort();
 }
 
 /** Convert a concrete lifecycle snapshot into the finite MRL responsibility
@@ -222,8 +254,26 @@ export function proveMachineResponsibilityClosure(input: MachineResponsibilityCl
   const proof = proveResponsibilityClosure(built.spec);
   const owner = built.scriptDecision ? ownerFromScript(built.scriptDecision) : ownerOf(input.lifecycle)!;
   const backup = principal(input.backup) ? input.backup : { role: "foreman", actor: "machine-supervisor" };
+  const terminalStatuses = [...new Set((input.terminalStatuses
+    ?? (input.lifecycle.kind ? defaultTerminalStatusesByKind[input.lifecycle.kind] : defaultTerminalStatuses))
+    .filter(status => typeof status === "string"))];
+  const normalizedInputs: ResponsibilityProofReceipt["normalizedInputs"] = {
+    lifecycle: {
+      status: input.lifecycle.status,
+      ...(input.lifecycle.kind && { kind: input.lifecycle.kind }),
+      owner,
+      ...(typeof input.lifecycle.generation === "number" && { generation: input.lifecycle.generation }),
+    },
+    backup,
+    requiredRecoveryEvents: [...(built.spec.requiredRecoveryEvents ?? recoveryEvents)],
+    terminalStatuses,
+    transitions: built.spec.transitions.map(item => ({ ...item })),
+    invalidations: (built.spec.invalidations ?? []).map(item => ({ ...item, forbiddenOperations: [...item.forbiddenOperations], ...(item.activeOperations && { activeOperations: [...item.activeOperations] }) })),
+  };
   const receipt: ResponsibilityProofReceipt = {
     schema: "mao.mrl.responsibility-closure/1",
+    ruleRevision: "mrl-1.0",
+    normalizedInputs,
     graphDigest: digestBytes(canonicalBytes(["mao.mrl.responsibility-closure/1", built.spec])),
     state: input.lifecycle.status,
     owner,
@@ -231,6 +281,8 @@ export function proveMachineResponsibilityClosure(input: MachineResponsibilityCl
     nextActions: built.spec.transitions.filter(item => item.from === input.lifecycle.status)
       .map(item => ({ event: item.event, target: item.to, ...(item.deadlineSeconds !== undefined && { deadlineSeconds: item.deadlineSeconds }) })),
     obligationCodes: proof.obligations.map(item => item.code),
+    diagnostics: proof.obligations.map(item => ({ ...item })),
+    evidenceRefs: evidenceReferences(input.lifecycle.evidence),
     ok: proof.ok,
   };
   return { ...proof, spec: built.spec, receipt, ...(built.scriptDecision && { scriptDecision: built.scriptDecision }) };

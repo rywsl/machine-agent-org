@@ -46,6 +46,9 @@ function assertRegistration(input: ClusterCapabilityTargetDirectoryRegistration)
     || !Array.isArray(input.provider.actions)) {
     throw new FactoryError("CLUSTER_CAPABILITY_TARGET_INVALID", "集群能力目标注册无效");
   }
+  if (input.projection.status !== "active") {
+    throw new FactoryError("CLUSTER_CAPABILITY_TARGET_INVALID", "只能注册 active 能力投影");
+  }
 }
 
 function snapshotProjection(projection: ClusterCapabilityProjection): ClusterCapabilityProjection {

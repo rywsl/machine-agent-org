@@ -38,6 +38,14 @@ test("target directory fails closed for an unregistered projection", async () =>
   await expect(directory.resolve(projection(), "catalog")).rejects.toMatchObject({ code: "CLUSTER_CAPABILITY_TARGET_UNAVAILABLE" });
 });
 
+test("target directory rejects revoked and expired registrations", async () => {
+  const directory = new ClusterCapabilityTargetDirectory();
+  await expect(directory.register({ projection: projection({ status: "revoked" }), provider: provider() }))
+    .rejects.toMatchObject({ code: "CLUSTER_CAPABILITY_TARGET_INVALID" });
+  await expect(directory.register({ projection: projection({ status: "expired" }), provider: provider() }))
+    .rejects.toMatchObject({ code: "CLUSTER_CAPABILITY_TARGET_INVALID" });
+});
+
 test("target directory requires an exact machine/runtime/source identity", async () => {
   const directory = new ClusterCapabilityTargetDirectory();
   await directory.register({ projection: projection(), provider: provider() });

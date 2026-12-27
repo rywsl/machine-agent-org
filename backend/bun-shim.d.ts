@@ -275,6 +275,8 @@ interface Buffer<TArrayBuffer extends ArrayBufferLike = ArrayBufferLike> extends
   indexOf(value: number | string | Uint8Array, byteOffset?: number, encoding?: BufferEncoding): number;
   lastIndexOf(value: number | string | Uint8Array, byteOffset?: number, encoding?: BufferEncoding): number;
   includes(value: number | string | Uint8Array, byteOffset?: number, encoding?: BufferEncoding): boolean;
+  readUInt8(offset?: number): number;
+  readUIntBE(offset: number, byteLength: number): number;
   readUInt16BE(offset?: number): number;
   readUInt16LE(offset?: number): number;
   readUInt32BE(offset?: number): number;

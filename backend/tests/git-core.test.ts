@@ -1,0 +1,51 @@
+import { expect, test } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { GitRepository } from "../src/git-core/repository";
+import { GitCoreError } from "../src/git-core/types";
+
+async function repository() {
+  const root = mkdtempSync(join(tmpdir(), "mao-git-core-"));
+  return { root, repo: await GitRepository.init(join(root, "repo")) };
+}
+
+test("pure TypeScript repository writes objects, commits, resolves HEAD and reads files", async () => {
+  const { root, repo } = await repository();
+  try {
+    const blob = await repo.objects.write({ kind: "blob", body: Buffer.from("hello\n") });
+    const tree = await repo.objects.write({ kind: "tree", body: Buffer.concat([Buffer.from("100644 README.md\0"), Buffer.from(blob, "hex")]) });
+    const commit = await repo.commit({ tree, author: "MAO <mao@factory.invalid> 0 +0000", message: "initial\n" });
+    await repo.refs.update("refs/heads/main", commit, null);
+    const head = await repo.resolve("HEAD", "commit");
+    expect(head).toBe(commit);
+    expect((await repo.files(head)).get("README.md")?.data?.toString()).toBe("hello\n");
+    expect((await repo.fsck()).objects).toBe(3);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test("refs use compare and swap and reject invalid names", async () => {
+  const { root, repo } = await repository();
+  try {
+    const blob = await repo.objects.write({ kind: "blob", body: Buffer.from("x") });
+    await repo.refs.update("refs/heads/main", blob, null);
+    await expect(repo.refs.update("refs/heads/main", blob, null)).rejects.toMatchObject({ code: "GIT_REF_MOVED" });
+    await expect(repo.refs.update("refs/heads/../escape", blob, null)).rejects.toBeInstanceOf(GitCoreError);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test("repository computes ancestry, diff and deterministic archive", async () => {
+  const { root, repo } = await repository();
+  try {
+    const firstBlob = await repo.objects.write({ kind: "blob", body: Buffer.from("one\n") });
+    const firstTree = await repo.objects.write({ kind: "tree", body: Buffer.concat([Buffer.from("100644 file.txt\0"), Buffer.from(firstBlob, "hex")]) });
+    const first = await repo.commit({ tree: firstTree, author: "MAO <mao@factory.invalid> 0 +0000", message: "one" });
+    const secondBlob = await repo.objects.write({ kind: "blob", body: Buffer.from("two\n") });
+    const secondTree = await repo.objects.write({ kind: "tree", body: Buffer.concat([Buffer.from("100644 file.txt\0"), Buffer.from(secondBlob, "hex")]) });
+    const second = await repo.commit({ tree: secondTree, parents: [first], author: "MAO <mao@factory.invalid> 0 +0000", message: "two" });
+    expect(await repo.isAncestor(first, second)).toBe(true);
+    expect((await repo.diffTree(first, second))[0]?.status).toBe("modified");
+    const archive = await repo.archive(second, { prefix: "source/" });
+    expect(archive.subarray(0, 512).toString("utf8")).toContain("source/file.txt");
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});

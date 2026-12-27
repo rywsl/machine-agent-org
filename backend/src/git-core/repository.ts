@@ -1,0 +1,172 @@
+import { existsSync } from "node:fs";
+import { mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
+import { gitBundle, readGitBundle, sha1, type GitObject, type GitObjects } from "../machine-git-pack";
+import { LooseObjectStore, parseCommitBody, parseTreeBody } from "./object-store";
+import { assertObjectId, assertRefName, GitCoreError, isObjectId, isValidRefName, SHA1_FORMAT, type ArchiveOptions, type BundleOptions, type BundleReceipt, type CommitInput, type CommitNode, type FileEntry, type GitObjectFormat, type HeadState, type ObjectId, type RefChange, type RefName, type TreeChange } from "./types";
+
+const text = new TextDecoder();
+const utf8 = new TextEncoder();
+const maxArchiveFiles = 100_000;
+
+function commitHeader(input: CommitInput) {
+  const message = typeof input.message === "string" ? utf8.encode(input.message) : input.message;
+  const headers = [["tree", input.tree], ...(input.parents ?? []).map(parent => ["parent", parent] as [string, string]),
+    ["author", input.author], ["committer", input.committer ?? input.author], ...(input.headers ?? [])] as [string, string][];
+  return { headers, message };
+}
+
+function modeKind(mode: string) {
+  return mode === "40000" || mode === "040000" ? "tree" : mode === "120000" ? "symlink" : mode === "160000" ? "gitlink" : "blob";
+}
+
+function tarHeader(name: string, size: number, mode: string, type = "0") {
+  const header = Buffer.alloc(512, 0);
+  const bytes = Buffer.from(name);
+  if (bytes.length > 100) throw new GitCoreError("GIT_ARCHIVE_PATH_INVALID", "archive path is too long");
+  bytes.copy(header, 0);
+  Buffer.from((mode === "100755" ? "0000755" : "0000644") + "\0").copy(header, 100);
+  Buffer.from("0000000\0").copy(header, 108);
+  Buffer.from("0000000\0").copy(header, 116);
+  Buffer.from(size.toString(8).padStart(11, "0") + "\0").copy(header, 124);
+  Buffer.from("00000000000\0").copy(header, 136);
+  header.fill(32, 148, 156);
+  header[156] = type.charCodeAt(0);
+  Buffer.from("ustar\0").copy(header, 257);
+  Buffer.from("00").copy(header, 263);
+  const checksum = header.reduce((sum, value) => sum + value, 0);
+  Buffer.from(checksum.toString(8).padStart(6, "0") + "\0 ").copy(header, 148);
+  return header;
+}
+
+function validatePath(path: string) {
+  if (!path || path.startsWith("/") || path.split("/").some(part => !part || part === "." || part === ".." || part === ".git" || /[\\\0]/.test(part))) {
+    throw new GitCoreError("GIT_ARCHIVE_PATH_INVALID", "archive path is unsafe");
+  }
+}
+
+export class GitRefStore {
+  constructor(readonly root: string, private readonly validator: (ref: string) => boolean = isValidRefName) {}
+  private refPath(ref: string) { assertRefName(ref); return join(this.root, ref); }
+  async list(namespace?: string) {
+    const result = new Map<RefName, ObjectId>();
+    const base = join(this.root, "refs");
+    const visit = async (directory: string) => {
+      if (!existsSync(directory)) return;
+      for (const item of await readdir(directory, { withFileTypes: true })) {
+        const path = join(directory, item.name);
+        if (item.isDirectory()) await visit(path);
+        else {
+          const ref = path.slice(this.root.length + 1).replaceAll("\\", "/");
+          if (this.validator(ref)) {
+            const oid = (await readFile(path, "utf8")).trim();
+            if (!isObjectId(oid)) throw new GitCoreError("GIT_REF_INVALID", "ref object id is invalid");
+            result.set(ref, oid);
+          }
+        }
+      }
+    };
+    await visit(namespace ? join(this.root, namespace) : base);
+    return result;
+  }
+  async read(ref: RefName) { return (await readFile(this.refPath(ref), "utf8").catch(() => "")).trim() || null; }
+  async update(ref: RefName, next: ObjectId, expected: ObjectId | null) {
+    assertRefName(ref); assertObjectId(next);
+    await mkdir(dirname(this.refPath(ref)), { recursive: true });
+    const current = await this.read(ref);
+    if (current !== expected) throw new GitCoreError("GIT_REF_MOVED", "ref changed while updating");
+    const lock = this.refPath(ref) + ".lock";
+    await writeFile(lock, next + "\n", { flag: "wx", mode: 0o600 });
+    try { await rm(this.refPath(ref), { force: true }); await import("node:fs/promises").then(fs => fs.rename(lock, this.refPath(ref))); }
+    finally { await rm(lock, { force: true }); }
+  }
+  async delete(ref: RefName, expected: ObjectId | null) {
+    const current = await this.read(ref);
+    if (current !== expected) throw new GitCoreError("GIT_REF_MOVED", "ref changed while deleting");
+    await rm(this.refPath(ref), { force: true });
+  }
+  async transact(changes: readonly RefChange[]) {
+    const current = await this.list();
+    for (const change of changes) if ((current.get(change.ref) ?? null) !== change.expected) throw new GitCoreError("GIT_REF_MOVED", "ref transaction precondition failed");
+    for (const change of changes) {
+      if (change.next === null) await this.delete(change.ref, change.expected);
+      else await this.update(change.ref, change.next, change.expected);
+    }
+  }
+  async head(): Promise<HeadState> {
+    const raw = await readFile(join(this.root, "HEAD"), "utf8").catch(() => "ref: refs/heads/main\n");
+    const value = raw.trim();
+    if (value.startsWith("ref: ")) {
+      const ref = assertRefName(value.slice(5));
+      return { kind: (await this.read(ref)) ? "symbolic" : "unborn", ref };
+    }
+    return { kind: "detached", oid: assertObjectId(value) };
+  }
+  async setHead(next: HeadState) {
+    const value = next.kind === "detached" ? assertObjectId(next.oid) + "\n" : "ref: " + assertRefName(next.ref) + "\n";
+    await writeFile(join(this.root, "HEAD"), value, { mode: 0o600 });
+  }
+}
+
+export class GitRepository {
+  readonly objects: LooseObjectStore;
+  readonly refs: GitRefStore;
+  constructor(readonly root: string) { this.objects = new LooseObjectStore(root); this.refs = new GitRefStore(root); }
+  static async init(root: string) { await mkdir(join(root, "objects"), { recursive: true }); await mkdir(join(root, "refs"), { recursive: true }); const repo = new GitRepository(root); await repo.refs.setHead({ kind: "unborn", ref: "refs/heads/main" }); return repo; }
+  format(): GitObjectFormat { return SHA1_FORMAT; }
+  async resolve(spec: string, expected?: "commit" | "tree" | "blob" | "tag") {
+    if (isObjectId(spec)) { if (expected) await this.objects.read(spec, expected); return spec; }
+    const direct = await this.refs.read(spec).catch(() => null);
+    if (direct) { if (expected) await this.objects.read(direct, expected); return direct; }
+    if (spec === "HEAD") {
+      const head = await this.refs.head();
+      if (head.kind === "unborn") throw new GitCoreError("GIT_REF_UNSET", "HEAD is unborn");
+      return head.kind === "detached" ? head.oid : this.resolve(head.ref, expected);
+    }
+    const peel = /^(.*)\^\{(commit|tree|blob|tag)\}$/.exec(spec);
+    if (peel) return this.resolve(peel[1], peel[2] as typeof expected);
+    throw new GitCoreError("GIT_REF_UNKNOWN", "revision is unknown");
+  }
+  async readCommit(id: ObjectId) { const body = await this.objects.read(await this.resolve(id, "commit"), "commit"); const parsed = parseCommitBody(body.body); return { id, ...parsed, body: body.body };
+  }
+  async readTree(id: ObjectId) { const body = await this.objects.read(await this.resolve(id, "tree"), "tree"); return parseTreeBody(body.body).map(entry => ({ ...entry, name: entry.name })); }
+  async files(commit: ObjectId, paths?: readonly string[]) {
+    const result = new Map<string, FileEntry>();
+    const visit = async (tree: ObjectId, prefix: string, depth: number) => {
+      if (depth > 64) throw new GitCoreError("GIT_TREE_LIMIT", "tree depth exceeds limit");
+      for (const entry of await this.readTree(tree)) {
+        const path = prefix + entry.name;
+        if (paths && !paths.some(item => item === path || item.startsWith(path + "/") || path.startsWith(item + "/"))) continue;
+        if (entry.kind === "tree") await visit(entry.oid, path + "/", depth + 1);
+        else result.set(path, { ...entry, path, data: entry.kind === "gitlink" ? undefined : (await this.objects.read(entry.oid, "blob")).body });
+      }
+    };
+    const commitObject = await this.readCommit(commit); await visit(commitObject.tree, "", 0); return result;
+  }
+  async ancestry(commit: ObjectId, options: { limit?: number; firstParent?: boolean } = {}) {
+    const result: CommitNode[] = []; const queue = [await this.resolve(commit, "commit")]; const seen = new Set<string>();
+    while (queue.length && result.length < (options.limit ?? 100_000)) {
+      const id = queue.shift()!; if (seen.has(id)) continue; seen.add(id); const item = await this.readCommit(id);
+      result.push({ id, tree: item.tree, parents: item.parents, author: item.author, message: item.message });
+      queue.push(...(options.firstParent ? item.parents.slice(0, 1) : item.parents));
+    }
+    return result;
+  }
+  async isAncestor(ancestor: ObjectId, descendant: ObjectId) { return (await this.ancestry(descendant)).some(item => item.id === ancestor); }
+  async diffTree(before: ObjectId | null, after: ObjectId) {
+    const left = before ? await this.files(before) : new Map<string, FileEntry>(); const right = await this.files(after); const paths = new Set([...left.keys(), ...right.keys()]); const result: TreeChange[] = [];
+    for (const path of [...paths].sort()) { const a = left.get(path), b = right.get(path); if (!a && b) result.push({ path, after: b, status: "added" }); else if (a && !b) result.push({ path, before: a, status: "deleted" }); else if (a && b && (a.oid !== b.oid || a.mode !== b.mode)) result.push({ path, before: a, after: b, status: a.oid === b.oid ? "mode-changed" : "modified" }); }
+    return result;
+  }
+  async commit(input: CommitInput) { const header = commitHeader(input); const body = Buffer.concat([Buffer.from(header.headers.map(([key, value]) => key + " " + value + "\n").join("")), Buffer.from("\n"), Buffer.from(header.message)]); return this.objects.write({ kind: "commit", body }); }
+  async createBundle(options: BundleOptions = {}) { const refs = new Map(options.refs ?? await this.refs.list("refs")); const objects = await this.objects.reachable([...refs.values()]); return gitBundle(refs, objects); }
+  async importBundle(bundle: Uint8Array) { const parsed = readGitBundle(bundle, isValidRefName); for (const [id, object] of parsed.objects) await this.objects.write(object); return { refs: parsed.refs, objects: parsed.objects } satisfies BundleReceipt; }
+  async exportPack(roots: readonly ObjectId[]) { const objects = await this.objects.reachable(roots); const refs = new Map<RefName, ObjectId>(roots.map((id, index) => ["refs/heads/root-" + index, id])); return gitBundle(refs, objects).subarray(gitBundle(refs, objects).indexOf(Buffer.from("PACK"))); }
+  async importPack(pack: Uint8Array) { const { unpackGit } = await import("../machine-git-pack"); const objects = unpackGit(Buffer.from(pack)); for (const object of objects.values()) await this.objects.write(object); return { objects, bytes: pack.byteLength }; }
+  async fsck() { const refs = await this.refs.list(); const objects = await this.objects.reachable([...refs.values()]); return { refs: refs.size, objects: objects.size }; }
+  async archive(commit: ObjectId, options: ArchiveOptions = {}) {
+    const files = await this.files(commit); const chunks: Buffer[] = []; let count = 0; let total = 0;
+    for (const [path, entry] of files) { validatePath(path); if (++count > (options.maxFiles ?? maxArchiveFiles)) throw new GitCoreError("GIT_ARCHIVE_LIMIT", "archive file count exceeds limit"); const data = Buffer.from(entry.data ?? []); total += 512 + data.length + ((512 - data.length % 512) % 512); if (total > (options.maxBytes ?? 512 * 1024 * 1024)) throw new GitCoreError("GIT_ARCHIVE_LIMIT", "archive exceeds limit"); chunks.push(tarHeader((options.prefix ?? "") + path, data.length, entry.mode, entry.kind === "symlink" ? "2" : "0"), data, Buffer.alloc((512 - data.length % 512) % 512)); }
+    chunks.push(Buffer.alloc(1024)); return Buffer.concat(chunks);
+  }
+}

@@ -678,7 +678,7 @@ async function restoreRegistryBundle(stage: string, registry: RegistryBundle): P
           const resolved = resolve(dirname(target), linkTarget);
           const fromRoot = relative(directory, resolved);
           const escaped = isAbsolute(linkTarget) || /^[A-Za-z]:[\\/]/.test(linkTarget) || /^\\\\/.test(linkTarget)
-            || linkTarget.includes("\0") || fromRoot.startsWith("..") || isAbsolute(fromRoot);
+            || linkTarget.includes("\\") || linkTarget.includes("\0") || fromRoot.startsWith("..") || isAbsolute(fromRoot);
           if (escaped || !linkTarget) throw new FactoryError("BACKUP_CORRUPT", "Registry symlink target escapes the restored tree", { path: bundleName });
           try { symlinkSync(linkTarget, target); }
           catch (error) { throw new FactoryError("BACKUP_UNSUPPORTED", "无法在当前平台恢复 Registry symlink", { path: bundleName, cause: String(error) }); }

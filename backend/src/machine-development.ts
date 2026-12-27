@@ -130,6 +130,9 @@ export class MachineDevelopment {
       generation: state.runtimeLifecycle.generation,
       kind: "runtime",
       evidence: state.runtimeLifecycle.evidence,
+      ...(state.runtimeLifecycle.kind === "local" && localRuntimeScriptFrame(state.runtimeLifecycle, state.backupOwner) && {
+        script: localRuntimeScriptFrame(state.runtimeLifecycle, state.backupOwner),
+      }),
       ...(state.runtimeLifecycle.fencing && { fencing: { ...state.runtimeLifecycle.fencing } }),
     });
     for (const lifecycle of lifecycles) {
@@ -169,6 +172,9 @@ export class MachineDevelopment {
     const state = JSON.parse(row.state) as MachineDevelopmentState;
     const runtime = state.runtimeLifecycle;
     if (!runtime) return;
+    if (details.fencing !== undefined && !isTrustedMachineRuntimeFencing(details.fencing)) {
+      machineFailure("MACHINE_CONFIGURATION_INVALID", "运行围栏摘要必须来自受信 Machine adapter");
+    }
     if (details.expectedGeneration !== undefined && runtime.generation !== details.expectedGeneration) return runtime;
     const event = {
       type,
@@ -1377,6 +1383,32 @@ function localRuntimeMetadata(local: LocalMachineLifecycle): Record<string, unkn
     type: "local_metadata",
     desired: local.desired,
     ...(local.script && { script: { ...local.script, author: { ...local.script.author } } }),
+  };
+}
+
+/** Rehydrate the script frame used by the responsibility proof from the
+ * non-sensitive local runtime metadata.  This keeps the script author and
+ * dispatch route in the unified runtime receipt after legacy migration. */
+function localRuntimeScriptFrame(runtime: import("./machine-lifecycle-contract").MachineRuntimeLifecycle,
+  backup?: import("./machine-lifecycle-contract").LifecycleOwner): Record<string, unknown> | undefined {
+  const metadata = [...runtime.evidence].reverse().find(item => item.type === "local_metadata");
+  const script = metadata?.script;
+  if (!script || typeof script !== "object" || Array.isArray(script)) return;
+  const frame = script as Record<string, unknown>;
+  const author = frame.author;
+  if (!author || typeof author !== "object" || Array.isArray(author)) return;
+  const authorRecord = author as Record<string, unknown>;
+  if (typeof frame.id !== "string" || typeof frame.commandDigest !== "string"
+    || typeof authorRecord.role !== "string" || typeof authorRecord.actor !== "string" || typeof authorRecord.context !== "string") return;
+  return {
+    release: frame.commandDigest,
+    entry: frame.id,
+    origin: frame.id,
+    authored: { role: authorRecord.role, actor: authorRecord.actor, context: authorRecord.context },
+    contextState: "resume",
+    businessForeman: { actor: backup?.actor ?? runtime.accountableOwner.actor, context: backup?.context ?? runtime.accountableOwner.context },
+    phase: "initial",
+    assessed: "retry_script",
   };
 }
 

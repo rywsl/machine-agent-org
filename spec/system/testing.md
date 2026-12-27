@@ -95,6 +95,7 @@
 |---|---|
 | `backend/tests/test-windows.test.ts` | Windows 子进程隐藏控制台的策略、Node 调用静态门禁、精确验收路径，同时保留 CrossDesk 原生窗口夹具的可见性 |
 | `backend/tests/cluster-network-process.test.ts` | 两个真实 Bun MAO 子进程的回环 HTTP 集群验收，覆盖 CrossDesk 桌面共享、显式接管/交还、MCP 写租约、调用回执和旧代次 fencing |
+| `backend/tests/cluster-network-server.test.ts` | 通过 `startServer` 与 `startAsyncServer` 启动真实 MAO 入口，覆盖设备身份、heartbeat、投影与租约重启恢复、健康 peer 保留和全 peer 失联清理 |
 | `backend/tests/a2a-client.test.ts` | 外部 Agent 客户端的收发、句柄归属、协议与网络限制 |
 | `backend/tests/a2a-delegation.test.ts` | 两种控制面的外部委托核验与运行入库 |
 | `backend/tests/a2a-directory.test.ts` | 两台离线工厂的双向连接、凭据指纹和角色授权 |
@@ -380,3 +381,4 @@
 ## 9. 风险与注意事项
 
 旧的阶段表和测试数量仅用于历史追踪。真实数据库、容器、浏览器与官方 Harness 的验证需要对应环境、镜像或凭据，按[开发指南](../../docs/zh-CN/development.md)单独执行。
+

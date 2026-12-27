@@ -2699,7 +2699,15 @@ export function createApp(options: BackendAppOptions = {}): BackendApp {
       if (idempotencyKey?.toLowerCase().startsWith("foreman:") && !foremanMailboxRequests.has(request)) {
         return response({ code: "BUSINESS_IDEMPOTENCY_RESERVED", message: "该幂等键前缀由厂长邮箱保留" }, 400);
       }
-      const existing = externalId || idempotencyKey ? store.findBusinessRun({ businessSystemId: systemId, externalId, idempotencyKey }) : undefined;
+      let existing;
+      try {
+        existing = externalId || idempotencyKey ? store.findBusinessRun({ businessSystemId: systemId, externalId, idempotencyKey }) : undefined;
+      } catch (error) {
+        if (error instanceof Error && error.message.includes("address different business runs")) {
+          return response({ code: "BUSINESS_IDENTITY_CONFLICT", message: error.message }, 409);
+        }
+        throw error;
+      }
       let kernel;
       try { kernel = await captureRunKernel(system); }
       catch (error) { return response({ code: "BUSINESS_KERNEL_INVALID", message: error instanceof Error ? error.message : "business kernel is invalid" }, 400); }

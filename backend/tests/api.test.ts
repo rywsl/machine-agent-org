@@ -904,4 +904,22 @@ describe("Bun business backend", () => {
       if (previousCsrf === undefined) delete process.env.MAO_CSRF_TOKEN; else process.env.MAO_CSRF_TOKEN = previousCsrf;
     }
   });
+
+  test("rejects a request whose external and idempotency identities point to different runs", async () => {
+    const app = createApp({ dbPath: ":memory:", legacyPath: ":memory:", dispatchWork: false });
+    try {
+      const system = app.store.createBusinessSystem({ name: "Identity conflict" });
+      app.store.createBusinessRun(system.id, "test", {}, [], false, { externalId: "event-a" });
+      app.store.createBusinessRun(system.id, "test", {}, [], false, { idempotencyKey: "request-b" });
+      const response = await app.fetch(new Request(`http://localhost/api/v1/business-systems/${system.id}/runs`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ external_id: "event-a", idempotency_key: "request-b", dispatch: false }),
+      }));
+      expect(response.status).toBe(409);
+      expect(await response.json()).toMatchObject({ code: "BUSINESS_IDENTITY_CONFLICT" });
+    } finally {
+      app.stop();
+    }
+  });
 });

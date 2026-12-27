@@ -1578,13 +1578,17 @@ export class SqliteStore {
   }
 
   findBusinessRun(input: { businessSystemId: string; externalId?: string; idempotencyKey?: string }): BusinessRun | undefined {
-    const row = input.idempotencyKey
-      ? this.db.query(`SELECT * FROM business_runs WHERE business_system_id=? AND idempotency_key=? AND NOT EXISTS (
-          SELECT 1 FROM business_recycle_bin AS recycle WHERE recycle.business_system_id=business_runs.business_system_id)`).get(input.businessSystemId, input.idempotencyKey)
-      : input.externalId
-      ? this.db.query(`SELECT * FROM business_runs WHERE business_system_id=? AND external_id=? AND NOT EXISTS (
-          SELECT 1 FROM business_recycle_bin AS recycle WHERE recycle.business_system_id=business_runs.business_system_id)`).get(input.businessSystemId, input.externalId)
+    const visible = `NOT EXISTS (SELECT 1 FROM business_recycle_bin AS recycle WHERE recycle.business_system_id=business_runs.business_system_id)`;
+    const byExternal = input.externalId
+      ? this.db.query(`SELECT * FROM business_runs WHERE business_system_id=? AND external_id=? AND ${visible}`).get(input.businessSystemId, input.externalId)
       : undefined;
+    const byKey = input.idempotencyKey
+      ? this.db.query(`SELECT * FROM business_runs WHERE business_system_id=? AND idempotency_key=? AND ${visible}`).get(input.businessSystemId, input.idempotencyKey)
+      : undefined;
+    if (byExternal && byKey && byExternal.id !== byKey.id) {
+      throw new Error("external_id and idempotency_key address different business runs");
+    }
+    const row = byKey ?? byExternal;
     return row ? this.businessRunFromRow(row) : undefined;
   }
 
@@ -1661,9 +1665,9 @@ export class SqliteStore {
   createBusinessRun(businessSystemId: string, trigger = "manual", metadata: Record<string, unknown> = {}, inputs: string[] = [], dispatch = false, identity: { externalId?: string; idempotencyKey?: string } = {}, factory?: FactoryRunRequest, options?: { factoryRootRunId?: string; parameters?: unknown; upstream?: FactoryInputSelection; rawInputs?: string[]; mailboxProjectId?: string; verificationFor?: OperatorFaultVerification; createdEvents?: Event[]; creationDetails?: Record<string, unknown> }): BusinessRun | undefined {
     const externalId = identity.externalId?.trim() || undefined;
     const idempotencyKey = identity.idempotencyKey?.trim() || undefined;
-    const existing = this.findBusinessRun({ businessSystemId, externalId, idempotencyKey });
-    if (existing) return existing;
     try {
+      const existing = this.findBusinessRun({ businessSystemId, externalId, idempotencyKey });
+      if (existing) return existing;
       return this.db.transaction(() => {
       const system = this.getBusinessSystem(businessSystemId);
       if (!system) return undefined;

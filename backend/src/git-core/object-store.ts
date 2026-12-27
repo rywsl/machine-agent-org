@@ -92,6 +92,10 @@ export class LooseObjectStore implements GitObjectStore {
           if (entry.kind === "gitlink") continue;
           pending.push({ id: entry.oid, kind: entry.kind === "tree" ? "tree" : "blob" });
         }
+      } else if (object.kind === "tag") {
+        const match=/^object ([0-9a-f]+)\n(?:type (blob|tree|commit|tag)\n)?/.exec(object.body.toString("utf8"));
+        if (!match || !assertObjectId(match[1], this.format)) throw new GitCoreError("GIT_OBJECT_INVALID", "annotated tag target is missing");
+        pending.push({ id: match[1], ...(match[2] ? { kind: match[2] as GitObjectKind } : {}) });
       }
     }
     return result;
@@ -140,6 +144,10 @@ export class QuarantineObjectStore implements GitObjectStore {
         pending.push(commit.tree, ...commit.parents);
       } else if (object.kind === "tree") {
         pending.push(...parseTreeBody(object.body, this.format).filter(entry => entry.kind !== "gitlink").map(entry => entry.oid));
+      } else if (object.kind === "tag") {
+        const match=/^object ([0-9a-f]+)\n/.exec(object.body.toString("utf8"));
+        if (!match) throw new GitCoreError("GIT_OBJECT_INVALID", "annotated tag target is missing");
+        pending.push(match[1]);
       }
     }
     return result;

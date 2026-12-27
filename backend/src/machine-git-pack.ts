@@ -81,7 +81,7 @@ function applyDelta(base: Buffer, data: Buffer, limit: number) {
   return result;
 }
 
-export function unpackGit(pack: Buffer, allowTags=false) {
+export function unpackGit(pack: Buffer, allowTags=false, externalBases?: GitObjects) {
   if (pack.length < 32 || pack.toString("ascii",0,4) !== "PACK" || ![2,3].includes(pack.readUInt32BE(4))
     || sha1(pack.subarray(0,-20)) !== pack.toString("hex",pack.length-20)) invalidGit();
   const objects: GitObjects = new Map();
@@ -129,7 +129,7 @@ export function unpackGit(pack: Buffer, allowTags=false) {
   if (at !== pack.length - 20) invalidGit();
   while (pending.length) {
     const unresolved = pending.filter(({ start, base, data }) => {
-      const prior = typeof base === "number" ? offsets.get(base) : objects.get(base);
+      const prior = typeof base === "number" ? offsets.get(base) : objects.get(base) ?? externalBases?.get(base);
       if (!prior) return true;
       const body = applyDelta(prior.body, data, remaining);
       remaining -= body.length;

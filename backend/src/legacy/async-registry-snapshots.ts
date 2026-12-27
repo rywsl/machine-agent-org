@@ -1,4 +1,5 @@
 import { mkdtempSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { mkdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -9,7 +10,7 @@ import type { readConfiguredConstitutionAuthority } from "../constitution-author
 import { FactoryError } from "./errors";
 import { canonicalBytes, canonicalJson, digestBytes } from "./foundation";
 import { applyConstitutionAuthority, freezeRegistrySnapshot, loadRegistryTree, readRegistryTree, restoreRegistrySnapshot, Snapshot, type FrozenRegistryRow } from "./snapshot";
-type ArchiveProcess = { stdout: ReadableStream<Uint8Array>; exited: Promise<number>; kill(): void };
+import { GitRepository } from "../git-core/repository";
 
 export class AsyncRegistrySnapshots {
   constructor(private readonly db: AsyncStateDatabase, private readonly blob: BlobProvider) {}
@@ -42,26 +43,20 @@ export class AsyncRegistrySnapshots {
     if (!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(commit)) throw new FactoryError("EPOCH_CORRUPT", "Registry commit 无效", { commit });
     const stage = mkdtempSync(join(tmpdir(), "mao-registry-"));
     try {
-      const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^GIT_/i.test(name)));
-      const runtime = Bun as unknown as { spawn(argv: string[], options: Record<string, unknown>): ArchiveProcess };
-      const child = runtime.spawn(["git", "-C", registry, "archive", "--format=tar", commit], {
-        stdout: "pipe", stderr: "ignore", env: { ...env, GIT_NO_REPLACE_OBJECTS: "1", GIT_TERMINAL_PROMPT: "0" },
-      });
-      const timer = setTimeout(() => child.kill(), 60_000);
-      try {
-        const [archive, status] = await Promise.all([new Response(child.stdout).blob(), child.exited]);
-        if (status !== 0) throw new FactoryError("EPOCH_NOT_FOUND", "无法读取已激活的 Registry commit", { commit });
-        const Archive = (Bun as unknown as { Archive: new (blob: Blob) => { files(): Promise<Map<string, Blob>> } }).Archive;
-        for (const [path, file] of await new Archive(archive).files()) {
-          const segments = path.split("/");
-          if (segments.some((part) => !part || part === "." || part === ".." || /[\\:\0]/.test(part))) {
-            throw new FactoryError("EPOCH_CORRUPT", "Registry 归档包含无效路径", { commit });
-          }
-          const destination = join(stage, ...segments);
-          await mkdir(dirname(destination), { recursive: true });
-          await Bun.write(destination, file);
+      const repository = new GitRepository(existsSync(join(registry, ".git")) ? join(registry, ".git") : registry);
+      const resolved = await repository.resolve(`${commit}^{commit}`).catch(() => null);
+      if (!resolved) throw new FactoryError("EPOCH_NOT_FOUND", "无法读取已激活的 Registry commit", { commit });
+      const archive = await repository.archive(resolved);
+      const Archive = (Bun as unknown as { Archive: new (blob: Blob) => { files(): Promise<Map<string, Blob>> } }).Archive;
+      for (const [path, file] of await new Archive(new Blob([archive])).files()) {
+        const segments = path.split("/");
+        if (segments.some((part) => !part || part === "." || part === ".." || /[\\:\0]/.test(part))) {
+          throw new FactoryError("EPOCH_CORRUPT", "Registry 归档包含无效路径", { commit });
         }
-      } finally { clearTimeout(timer); }
+        const destination = join(stage, ...segments);
+        await mkdir(dirname(destination), { recursive: true });
+        await Bun.write(destination, file);
+      }
       return await this.captureTree(stage, commit, authority);
     } finally { await rm(stage, { recursive: true, force: true, maxRetries: 4, retryDelay: 80 }); }
   }

@@ -911,7 +911,7 @@ export function createApp(options: BackendAppOptions = {}): BackendApp {
     if (uploaded) return { path: await uploads().ensureLocal(digest), size: uploaded.size };
     }, [storageRoot, databasePath(store.dbPath), databasePath(store.legacyPath)], {
       sourceCacheRoot: join(storageRoot, "source-cache"),
-      identityResolver: async (url, identityId) => (await (await management.start()).git()).sourceCredentials(url, identityId),
+      authResolver: async (url, identityId) => (await (await management.start()).git()).sourceAuthMaterials(url, identityId),
       identitySuccess: async (url, identityId) => (await (await management.start()).git()).recordSourceCredential(url, identityId),
       ...sourceOptions,
     });
@@ -924,7 +924,7 @@ export function createApp(options: BackendAppOptions = {}): BackendApp {
     if (uploaded) return { path: await uploads().ensureLocal(digest), size: uploaded.size };
     }, [storageRoot, databasePath(store.dbPath), databasePath(store.legacyPath)], {
       sourceCacheRoot: join(storageRoot, "source-cache"), cloneRepositories: false, strict,
-      identityResolver: async (url, identityId) => (await (await management.start()).git()).sourceCredentials(url, identityId),
+      authResolver: async (url, identityId) => (await (await management.start()).git()).sourceAuthMaterials(url, identityId),
       identitySuccess: async (url, identityId) => (await (await management.start()).git()).recordSourceCredential(url, identityId),
       ...sourceOptions,
     });

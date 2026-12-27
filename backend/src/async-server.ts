@@ -665,7 +665,7 @@ export function createAsyncApp(options: AsyncBusinessAppOptions = {}): AsyncBusi
     return { path: await (await legacyPromise).warehouse.ensureLocal(digest), size: info.size };
     }, [asyncRoot], {
       sourceCacheRoot: join(asyncRoot, "source-cache"),
-      identityResolver: async (url, identityId) => (await (await management.start()).git()).sourceCredentials(url, identityId),
+      authResolver: async (url, identityId) => (await (await management.start()).git()).sourceAuthMaterials(url, identityId),
       identitySuccess: async (url, identityId) => (await (await management.start()).git()).recordSourceCredential(url, identityId),
       ...settings,
     });

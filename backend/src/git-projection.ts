@@ -7,6 +7,7 @@ import { canonicalJson, digestBytes } from "./legacy/foundation";
 import { rejectManagement } from "./management-command";
 import type { BlobProvider } from "./providers";
 import { GitRepository } from "./git-core/repository";
+import { parseTreeBody } from "./git-core/object-store";
 import { GitCoreError } from "./git-core/types";
 import { encodeAdvertisement, encodePktLine, encodeSideBand, parseReceivePackCommands, parseUploadPackRequest, pktFlush, type GitAdvertisement } from "./git-core/protocol";
 
@@ -177,7 +178,9 @@ export class GitProjection {
         symrefs.set("HEAD",head.ref);
       }
     } else if (head.kind === "detached") advertisedRefs.unshift({name:"HEAD",oid:head.oid});
-    const capabilities=new Set(["report-status","side-band-64k","ofs-delta"]);
+    const capabilities=service === "git-upload-pack"
+      ? new Set(["report-status","side-band-64k","ofs-delta","atomic"])
+      : new Set(["report-status","report-status-v2","ofs-delta","atomic"]);
     if (symrefs.size) capabilities.add("symref=HEAD:"+symrefs.get("HEAD"));
     const advertisement:GitAdvertisement={service,protocol:0,refs:advertisedRefs,capabilities,symrefs,shallow:new Set()};
     if (advertise) return encodeAdvertisement(advertisement);
@@ -206,12 +209,21 @@ export class GitProjection {
         rejected=true;
         continue;
       }
+      if (current && !/^0+$/.test(command.newOid) && !await this.repository.isAncestor(current, command.newOid)) {
+        statuses.push(Buffer.from(`ng ${command.ref} non-fast-forward\n`));
+        rejected=true;
+        continue;
+      }
       accepted.push({command,current});
     }
     if (!rejected || !atomic) {
       for (const {command,current} of accepted) {
         try {
-          await this.repository.refs.update(command.ref,command.newOid,current);
+          if (/^0+$/.test(command.newOid)) {
+            if (current !== null) await this.repository.refs.delete(command.ref,current);
+          } else {
+            await this.repository.refs.update(command.ref,command.newOid,current);
+          }
           statuses.push(Buffer.from(`ok ${command.ref}\n`));
         } catch {
           statuses.push(Buffer.from(`ng ${command.ref} update failed\n`));
@@ -237,10 +249,13 @@ export class GitProjection {
       }
       refs[ref]=id;
     }
-    if(Object.keys(this.base.refs).some(ref=>!refs[ref])) rejectManagement("GIT_REF_PROTECTED");
+    for (const ref of Object.keys(this.base.refs)) {
+      if (refs[ref]) continue;
+      if (!ref.startsWith("refs/heads/") || ref === "refs/heads/main") rejectManagement("GIT_REF_PROTECTED");
+    }
     if(canonicalJson(refs)===canonicalJson(this.base.refs))return this.base;
     await this.validateHistory();
-    const bytes=await this.repository.createBundle({refs:new Map(Object.entries(refs))});
+    const bytes=await this.repository.createBundle({refs:new Map(Object.entries(refs)),includeHead:true});
     if (bytes.byteLength>maxBytes)rejectManagement("GIT_SIZE_LIMIT");
     const digest=digestBytes(bytes);
     if(await this.blob.put(bytes,digest)!==digest)rejectManagement("GIT_OBJECT_MISSING");
@@ -251,9 +266,7 @@ export class GitProjection {
     const objects=await this.repository.objects.reachable([...((await this.repository.refs.list()).values())]);
     for (const object of objects.values()) {
       if (object.kind === "tree") {
-        for (const entry of object.body.toString("utf8").split("\0")) {
-          const name=entry.slice(entry.indexOf(" ")+1); if (name && restrictedPath.test(name)) forbidden();
-        }
+        for (const entry of parseTreeBody(object.body)) if (restrictedPath.test(entry.name)) forbidden();
       } else if (object.kind === "blob" && secretContent.test(object.body.toString("utf8"))) forbidden();
     }
   }

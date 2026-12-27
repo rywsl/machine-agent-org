@@ -68,7 +68,9 @@ export function encodeAdvertisement(advertisement: GitAdvertisement): Buffer {
   if (advertisement.protocol === 2) output.push(encodePktLine(Buffer.from("version 2\n")));
   for (const [index, ref] of advertisement.refs.entries()) {
     if (!oid.test(ref.oid) || !ref.name) error("ref");
-    const caps = index === 0 && advertisement.capabilities.size ? `\0${[...advertisement.capabilities].join(" ")}` : "";
+    const capabilities = [...advertisement.capabilities];
+    if (index === 0) for (const [from, to] of advertisement.symrefs) capabilities.push(`symref=${from}:${to}`);
+    const caps = index === 0 && capabilities.length ? `\0${[...new Set(capabilities)].join(" ")}` : "";
     output.push(encodePktLine(Buffer.from(`${ref.oid} ${ref.name}${caps}\n`)));
   }
   output.push(pktFlush());

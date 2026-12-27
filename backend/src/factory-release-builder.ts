@@ -5,6 +5,7 @@ import { digestFileSync, SystemClock, type Clock } from "./legacy/foundation";
 import { readConstitutionAuthority } from "./constitution-authority";
 import { releaseManifest, revisionPattern, type ReleaseRegistration } from "./factory-releases";
 import { candidatePath } from "./factory-source-candidates";
+import { GitRepository } from "./git-core/repository";
 
 export type SourceReleaseRegistration = ReleaseRegistration & {
   repository: string;
@@ -29,11 +30,12 @@ export type SourceReleaseRegistration = ReleaseRegistration & {
 
 const imagePattern = /^(?:sha256:[a-f0-9]{64}|[a-zA-Z0-9._:/-]+@sha256:[a-f0-9]{64})$/;
 const sourceRefPattern = /^refs\/(?:heads|remotes)\/[A-Za-z0-9][A-Za-z0-9._/-]+$/;
+const gitRepository = (root: string) => new GitRepository(existsSync(join(root, ".git")) ? join(root, ".git") : root);
 
 export function validateSourceRelease(reg: SourceReleaseRegistration) {
   const protectedPaths = [reg.inventory, reg.authority, reg.repository, reg.slots, reg.factoryRoot, reg.checkpoints,
     ...(reg.approvals ? [reg.approvals] : []), ...(reg.candidateRepository ? [reg.candidateRepository] : [])];
-  if (![...protectedPaths, reg.podman, reg.git].every(path => typeof path === "string" && isAbsolute(path))
+  if (![...protectedPaths, reg.podman].every(path => typeof path === "string" && isAbsolute(path))
       || (!reg.approvals && !reg.sourceRef) || (reg.sourceRef && !sourceRefPattern.test(reg.sourceRef))
       || (reg.allowForeman !== undefined && typeof reg.allowForeman !== "boolean")
       || (reg.candidateRepository && (!Array.isArray(reg.candidatePaths) || !reg.candidatePaths.length
@@ -68,7 +70,7 @@ function sourceApproval(reg: SourceReleaseRegistration, revision: string) {
 }
 
 async function authorizeSource(reg: SourceReleaseRegistration, revision: string) {
-  if (reg.sourceRef && await command(reg.git, ["--no-replace-objects", "-C", reg.repository, "rev-parse", "--verify", reg.sourceRef + "^{commit}"], reg.repository, 15_000) === revision) {
+  if (reg.sourceRef && await gitRepository(reg.repository).resolve(reg.sourceRef + "^{commit}").catch(() => "") === revision) {
     return { source: reg.sourceRef };
   }
   throw new Error("source-release-approval-required");
@@ -76,11 +78,12 @@ async function authorizeSource(reg: SourceReleaseRegistration, revision: string)
 
 export function registeredCandidate(reg: SourceReleaseRegistration) {
   if (!reg.sourceRef) return;
-  const invocation = Bun.spawnSync([reg.git, "--no-replace-objects", "-C", reg.repository, "rev-parse", "--verify", reg.sourceRef + "^{commit}"], {windowsHide: true, 
-    cwd: reg.repository, stdout: "pipe", stderr: "ignore", timeout: 1500,
-  });
-  const revision = new TextDecoder().decode(invocation.stdout).trim();
-  if (invocation.exitCode === 0 && revisionPattern.test(revision)) return revision;
+  try {
+    const root = existsSync(join(realpathSync(reg.repository), ".git")) ? join(realpathSync(reg.repository), ".git") : realpathSync(reg.repository);
+    const path = join(root, reg.sourceRef);
+    const revision = readFileSync(path, "utf8").trim();
+    if (revisionPattern.test(revision)) return revision;
+  } catch { /* The registered source ref is absent or malformed. */ }
 }
 
 const dataLayer = /(?:^|\/)(?:migrations?|schema|storage[^/]*|sqlite|async-db|db|sql|state-database|backup|platform-backup|providers)(?:\.[^/]+|\/|$)/i;
@@ -88,11 +91,12 @@ const dataLayer = /(?:^|\/)(?:migrations?|schema|storage[^/]*|sqlite|async-db|db
 async function authorizeCandidate(reg: SourceReleaseRegistration, revision: string, expected?: string) {
   const repository = reg.candidateRepository;
   if (!repository || !expected || !reg.candidateNonDataPaths?.length) return;
-  const git = (...args: string[]) => command(reg.git, ["--no-replace-objects", "-C", repository, ...args], repository, 15_000);
-  if (!await git("for-each-ref", "--points-at", revision, "--count=1", "--format=%(refname)", "refs/candidates").catch(() => "")) return;
-  const parents = (await git("rev-list", "--parents", "-n", "1", revision)).split(" ");
-  if (parents[0] !== revision || parents.length !== 2 || parents[1] !== expected) throw new Error("candidate-base-changed");
-  const paths = (await git("diff-tree", "--no-commit-id", "--name-only", "--no-renames", "-r", expected, revision)).split("\n").filter(Boolean);
+  const git = gitRepository(repository);
+  const refs = await git.refs.list("refs/candidates");
+  if (![...refs.values()].includes(revision)) return;
+  const commit = await git.readCommit(revision);
+  if (commit.parents.length !== 1 || commit.parents[0] !== expected) throw new Error("candidate-base-changed");
+  const paths = (await git.diffTree(expected, revision)).map(change => change.path);
   if (!paths.length || paths.some(path => !candidatePath(path) || dataLayer.test(path) || /(?:^|\/)tests?\/|\.test\.|^spec\//.test(path)
     || !reg.candidateNonDataPaths!.some(prefix => path === prefix || path.startsWith(prefix + "/")))) {
     throw new Error("candidate-compatibility-receipt-required");
@@ -205,8 +209,7 @@ export async function prepareSourceRelease(reg: SourceReleaseRegistration, revis
   mkdirSync(staged, { mode: 0o750 });
   try {
     const source = join(request, "source.tar");
-    const resolveCommit = (repository: string) =>
-      command(reg.git, ["--no-replace-objects", "-C", repository, "rev-parse", "--verify", revision + "^{commit}"], repository, 15_000);
+    const resolveCommit = async (repository: string) => gitRepository(repository).resolve(revision + "^{commit}");
     let repository = localCandidate?.repository ?? reg.repository;
     let object = await resolveCommit(repository).catch(() => "");
     if (!object && approval && reg.candidateRepository) {
@@ -214,7 +217,8 @@ export async function prepareSourceRelease(reg: SourceReleaseRegistration, revis
       object = await resolveCommit(repository);
     }
     if (object !== revision) throw new Error("source-release-commit-mismatch");
-    await command(reg.git, ["--no-replace-objects", "-C", repository, "archive", "--format=tar", "--output=" + source, revision], repository, 60_000);
+    const archive = await gitRepository(repository).archive(object);
+    writeFileSync(source, archive, { mode: 0o600, flag: "wx" });
     await command(reg.podman, ["run", "--rm", "--pull=never", "--network=none", "--cap-drop=all", "--security-opt=no-new-privileges",
       "--read-only", "--pids-limit=512", "--tmpfs=/tmp:rw,exec,size=8g",
       "--mount", `type=bind,source=${source},destination=/input/source.tar,ro`,

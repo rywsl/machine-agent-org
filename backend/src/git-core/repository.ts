@@ -191,10 +191,26 @@ export class GitRepository {
     return result;
   }
   async commit(input: CommitInput) { const header = commitHeader(input); const body = Buffer.concat([Buffer.from(header.headers.map(([key, value]) => key + " " + value + "\n").join("")), Buffer.from("\n"), Buffer.from(header.message)]); return this.objects.write({ kind: "commit", body }); }
-  async createBundle(options: BundleOptions = {}) { const refs = new Map(options.refs ?? await this.refs.list()); const objects = await this.objects.reachable([...refs.values()]); return gitBundle(refs, objects); }
-  async importBundle(bundle: Uint8Array) { const parsed = readGitBundle(bundle, isValidRefName); for (const [id, object] of parsed.objects) await this.objects.write(object); return { refs: parsed.refs, objects: parsed.objects } satisfies BundleReceipt; }
+  async createBundle(options: BundleOptions = {}) {
+    const refs = new Map(options.refs ?? await this.refs.list());
+    if (options.includeHead) {
+      const head = await this.refs.head();
+      const oid = head.kind === "detached" ? head.oid : head.kind === "symbolic" ? refs.get(head.ref) : undefined;
+      if (oid) refs.set("HEAD", oid);
+    }
+    const objects = await this.objects.reachable([...refs.values()]);
+    return gitBundle(refs, objects);
+  }
+  async importBundle(bundle: Uint8Array) { const parsed = readGitBundle(bundle, ref => ref === "HEAD" || isValidRefName(ref)); for (const [id, object] of parsed.objects) await this.objects.write(object); return { refs: parsed.refs, objects: parsed.objects } satisfies BundleReceipt; }
   async exportPack(roots: readonly ObjectId[]) { const objects = await this.objects.reachable(roots); const refs = new Map<RefName, ObjectId>(roots.map((id, index) => ["refs/heads/root-" + index, id])); const bundle = gitBundle(refs, objects); const start = bundle.indexOf(Buffer.from("PACK")); if (start < 0) throw new GitCoreError("GIT_PACK_INVALID", "generated bundle has no pack"); return bundle.subarray(start); }
-  async importPack(pack: Uint8Array) { const { unpackGit } = await import("../machine-git-pack"); const objects = unpackGit(Buffer.from(pack)); for (const object of objects.values()) await this.objects.write(object); return { objects, bytes: pack.byteLength }; }
+  async importPack(pack: Uint8Array) {
+    const { unpackGit } = await import("../machine-git-pack");
+    const refs = await this.refs.list();
+    const externalBases = refs.size ? await this.objects.reachable([...refs.values()]) : undefined;
+    const objects = unpackGit(Buffer.from(pack), true, externalBases);
+    for (const object of objects.values()) await this.objects.write(object);
+    return { objects, bytes: pack.byteLength };
+  }
   async fsck() { const refs = await this.refs.list(); const objects = await this.objects.reachable([...refs.values()]); return { refs: refs.size, objects: objects.size }; }
   async archive(commit: ObjectId, options: ArchiveOptions = {}) {
     const files = await this.files(commit); const chunks: Buffer[] = []; let count = 0; let total = 0;

@@ -13,13 +13,14 @@ export type InteractiveInterfaceActor = {
 };
 
 export interface InteractiveInterfaceBridge {
-  getSnapshot(interfaceId: string, actor: InteractiveInterfaceActor): Promise<InteractiveInterfaceSnapshot>;
+  getSnapshot(interfaceId: string, actor: InteractiveInterfaceActor, authorization?: string): Promise<InteractiveInterfaceSnapshot>;
   execute(
     interfaceId: string,
     actor: InteractiveInterfaceActor,
     operation: InteractiveInterfaceOperation,
+    authorization?: string,
   ): Promise<InteractiveInterfaceOperationResult>;
-  events(interfaceId: string, actor: InteractiveInterfaceActor, signal?: AbortSignal): Promise<Response>;
+  events(interfaceId: string, actor: InteractiveInterfaceActor, signal?: AbortSignal, authorization?: string): Promise<Response>;
 }
 
 export class InteractiveInterfaceControlPlaneError extends Error {
@@ -32,21 +33,24 @@ export class InteractiveInterfaceControlPlaneError extends Error {
 const controlPlaneUrl = process.env.MAO_CONTROL_PLANE_URL?.replace(/\/$/, "");
 const controlPlaneToken = process.env.MAO_CONTROL_PLANE_TOKEN;
 
-function headers(): HeadersInit {
+function headers(authorization?: string): HeadersInit {
+  const effectiveAuthorization = process.env.MAO_INTERFACE_FORWARD_AUTH === "1"
+    ? authorization
+    : controlPlaneToken ? `Bearer ${controlPlaneToken}` : undefined;
   return {
     accept: "application/json",
     "content-type": "application/json",
-    ...(controlPlaneToken ? { authorization: `Bearer ${controlPlaneToken}` } : {}),
+    ...(effectiveAuthorization ? { authorization: effectiveAuthorization } : {}),
   };
 }
 
-async function controlPlaneRequest<T>(path: string, init: RequestInit): Promise<T> {
+async function controlPlaneRequest<T>(path: string, init: RequestInit, authorization?: string): Promise<T> {
   if (!controlPlaneUrl) {
     throw new Error("MAO_CONTROL_PLANE_URL is not configured");
   }
   const response = await fetch(`${controlPlaneUrl}${path}`, {
     ...init,
-    headers: { ...headers(), ...(init.headers ?? {}) },
+    headers: { ...headers(authorization), ...(init.headers ?? {}) },
     cache: "no-store",
   });
   if (!response.ok) {
@@ -72,19 +76,21 @@ async function controlPlaneRequest<T>(path: string, init: RequestInit): Promise<
  */
 export function createHttpInteractiveInterfaceBridge(): InteractiveInterfaceBridge {
   return {
-    getSnapshot: (interfaceId, actor) => controlPlaneRequest<InteractiveInterfaceSnapshot>(
+    getSnapshot: (interfaceId, actor, authorization) => controlPlaneRequest<InteractiveInterfaceSnapshot>(
       `/api/v1/interactive-interfaces/${encodeURIComponent(interfaceId)}/snapshot`,
       { method: "POST", body: JSON.stringify({ actor }) },
+      authorization,
     ),
-    execute: (interfaceId, actor, operation) => controlPlaneRequest<InteractiveInterfaceOperationResult>(
+    execute: (interfaceId, actor, operation, authorization) => controlPlaneRequest<InteractiveInterfaceOperationResult>(
       `/api/v1/interactive-interfaces/${encodeURIComponent(interfaceId)}/operations`,
       { method: "POST", body: JSON.stringify({ actor, ...operation }) },
+      authorization,
     ),
-    events: async (interfaceId, actor, signal) => {
+    events: async (interfaceId, actor, signal, authorization) => {
       if (!controlPlaneUrl) throw new Error("MAO_CONTROL_PLANE_URL is not configured");
       const response = await fetch(`${controlPlaneUrl}/api/v1/interactive-interfaces/${encodeURIComponent(interfaceId)}/events`, {
         method: "GET",
-        headers: { ...headers(), "x-mao-interface-actor": actor.subject },
+        headers: { ...headers(authorization), "x-mao-interface-actor": actor.subject },
         cache: "no-store",
         signal,
       });

@@ -1,7 +1,8 @@
 import { InteractiveInterfaceDashboard } from "../../../components/interactive-interface-dashboard";
 import { getInteractiveInterfaceBridge } from "../../../lib/bridge";
-import { actorFromRequest } from "../../../lib/session";
+import { actorFromRequest, forwardedAuthorization } from "../../../lib/session";
 import type { InteractiveInterfaceSnapshot } from "../../../types/contracts";
+import { headers as nextHeaders } from "next/headers";
 
 export const dynamic = "force-dynamic";
 
@@ -18,7 +19,9 @@ export default async function InteractiveInterfacePage({ params }: { params: Pro
   let snapshot: InteractiveInterfaceSnapshot;
   let loadError: string | undefined;
   try {
-    snapshot = await getInteractiveInterfaceBridge().getSnapshot(id, actorFromRequest(new Request("http://localhost")));
+    const incoming = await nextHeaders();
+    const request = new Request("http://localhost", { headers: incoming });
+    snapshot = await getInteractiveInterfaceBridge().getSnapshot(id, actorFromRequest(request), forwardedAuthorization(request));
   } catch (error) {
     snapshot = fallbackSnapshot(id);
     loadError = error instanceof Error ? error.message : "交互界面状态暂不可用";

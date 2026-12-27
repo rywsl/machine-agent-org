@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { getInteractiveInterfaceBridge, InteractiveInterfaceControlPlaneError } from "../../../../../lib/bridge";
-import { actorFromRequest } from "../../../../../lib/session";
+import { actorFromRequest, forwardedAuthorization } from "../../../../../lib/session";
 import type { InteractiveInterfaceOperation } from "../../../../../types/contracts";
 
 export const dynamic = "force-dynamic";
@@ -21,7 +21,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
       ...(input.machineId && { machineId: input.machineId }),
       ...(input.instanceRef && { instanceRef: input.instanceRef }),
       ...(input.apiRevision && { apiRevision: input.apiRevision }),
-    });
+    }, forwardedAuthorization(request));
     return NextResponse.json(result, { status: result.state === "accepted" ? 202 : result.state === "failed" ? 409 : 200, headers: { "cache-control": "no-store" } });
   } catch (error) {
     const status = error instanceof InteractiveInterfaceControlPlaneError ? error.status : 502;

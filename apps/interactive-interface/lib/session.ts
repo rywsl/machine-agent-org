@@ -25,3 +25,17 @@ function configuredActor(): InteractiveInterfaceActor {
 export function actorFromRequest(_request: Request): InteractiveInterfaceActor {
   return configuredActor();
 }
+
+/**
+ * Opt-in forwarding for deployments where the reverse proxy authenticates each
+ * browser request with a MAO bearer token. The token is kept in the server-side
+ * request header and is never included in the actor JSON body. When forwarding
+ * is enabled, missing or malformed credentials are left absent so the control
+ * plane can reject the request instead of silently falling back to a shared
+ * server identity.
+ */
+export function forwardedAuthorization(request: Request): string | undefined {
+  if (process.env.MAO_INTERFACE_FORWARD_AUTH !== "1") return undefined;
+  const value = request.headers.get("authorization")?.trim();
+  return value && /^Bearer [^\s]{1,4096}$/i.test(value) ? value : undefined;
+}

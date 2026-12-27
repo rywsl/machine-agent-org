@@ -2,6 +2,7 @@ import { expect, mock, test } from "bun:test";
 
 mock.module("server-only", () => ({}));
 const { setInteractiveInterfaceBridgeForTests } = await import("../lib/bridge");
+const { actorFromRequest, forwardedAuthorization } = await import("../lib/session");
 const { GET: snapshotGet } = await import("../app/api/interactive-interfaces/[id]/snapshot/route");
 const { POST: operationsPost } = await import("../app/api/interactive-interfaces/[id]/operations/route");
 
@@ -38,5 +39,45 @@ test("Next.js operation route returns bridge receipt and no-store response", asy
     expect(await response.json()).toMatchObject({ state: "returned", receiptId: "request-1", result: { accepted: true } });
   } finally {
     setInteractiveInterfaceBridgeForTests(undefined);
+  }
+});
+
+test("BFF can opt into per-request bearer forwarding without trusting browser actor JSON", async () => {
+  const previous = process.env.MAO_INTERFACE_FORWARD_AUTH;
+  process.env.MAO_INTERFACE_FORWARD_AUTH = "1";
+  let forwarded: string | undefined;
+  let receivedActor: unknown;
+  setInteractiveInterfaceBridgeForTests({
+    getSnapshot: async (_id, actor, authorization) => {
+      receivedActor = actor;
+      forwarded = authorization;
+      return { interfaceId: "ui-1", name: "Orders", lifecycle: "ready", observed: "ready", generation: "g-2", bindings: [], state: {}, updatedAt: "2026-12-27T00:00:00.000Z" };
+    },
+    execute: async (_id, _actor, operation) => ({ state: "returned", receiptId: operation.requestId, result: { ok: true } }),
+  });
+  try {
+    const request = new Request("http://localhost", {
+      headers: { authorization: "Bearer user-token", "x-mao-interface-actor": "forged-admin" },
+    });
+    const response = await snapshotGet(request, { params: Promise.resolve({ id: "ui-1" }) });
+    expect(response.status).toBe(200);
+    expect(forwarded).toBe("Bearer user-token");
+    expect(JSON.stringify(receivedActor)).not.toContain("user-token");
+    expect(receivedActor).toMatchObject({ role: "viewer" });
+    expect(forwardedAuthorization(request)).toBe("Bearer user-token");
+  } finally {
+    if (previous === undefined) delete process.env.MAO_INTERFACE_FORWARD_AUTH; else process.env.MAO_INTERFACE_FORWARD_AUTH = previous;
+    setInteractiveInterfaceBridgeForTests(undefined);
+  }
+});
+
+test("BFF keeps the deployment actor boundary when bearer forwarding is disabled", async () => {
+  const previous = process.env.MAO_INTERFACE_FORWARD_AUTH;
+  delete process.env.MAO_INTERFACE_FORWARD_AUTH;
+  try {
+    const request = new Request("http://localhost", { headers: { authorization: "Bearer user-token" } });
+    expect(forwardedAuthorization(request)).toBeUndefined();
+  } finally {
+    if (previous === undefined) delete process.env.MAO_INTERFACE_FORWARD_AUTH; else process.env.MAO_INTERFACE_FORWARD_AUTH = previous;
   }
 });

@@ -1,12 +1,12 @@
 import { getInteractiveInterfaceBridge, InteractiveInterfaceControlPlaneError } from "../../../../../lib/bridge";
-import { actorFromRequest } from "../../../../../lib/session";
+import { actorFromRequest, forwardedAuthorization } from "../../../../../lib/session";
 
 export const dynamic = "force-dynamic";
 
 export async function GET(request: Request, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   try {
-    const response = await getInteractiveInterfaceBridge().events(id, actorFromRequest(request), request.signal);
+    const response = await getInteractiveInterfaceBridge().events(id, actorFromRequest(request), request.signal, forwardedAuthorization(request));
     return new Response(response.body, {
       status: response.status,
       headers: {

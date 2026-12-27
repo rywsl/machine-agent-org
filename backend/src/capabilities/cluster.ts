@@ -146,6 +146,11 @@ export class ClusterCapabilityRegistry {
     if (row.lease_expires_at && Date.parse(row.lease_expires_at) <= this.clock.now().getTime()) { await this.sweep(); fail("CLUSTER_CAPABILITY_NOT_FOUND", "能力投影已过期"); }
     return row;
   }
+  async authorizeRelay(projectionId: string, authToken: string) {
+    const row = await this.active(projectionId);
+    if (!tokenMatches(row.relay_token_digest, authToken)) fail("CLUSTER_CAPABILITY_RELAY_UNAUTHORIZED", "能力中继凭据无效");
+    return true;
+  }
 
   async register(input: ClusterCapabilityRegistrationInput): Promise<ClusterCapabilityRegistration> {
     const projectionId = id(input.projectionId, "projectionId"), clusterId = id(input.clusterId, "clusterId"), nodeId = id(input.nodeId, "nodeId");
@@ -349,9 +354,17 @@ export async function handleClusterCapabilityApi(request: Request, registry: Clu
       }) });
     }
     if (operation === "relay") return Response.json(await registry.relay(value as unknown as ClusterCapabilityRelayRequest));
-    if (operation === "lease/acquire") return Response.json(await registry.acquireLease(String(value.projectionId ?? ""), value as any), { status: 201 });
-    if (operation === "lease/renew") return Response.json(await registry.renewLease(String(value.projectionId ?? ""), value as any));
-    if (operation === "lease/release") { await registry.releaseLease(String(value.projectionId ?? ""), value as any); return Response.json({ ok: true }); }
+    if (operation.startsWith("lease/")) {
+      if (!admin) {
+        const authorization = request.headers.get("authorization");
+        const token = typeof value.authToken === "string" ? value.authToken : authorization?.startsWith("Bearer ") ? authorization.slice(7) : undefined;
+        if (!token) return Response.json({ code: "CLUSTER_CAPABILITY_RELAY_UNAUTHORIZED" }, { status: 401 });
+        await registry.authorizeRelay(String(value.projectionId ?? ""), token);
+      }
+      if (operation === "lease/acquire") return Response.json(await registry.acquireLease(String(value.projectionId ?? ""), value as any), { status: 201 });
+      if (operation === "lease/renew") return Response.json(await registry.renewLease(String(value.projectionId ?? ""), value as any));
+      await registry.releaseLease(String(value.projectionId ?? ""), value as any); return Response.json({ ok: true });
+    }
     return Response.json({ code: "CLUSTER_CAPABILITY_REQUEST_INVALID" }, { status: 400 });
   } catch (error) {
     const code = error instanceof FactoryError ? error.code : "CLUSTER_CAPABILITY_REQUEST_INVALID";
@@ -381,10 +394,10 @@ export function httpClusterCapabilityRelayClient(registration: ClusterCapability
     connectionEpoch: projection.connectionEpoch,
     relay: async input => request(projection.endpoint, { ...base, ...input, authToken: projection.token }),
     acquireLease: async input => {
-      const value = await request(leaseEndpoint + "/acquire", { projectionId: projection.projectionId, holderId: input?.holderId ?? "mao-cluster-relay", kind: "agent", ttlMs: input?.ttlMs });
+      const value = await request(leaseEndpoint + "/acquire", { projectionId: projection.projectionId, authToken: projection.token, holderId: input?.holderId ?? "mao-cluster-relay", kind: "agent", ttlMs: input?.ttlMs });
       return { ...value.lease, token: value.token } as ClusterCapabilityRelayLease;
     },
-    releaseLease: async lease => { await request(leaseEndpoint + "/release", lease); },
+    releaseLease: async lease => { await request(leaseEndpoint + "/release", { ...lease, authToken: projection.token }); },
   } as ClusterCapabilityRelayClient & { _base?: typeof base };
 }
 
@@ -393,7 +406,7 @@ export async function clusterCapabilityProvider(source: import("./common").Sourc
   const projection = source.clusterProjection;
   if (!projection) throw new FactoryError("CLUSTER_CAPABILITY_INVALID", "缺少集群能力投影");
   const client = await resolver(projection);
-  const base = { projectionId: projection.projectionId, clusterId: projection.clusterId, nodeId: projection.nodeId, machineId: projection.machineId,
+  const base = { projectionId: projection.projectionId, clusterId: projection.clusterId, nodeId: projection.nodeId, machineId: source.machine,
     runtimeId: projection.runtimeId, sourceId: source.id, sourceRevision: projection.sourceRevision, sourceGeneration: projection.sourceGeneration,
     lifecycleRef: projection.lifecycleRef, connectionEpoch: client.connectionEpoch ?? 0 };
   const catalog = await client.relay({ ...base, operation: "catalog" }) as ClusterCapabilityRelayCatalog;

@@ -7,6 +7,7 @@ import { SqliteStore } from "../src/db";
 import { MachineDevelopment, type MachineActor, type MachineDevelopmentRecord } from "../src/machine-development";
 import { LocalBlobProvider } from "../src/providers";
 import { assertMachineResponsibilityClosure } from "../src/mrl-responsibility-runtime";
+import { createZip } from "../src/zip";
 
 function times() {
   const now = Date.now();
@@ -32,6 +33,46 @@ test("Foreman creation persists a real backup owner and legacy Machine can be up
     expect((await service.get(created.machineId))?.state.backupOwner).toEqual({
       role: "foreman", actor: foreman.id, context: `business:${system.id}`,
     });
+  } finally {
+    store.close();
+    await rm(root, { recursive: true, force: true, maxRetries: 3 });
+  }
+});
+
+test("a new supervisor-created Machine stays fail-closed while a legacy authored Machine gets one canonical upgrade", async () => {
+  const root = mkdtempSync(join(tmpdir(), "mao-machine-legacy-upgrade-"));
+  const store = new SqliteStore(":memory:", ":memory:");
+  const blob = new LocalBlobProvider(join(root, "cas"));
+  try {
+    const system = store.createBusinessSystem({ name: "Legacy upgrade" });
+    const supervisor: MachineActor = { role: "foreman", id: "machine-supervisor", businessSystemId: system.id };
+    const service = new MachineDevelopment({ root, store, blob });
+    const fresh = await service.execute("machine.dev.create", { systemId: system.id, name: "Fresh supervisor machine" }, supervisor) as MachineDevelopmentRecord;
+    expect(fresh.state.backupOwner).toBeUndefined();
+    const now = Date.now();
+    await expect(service.execute("machine.lifecycle.create", {
+      systemId: system.id, machineId: fresh.machineId, taskId: "fresh-supervisor-task",
+      claimBy: new Date(now + 10_000).toISOString(), progressBy: new Date(now + 20_000).toISOString(),
+      totalDeadline: new Date(now + 60_000).toISOString(),
+    }, supervisor)).rejects.toHaveProperty("code", "MACHINE_RESPONSIBILITY_BACKUP_REQUIRED");
+
+    const projectId = "legacy-project";
+    const projectAt = store.timestamp();
+    await store.db.query("INSERT INTO projects (id,business_system_id,name,metadata,created_at,updated_at) VALUES (?,?,?,?,?,?)")
+      .run(projectId, system.id, "Legacy source", "{}", projectAt, projectAt);
+    const archive = await createZip(new Map([["entry.ts", new TextEncoder().encode("export default () => 'legacy';")]]));
+    const sourceRef = `cas://${await blob.put(archive)}`;
+    const legacy = store.createBusinessUnit({
+      id: "legacy-authored-machine", businessSystemId: system.id, projectId, kind: "machine",
+      machineRef: sourceRef, name: "Legacy authored", status: "ready",
+      metadata: { authoredMachine: { sourceRef, entrypoint: "entry.ts", access: "system" } },
+    });
+    const acquired = await service.acquireLocalRuntime(legacy.id, sourceRef, "legacy-release");
+    expect(acquired.generation).toBe(0);
+    const migrated = await service.get(legacy.id);
+    expect(migrated?.state.backupOwner).toEqual({ role: "foreman", actor: "foreman", context: `business:${system.id}` });
+    expect(migrated?.state.runtimeLifecycle).toMatchObject({ kind: "local", status: "ready" });
+    await acquired.stop();
   } finally {
     store.close();
     await rm(root, { recursive: true, force: true, maxRetries: 3 });

@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { GitRepository } from "./git-core/repository";
 import { SHA1_FORMAT, SHA256_FORMAT, type GitObjectFormatName } from "./git-core/types";
 import { parseAdvertisement } from "./git-core/protocol/advertisement";
-import { buildReceivePackRequest, buildUploadPackRequest, parseReportStatus, parseUploadPackResponse } from "./git-core/protocol/smart-http";
+import { buildReceivePackRequest, buildUploadPackRequest, buildV2FetchRequest, buildV2LsRefsRequest, parseReportStatus, parseUploadPackResponse, parseV2FetchResponse, parseV2LsRefsResponse } from "./git-core/protocol/smart-http";
 import { decodePktLines } from "./git-core/protocol/pkt-line";
 import { decodeSideBandPackets } from "./git-core/protocol/side-band";
 import { infoRefsUrl } from "./git-core/protocol/smart-http";
@@ -35,6 +35,11 @@ function oidPattern(format: GitObjectFormatName) {
 
 function capabilityNames(advertised: ReadonlySet<string>): Set<string> {
   return new Set([...advertised].map(value => value.split("=", 1)[0]!));
+}
+
+function capabilityFeatures(advertised: ReadonlySet<string>, command: string): Set<string> {
+  const value = [...advertised].find(item => item.startsWith(command + "="));
+  return new Set(value ? value.slice(command.length + 1).split(" ").filter(Boolean) : []);
 }
 
 function authHeaders(auth?: GitAuthMaterial): HeadersInit {
@@ -96,20 +101,70 @@ export class HttpGitTransport implements GitRemoteTransport {
 
   async fetch(url: string, auth: GitAuthMaterial | undefined, cacheRoot: string, signal?: AbortSignal): Promise<GitRemoteTransportResult> {
     const remote = canonicalRemote(url);
-    const headers = { accept: "application/x-git-upload-pack-advertisement", ...authHeaders(auth), "git-protocol": "version=1" };
-    const discovery = await this.request(infoRefsUrl(remote.canonical, "git-upload-pack"), { method: "GET", headers, redirect: "error", signal });
-    const advertisement = parseAdvertisement(await responseBytes(discovery, 8 * 1024 * 1024, signal), "git-upload-pack");
-    const selected = defaultRef(advertisement);
+    const discoveryUrl = infoRefsUrl(remote.canonical, "git-upload-pack");
+    const v2Discovery = await this.request(discoveryUrl, {
+      method: "GET", headers: { accept: "application/x-git-upload-pack-advertisement", ...authHeaders(auth), "git-protocol": "version=2" }, redirect: "error", signal,
+    });
+    let discovery = v2Discovery;
+    if (!discovery.ok && [400, 404, 405, 415].includes(discovery.status)) {
+      discovery = await this.request(discoveryUrl, {
+        method: "GET", headers: { accept: "application/x-git-upload-pack-advertisement", ...authHeaders(auth), "git-protocol": "version=1" }, redirect: "error", signal,
+      });
+    }
+    let advertisement = parseAdvertisement(await responseBytes(discovery, 8 * 1024 * 1024, signal), "git-upload-pack");
+    let selected = defaultRef(advertisement);
+    let format: GitObjectFormatName;
+    let wanted: { oid: string; name: string }[];
+    let requestBody: Buffer;
+    let requestHeaders: HeadersInit;
+    let response: Response;
+    if (advertisement.protocol === 2) {
+      const commandCapabilities = capabilityNames(advertisement.capabilities);
+      if (!commandCapabilities.has("ls-refs") || !commandCapabilities.has("fetch")) throw new Error("GIT_PROTOCOL_UNSUPPORTED");
+      const lsRefs = await this.request(`${remote.canonical}/git-upload-pack`, {
+        method: "POST",
+        headers: { "content-type": "application/x-git-upload-pack-request", accept: "application/x-git-upload-pack-result", ...authHeaders(auth), "git-protocol": "version=2" },
+        body: buildV2LsRefsRequest({ peel: true, symrefs: true, unborn: capabilityFeatures(advertisement.capabilities, "ls-refs").has("unborn"), refPrefixes: ["HEAD", "refs/heads/"] }),
+        redirect: "error", signal,
+      });
+      try {
+        const refs = parseV2LsRefsResponse(await responseBytes(lsRefs, 8 * 1024 * 1024, signal), advertisement.objectFormat);
+        const v2Refs = refs.filter(ref => !ref.unborn && ref.oid).map(ref => ({ oid: ref.oid, name: ref.name, ...(ref.symrefTarget ? {} : {}) }));
+        const symrefs = new Map(refs.filter(ref => ref.symrefTarget).map(ref => [ref.name, ref.symrefTarget!]));
+        const listed: Awaited<ReturnType<typeof parseAdvertisement>> = { ...advertisement, refs: v2Refs, symrefs };
+        selected = defaultRef(listed);
+        advertisement = listed;
+      } catch (error) {
+        if (!lsRefs.ok) throw error;
+        throw error;
+      }
+      if (!selected) throw new Error("GIT_REMOTE_REF_NOT_FOUND");
+      format = advertisement.objectFormat ?? oidFormat(selected.oid);
+      const advertised = advertisement.refs.filter(ref => ref.name.startsWith("refs/heads/") && oidPattern(format).test(ref.oid));
+      wanted = advertised.length ? advertised : [selected];
+      const fetchCapabilities = capabilityFeatures(advertisement.capabilities, "fetch").has("ofs-delta") ? ["ofs-delta"] : [];
+      requestBody = buildV2FetchRequest({ wants: wanted.map(ref => ref.oid), capabilities: fetchCapabilities, objectFormat: format });
+      requestHeaders = { "content-type": "application/x-git-upload-pack-request", accept: "application/x-git-upload-pack-result", ...authHeaders(auth), "git-protocol": "version=2" };
+      response = await this.request(`${remote.canonical}/git-upload-pack`, { method: "POST", headers: requestHeaders, body: requestBody, redirect: "error", signal });
+    } else {
+      if (!selected) throw new Error("GIT_REMOTE_REF_NOT_FOUND");
+      format = advertisement.objectFormat ?? oidFormat(selected.oid);
+      const advertised = advertisement.refs.filter(ref => ref.name.startsWith("refs/heads/") && oidPattern(format).test(ref.oid));
+      wanted = advertised.length ? advertised : [selected];
+      requestBody = buildUploadPackRequest({ wants: wanted.map(ref => ref.oid), capabilities: ["multi_ack_detailed", "side-band-64k", "ofs-delta"], objectFormat: format });
+      requestHeaders = { "content-type": "application/x-git-upload-pack-request", accept: "application/x-git-upload-pack-result", ...authHeaders(auth) };
+      response = await this.request(`${remote.canonical}/git-upload-pack`, { method: "POST", headers: requestHeaders, body: requestBody, redirect: "error", signal });
+    }
     if (!selected) throw new Error("GIT_REMOTE_REF_NOT_FOUND");
-    const format = advertisement.objectFormat ?? oidFormat(selected.oid);
-    const advertised = advertisement.refs.filter(ref => ref.name.startsWith("refs/heads/") && oidPattern(format).test(ref.oid));
-    const wanted = advertised.length ? advertised : [selected];
     const repository = await GitRepository.init(join(cacheRoot, "repo"), format === "sha256" ? SHA256_FORMAT : SHA1_FORMAT);
-    const request = buildUploadPackRequest({ wants: wanted.map(ref => ref.oid), capabilities: ["multi_ack_detailed", "side-band-64k", "ofs-delta"], objectFormat: format });
-    const response = await this.request(`${remote.canonical}/git-upload-pack`, { method: "POST", headers: { "content-type": "application/x-git-upload-pack-request", accept: "application/x-git-upload-pack-result", ...authHeaders(auth) }, body: request, redirect: "error", signal });
     const bytes = await responseBytes(response, this.maxPackBytes, signal);
     let pack: Buffer;
     if (bytes.subarray(0, 4).toString("ascii") === "PACK") pack = bytes;
+    else if (advertisement.protocol === 2) {
+      const parsed = parseV2FetchResponse(bytes);
+      if (parsed.fatal) throw new Error("GIT_REMOTE_FETCH_REJECTED");
+      pack = parsed.pack;
+    }
     else {
       try {
         pack = parseUploadPackResponse(bytes).pack;

@@ -1,4 +1,4 @@
-import { decodePktLine, decodePktLines, encodePktLine, encodePktLines, pktFlush, type PktLine } from "./pkt-line";
+import { decodePktLine, decodePktLines, encodePktLine, encodePktLines, pktDelimiter, pktFlush, pktResponseEnd, type PktLine } from "./pkt-line";
 import { decodeSideBand } from "./side-band";
 import type { GitAdvertisement, GitObjectFormatName } from "./advertisement";
 
@@ -13,6 +13,25 @@ export type FetchRequest = {
   objectFormat?: GitObjectFormatName;
 };
 export type ReceiveCommand = { oldOid: string; newOid: string; ref: string; options?: readonly string[] };
+export type V2LsRefsRequest = {
+  peel?: boolean;
+  symrefs?: boolean;
+  unborn?: boolean;
+  refPrefixes?: readonly string[];
+};
+export type V2LsRefsResult = {
+  oid: string;
+  name: string;
+  peeled?: string;
+  symrefTarget?: string;
+  unborn?: boolean;
+};
+export type V2FetchResponse = {
+  pack: Buffer;
+  progress: Buffer[];
+  fatal?: Buffer;
+  sections: ReadonlyMap<string, readonly Buffer[]>;
+};
 const oid = (format: GitObjectFormatName = "sha1") => new RegExp(`^[0-9a-f]{${format === "sha256" ? 64 : 40}}$`, "i");
 const protocolError = (message: string): never => { throw new Error(`git-protocol-smart-http-${message}`); };
 
@@ -24,6 +43,118 @@ export function infoRefsUrl(remote: string, service: "git-upload-pack" | "git-re
   url.search = `service=${service}`;
   url.hash = "";
   return url.href;
+}
+
+function v2Command(command: string, args: readonly string[] = [], capabilities: readonly string[] = []): Buffer {
+  if (!/^[a-z][a-z0-9-]{0,63}$/.test(command)) protocolError("v2-command");
+  const capabilityLines = [...new Set(capabilities)].filter(Boolean).map(value => {
+    if (!/^[A-Za-z0-9_-]+(?:=[ -~]+)?$/.test(value) || /[\u0000\n\r]/.test(value)) protocolError("v2-capability");
+    return encodePktLine(Buffer.from(value + "\n"));
+  });
+  return Buffer.concat([
+    encodePktLine(Buffer.from(`command=${command}\n`)),
+    ...capabilityLines,
+    pktDelimiter(),
+    ...args.map(value => encodePktLine(Buffer.from(value.endsWith("\n") ? value : value + "\n"))),
+    pktFlush(),
+  ]);
+}
+
+export function buildV2LsRefsRequest(request: V2LsRefsRequest = {}): Buffer {
+  const args: string[] = [];
+  if (request.peel) args.push("peel");
+  if (request.symrefs) args.push("symrefs");
+  if (request.unborn) args.push("unborn");
+  for (const prefix of request.refPrefixes ?? []) {
+    if (!prefix || /[\u0000-\u001f\u007f]/.test(prefix)) protocolError("v2-ref-prefix");
+    args.push(`ref-prefix ${prefix}`);
+  }
+  return v2Command("ls-refs", args);
+}
+
+export function buildV2FetchRequest(request: FetchRequest): Buffer {
+  const format = request.objectFormat ?? (request.wants.some(id => id.length === 64) ? "sha256" : "sha1");
+  if (!request.wants.length || request.wants.some(id => !oid(format).test(id))) protocolError("want");
+  const args: string[] = [];
+  for (const id of request.wants) args.push(`want ${id}`);
+  for (const id of request.haves ?? []) {
+    if (!oid(format).test(id)) protocolError("have");
+    args.push(`have ${id}`);
+  }
+  if (request.depth !== undefined) {
+    if (!Number.isSafeInteger(request.depth) || request.depth < 1) protocolError("depth");
+    args.push(`deepen ${request.depth}`);
+  }
+  if (request.deepenSince !== undefined) {
+    if (!Number.isSafeInteger(request.deepenSince) || request.deepenSince < 0) protocolError("deepen-since");
+    args.push(`deepen-since ${request.deepenSince}`);
+  }
+  for (const value of request.deepenNot ?? []) if (value) args.push(`deepen-not ${value}`);
+  if (request.done !== false) args.push("done");
+  return v2Command("fetch", args, request.capabilities ?? []);
+}
+
+export function parseV2LsRefsResponse(input: Uint8Array, requestedFormat?: GitObjectFormatName): V2LsRefsResult[] {
+  const result: V2LsRefsResult[] = [];
+  let format = requestedFormat;
+  for (const packet of decodePktLines(input)) {
+    if (packet.kind !== "data") continue;
+    const line = packet.payload.toString("utf8").replace(/\n$/, "");
+    const fields = line.split(" ");
+    const rawOid = fields.shift() ?? "";
+    const name = fields.shift() ?? "";
+    if (!name || (name !== "HEAD" && !/^refs\/[A-Za-z0-9][A-Za-z0-9._\/-]*$/.test(name))) protocolError("v2-ls-refs");
+    const unborn = rawOid === "unborn";
+    if (!unborn) {
+      format ??= rawOid.length === 64 ? "sha256" : "sha1";
+      if (!oid(format).test(rawOid)) protocolError("v2-ls-refs");
+    } else if (name !== "HEAD") protocolError("v2-unborn");
+    const item: V2LsRefsResult = { oid: unborn ? "" : rawOid.toLowerCase(), name, ...(unborn ? { unborn: true } : {}) };
+    for (const attribute of fields) {
+      if (attribute === "unborn") item.unborn = true;
+      else if (attribute.startsWith("peeled:")) {
+        if (unborn) protocolError("v2-peeled");
+        const peeled = attribute.slice(7);
+        if (!oid(format).test(peeled)) protocolError("v2-peeled");
+        item.peeled = peeled.toLowerCase();
+      } else if (attribute.startsWith("symref-target:")) {
+        const target = attribute.slice(14);
+        if (!/^refs\/[A-Za-z0-9][A-Za-z0-9._\/-]*$/.test(target)) protocolError("v2-symref");
+        item.symrefTarget = target;
+      } else protocolError("v2-ls-refs-attribute");
+    }
+    result.push(item);
+  }
+  return result;
+}
+
+export function parseV2FetchResponse(input: Uint8Array): V2FetchResponse {
+  const sections = new Map<string, Buffer[]>();
+  const pack: Buffer[] = [];
+  const progress: Buffer[] = [];
+  let fatal: Buffer | undefined;
+  let section = "";
+  for (const packet of decodePktLines(input)) {
+    if (packet.kind !== "data") continue;
+    const text = packet.payload.toString("utf8").replace(/\n$/, "");
+    if (text === "acknowledgments" || text === "shallow-info" || text === "wanted-refs" || text === "packfile-uris" || text === "packfile") {
+      section = text;
+      if (section !== "packfile") sections.set(section, []);
+      continue;
+    }
+    if (section === "packfile") {
+      if (!packet.payload.byteLength) protocolError("v2-packfile");
+      const band = packet.payload[0];
+      const payload = packet.payload.subarray(1);
+      if (band === 1) pack.push(payload);
+      else if (band === 2) progress.push(payload);
+      else if (band === 3) fatal = Buffer.concat([fatal ?? Buffer.alloc(0), payload]);
+      else protocolError("v2-side-band");
+      continue;
+    }
+    if (section) sections.get(section)?.push(Buffer.from(packet.payload));
+  }
+  return { pack: Buffer.concat(pack), progress, ...(fatal ? { fatal } : {}), sections };
 }
 
 export function buildUploadPackRequest(request: FetchRequest): Buffer {

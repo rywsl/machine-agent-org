@@ -184,6 +184,8 @@
 | `backend/tests/git-identities.test.ts` | GitHub/GitLab PAT 身份的保险箱引用、GitLab 自托管域名、空账号、远端匹配缓存、手动身份优先级、撤销和公开投影脱敏。 |
 | `backend/tests/git-core.test.ts` | 纯 TypeScript Git 仓库对象、提交、HEAD、refs CAS、祖先判断、树差异、归档和 fsck。 |
 | `backend/tests/git-protocol.test.ts` | Git pkt-line、side-band、advertisement、upload-pack、receive-pack 和 report-status 协议编码、解码及错误边界。 |
+| `backend/tests/git-protocol-v2.test.ts` | Git protocol v2 advertisement、ls-refs/fetch 请求 framing、响应 section、OID 和 ref-prefix 错误边界。 |
+| `backend/tests/git-http-transport-v2.test.ts` | Smart HTTP protocol v2 discovery、ls-refs、fetch packfile response 和请求协商回退 fixture。 |
 | `backend/tests/git-ssh.test.ts` | SSH Agent 签名、主机密钥固定、SSH 包编码和 Git SSH transport 的安全边界与错误处理。 |
 | `backend/tests/git-sha256-signature.test.ts` | SHA-256 Git 对象签名、规范化内容和 native-free 签名验证边界。 |
 | `backend/tests/git-http-transport.test.ts` | Smart HTTP fetch、push、认证头、report-status 和失败时的 ref 不变。 |

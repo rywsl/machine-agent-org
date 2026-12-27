@@ -59,6 +59,14 @@ export function parseAdvertisement(input: Uint8Array, expectedService?: GitAdver
     }
     const nul = text.indexOf("\0");
     const first = nul < 0 ? text : text.slice(0, nul);
+    if (protocol === 2) {
+      const candidate = first.split(" ");
+      const candidateFormat = objectFormat ?? (candidate[0]?.length === 64 ? "sha256" : "sha1");
+      if (!candidate[1] || !oid(candidateFormat).test(candidate[0] ?? "")) {
+        addCapability(text);
+        continue;
+      }
+    }
     if (protocol === 2 && !first.includes(" ")) {
       addCapability(first);
       continue;
@@ -87,14 +95,22 @@ export function parseAdvertisement(input: Uint8Array, expectedService?: GitAdver
 
 export function encodeAdvertisement(advertisement: GitAdvertisement): Buffer {
   const output: Buffer[] = [];
-  if (advertisement.service) {
+  if (advertisement.service && advertisement.protocol !== 2) {
     output.push(encodePktLine(Buffer.from(`# service=${advertisement.service}\n`)), pktFlush());
   }
-  if (advertisement.protocol === 2) output.push(encodePktLine(Buffer.from("version 2\n")));
-  const format = advertisement.objectFormat ?? (advertisement.refs.some(ref => ref.oid.length === 64) ? "sha256" : "sha1");
-  if (advertisement.protocol === 2 && !advertisement.refs.length) {
-    output.push(encodePktLine(Buffer.from(`object-format=${format}\n`)));
+  if (advertisement.protocol === 2) {
+    output.push(encodePktLine(Buffer.from("version 2\n")));
+    const format = advertisement.objectFormat ?? (advertisement.refs.some(ref => ref.oid.length === 64) ? "sha256" : "sha1");
+    const capabilities = [...advertisement.capabilities].filter(value => !value.startsWith("symref=") && !value.startsWith("object-format="));
+    capabilities.unshift(`object-format=${format}`);
+    for (const capability of [...new Set(capabilities)]) {
+      if (!/^[A-Za-z0-9_-]+(?:=[ -~]+)?$/.test(capability)) error("capability");
+      output.push(encodePktLine(Buffer.from(capability + "\n")));
+    }
+    output.push(pktFlush());
+    return Buffer.concat(output);
   }
+  const format = advertisement.objectFormat ?? (advertisement.refs.some(ref => ref.oid.length === 64) ? "sha256" : "sha1");
   for (const [index, ref] of advertisement.refs.entries()) {
     if (!oid(format).test(ref.oid) || !ref.name) error("ref");
     const capabilities = [...advertisement.capabilities].filter(value => !value.startsWith("object-format="));

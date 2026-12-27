@@ -1,8 +1,8 @@
 import { expect, test } from "bun:test";
 import {
-  buildReceivePackRequest, buildUploadPackRequest, decodePktLine, decodePktLines, decodeSideBand,
+  buildReceivePackRequest, buildUploadPackRequest, buildV2FetchRequest, buildV2LsRefsRequest, decodePktLine, decodePktLines, decodeSideBand,
   encodeAdvertisement, encodePktLine, encodePktLines, encodeSideBand, infoRefsUrl, parseAdvertisement,
-  parseReceivePackCommands, parseReportStatus, parseUploadPackRequest, parseUploadPackResponse,
+  parseReceivePackCommands, parseReportStatus, parseUploadPackRequest, parseUploadPackResponse, parseV2LsRefsResponse,
   pktDelimiter, pktFlush, pktResponseEnd, PktLineDecoder,
 } from "../src/git-core/protocol";
 
@@ -110,4 +110,18 @@ test("receive-pack request carries expected old ref and report-status capabiliti
   const parsed = parseReceivePackCommands(body);
   expect(parsed.commands).toEqual([{ oldOid: oid, newOid: next, ref: "refs/heads/main", options: ["report-status", "report-status-v2"] }]);
   expect(parsed.pack.toString()).toBe("PACKfixture");
+});
+
+test("protocol v2 builds ls-refs and fetch requests and parses ls-refs response", () => {
+  const request = buildV2LsRefsRequest({ peel: true, symrefs: true, unborn: true, refPrefixes: ["refs/heads/"] });
+  expect(decodePktLines(request).map(packet => packet.kind)).toEqual(["data", "delimiter", "data", "data", "data", "data", "flush"]);
+  expect(Buffer.concat([Buffer.from(request)]).toString()).toContain("command=ls-refs\n");
+  const fetch = buildV2FetchRequest({ wants: [oid], haves: [next], objectFormat: "sha1", done: true });
+  expect(fetch.toString()).toContain("command=fetch\n");
+  expect(fetch.toString()).toContain(`want ${oid}\n`);
+  const response = encodePktLines([
+    Buffer.from(`${oid} refs/heads/main symref-target:refs/heads/main peeled:${next}\n`),
+    "flush",
+  ]);
+  expect(parseV2LsRefsResponse(response)).toEqual([{ oid, name: "refs/heads/main", symrefTarget: "refs/heads/main", peeled: next }]);
 });

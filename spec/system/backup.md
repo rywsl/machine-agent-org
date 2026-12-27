@@ -9,6 +9,16 @@
 - 实现：`backend/src/backup.ts#createBackup`
 - 实现：`backend/src/backup.ts#verifyBackup`
 - 实现：`backend/src/backup.ts#restoreBackup`
+- 实现：`backend/src/backup.ts#RegistryBundle`
+- 实现：`backend/src/backup.ts#registrySnapshot`
+- 实现：`backend/src/backup.ts#checkRegistrySnapshot`
+- 实现：`backend/src/backup.ts#createRegistryBundle`
+- 实现：`backend/src/backup.ts#parseRegistryBundle`
+- 实现：`backend/src/backup.ts#registryCheckout`
+- 实现：`backend/src/backup.ts#materializeRegistry`
+- 实现：`backend/src/backup.ts#restoreRegistryBundle`
+- 实现：`backend/src/git-core/object-store.ts#QuarantineObjectStore`
+- 实现：`backend/src/git-core/repository.ts#GitRepository`
 - 实现：`backend/src/backup.ts#beginRestoreGeneration`
 - 实现：`backend/src/backup.ts#stageDrainedBackup`
 - 实现：`backend/src/objective-cli.ts#runObjectiveCli`
@@ -53,7 +63,8 @@
 
 ## 4. 数据格式
 
-- `mao-backup/bun/1` 的 `manifest.json` 记录相对路径、大小、SHA-256、数据库角色、密钥申请名称和日志选项。共享库为 `factory.db`，独立业务库另有 `business.db`。可选 `registry.bundle` 保留已提交 Git 对象、引用、HEAD 及对象格式，分离 HEAD 的分支名为空。
+- `mao-backup/bun/1` 的 `manifest.json` 记录相对路径、大小、SHA-256、数据库角色、密钥申请名称和日志选项。共享库为 `factory.db`，独立业务库另有 `business.db`。
+- 可选 `registry.bundle` 保存所有命名引用和 HEAD 的可达对象。清单的 `registry` 项包含 `bundle`、`object_format`（`sha1` 或 `sha256`）、`head`、`head_oid` 和 `refs`。分离 HEAD 时 `head` 为 `null`，仍保留 `head_oid` 指向的提交。可选 `symbolic_refs` 记录 HEAD 以外的符号引用及其目标，旧清单缺少该字段时按直接引用恢复。
 - `mao-platform-backup/1` 包括 `systems/` 下的文档、`blobs/` 下按摘要去重的文件与清单。清单记录来源、明文保护和身份重映射声明，以及完整文件集合。`mao.archive-inventory/1` 从文档重建项目、材料、附件及外部资源树，共享附件按最严格分类汇总。
 - Web 上传创建参数含 `type、size、sha256`，摘要为完整文件的 64 位小写十六进制值。后续查询、分片和完成请求都要携带同一 `x-mao-upload-sha256` 及上传令牌。旧式无摘要记录仅允许全程都不带摘要。分片偏移按服务端已提交长度核对。
 
@@ -66,7 +77,7 @@ Git 网关仓库随 SQL 与 CAS 恢复。离线审计、备份、校验和恢复
 保留独立 Machine 仓库的可达对象及引用。尚无提交的裸库以零字节 `machine-bundles/<摘要>.empty` 标记，恢复时单独初始化，缺失的旧仓库不能当作空仓。已有 SQL 修订的 Machine 按 CAS 校验所有引用、历史提交、私有草稿、审批请求和发布基线。停机证明、分块上传清单和已确认片段属于恢复所需数据，完成封存后保留清单和最终对象。
 
 1. 对每个 SQLite 文件执行 `VACUUM INTO`，包含 WAL 中已提交的数据。独立库的快照时刻可能不同，要求跨库同一时点时先停写。存在目标状态时持有写事务屏障，并用独立只读连接取快照，复制 CAS 和 Registry 期间保持屏障。
-2. 校验数据库完整性、文件闭集与内容摘要。检查未过期 Bean、项目已登记上传文件、活动目标 Run 引用的冻结 Registry 文件。配置 Registry 时在空仓库校验 Git bundle、所有命名引用和 HEAD。拒绝链接、越界、缺失及额外文件。
+2. 校验数据库完整性、文件闭集与内容摘要。检查未过期 Bean、项目已登记上传文件、活动目标 Run 引用的冻结 Registry 文件。检查点目录本身拒绝链接、越界、缺失及额外文件。Registry 提交树中的符号链接按下述恢复规则处理。
 3. 恢复仅写入独立的新目录或空目录。先在同级临时目录重建、复核，再发布。保留业务记录、历史消息和已过期 Bean，清除源进程锁与调度占用，待重配的密钥申请不能沿用源保险箱。Git 恢复保留 `refs/factory/*`、`refs/changesets/*` 和分离 HEAD。
 4. 关闭复制来的目标周期，撤销执行认领，取消未完成的目标 Run。仍有效的目标授权暂停并标记 `restore_needs_acceptance`，保留撤销、过期及未知费用历史。宿主核实原工厂停机或资源移交后，按报告的 `restore_generation` 执行 `factory objective accept-restore GENERATION --by NAME`。配置资源后逐项 `factory objective resume ID --by NAME`。
    本机 Objective 命令在初始化授权表前为本次 SQLite 连接设置 5 秒锁等待。恢复进程仍在写入时，命令等待锁释放后读取已提交的恢复代次和确认状态。超时返回存储错误，不能推断已确认或重放业务操作。
@@ -74,6 +85,15 @@ Git 网关仓库随 SQL 与 CAS 恢复。离线审计、备份、校验和恢复
 
 5. 历史恢复将待派发、在途的工位及厂长轮次和 Webhook 转入核对，包含没有管理账本的旧工厂。原领取者失效。工位核对后仍保留权限等待及业务暂停。厂长消息按消息编号和原文摘要核对，不能借继续会话清除待核对状态。已生效的轮次终结，未生效须另行继续。外部结果先核对再显式重试。恢复证据写入 CAS，提交时再次检查状态与代次。历史恢复保留备份的投递事件上界。异步投递扫描通过这个上界识别旧事件，按订阅和事件唯一登记待核对记录，禁止自动投递。再次恢复时，先前确认未生效、尚可手动继续的厂长轮次和投递也需重新核对。
 6. 仅维护窗口中的 `stage` 可以从排空的原厂重新制作并校验副本，保留尚未领取的排队意图。历史备份不能选择这条路径。原环境须保持隔离，核验恢复收据后激活。只读盘点和转换前的目标副本共用排空检查，按业务、工位、Machine、厂长消息、投递、待核对动作和执行分配计数。副本含未完成执行时不得清理旧领取信息后继续切换。
+
+#### Registry 仓库
+
+1. 使用 `--registry` 指向仓库根目录，省略时使用工厂治理配置。内置 Git 读取普通仓库、裸仓库或关联工作树，合并松散和打包引用。创建 bundle 前后及发布前对照仓库目录、对象格式、HEAD、引用与符号引用目标。未提交的工作区文件不进入 bundle。
+2. 校验和恢复均先在隔离对象库中读取 bundle。要求引用集合和对象格式与清单完全一致，逐个重算对象 ID，核对类型并验证从 HEAD 和所有引用可达的对象恰好覆盖整个包。拒绝重复或冲突的引用、悬空对象、无关对象、危险文件名及匹配敏感内容规则的 blob。
+3. 按 HEAD 规划工作树，目录深度最多 64 层，最多 100,000 项，普通文件与链接目标合计至多 512 MiB。子模块引用保留在树中，工作区创建空目录。符号链接目标须为 1 至 4096 字节的 UTF-8 相对路径，直接指向树内已有的普通文件或目录。拒绝越界、悬空、穿过其他链接或指向子模块的目标。
+4. 在临时目录的 `registry/.git` 写入已校验对象，事务写入直接引用，再恢复符号引用和 HEAD。先创建目录与文件，最后创建链接。复读工作树字节、链接目标、非 Windows 平台的可执行位、引用和可达对象集合。全部通过后才整体重命名临时目录。失败时清理临时目录，不发布部分恢复结果。
+
+#### 写入权与历史回放
 
 计划内转换时，仅原写端同代、从未领取的 `git.push` 可直接取消，后续推送须重新授权。旧代次和既往领取过的操作保持待核对。历史备份中的未决推送全部待核对。Webhook 队列与发送授权分别处理，转换时不转移在途发送权。
 
@@ -112,6 +132,7 @@ ZIP 在导入事务中将安装 ID、固定成员集合和状态记录到 `archi
 ## 6. 错误
 
 - 远程状态库不能走本地检查点，返回 `BACKUP_UNSUPPORTED`。活动 Job、未停服务实例、有效的计划、派发或收尾认领可导致目标备份返回 `BACKUP_BUSY`。
+- Registry 存在引用锁或备份期间引用发生变化时返回 `BACKUP_BUSY`。源对象损坏或包含受限路径、敏感内容时返回 `BACKUP_SOURCE_CORRUPT`。恢复遇到清单、对象、路径或工作树不一致时返回 `BACKUP_CORRUPT`。平台无法创建所需符号链接时返回 `BACKUP_UNSUPPORTED`。
 - 对目标关联作业，优先检查 `service_operations` 当前记录。仅 `prepared` 与 `completed` 可通过。无对应记录才按提交与取回事件重建结果。未结服务操作或 `claimed、published、failed` 的 Sink 回执使备份或恢复报 `BACKUP_EXTERNAL_UNRESOLVED`。
 - 上传不完整返回 `409 ARCHIVE_UPLOAD_INCOMPLETE`，整文件不符为 `400 ARCHIVE_UPLOAD_MISMATCH`。可以重填凭据修复的字段冲突返回 `202 ARCHIVE_CREDENTIAL_KEY_CONFLICT`，不得回显字段名或值。
 
@@ -134,6 +155,12 @@ ZIP 在导入事务中将安装 ID、固定成员集合和状态记录到 `archi
 - 验收：`backend/tests/backup.test.ts#Objective CLI waits for the restoring SQLite writer before checking host acceptance`
 - 验收：`backend/tests/backup.test.ts#historical Registry restores require fresh acceptance even without any Objective grants`
 - 验收：`backend/tests/backup.test.ts#recovers a detached Registry HEAD whose commit has no named ref`
+- 验收：`backend/tests/backup-native-free.test.ts#Registry backup round-trips SHA-1 and SHA-256 packed objects, refs and symbolic HEAD`
+- 验收：`backend/tests/backup-native-free.test.ts#Registry backup preserves a detached HEAD with no refs and an internal relative link`
+- 验收：`backend/tests/backup-native-free.test.ts#Registry backup detects a moving HEAD, a late ref and outstanding ref locks before publication`
+- 验收：`backend/tests/backup-native-free.test.ts#Registry verification rejects unsafe refs, missing blobs and extra objects even with matching checksums`
+- 验收：`backend/tests/backup-native-free.test.ts#Registry restore rejects indirect links and backup rejects unsafe paths and secret material`
+- 验收：`backend/tests/backup-native-free.test.ts#Registry restore discards a failed checkout before publishing the target`
 - 验收：`backend/tests/platform-backup.test.ts#platform restore rolls back all systems on import failure`
 - 验收：`backend/tests/platform-backup.test.ts#failed restore preserves a shared CAS object already adopted by another state provider`
 - 验收：`backend/tests/platform-backup.test.ts#restored connectors use buyer secrets and activate after the Registry Gate passes`

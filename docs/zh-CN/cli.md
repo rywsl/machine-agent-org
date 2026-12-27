@@ -89,11 +89,29 @@ bun run factory archive --help
 | `business export SYSTEM --package DEST` | 导出单业务审查副本。 |
 | `business import PACKAGE --root NEW_ROOT` | 导入指定目标。含外部资源或 Registry 绑定时核对异步模式要求。 |
 | `business accept SYSTEM` | 买方验收，需要 `MAO_ASYNC_SQL=1`，可加 `--bindings FILE`。 |
+| `backup create DEST --root ROOT [--registry DIR]` | 为本地 SQLite 工厂制作检查点，可显式指定 Registry 仓库根目录。 |
+| `backup verify DEST` / `backup restore DEST --root NEW_ROOT` | 验证本地检查点，在独立的新目录或空目录恢复原有记录。 |
 | `platform backup create DEST` / `platform backup verify DEST` | 创建及检查平台备份。 |
 | `platform backup restore DEST --root NEW_ROOT` | 在独立目标恢复，核对资源与运行环境后再切换。 |
 
 `storage status` 和 `storage verify` 使用[同步 SQL 提供方](../../backend/src/storage-sql.ts)。即使 HTTP 服务使用 Bun.SQL，诊断远程 PostgreSQL 或 MySQL 时仍需在命令行环境提供 `psql` 或 `mysql`。自定义路径可用 `MAO_POSTGRES_COMMAND` 或 `MAO_MYSQL_COMMAND` 指定。
 
-需要回填凭据的 Web 归档请按[导入流程](business-archives.md)处理。Registry 的 `backup` 管理另一类备份。使用 `registry check PATH` 检查 Registry 定义，`bean help` 和 `job help` 列出该执行体系中的操作。
+需要回填凭据的 Web 归档请按[导入流程](business-archives.md)处理。使用 `registry check PATH` 检查 Registry 定义，`bean help` 和 `job help` 列出该执行体系中的操作。
+
+### 本地检查点与 Registry 恢复
+
+先停止对源工厂和 Registry 的写入，单独保管保险箱及恢复密钥。以下命令从仓库根目录执行，目录参数请替换为本机的独立路径。
+
+```bash
+bun run factory backup create CHECKPOINT --root SOURCE_ROOT --registry REGISTRY_ROOT
+bun run factory backup verify CHECKPOINT
+bun run factory backup restore CHECKPOINT --root NEW_ROOT
+```
+
+省略 `--registry` 时使用工厂已登记的治理仓库。内置 Git 支持 SHA-1 和 SHA-256 仓库。检查点的 `registry.bundle` 保存提交历史、引用和 HEAD，不含未提交的修改。恢复时按 HEAD 重建 `NEW_ROOT/registry`。子模块只恢复引用和空目录，子模块仓库及外部大文件内容请另行保管。
+
+若报告 `BACKUP_BUSY`，先确认 Registry 引用写入和其他维护操作已结束，再重新制作检查点。验证失败时保留原始副本，核对清单、对象和链接目标。只允许直接指向仓库内文件或目录的相对符号链接。若恢复主机无法创建这些链接，请换到支持符号链接的环境或为恢复账户配置相应权限。
+
+恢复后核对报告中的 `restore_generation`，重新登记受信签名公钥及外部凭据。按[备份与恢复](management-plane.md#备份与恢复)确认原写端已经隔离，再激活新副本并复核未决操作。
 
 [指南目录](README.md) · [运行与维护](runtime.md) · [命令分派源码](../../backend/src/cli.ts)

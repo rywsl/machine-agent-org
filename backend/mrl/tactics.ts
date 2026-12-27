@@ -6,21 +6,22 @@
  * does not add an untrusted proof escape hatch. The supported script is
  * deliberately small and deterministic: `rfl`, `assumption`, `exact TERM`,
  * `apply NAME; ...`, `constructor; LEFT; RIGHT`, and `intro NAME; ...`.
- * `apply` is bounded to one
- * premise, which keeps the script linear and makes every generated term
- * explicit.
+ * `apply` accepts a finite list of non-dependent premises. Dependent premise
+ * substitution still requires an explicit proof term that can be embedded in
+ * the kernel term language.
  */
 
 import { MrlKernelError } from "./errors";
 import {
   dependentEqual,
   normalizeDependent,
+  substituteDependent,
   inferDependentType,
   type DTerm,
   type DependentContext,
   type DependentGlobals,
 } from "./dependent";
-import { checkProofTerm, parseProofTerm, proofPrelude, type ProofTerm } from "./proof-terms";
+import { checkProofTerm, parseProofTerm, proofPrelude, proofTermAsDependent, type ProofTerm } from "./proof-terms";
 
 export type TacticProof = { proof: ProofTerm; proposition: DTerm };
 
@@ -53,6 +54,16 @@ function applicationParts(term: DTerm): { head: DTerm; args: DTerm[] } {
   return { head: current, args };
 }
 
+function references(term: DTerm, name: string): boolean {
+  if (term.kind === "var") return term.name === name;
+  if (term.kind === "app") return references(term.fn, name) || references(term.arg, name);
+  if (term.kind === "ann") return references(term.term, name) || references(term.type, name);
+  if (term.kind === "pi" || term.kind === "lam") {
+    return references(term.paramType, name) || (term.param === name ? false : references(term.body, name));
+  }
+  return false;
+}
+
 function run(parts: string[], expected: DTerm, context: DependentContext, globals: DependentGlobals): ProofTerm {
   const [head, ...rest] = parts;
   if (!head) fail("MRL-TACTIC-SYNTAX", "missing tactic");
@@ -78,11 +89,22 @@ function run(parts: string[], expected: DTerm, context: DependentContext, global
     const name = head.slice("apply ".length).trim();
     if (!/^[A-Za-z_][A-Za-z0-9_.]*$/.test(name)) return fail("MRL-TACTIC-SYNTAX", "apply requires a valid proof name");
     if (!rest.length) return fail("MRL-TACTIC-APPLY", "apply requires a tactic for its premise");
-    const fnType = normalizeDependent(context.get(name) ?? globals.get(name) ?? fail("MRL-TACTIC-APPLY", `unknown proof name ${name}`));
-    if (fnType.kind !== "pi") return fail("MRL-TACTIC-APPLY", `proof ${name} is not applicable`);
-    if (normalizeDependent(fnType.body).kind === "pi") return fail("MRL-TACTIC-APPLY", "bounded apply accepts exactly one premise");
-    const argument = run(rest, fnType.paramType, context, globals);
-    const proof: ProofTerm = { kind: "app", fn: { kind: "var", name }, arg: argument };
+    let currentType = normalizeDependent(context.get(name) ?? globals.get(name) ?? fail("MRL-TACTIC-APPLY", `unknown proof name ${name}`));
+    if (currentType.kind !== "pi") return fail("MRL-TACTIC-APPLY", `proof ${name} is not applicable`);
+    let proof: ProofTerm = { kind: "var", name };
+    let consumed = 0;
+    while (currentType.kind === "pi") {
+      if (consumed >= rest.length) return fail("MRL-TACTIC-APPLY", `apply ${name} requires ${consumed + 1} premise tactics`);
+      const argument = run([rest[consumed]!], currentType.paramType, context, globals);
+      proof = { kind: "app", fn: proof, arg: argument };
+      const value = proofTermAsDependent(argument);
+      if (!value && references(currentType.body, currentType.param)) {
+        return fail("MRL-TACTIC-APPLY", "dependent apply premises require explicit proof terms");
+      }
+      currentType = normalizeDependent(substituteDependent(currentType.body, currentType.param, value ?? currentType.paramType));
+      consumed += 1;
+    }
+    if (consumed !== rest.length) return fail("MRL-TACTIC-APPLY", `apply ${name} accepts ${consumed} premise tactics`);
     try {
       checkProofTerm(proof, expected, context, globals);
     } catch (error) {

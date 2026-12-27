@@ -250,7 +250,10 @@ function inferProofType(
   return apply(proof.motive, equality.right);
 }
 
-function proofTermAsDependent(proof: ProofTerm): DTerm | undefined {
+/** Convert the proof-term subset that can be embedded in dependent types.
+ * Primitive `rfl` remains proposition-directed and intentionally has no
+ * standalone term representation. */
+export function proofTermAsDependent(proof: ProofTerm): DTerm | undefined {
   if (proof.kind === "term") return proof.term;
   if (proof.kind === "var") return variable(proof.name);
   if (proof.kind === "app") {

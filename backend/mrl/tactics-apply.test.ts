@@ -14,14 +14,21 @@ test("apply consumes one local Pi premise and checks the generated application",
   expect(result.proof).toEqual({ kind: "app", fn: { kind: "var", name: "finish" }, arg: { kind: "rfl" } });
 });
 
-test("apply rejects unknown, multi-premise and mismatched conclusions", () => {
+test("apply consumes multiple Pi premises in order", () => {
+  const proposition = term("Eq Nat zero zero");
+  const context = new Map([["both", term("Pi (a:Eq Nat zero zero) -> Pi (b:Eq Nat zero zero) -> Eq Nat zero zero")]]);
+  const result = elaborateTacticScript("apply both; rfl; rfl", proposition, context);
+  expect(result.proof.kind).toBe("app");
+});
+
+test("apply rejects unknown, incomplete multi-premise and mismatched conclusions", () => {
   const proposition = term("Eq Nat zero zero");
   expect(() => elaborateTacticScript("apply missing; rfl", proposition)).toThrow(/unknown proof name/);
   const context = new Map([
     ["two", term("Pi (a:Eq Nat zero zero) -> Pi (b:Eq Nat zero zero) -> Eq Nat zero zero")],
     ["wrong", term("Pi (p:Eq Nat zero zero) -> Eq Bool true true")],
   ]);
-  expect(() => elaborateTacticScript("apply two; rfl", proposition, context)).toThrow(/exactly one premise/);
+  expect(() => elaborateTacticScript("apply two; exact h", proposition, new Map([...context, ["h", term("Eq Nat zero zero")]]))).toThrow(/requires 2 premise tactics/);
   expect(() => elaborateTacticScript("apply wrong; rfl", proposition, context)).toThrow(/conclusion does not match/);
 });
 

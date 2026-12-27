@@ -19,6 +19,14 @@ export interface InteractiveInterfaceBridge {
     actor: InteractiveInterfaceActor,
     operation: InteractiveInterfaceOperation,
   ): Promise<InteractiveInterfaceOperationResult>;
+  events(interfaceId: string, actor: InteractiveInterfaceActor, signal?: AbortSignal): Promise<Response>;
+}
+
+export class InteractiveInterfaceControlPlaneError extends Error {
+  constructor(readonly status: number, readonly code: string, message: string) {
+    super(message);
+    this.name = "InteractiveInterfaceControlPlaneError";
+  }
 }
 
 const controlPlaneUrl = process.env.MAO_CONTROL_PLANE_URL?.replace(/\/$/, "");
@@ -43,7 +51,14 @@ async function controlPlaneRequest<T>(path: string, init: RequestInit): Promise<
   });
   if (!response.ok) {
     const detail = await response.text().catch(() => "");
-    throw new Error(`CONTROL_PLANE_${response.status}${detail ? `: ${detail.slice(0, 240)}` : ""}`);
+    let code = `CONTROL_PLANE_${response.status}`;
+    let message = detail.slice(0, 240);
+    try {
+      const parsed = JSON.parse(detail) as { code?: unknown; message?: unknown };
+      if (typeof parsed.code === "string") code = parsed.code;
+      if (typeof parsed.message === "string") message = parsed.message;
+    } catch { /* preserve the raw response text */ }
+    throw new InteractiveInterfaceControlPlaneError(response.status, code, message || code);
   }
   return response.json() as Promise<T>;
 }
@@ -65,6 +80,20 @@ export function createHttpInteractiveInterfaceBridge(): InteractiveInterfaceBrid
       `/api/v1/interactive-interfaces/${encodeURIComponent(interfaceId)}/operations`,
       { method: "POST", body: JSON.stringify({ actor, ...operation }) },
     ),
+    events: async (interfaceId, actor, signal) => {
+      if (!controlPlaneUrl) throw new Error("MAO_CONTROL_PLANE_URL is not configured");
+      const response = await fetch(`${controlPlaneUrl}/api/v1/interactive-interfaces/${encodeURIComponent(interfaceId)}/events`, {
+        method: "GET",
+        headers: { ...headers(), "x-mao-interface-actor": actor.subject },
+        cache: "no-store",
+        signal,
+      });
+      if (!response.ok) {
+        const detail = await response.text().catch(() => "");
+        throw new InteractiveInterfaceControlPlaneError(response.status, `CONTROL_PLANE_${response.status}`, detail.slice(0, 240));
+      }
+      return response;
+    },
   };
 }
 
@@ -77,3 +106,4 @@ export function getInteractiveInterfaceBridge(): InteractiveInterfaceBridge {
 export function setInteractiveInterfaceBridgeForTests(value: InteractiveInterfaceBridge | undefined): void {
   bridge = value;
 }
+

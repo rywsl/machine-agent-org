@@ -28,3 +28,6 @@ node_modules/
 !frontend/dist/**
 .playwright-cli/
 .codex/
+apps/interactive-interface/.next/
+apps/interactive-interface/tsconfig.tsbuildinfo
+

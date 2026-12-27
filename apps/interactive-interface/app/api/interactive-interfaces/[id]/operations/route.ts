@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
-import { getInteractiveInterfaceBridge } from "@/lib/bridge";
-import { actorFromRequest } from "@/lib/session";
-import type { InteractiveInterfaceOperation } from "@/types/contracts";
+import { getInteractiveInterfaceBridge, InteractiveInterfaceControlPlaneError } from "../../../../../lib/bridge";
+import { actorFromRequest } from "../../../../../lib/session";
+import type { InteractiveInterfaceOperation } from "../../../../../types/contracts";
 
 export const dynamic = "force-dynamic";
 
@@ -22,8 +22,10 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
       ...(input.instanceRef && { instanceRef: input.instanceRef }),
       ...(input.apiRevision && { apiRevision: input.apiRevision }),
     });
-    return NextResponse.json(result, { status: result.state === "failed" ? 409 : 200, headers: { "cache-control": "no-store" } });
+    return NextResponse.json(result, { status: result.state === "accepted" ? 202 : result.state === "failed" ? 409 : 200, headers: { "cache-control": "no-store" } });
   } catch (error) {
-    return NextResponse.json({ code: "INTERACTIVE_INTERFACE_BRIDGE_FAILED", message: error instanceof Error ? error.message : "操作失败" }, { status: 502 });
+    const status = error instanceof InteractiveInterfaceControlPlaneError ? error.status : 502;
+    const code = error instanceof InteractiveInterfaceControlPlaneError ? error.code : "INTERACTIVE_INTERFACE_BRIDGE_FAILED";
+    return NextResponse.json({ code, message: error instanceof Error ? error.message : "操作失败" }, { status, headers: { "cache-control": "no-store" } });
   }
 }

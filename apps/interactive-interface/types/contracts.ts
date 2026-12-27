@@ -22,6 +22,7 @@ export type InteractiveInterfaceBinding = {
   machineId: string;
   machineName: string;
   required: boolean;
+  access: "read" | "control";
   health: DependencyHealth;
   instanceRef?: string;
   apiRevision?: string;
@@ -58,3 +59,4 @@ export type InteractiveInterfaceOperationResult = {
   result?: unknown;
   errorCode?: string;
 };
+

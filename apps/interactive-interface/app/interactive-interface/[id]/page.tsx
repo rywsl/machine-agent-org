@@ -1,7 +1,7 @@
-import { InteractiveInterfaceDashboard } from "@/components/interactive-interface-dashboard";
-import { getInteractiveInterfaceBridge } from "@/lib/bridge";
-import { actorFromRequest } from "@/lib/session";
-import type { InteractiveInterfaceSnapshot } from "@/types/contracts";
+import { InteractiveInterfaceDashboard } from "../../../components/interactive-interface-dashboard";
+import { getInteractiveInterfaceBridge } from "../../../lib/bridge";
+import { actorFromRequest } from "../../../lib/session";
+import type { InteractiveInterfaceSnapshot } from "../../../types/contracts";
 
 export const dynamic = "force-dynamic";
 

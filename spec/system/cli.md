@@ -6,6 +6,8 @@
 
 ## 2. 依赖
 
+- 实现：`backend/src/git-runtime.ts#gitRuntimeStatus`
+
 - 实现：`backend/src/cli.ts#factoryCommands`
 - 实现：`backend/src/cli.ts#usage`
 - 实现：`backend/src/cli.ts#main`
@@ -27,6 +29,8 @@
 
 ## 5. 行为
 
+`runtime doctor` 返回 `git.engine=typescript`、内置能力和 HTTP、SSH 传输可用性。SSH 需要已固定的主机公钥和获准签名的身份。`remoteChecked=false` 表示该检查只核对本机实现，不向远端发起探测。执行节点只向调度方报告自身已具备的能力。
+
 在执行 `factory management help` 时显式设置 `MAO_LOCALE` 可选择 JSON 内描述和示例文本的语言。未指定该变量时沿用提示词语言。操作名、参数名和其他供脚本使用的协议字段不翻译。
 
 `bun start` 直接使用已构建的 Web 应用。缺少 `frontend/dist/index.html` 时只安装 `@mao/web` 工作区依赖并构建。浏览器驱动由[浏览器宿主](browser-machines.md)按需准备。
@@ -42,6 +46,8 @@
 参数或未知命令返回 2 并输出用法。Registry 检查未通过返回 1。运行时诊断不可用返回 4。业务拒绝、部分成功和服务状态等其他退出含义以对应操作约定为准。
 
 ## 7. 验收测试
+
+- 验收：`backend/tests/git-runtime-native-free.test.ts#runs the staged control plane doctor and execution node with no native tools`
 
 - 验收：`backend/tests/bun-runtime.test.ts#Bun runtime starts with prebuilt or missing Web assets without installing the browser driver`
 - 验收：`backend/tests/cli.test.ts#startup and CLI messages follow the process locale without changing commands or JSON`

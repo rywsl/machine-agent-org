@@ -23,6 +23,8 @@ jobs:
       - uses: oven-sh/setup-bun@v2.2.0
         with:
           bun-version: 1.5.0
+      - name: Verify TypeScript Git with an empty PATH
+        run: bun --no-install --no-env-file run tools/verify-native-git-free.ts
       - name: Boot a clean factory and exercise local workflows
         run: bun run verify:local --install --chrome
       - name: Rehearse cutover using isolated factory copies

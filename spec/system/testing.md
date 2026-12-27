@@ -5,9 +5,13 @@
 本篇定义哪些测试随仓库运行、哪些验证需要真实外部依赖。每个组件第 7 章列出代表性行为，本章维护活动验收文件全集。
 默认单元测试和 Bun 验收不得依赖已安装的浏览器、CrossDesk、Lean、Git、Docker/Podman、WSL、数据库服务或在线模型。带有 `@external-acceptance-file` 标记的测试文件不会进入默认验收分片，只由独立的 `bun run acceptance:external` 运行。未配置的外部条件按条件跳过。
 
+运行 `bun --no-install --no-env-file run tools/verify-native-git-free.ts` 可单独验证内置 Git。追加 `--receipt <file>` 保存平台、用例和拦截记录。启动器清空 PATH、Path、Git 和 SSH 相关配置，禁止子进程调用原生 Git、SSH 或凭据工具。CI 在 Windows、macOS 和 Linux 上先执行此检查。独立原生互操作测试只把外部工具用作参考实现。
+
 ## 2. 依赖
 
 - 实现：`tools/harness.ts#acceptance`
+- 实现：`tools/verify-native-git-free.ts#runNativeFreeSmoke`
+- 实现：`tools/native-git-policy.ts#nativeGitPolicyProblems`
 - 实现：`backend/src/chrome-install.ts#resolveChrome`
 - 实现：`backend/src/browser-runtime.ts#browserRuntimeSettings`
 - 实现：`backend/src/browser-runtime.ts#localCdpUrl`
@@ -188,7 +192,10 @@
 | `backend/tests/git-http-transport-v2.test.ts` | Smart HTTP protocol v2 discovery、ls-refs、fetch packfile response 和请求协商回退 fixture。 |
 | `backend/tests/git-ssh.test.ts` | SSH Agent 签名、主机密钥固定、SSH 包编码和 Git SSH transport 的安全边界与错误处理。 |
 | `backend/tests/git-native-free-smoke.test.ts` | 空 PATH 下同步和异步服务健康检查、GitHub 与 GitLab PAT 获取及缓存。 |
+| `backend/tests/git-runtime-native-free.test.ts` | 本机和远端能力隔离、发行包工具白名单、空 PATH 下启动封装后的 doctor 与执行节点。 |
 | `backend/tests/git-gateway-v2.test.ts` | 网关 v2 协商、按引用获取、授权撤销、空仓、原子更新和删除。 |
+| `backend/tests/git-gateway-format.test.ts` | SHA-256 首次导入、历史恢复、跨格式拒绝与旧 SQL 字段兼容升级。 |
+| `backend/tests/git-manager-migration.test.ts` | 旧 manager 连接只读提示、手动迁移、凭据撤销和轮询隔离。 |
 | `backend/tests/git-gateway-v2-external.test.ts` | 外部验收。原生客户端以两种对象格式执行 v2 克隆、增量、浅克隆、部分克隆与推送。 |
 | `backend/tests/git-http-backend-external.test.ts` | 外部验收。TypeScript 客户端与独立 Git HTTP 服务双向传输并复核 SHA-1 和 SHA-256 引用。 |
 | `backend/tests/git-openssh-external.test.ts` | 显式外部验收。非 root Unix 账号通过 MAO_TEST_SSHD 指定 sshd，真实 OpenSSH 与 Git 验证部署密钥、agent 和双格式传输。 |

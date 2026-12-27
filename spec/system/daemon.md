@@ -6,6 +6,11 @@
 
 ## 2. 依赖
 
+- 实现：`backend/src/git-runtime.ts#gitRuntimeStatus`
+- 实现：`backend/src/execution-model.ts#localCapacity`
+- 实现：`backend/src/release-runtime.ts#runtimePath`
+- 实现：`tools/stage-control-plane.ts#stageControlPlane`
+
 - 实现：`backend/src/index.ts#controlPlaneMode`
 - 实现：`backend/src/server.ts#startServer`
 - 实现：`backend/src/async-server.ts#startAsyncServer`
@@ -34,6 +39,10 @@
 数据库查询失败、运行时异常或不可用时就绪返回 503，正常返回 200。同步查询异常时返回 `ok: false` 和脱敏错误。异步返回 `ready: false`，不会回显数据库异常。进程仍可用于诊断和恢复。
 
 ## 7. 验收测试
+
+- 验收：`backend/tests/git-native-free-smoke.test.ts#control planes serve healthz and readyz over loopback`
+- 验收：`backend/tests/git-runtime-native-free.test.ts#advertises installed Git features only on local capacity and preserves remote reports`
+- 验收：`backend/tests/git-runtime-native-free.test.ts#release staging excludes test code and rejects Git and SSH helper executables`
 
 - 验收：`backend/tests/async-server.test.ts#production defaults to the complete control loop and opts into async workers explicitly`
 - 验收：`backend/tests/async-server.test.ts#async readiness probes SQL every time and refreshes runtime health after five seconds`

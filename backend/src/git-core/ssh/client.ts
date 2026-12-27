@@ -29,6 +29,7 @@ const MSG = {
   userauthRequest: 50,
   userauthFailure: 51,
   userauthSuccess: 52,
+  publicKeyOk: 60,
   channelOpen: 90,
   channelOpenConfirmation: 91,
   channelOpenFailure: 92,
@@ -721,26 +722,39 @@ export class SshClientSession {
     if (algorithm === "ecdsa-sha2-nistp256" && keyAlgorithm !== algorithm) {
       throw new SshTransportError(sshErrorCodes.protocol, "SSH ECDSA public key blob has an invalid algorithm");
     }
-    const requestWithoutSignature = Buffer.concat([
+    const header = Buffer.concat([
       Buffer.from([MSG.userauthRequest]),
       sshString(user),
       sshString("ssh-connection"),
       sshString("publickey"),
-      bool(true),
-      sshString(algorithm),
-      sshString(publicKey),
     ]);
+    const credential = Buffer.concat([sshString(algorithm), sshString(publicKey)]);
+    const readReply = async () => {
+      for (;;) {
+        signal?.throwIfAborted();
+        const packet = await this.connection.readPacket();
+        if ([2, 4, 53].includes(packet[0]!)) continue;
+        if (packet[0] === MSG.userauthFailure) {
+          throw new SshTransportError(sshErrorCodes.protocol, "SSH user authentication failed");
+        }
+        return packet;
+      }
+    };
+    // RFC 4252 section 7. Avoid a signing prompt for an unrecognized key.
+    await this.connection.writePacket(Buffer.concat([header, bool(false), credential]));
+    const accepted = await readReply();
+    if (accepted[0] !== MSG.publicKeyOk || !accepted.subarray(1).equals(credential)) {
+      throw new SshTransportError(sshErrorCodes.protocol, "SSH public key confirmation mismatch");
+    }
+    signal?.throwIfAborted();
+    const requestWithoutSignature = Buffer.concat([header, bool(true), credential]);
     const signedData = Buffer.concat([sshString(this.sessionId), requestWithoutSignature]);
     const signerResult = Buffer.from(await signer.sign(signedData, algorithm));
     const rawSignature = unwrapSignature(signerResult, algorithm);
     const signatureBlob = Buffer.concat([sshString(algorithm), sshString(rawSignature)]);
     await this.connection.writePacket(Buffer.concat([requestWithoutSignature, sshString(signatureBlob)]));
-    let response = await this.connection.readPacket();
-    while ([2, 4, 53].includes(response[0]!)) response = await this.connection.readPacket();
+    const response = await readReply();
     if (response[0] === MSG.userauthSuccess) return;
-    if (response[0] === MSG.userauthFailure) {
-      throw new SshTransportError(sshErrorCodes.protocol, "SSH user authentication failed");
-    }
     throw new SshTransportError(sshErrorCodes.protocol, `unexpected SSH user authentication response ${response[0]}`);
   }
 

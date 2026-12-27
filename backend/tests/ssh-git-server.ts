@@ -103,7 +103,7 @@ type GitExchange = {
   reply: (command: string, request: Buffer) => Promise<Buffer>;
 };
 
-export async function sshTestServer(exchange?: GitExchange) {
+export async function sshTestServer(exchange?: GitExchange, probe: "accept" | "deny" | "mismatch" = "accept") {
   const hostKeys = generateKeyPairSync("ed25519");
   const userKeys = generateKeyPairSync("ed25519");
   const hostKeyBlob = publicBlob(hostKeys.publicKey);
@@ -154,6 +154,17 @@ export async function sshTestServer(exchange?: GitExchange) {
       expect(serviceRequest[0]).toBe(MSG.serviceRequest);
       expect(readSshString(serviceRequest, 1).value.toString()).toBe("ssh-userauth");
       socket.write(encryptedPacket(Buffer.concat([Buffer.from([MSG.serviceAccept]), sshString("ssh-userauth")]), outbound));
+      const query = await reader.encryptedPacket(inbound);
+      const prefix = Buffer.concat([Buffer.from([MSG.userauthRequest]), sshString("git"), sshString("ssh-connection"), sshString("publickey")]);
+      expect(query.subarray(0, prefix.length).equals(prefix)).toBe(true);
+      expect(query[prefix.length]).toBe(0);
+      const offered = query.subarray(prefix.length + 1);
+      const alg = readSshString(offered, 0);
+      expect(readSshString(offered, alg.next).next).toBe(offered.byteLength);
+      const confirmation = probe === "deny" ? Buffer.concat([Buffer.from([51]), sshString("publickey"), Buffer.from([0])])
+        : Buffer.concat([Buffer.from([60]), probe === "accept" ? offered : Buffer.concat([sshString("ssh-ed25519"), sshString(hostKeyBlob)])]);
+      socket.write(encryptedPacket(confirmation, outbound));
+      if (probe !== "accept") return;
       const auth = await reader.encryptedPacket(inbound);
       let offset = 1;
       const user = readSshString(auth, offset); offset = user.next;
@@ -166,6 +177,7 @@ export async function sshTestServer(exchange?: GitExchange) {
       expect(auth[offset++]).toBe(1);
       const algorithm = readSshString(auth, offset); offset = algorithm.next;
       const key = readSshString(auth, offset); offset = key.next;
+      expect(auth.subarray(prefix.length + 1, offset).equals(offered)).toBe(true);
       const signature = readSshString(auth, offset);
       expect(algorithm.value.toString()).toBe("ssh-ed25519");
       expect(Buffer.from(key.value).equals(userKeyBlob)).toBe(true);

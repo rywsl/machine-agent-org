@@ -91,41 +91,40 @@ Every status uses text and a shape or icon in addition to color. Loading,
 empty, degraded, blocked, pending, failed and unknown states are represented
 as explicit card or status content. Focus remains visible for keyboard users.
 
-### Presentation profiles and context capabilities
+### Authored presentation and context capabilities
 
-The interface selects a presentation profile from the user task. The supported
-profiles are assistant, voice, backoffice, dashboard and custom. These names
-describe interaction priorities rather than page templates. A profile can use
-conversation, voice confirmation, tables, canvases, timelines or cards in any
-combination.
+The user's concrete business task chooses the presentation. The platform does
+not define a default profile and does not treat assistant, voice, backoffice,
+dashboard or custom as a required taxonomy. Those terms may be used as local
+project labels when they help a team communicate, but they are examples only.
+When the task is ambiguous, ask focused questions about users, data,
+permissions, expected outcomes and failure handling before choosing a layout.
 
-The platform contract is expressed as composable context capabilities. Every
-profile must provide an accessible place for lifecycle and serving state,
-freshness, binding/dependency health, control scope and operation outcome.
-Aggregate views must expose every included production unit or a direct
-drill-down path. A profile does not have to show a sidebar, summary metrics,
-production-unit list or operation panel. Those are optional compositions.
+The platform contract is expressed as composable context capabilities and
+headless primitives. The authored release decides which capabilities are shown,
+where they appear and which labels or interaction patterns fit the task. An
+empty baseline surface renders no copy, navigation, summary metrics, production
+unit list, operation panel, chart or control button. Aggregate views must expose
+every included production unit or a direct drill-down path when the selected
+business experience requires aggregation.
 
 ## 6. Wireframes
 
-The following wireframes are profile-neutral planning shapes. They show context
-capabilities and interaction boundaries without prescribing a shell.
+The following wireframes are optional planning shapes. They show one way to
+review context capabilities and interaction boundaries. They do not prescribe a
+shell and must be replaced when the user task needs a different experience.
 
 Desktop at wide viewport
 
 ```text
 +-----------------------------------------------------+
-| 任务表面 / 对话 / 画布                       [就绪] |
-| 生命周期 · 最近更新 · 当前代次 · 数据新鲜度         |
+| 用户定义的任务表面                                  |
+| 可选上下文、数据新鲜度或回执                         |
 |                                                     |
-| 主内容由所选 profile 决定                            |
-|   assistant  对话上下文 + 可展开依赖证据             |
-|   voice      可确认的范围、状态和回执                 |
-|   backoffice 表格、筛选和审计                         |
-|   dashboard  图表、指标和关联视图                     |
-|   custom     经过评审的组合                           |
+| 主内容由具体业务任务决定                             |
+|   用户定义的内容、交互和数据表达                     |
 |                                                     |
-| 绑定健康 / 生产单元明细 / 控制范围 / 回执可从上下文打开 |
+| 需要时由用户决定如何呈现范围、依赖、状态和回执         |
 +-----------------------------------------------------+
 ```
 
@@ -133,13 +132,14 @@ Narrow viewport
 
 ```text
 +------------------------------------+
-| 任务表面                     [就绪] |
-| 生命周期 · 新鲜度 · 最近更新       |
+| 用户定义的任务表面                 |
+| 可选状态、新鲜度或回执             |
 |                                    |
-| profile 主内容                    |
-| 对话 / 语音确认 / 表格 / 画布       |
+| 用户定义的内容                     |
 |                                    |
-| [依赖健康] [范围说明] [回执]        |
+| 用户决定的上下文入口               |
+|                                    |
+| 可选依赖、范围和回执                |
 |                                    |
 | 每个聚合单元可展开查看 Machine、代次 |
 +------------------------------------+
@@ -148,8 +148,8 @@ Narrow viewport
 ## 7. Deviations and rollback
 
 Rendered reference examples are tracked with this contract. They are deliberately
-low-fidelity planning artifacts. The current pair demonstrates an optional
-dashboard profile. It is an example for review, not a required shell or layout.
+low-fidelity planning artifacts. They are optional review material and are not a
+required shell, profile or layout.
 
 - [Desktop reference](examples/interactive-interface-desktop.svg)
 - [Narrow-screen reference](examples/interactive-interface-narrow.svg)

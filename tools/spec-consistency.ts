@@ -9,7 +9,7 @@ import { documentationProblems, inspectComponents, markdown } from "./documentat
 import { sqlPolicyProblems } from "./sql-policy";
 import { expected as harnessMatrix } from "../backend/tests/harness-matrix/catalog";
 
-export const acceptanceRoots = ["backend/tests", "backend/runtime", "backend/mrl", "tests/fakes"];
+export const acceptanceRoots = ["backend/tests", "backend/runtime", "backend/mrl", "tests/fakes", "apps/interactive-interface/tests"];
 const testingSpec = "spec/system/testing.md";
 
 export interface AcceptanceCase {

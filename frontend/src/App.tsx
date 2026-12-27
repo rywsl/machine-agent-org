@@ -278,6 +278,12 @@ function makeFlowEdges(graph: Graph, locale: Locale, openLink: (id: string) => v
       target: operatorMachineEdge ? edge.source : edge.target,
       type: directOperatorMachineEdge ? "straight" : "smoothstep",
       animated: edge.status === "running",
+        // Interactive-interface bindings are projections of governed
+        // bindings. They are visible in the canvas, but never become editable
+        // production relationships.
+        selectable: !virtualInterfaceEdge,
+        deletable: !virtualInterfaceEdge,
+        reconnectable: !virtualInterfaceEdge,
       ...(sourceNode?.production && { markerEnd: { type: MarkerType.ArrowClosed, color, width: 14, height: 14, markerUnits: "userSpaceOnUse" },
         ariaLabel: `${sourceNode.label} → ${targetNode?.label ?? edge.target}` }),
       ...(factoryLink && {

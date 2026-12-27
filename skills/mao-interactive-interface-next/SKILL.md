@@ -102,17 +102,23 @@ rollback path. Do not replace Next.js with another application framework.
 
 ## UI contract
 
-The application chooses a presentation profile from the user task. Supported
-profiles include assistant, voice, backoffice, dashboard and custom. A profile
-may combine several surfaces, but this skill does not prescribe a sidebar,
-summary-card row, production-unit list, operation panel or any other fixed page
-layout. The tracked examples show one possible dashboard profile and are not a
-template for every interface.
+The user's concrete task determines the presentation. This skill does not choose
+or imply a default profile, visual language, navigation model, page skeleton,
+content hierarchy or interaction metaphor. An interface may become a voice
+assistant, conversation, table, canvas, chart, workflow, enterprise back office,
+control surface or another form. Those are examples for discussion only and are
+never defaults or required categories.
 
-Every interactive interface must expose the following context capabilities
-without relying on color alone. They may be placed in a conversation, voice
-confirmation, table, canvas, dashboard, detail view or another accessible
-surface chosen by the profile:
+When a requirement is incomplete or could produce different business outcomes,
+pause and ask a concrete question about the user, task, data, permissions,
+expected result or failure handling. Do not guess a business layout or turn a
+reference example into a product requirement. Keep the platform implementation
+neutral and put business-specific UI in the authored release.
+
+The platform exposes optional context capabilities and typed primitives. The
+authored interface decides which capabilities are visible, where they appear and
+how they are expressed. If a capability is relevant to the task, make it
+accessible without relying on color alone:
 
 - interface lifecycle and serving state
 - last update time and data freshness
@@ -121,6 +127,11 @@ surface chosen by the profile:
 - dependency health for each binding
 - the scope and expected result of a control action
 - pending, succeeded, failed, cancelled and unknown outcomes
+
+The baseline template renders an empty mount surface when no authored content is
+published. It contains no default copy, navigation, business labels, summary
+cards, charts, control buttons or profile preference. Common primitives and
+libraries may be supplied, but they accept authored labels, data and behavior.
 
 The orchestration view may render interface bindings as read-only virtual
 curves. These edges must carry `metadata.virtual = true`, must not participate
@@ -153,12 +164,13 @@ data without translating or rewriting it.
 
 Before implementation, record:
 
-1. User roles and the top tasks for each role.
+1. User roles and the concrete top tasks for each role. If they are unclear,
+   record the questions asked and the answers before implementation.
 2. The interface lifecycle and dependency state matrix.
 3. The production-unit binding and Machine Bridge contract.
 4. The API, authorization and idempotency contract.
-5. The selected presentation profile, its desktop and narrow-screen wireframes
-   or rendered examples, and the context-capability placement decisions.
+5. The user-selected presentation, if one exists, with desktop and narrow-screen
+   wireframes or rendered examples, and the context-capability placement decisions.
 6. The visual token set and component state examples.
 7. Any deviation from this skill and its expected rollback path.
 

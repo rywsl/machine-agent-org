@@ -18,7 +18,13 @@ Interactive interface 是独立于生产单元、Operator 和 Machine 的用户�
 - 实现：`backend/src/interactive-interface-bridge.ts#normalizeSnapshot`
 - 实现：`backend/src/interactive-interface-http.ts#executeInteractiveInterfaceOperation`
 - 实现：`backend/src/interactive-interface-http.ts#enqueueInteractiveInterfaceAction`
+- 实现：`backend/src/interactive-interface-http.ts#recoverInteractiveInterfaceActions`
+- 实现：`backend/src/interactive-interface-http.ts#recordInteractiveInterfaceActionReceipt`
+- 实现：`backend/src/interactive-interface-http.ts#getInteractiveInterfaceActionRecord`
 - 实现：`backend/src/machine-web-platform.ts#invokeInteractiveInterface`
+- 实现：`backend/src/interactive-interface-supervisor.ts#InteractiveInterfaceSupervisor`
+- 实现：`backend/src/interactive-interface-supervisor.ts#startLocalBunInteractiveInterface`
+- 实现：`backend/src/interactive-interface-supervisor.ts#startContainerInteractiveInterface`
 - 实现：`backend/src/server.ts#graphProjection`
 - 实现：`backend/src/async-server.ts#createAsyncApp`
 - 实现：`frontend/src/types.ts#GraphNode`
@@ -29,14 +35,14 @@ Interactive interface 是独立于生产单元、Operator 和 Machine 的用户�
 
 ## 3. 接口
 
-控制面持久化接口身份、发布、绑定和运行状态。同步和异步业务仓储均提供交互界面列表、详情、发布、绑定和期望运行状态写入。
+控制面持久化接口身份、发布、绑定和运行状态。同步和异步业务仓储均提供交互界面列表、详情、发布、绑定和期望运行状态写入。运行记录在 `ready` 时才包含由 supervisor 健康检查证明的 loopback `endpoint`、内部 `port`、`generation`、`instanceRef` 和 `releaseId`。阻断、停止或探活失败时清除 endpoint 和 port，不能写入假 ready 证明。
 
 Next.js 应用只通过服务端 Bridge 读取交互界面快照和提交操作。快照至少包含交互界面标识、生命周期、观测状态、代次、更新时间、绑定列表和交互界面状态。控制操作必须携带 `interfaceId`、`bindingId`、`productionUnitId`、`machineId`、`instanceRef`、`apiRevision` 和 `requestId`。写操作还要通过 MAO 现有授权、审批、幂等和回执边界。
 
 Bridge 的 Machine 适配器由 Bun 控制面服务端调用已运行实例的固定端点
 `POST /api/interactive-interface/operations`。请求体保留上述绑定身份、操作名、参数和调用人。Machine 必须返回 `state: "accepted" | "returned"` 及可选 `result`。控制面只向浏览器返回 Machine 的明确回执。Machine 不可用或实例代次失配时，控制面可以创建持久 action request 并返回明确标记为 pending 的 `queued` 结果，但这不是 Machine effect，必须继续显示待处理状态。连接超时或非 2xx 响应分别保留为 unknown 或 failed，不能伪造成功。Machine 实例凭据和环回端口只存在于控制面服务端。
 
-Machine 暂不可用时，控制面可以把同一 `requestId` 写入 `action_requests` 并返回 `accepted`，这表示请求已进入受管队列，不能表示 Machine 已产生业务效果。受信任的 Machine/Operator 派发器完成后必须使用原 `requestId` 写入 `action_receipts`。已经进入 unknown 或 failed 的请求不得换用新的 requestId 重放。
+Machine 返回 `accepted` 时，控制面会以相同 `requestId` 写入 `action_requests.status=accepted` 和 `action_receipts.outcome=accepted`。这表示 Machine 已接收请求，但不表示最终业务效果已经确认。Machine 完成后必须向控制面 `POST /api/v1/interactive-interfaces/:interfaceId/receipts`（异步服务对应 `/api/async/...`）提交原始 `interfaceId`、`bindingId`、`productionUnitId`、`machineId`、`instanceRef`、`apiRevision`、`requestId`、最终 `outcome` 和结果。控制面会核对 action payload、当前 Machine instance/API revision 和业务系统绑定，再把 action 收敛为 `returned`、`applied`、`no_change`、`failed` 或 `unknown`。回调重复提交同一最终 outcome 时返回已持久化回执，提交冲突结果会拒绝。Machine 回调使用受保护的 `MAO_MACHINE_CALLBACK_TOKEN`，普通管理回调要求 foreman/admin 身份。已经进入 unknown 或 failed 的请求不得换用新的 requestId 重放。
 
 编排图通过现有 Web Graph 接口返回交互界面节点和只读虚拟关系边。Next.js 应用的 BFF 不把 MAO 完整管理 API 转发给浏览器。
 
@@ -57,8 +63,10 @@ Machine 暂不可用时，控制面可以把同一 `requestId` 写入 `action_re
 5. 交互界面域状态与生产事实分开建模。当前仓库将两者都由 MAO Bun 控制面按不同表和合同持有，应用自己的草稿或偏好状态若引入则存入独立 PostgreSQL schema。应用状态不能覆盖控制面的生产运行、Machine 状态和回执。
 6. 写操作使用 requestId 幂等。调用结果为 unknown 时保留原始请求和证据，必须先对账，不能自动重放外部效果。
 7. Next.js Server Component 负责首屏读取，Route Handler 负责 HTTP、SSE、上传和回调，Server Action 只用于短小 mutation。每个服务端入口独立复查身份和权限。
-8. 编排面板显示交互界面节点和虚拟曲线。虚拟曲线使用虚线、较低透明度和可读的状态文本，不改变生产图拓扑。交互界面内部的呈现由选定 profile 决定，允许 assistant、voice、backoffice、dashboard 和 custom 组合，不固定页面骨架。
+8. 编排面板显示交互界面节点和虚拟曲线。虚拟曲线使用虚线、较低透明度和可读的状态文本，不改变生产图拓扑。交互界面内部的呈现由用户的具体业务任务决定。平台不提供默认 profile、页面骨架、导航、图表、控制按钮或业务文案。profile 名称仅在项目自行选择时作为标识，不能作为模板偏好。
 9. 交互界面发布为一个 Next.js full-stack 应用版本。UI、BFF、服务端 Bridge 和界面状态访问部署在一个 Bun 进程或一个固定摘要容器中。
+10. `InteractiveInterfaceSupervisor` 按 `desiredStatus` 监督活动 release。Bun release 使用受管本机进程，container release 使用固定镜像摘要和受控端口。入口、源码摘要、镜像摘要或健康检查无效时记录 `blocked` 与稳定错误，旧代次先停止后才能启动新代次。
+11. 基线 Next.js 模板只提供空挂载点、Bridge、BFF、SSE、类型、状态工具和可选 primitives。没有发布内容时不渲染固定文字、默认导航、摘要卡、生产单元列表、操作面板或控制面板。需求不清晰时，开发代理必须先提出具体澄清问题，再按确认的业务独立定制发布内容。
 
 ## 6. 错误
 
@@ -76,9 +84,17 @@ Machine 暂不可用时，控制面可以把同一 `requestId` 写入 `action_re
 - 验收：`backend/tests/interactive-interface-bridge.test.ts#interactive interface bridge turns transport failures into unknown effects`
 - 验收：`backend/tests/interactive-interface-routes.test.ts#interactive interface snapshot and operation routes expose scoped state`
 - 验收：`backend/tests/interactive-interface-async-routes.test.ts#async interactive interface routes expose scoped snapshot, accepted control and SSE events`
+- 验收：`backend/tests/interactive-interface-action-recovery.test.ts#interactive interface recovery claims one worker and preserves the request id`
+- 验收：`backend/tests/interactive-interface-action-recovery.test.ts#interactive interface unavailable recovery reopens and later accepts the original request`
+- 验收：`backend/tests/interactive-interface-action-recovery.test.ts#interactive interface unknown effects are terminal and never replayed`
+- 验收：`backend/tests/interactive-interface-action-recovery.test.ts#Machine final receipt callback closes an accepted action and is idempotent`
+- 验收：`backend/tests/interactive-interface-action-recovery.test.ts#async Machine final receipt callback applies the same identity fence`
+- 验收：`backend/tests/interactive-interface-supervisor.test.ts#interactive interface supervisor blocks a running interface without an active release`
+- 验收：`backend/tests/interactive-interface-supervisor.test.ts#interactive interface supervisor persists ready endpoint and fences generations`
+- 验收：`backend/tests/interactive-interface-supervisor.test.ts#interactive interface supervisor records a stable blocked failure without a ready proof`
 - 验收：`apps/interactive-interface/tests/contracts.test.ts#interactive interface contracts preserve binding identity and lifecycle state`
-- 验收：`apps/interactive-interface/tests/components.test.ts#interactive interface dashboard localizes lifecycle and dependency states`
-- 验收：`apps/interactive-interface/tests/components.test.ts#interactive interface dashboard exposes receipt and uncertainty feedback`
+- 验收：`apps/interactive-interface/tests/components.test.ts#interactive interface surface localizes lifecycle and dependency states`
+- 验收：`apps/interactive-interface/tests/components.test.ts#interactive interface surface exposes receipt and uncertainty feedback`
 - 验收：`apps/interactive-interface/tests/routes.test.ts#Next.js BFF route contracts preserve no-store snapshot and reject malformed operations`
 - 验收：`apps/interactive-interface/tests/routes.test.ts#Next.js operation route returns bridge receipt and no-store response`
 

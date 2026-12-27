@@ -75,6 +75,44 @@ test("SSH agent client uses a native-free Unix socket channel", async () => {
   }
 });
 
+test("SSH agent client uses a native-free Windows named-pipe channel", async () => {
+  if (process.platform !== "win32") return;
+  const pipePath = `\\\\.\\pipe\\mao-ssh-agent-${process.pid}-${Date.now()}`;
+  const identityBlob = Buffer.from("named-pipe-identity");
+  const server = createServer(socket => {
+    let buffer = Buffer.alloc(0);
+    socket.on("data", chunk => {
+      buffer = Buffer.concat([buffer, Buffer.from(chunk)]);
+      while (buffer.length >= 4) {
+        const length = buffer.readUInt32BE(0);
+        if (buffer.length < length + 4) break;
+        const request = buffer.subarray(4, length + 4);
+        buffer = buffer.subarray(length + 4);
+        const response = request[0] === 11
+          ? Buffer.concat([Buffer.from([12, 0, 0, 0, 1]), Buffer.from([0, 0, 0, identityBlob.length]), identityBlob, Buffer.from([0, 0, 0, 10]), Buffer.from("named-pipe")])
+          : Buffer.concat([Buffer.from([14, 0, 0, 0, 9]), Buffer.from("pipe-sign")]);
+        const frame = Buffer.alloc(4 + response.length);
+        frame.writeUInt32BE(response.length, 0);
+        response.copy(frame, 4);
+        socket.write(frame);
+      }
+    });
+  });
+  try {
+    await new Promise<void>((resolve, reject) => {
+      server.once("error", reject);
+      server.listen(pipePath, () => resolve());
+    });
+    const client = new SshAgentClient(new SocketSshAgentChannel({ path: pipePath, timeoutMs: 2_000 }));
+    const identities = await client.identities();
+    expect(identities[0]?.comment).toBe("named-pipe");
+    expect(await client.sign(identities[0]!, Buffer.from("data"))).toEqual(new Uint8Array(Buffer.from("pipe-sign")));
+    await client.close();
+  } finally {
+    await new Promise<void>(resolve => server.close(() => resolve()));
+  }
+});
+
 test("SSH Git command and unsupported transport have stable errors", async () => {
   expect(sshGitExecCommand("git-upload-pack", "/team/repo.git")).toBe("git-upload-pack '/team/repo.git'");
   expect(() => sshGitExecCommand("git-upload-pack", "/team/../repo.git")).toThrow(SshTransportError);

@@ -25,7 +25,7 @@
 
 ## 4. 数据格式
 
-`project_id` 必须属于目标系统。配置 `route`、`secret_ref`、`auth_kind`、`body_limit`、`rate_limit` 和重放窗口。发送方给出 `Content-Length`，Bearer 使用授权头，HMAC-SHA256 可签原始正文，带时间和随机值时还接受 `timestamp.nonce.` 拼接原始字节。`x-mao-timestamp` 校验窗口，`x-mao-nonce` 或 `x-event-id` 用于重放检查，`idempotency-key` 或外部事件 ID 用于幂等。
+`project_id` 必须属于目标系统。配置 `route`、`secret_ref`、`auth_kind`、`body_limit`、`rate_limit` 和重放窗口。发送方给出 `Content-Length`，Bearer 使用授权头。HMAC-SHA256 在未提供时间戳和 nonce 时签原始正文。只要请求提供 `x-mao-timestamp`、`x-timestamp`、`x-mao-nonce`、`x-nonce` 或 `x-event-id` 中的重放元数据，签名必须覆盖 `timestamp.nonce.` 拼接原始字节，不能回退到 body-only 签名。`x-mao-timestamp` 校验窗口，`x-mao-nonce` 或 `x-event-id` 用于重放检查，`idempotency-key` 或外部事件 ID 用于幂等。
 
 首次接受返回 202，包含 `request_id`、`material_ref`、可选 `run_id` 和 `status_url`。成功重复返回 200，`duplicate` 为真。同步保留实际处理状态，异步响应以 `duplicate` 标示重复。
 

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { createHash } from "node:crypto";
+import { createHash, createHmac } from "node:crypto";
 import { join } from "node:path";
 import { mkdtempSync } from "node:fs";
 import { rm } from "node:fs/promises";
@@ -261,6 +261,28 @@ describe("business ingress", () => {
     expect(second.status).toBe(200);
     expect((await second.json()).duplicate).toBe(true);
     expect(app.ingress.get(accepted.request_id)?.status).toBeDefined();
+    await app.shutdown();
+  });
+
+  test("requires replay metadata to be covered by an HMAC signature", async () => {
+    const app = createApp({ dbPath: ":memory:", legacyPath: ":memory:", dispatchWork: false });
+    const system = app.store.createBusinessSystem({ name: "Signed ingress" });
+    const project = app.store.createIntake({ name: "Signed project", business_system_id: system.id, skip_default_units: true });
+    const secretRef = "vault://ingress/signed";
+    const secret = "signed-secret";
+    await app.storage.secret.put(secretRef, secret);
+    const route = app.ingress.createRoute({ businessSystemId: system.id, projectId: project.id, route: "signed-events", sourceKind: "external.event", authKind: "hmac-sha256", secretRef, bodyLimit: 1024, rateLimit: 10, replayWindowSeconds: 300, enabled: true });
+    const body = JSON.stringify({ hello: "signed" });
+    const timestamp = String(Math.floor(Date.now() / 1000));
+    const nonce = "signed-nonce";
+    const bodyOnly = createHmac("sha256", secret).update(body).digest("hex");
+    const signed = createHmac("sha256", secret).update(`${timestamp}.${nonce}.${body}`).digest("hex");
+    const make = (signature: string) => app.fetch(new Request(`http://localhost/api/v1/in/${route.route}`, {
+      method: "POST", body, headers: { "content-type": "application/json", "content-length": String(body.length),
+        "x-mao-signature": signature, "x-mao-timestamp": timestamp, "x-mao-nonce": nonce, "idempotency-key": signature.slice(0, 12) },
+    }));
+    expect((await make(bodyOnly)).status).toBe(401);
+    expect((await make(signed)).status).toBe(202);
     await app.shutdown();
   });
 });

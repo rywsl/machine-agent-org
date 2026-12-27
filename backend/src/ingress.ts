@@ -85,8 +85,16 @@ export class IngressService {
     else {
       const supplied = presented.replace(/^sha256=/i, "").trim().toLowerCase();
       const raw = createHmac("sha256", secret).update(Buffer.from(body)).digest("hex");
-      const signed = timestamp && nonce ? createHmac("sha256", secret).update(`${timestamp}.${nonce}.`).update(Buffer.from(body)).digest("hex") : raw;
-      authenticated = safeEqual(supplied, raw) || safeEqual(supplied, signed);
+      const replayMetadataPresent = timestamp !== null || nonce !== null;
+      const signed = timestamp !== null && nonce !== null
+        ? createHmac("sha256", secret).update(`${timestamp}.${nonce}.`).update(Buffer.from(body)).digest("hex")
+        : undefined;
+      // Once replay metadata is supplied, it must be part of the MAC. Accepting
+      // a body-only MAC here lets a captured signature be replayed with fresh
+      // timestamps and nonces, defeating the replay window and nonce ledger.
+      authenticated = replayMetadataPresent
+        ? Boolean(signed && safeEqual(supplied, signed))
+        : safeEqual(supplied, raw);
     }
     if (!authenticated) return { response: reply({ code: "INGRESS_AUTH_FAILED" }, 401) };
     if (!this.options.store.getIngressRoute(route.id)) return { response: reply({ code: "INGRESS_ROUTE_NOT_FOUND" }, 404) };
@@ -342,7 +350,7 @@ export class AsyncIngressService {
     const now = this.store.clock.now().getTime(); const cutoff = ingressCutoff(now); const value = await this.secret.get(route.secretRef); if (!value) return reply({ code: "INGRESS_SECRET_MISSING" }, 503);
     const bytes = new Uint8Array(await request.arrayBuffer()); if (bytes.byteLength > route.bodyLimit) return reply({ code: "INGRESS_TOO_LARGE" }, 413); const timestamp = request.headers.get("x-mao-timestamp") ?? request.headers.get("x-timestamp"); const nonce = request.headers.get("x-mao-nonce") ?? request.headers.get("x-nonce") ?? request.headers.get("x-event-id");
     if (timestamp) { const parsed = Number(timestamp); const millis = parsed > 1e12 ? parsed : parsed * 1000; if (!Number.isFinite(millis) || Math.abs(now - millis) > route.replayWindowSeconds * 1000) return reply({ code: "INGRESS_REPLAY_WINDOW" }, 401); }
-    const authHeader = route.authHeader ?? (route.authKind === "bearer" ? "authorization" : "x-mao-signature"); const presented = request.headers.get(authHeader) ?? ""; const raw = createHmac("sha256", value).update(Buffer.from(bytes)).digest("hex"); const signed = timestamp && nonce ? createHmac("sha256", value).update(`${timestamp}.${nonce}.`).update(Buffer.from(bytes)).digest("hex") : raw; const authenticated = route.authKind === "bearer" ? safeEqual(presented, `Bearer ${value}`) : safeEqual(presented.replace(/^sha256=/i, "").trim().toLowerCase(), raw) || safeEqual(presented.replace(/^sha256=/i, "").trim().toLowerCase(), signed); if (!authenticated) return reply({ code: "INGRESS_AUTH_FAILED" }, 401);
+    const authHeader = route.authHeader ?? (route.authKind === "bearer" ? "authorization" : "x-mao-signature"); const presented = request.headers.get(authHeader) ?? ""; const raw = createHmac("sha256", value).update(Buffer.from(bytes)).digest("hex"); const replayMetadataPresent = timestamp !== null || nonce !== null; const signed = timestamp !== null && nonce !== null ? createHmac("sha256", value).update(`${timestamp}.${nonce}.`).update(Buffer.from(bytes)).digest("hex") : undefined; const supplied = presented.replace(/^sha256=/i, "").trim().toLowerCase(); const authenticated = route.authKind === "bearer" ? safeEqual(presented, `Bearer ${value}`) : replayMetadataPresent ? Boolean(signed && safeEqual(supplied, signed)) : safeEqual(supplied, raw); if (!authenticated) return reply({ code: "INGRESS_AUTH_FAILED" }, 401);
     const externalId = request.headers.get("x-event-id") || request.headers.get("x-external-id") || undefined;
     const idempotencyKey = request.headers.get("idempotency-key") || externalId;
     const bodyDigest = digest(bytes);

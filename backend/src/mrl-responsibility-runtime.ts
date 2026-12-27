@@ -133,7 +133,7 @@ const lifecycleDomains: Record<LifecycleKind, LifecycleDomain> = {
       ["stopping", "stopped", "stopped"], ["stopping", "failed", "fail"],
       ["stopped", "removed", "remove"],
       ["stopped", "starting", "start"], ["stopped", "starting", "restart"],
-      ["failed", "starting", "start"], ["failed", "starting", "restart"], ["failed", "removed", "remove"],
+      ["failed", "starting", "start"], ["failed", "starting", "restart"], ["failed", "stopping", "stop"], ["failed", "removed", "remove"],
     ],
   },
 };

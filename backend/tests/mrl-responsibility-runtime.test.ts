@@ -136,4 +136,5 @@ test("production adapter proves the complete lifecycle domain and closes each ge
   expect(local.ok).toBe(true);
   expect(local.spec.states.find(item => item.name === "failed")).toMatchObject({ terminal: true });
   expect(local.spec.transitions.some(item => item.from === "failed" && item.event === "restart" && item.to === "starting")).toBe(true);
+  expect(local.spec.transitions.some(item => item.from === "failed" && item.event === "stop" && item.to === "stopping")).toBe(true);
 });

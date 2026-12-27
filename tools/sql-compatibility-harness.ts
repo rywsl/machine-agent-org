@@ -261,8 +261,17 @@ async function runBusinessPath(store: AsyncBusinessStore, root: string): Promise
     await retryDelivery.close();
     const portable = await exportAsyncBusinessSystem(store, system.id, async () => undefined);
     if (!portable) throw new Error("async business export path failed");
+    // The compatibility smoke path imports into the same database that still
+    // contains the source system. Move the source route out of the exported
+    // namespace so the destination exercises a clean import. The production
+    // importer continues to reject active cross-business route collisions.
+    for (const route of [ingressRoute, binaryRoute]) {
+      await store.db.query("UPDATE ingress_routes SET route=? WHERE business_system_id=? AND route=?")
+        .run(`${route}-source`, system.id, route);
+    }
     const imported = await importAsyncBusinessSystem(store, portable);
-    if (imported.id === system.id || (await store.listProjects(imported.id)).length !== 1) {
+    if (imported.id === system.id || (await store.listProjects(imported.id)).length !== 1
+      || !(await store.listIngressRoutes(imported.id)).some(route => route.route === ingressRoute)) {
       throw new Error("async business import path failed");
     }
     await verifyPausedPermission(store);

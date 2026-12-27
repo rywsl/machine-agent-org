@@ -95,6 +95,8 @@
 - 实现：`backend/src/crossdesk-release.ts#CrossDeskRelease`
 - 实现：`backend/src/crossdesk-dev-release.ts#prepareLocalCrossDeskRelease`
 - 实现：`backend/src/crossdesk-device-registry.ts#CrossDeskDeviceRegistry`
+- 实现：`backend/src/crossdesk-device-http.ts#handleCrossDeskDeviceApi`
+- 实现：`backend/src/crossdesk-device-source.ts#crossDeskProjectionSources`
 - 实现：`backend/src/crossdesk-release.ts#preflightHost`
 - 实现：`backend/src/crossdesk-mcu.ts#crossDeskMcu`
 - 实现：`backend/src/crossdesk-mcu.ts#mergeDesktopControls`
@@ -102,6 +104,7 @@
 - 实现：`backend/src/crossdesk-local.ts#desktopPlatformTitle`
 - 实现：`backend/src/crossdesk-local.ts#startCrossDesk`
 - 实现：`backend/src/crossdesk-local.ts#desktopBitmap`
+- 实现：`backend/src/crossdesk-local.ts#normalizeControlGeometry`
 - 实现：`backend/src/desktop-sharing.ts#DesktopSharingHub`
 - 实现：`backend/src/desktop-sharing.ts#RemoteDesktop`
 - 实现：`backend/src/desktop-sharing.ts#remoteDesktopHttpCall`
@@ -221,15 +224,16 @@ Operator 将 `browser.research.open` 返回的 `id` 作为后续操作的 `sessi
 
 工作台不要求同时开启 Chrome。管理员连接按当前代次订阅已授权窗口，私人浏览器连接不发布桌面。画面使用 BGRX32 到 BMP 的局部适配，当前仅用于本机兼容窗口。手动输入沿用显式接管。可选的受信 `desktopRuntime` 为已授权 MCU 会话提供 RGB 观察、输入前复核和授权失效通知。未配置时仅开放人工操作。接管先冻结旧代，新输入需等待原生进程确认释放。Agent 每次发送前要有未消费、未过期且与当前内容一致的观察。输入已分发不代表业务成功。
 
-工作台的桌面入口由 `DesktopControl` 统一表示。本机 `LocalDesktop` 与通过受信节点连接登记的 `RemoteDesktop` 都必须提供相同的观察、接管、输入、心跳和交还语义。`LocalDesktop.enable()` 必须等待平台创建或恢复的 Machine 生命周期监管器，禁止 legacy 桌面绕过统一生命周期。同步和异步服务都把 start、ready、degrade、stop 和 stopped 事件写入该监管器，任何初始化失败都必须保留稳定错误码和可恢复状态，不得静默丢弃事件。`DesktopSharingHub` 只路由已登记的桌面，不保存 CrossDesk 凭据。一个工作台可以显示多个已登记桌面，按 `accountId` 与 `tabId` 选择目标。观看不会取得写权，所有来源仍由目标桌面自己的代次和租约裁决。远端传输失效时只撤销该桌面，不把输入转到另一台机器。集群内的应用能力也按 Machine 统一解析。`DesktopSharingHub.applicationCatalogForMachine(machineId)` 只能从已登记且当前已启用的本机或远端桌面取得 `CrossDeskApplicationCatalog`，`applicationProviderForMachine` 复用相同目录返回 provider。调用方不提交 relay 地址、令牌或窗口句柄，目录和工具调用继续由 CrossDesk 的 application revision、desktop generation 与 connection epoch 共同裁决。未登记、未启用或没有应用目录的 Machine 直接失败关闭。
+工作台的桌面入口由 `DesktopControl` 统一表示。本机 `LocalDesktop` 与通过受信节点连接登记的 `RemoteDesktop` 都必须提供相同的观察、接管、输入、心跳和交还语义。`LocalDesktop.enable()` 必须等待平台创建或恢复的 Machine 生命周期监管器，禁止 legacy 桌面绕过统一生命周期。同步和异步服务都把 start、ready、degrade、stop 和 stopped 事件写入该监管器，任何初始化失败都必须保留稳定错误码和可恢复状态，不得静默丢弃事件。`DesktopSharingHub` 只路由已登记的桌面，不保存 CrossDesk 凭据。一个工作台可以显示多个已登记桌面，按 `accountId` 与 `tabId` 选择目标。观看不会取得写权，所有来源仍由目标桌面自己的代次和租约裁决。远端传输失效时只撤销该桌面，不把输入转到另一台机器。集群内的应用能力也按 Machine 统一解析。`DesktopSharingHub.applicationCatalogForMachine(machineId)` 只能从已登记且当前已启用的本机或远端桌面取得 `CrossDeskApplicationCatalog`，`applicationProviderForMachine` 复用相同目录返回 provider。调用方不提交 relay 地址、令牌或窗口句柄，目录和工具调用继续由 CrossDesk 的 application revision、desktop generation 与 connection epoch 共同裁决。未登记、未启用或没有应用目录的 Machine 直接失败关闭。远端 frame 和 application observation 必须复用 `normalizeControlGeometry`，role、坐标边界、enabled 和 checkbox checked 结构与本机路径一致。application observation 的返回 epoch 若存在必须等于请求 epoch，dispatch 不能把当前 epoch 回退。
 
 受管应用 MCP 也沿用这条 CrossDesk host pipe。本机 `LocalDesktop` 在 host 发现应用 provider 时处理父端回调，只允许当前桌面 generation 登记的 provider，并在应用修订、工具名称、输入、结果大小或人工接管状态不匹配时拒绝。应用目录和调用都经过 host 的 `application.catalog`、`application.call`，资源和提示词读取分别经过 `application.resource.read`、`application.prompt.get`，父进程不直接把 Bun provider 暴露给工作台。 集群 relay 还提供 generation/authorityEpoch 约束的 application observe/dispatch，允许同一 reviewed custom 阶段在远端 MCP 失效后通过 CrossDesk 完成受限修复，再回到 MCP。`application.call` 同样在目标 MAO 取得 durable agent lease 后才进入 host pipe，调用结束或失败立即释放，不能与另一节点或人工接管并发写入。
 
 集群节点之间的观看和输入可以通过受保护的 `/api/v1/browser/desktop/relay` 或异步等价入口转发。中继只接受管理员 Bearer 身份，目标节点从自己的登记表取得桌面，不接受调用方提交的 CrossDesk 地址、可执行文件或窗口句柄。每次绑定返回目标代次，截图和输入都核对该代次以及最新帧，接管、心跳、交还沿用目标端租约。对于绑定了活动 CrossDesk 投影的目标，relay 接管还必须向目标节点的 `CrossDeskDeviceRegistry` 申请 durable human write lease，输入和心跳续租，交还、关闭、失效或节点停机释放租约。该台账租约与目标桌面租约共同裁决写权，旧代次、撤销投影或租约失效时不得继续输入。远端节点撤销或掉线时调用失败并撤销该桌面，工作台移除失效的远端标签，不切换到另一台桌面。启停时单个远端失败不会阻断本机或其他健康桌面。
 
-同步和异步应用都可以在创建时通过 `desktopPeers` 注入远端登记，也可以设置 `desktopProjectionClusterId` 从本机受保护的 `CrossDeskDeviceRegistry` 投影启动远端桌面。需要接入已有集群目录时可提供已认证的 `desktopProjectionSource`，或提供 `desktopProjectionPeer` 让 MAO 调用对端 `/crossdesk/devices/relay-projections`。需要从多个 MAO 管理节点读取共享目录时使用 `desktopProjectionPeers`。各 peer 返回的同一桌面回执必须完全一致，重复回执会合并，冲突回执会拒绝整次同步，避免在网关切换期间随机选择旧令牌或旧连接代次。多 peer 读取采用部分成功策略，单个节点暂时不可达时保留健康节点的登记，只有全部节点不可达才清理动态投影。传输失败可以按部分成功处理，未授权、非法协议、错误集群归属、损坏回执和重复或冲突投影必须拒绝整次同步，不能让健康节点掩盖控制面数据异常。 `DesktopSharingHub.syncRemotes` 还会拒绝同一批回执中的重复桌面标识，以及指向同一 Machine 和 surface 的不同登记，不能用 Map 的后写覆盖掩盖 split-brain。该内部入口只接受管理员 Bearer，按 `clusterId` 返回带中继令牌的短期登记，普通 `projections` 入口仍只返回脱敏元数据。控制面会按 `desktopProjectionRefreshMs` 定期运行 `DesktopSharingHub.syncRemotes`，启动、更新和撤销都能在工作台运行期间生效，重叠刷新按序号丢弃较旧回执，不能回放旧令牌或连接代次。管理员通过 `/api/v1/crossdesk/devices/projection` 写入节点、Machine、平台、受信中继地址和短期 Bearer 令牌。已登记设备也可以通过 `/api/v1/crossdesk/devices/projection/self` 携带自身 `deviceId` 与一次性设备令牌完成自注册，响应只返回公开投影元数据，不返回中继令牌。运行时使用受保护的内部投影读取将令牌交给 `DesktopSharingHub.reconcile`，工作台状态和普通 API 响应不会带出令牌。撤销设备、投影源失联、连接代次变化或中继令牌轮换会清理动态投影，不能继续观看或接管旧桌面。本机桌面和静态 peer 不受动态投影源故障影响。未调用 `enable` 前远端桌面不会发起网络连接。
+同步和异步应用都可以在创建时通过 `desktopPeers` 注入远端登记，也可以设置 `desktopProjectionClusterId` 从本机受保护的 `CrossDeskDeviceRegistry` 投影启动远端桌面。需要接入已有集群目录时可提供已认证的 `desktopProjectionSource`，或提供 `desktopProjectionPeer` 让 MAO 调用对端 `/crossdesk/devices/relay-projections`。需要从多个 MAO 管理节点读取共享目录时使用 `desktopProjectionPeers`。各 peer 返回的同一桌面回执必须完全一致，重复回执会合并，冲突回执会拒绝整次同步，避免在网关切换期间随机选择旧令牌或旧连接代次。多 peer 读取采用部分成功策略，单个节点暂时不可达时保留健康节点的登记，只有全部节点不可达才清理动态投影。单个 peer 的 fallback receipt 默认最多保留 30 秒，超过 stale window 后不再注册为可选 target。传输失败可以按部分成功处理，未授权、非法协议、错误集群归属、损坏回执和重复或冲突投影必须拒绝整次同步，不能让健康节点掩盖控制面数据异常。 `DesktopSharingHub.syncRemotes` 还会拒绝同一批回执中的重复桌面标识，以及指向同一 Machine 和 surface 的不同登记，不能用 Map 的后写覆盖掩盖 split-brain。该内部入口只接受管理员 Bearer，按 `clusterId` 返回带中继令牌的短期登记，普通 `projections` 入口仍只返回脱敏元数据。控制面会按 `desktopProjectionRefreshMs` 定期运行 `DesktopSharingHub.syncRemotes`，启动、更新和撤销都能在工作台运行期间生效，重叠刷新按序号丢弃较旧回执，不能回放旧令牌或连接代次。管理员通过 `/api/v1/crossdesk/devices/projection` 写入节点、Machine、平台、受信中继地址和短期 Bearer 令牌。已登记设备也可以通过 `projection/self` 携带自身 `deviceId` 与一次性设备令牌完成自注册，响应只返回公开投影元数据，不返回中继令牌。运行时使用受保护的内部投影读取将令牌交给 `DesktopSharingHub.reconcile`，工作台状态和普通 API 响应不会带出令牌。撤销设备、投影源失联、连接代次变化或中继令牌轮换会清理动态投影，不能继续观看或接管旧桌面。本机桌面和静态 peer 不受动态投影源故障影响。未调用 `enable` 前远端桌面不会发起网络连接。
 
 设备注册台账由 `CrossDeskDeviceRegistry` 持久化。管理员通过 `/api/v1/crossdesk/devices/invite` 或异步等价入口签发一次性引导凭据，目标端只提交该凭据、平台和架构到 `/api/v1/crossdesk/devices/register`。注册成功后凭据立即核销，平台不符、过期、重复消费和已撤销设备均拒绝。管理员可通过 `revoke` 使设备失效，重启后登记状态和撤销状态保持不变。桌面投影必须绑定活动设备，校验 HTTPS 或本机回环中继地址、节点和 Machine 标识。管理员可以写入或读取投影元数据，已登记设备只能通过 `projection/self` 携带自身设备令牌写入自己的投影，任何公开读取都不返回中继凭据。设备也可以使用自身令牌调用 `lease/acquire`、`lease/renew` 和 `lease/release`，变更活动投影对应的单写者桌面租约。租约凭据只在 acquire 回执中返回，续租和释放必须带当前 holder、epoch 和令牌。
+设备注册台账由 `CrossDeskDeviceRegistry` 持久化。管理员通过 `/api/v1/crossdesk/devices/invite` 或异步等价入口签发一次性引导凭据，目标端只提交该凭据、平台和架构到 `/api/v1/crossdesk/devices/register`。注册成功后凭据立即核销，平台不符、过期、重复消费和已撤销设备均拒绝。管理员可通过 `revoke` 使设备失效，重启后登记状态和撤销状态保持不变。桌面投影必须绑定活动设备，校验 HTTPS 或本机回环中继地址、节点和 Machine 标识。管理员可以写入或读取投影元数据，已登记设备只能通过 `projection/self` 携带自身设备令牌写入自己的投影，任何公开读取都不返回中继凭据。设备也可以使用自身令牌调用 `lease/acquire`、`lease/renew` 和 `lease/release`，变更活动投影对应的单写者桌面租约。设备 API 的 JSON body 先经过 64 KiB bounded reader，超限请求返回 413。lease acquire 的 `kind` 只能是 `agent`、`human` 或 `service`，HTTP 层的类型断言不能扩大 Registry 接受范围。租约凭据只在 acquire 回执中返回，续租和释放必须带当前 holder、epoch 和令牌。
 
 控制面同时持久化 CrossDesk 桌面事件台账。设备注册、撤销、投影更新或删除、投影和租约过期、租约领取、续租和释放均写入事件，状态变更与事件在同一 SQLite 事务内提交。事件只含集群、设备、Machine、surface、holder、epoch 与时间等可审计元数据，不保存 relay token、设备令牌、输入内容或画面。通过 `CrossDeskDeviceRegistry.listDesktopEvents` 或管理员保护的 `GET /api/v1/crossdesk/devices/events`（异步控制面使用对应 `/api/async` 路径）可按集群、设备或 Machine 查询有界事件序列，并用 `after` 事件 ID 游标继续分页，重启后仍可回读。`sweepExpired()` 与 `tick()` 可由控制面定时调用，原子清理过期投影和租约并避免重复事件。事件台账用于故障复盘和责任核对，不替代当前投影与租约状态。
 
@@ -375,6 +379,10 @@ MAO 持有标签页、租约和长期经验。同步和异步仓储共用 `ui_ex
 - 验收：`backend/tests/crossdesk-local.test.ts#desktop selection stays pending until the parent confirms the foreground window`
 - 验收：`backend/tests/crossdesk-local.test.ts#a desktop-only workbench streams a real frame format, gates input on source confirmation and pauses on viewer loss`
 - 验收：`backend/tests/crossdesk-local.test.ts#desktop takeover invalidates the old MCU source and requires a new observation before agent input`
+- 验收：`backend/tests/desktop-sharing.test.ts#remote application observations reuse local control geometry validation`
+- 验收：`backend/tests/desktop-sharing.test.ts#remote application observations cannot roll back application epochs`
+- 验收：`backend/tests/crossdesk-device-route.test.ts#sync app rejects unknown CrossDesk lease kinds`
+- 验收：`backend/tests/crossdesk-device-route.test.ts#CrossDesk device API rejects oversized JSON before parsing`
 
 - 验收：`backend/tests/managed-browser.test.ts#Chrome keeps a disconnected workbench paused until explicit handback and fences two viewers`
 - 验收：`backend/tests/managed-browser.test.ts#workbench leases require explicit current challenges even for a blocking dialog or file staging`

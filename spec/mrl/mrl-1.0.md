@@ -1395,6 +1395,8 @@ set until its soundness and elaboration stages are accepted.
 | MRL-PROOF-RESPONSIBILITY-HANDOFF-OWNER | 运行期证明 | 交接目标无人负责 | 交接目标状态没有责任人 |
 | MRL-PROOF-RESPONSIBILITY-HANDOFF-MISSING | 运行期证明 | 交接缺少目标主体 | 进入非终态的转移没有显式接收责任人 |
 | MRL-PROOF-RESPONSIBILITY-HANDOFF-INVALID | 运行期证明 | 交接主体无效 | 交接目标主体缺少角色或 Actor |
+| MRL-PROOF-RESPONSIBILITY-HANDOFF-MISMATCH | 运行期证明 | 交接主体与目标责任人不一致 | 生命周期转移的 handoffTo 不等于目标状态责任人 |
+| MRL-PROOF-RESPONSIBILITY-OWNER-MISMATCH | 运行期证明 | 转移责任人与来源责任人不一致 | 生命周期转移 owner 不等于来源状态责任人 |
 | MRL-PROOF-RESPONSIBILITY-DEADEND | 运行期证明 | 责任状态死端 | 非终态没有恢复或完成转移 |
 | MRL-PROOF-RESPONSIBILITY-RECOVERY-MISSING | 运行期证明 | 责任恢复事件缺失 | 指定的 failure、timeout 或 unknown_effect 没有转移 |
 | MRL-PROOF-RESPONSIBILITY-CLOSURE | 运行期证明 | 责任链未闭合 | 状态无法到达成功、失败或其他终态 |

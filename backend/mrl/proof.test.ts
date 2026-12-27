@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { buildRuleProgram, proveClosedLoop } from "./index";
+import { buildRuleProgram, proveClosedLoop, proveResponsibilityClosure } from "./index";
 
 const source = `module policy.
 @input rel state(name: string, mode: string).
@@ -12,6 +12,53 @@ test("MRL closed-loop proof establishes an owner and a finite next step", () => 
   const result = proveClosedLoop(buildRuleProgram([{ name: "policy", source }]), { state: [["job-1", "open"]] });
   expect(result.ok).toBe(true);
   expect(result.obligations.map(item => item.code)).toEqual(["MRL-PROOF-OWNER-COVERAGE", "MRL-PROOF-DECISION-COVERAGE"]);
+});
+
+test("MRL responsibility closure proves owners, backups, handoffs, fencing and terminal reachability", () => {
+  const result = proveResponsibilityClosure({
+    states: [
+      { name: "running", owner: { role: "operator", actor: "op-1" }, backup: { role: "foreman", actor: "fm-1" } },
+      { name: "repair", owner: { role: "foreman", actor: "fm-1" }, backup: { role: "operator", actor: "op-1" } },
+      { name: "succeeded", terminal: true },
+      { name: "failed", terminal: true },
+    ],
+    transitions: [
+      { from: "running", to: "succeeded", event: "complete", owner: { role: "operator", actor: "op-1" }, deadlineSeconds: 0 },
+      { from: "running", to: "repair", event: "failure", handoffTo: { role: "foreman", actor: "fm-1" }, deadlineSeconds: 60 },
+      { from: "running", to: "repair", event: "timeout", handoffTo: { role: "foreman", actor: "fm-1" }, deadlineSeconds: 60 },
+      { from: "running", to: "repair", event: "unknown_effect", handoffTo: { role: "foreman", actor: "fm-1" }, deadlineSeconds: 60 },
+      { from: "repair", to: "failed", event: "failure", owner: { role: "foreman", actor: "fm-1" }, deadlineSeconds: 0 },
+      { from: "repair", to: "failed", event: "timeout", owner: { role: "foreman", actor: "fm-1" }, deadlineSeconds: 0 },
+      { from: "repair", to: "failed", event: "unknown_effect", owner: { role: "foreman", actor: "fm-1" }, deadlineSeconds: 0 },
+    ],
+    requiredRecoveryEvents: ["failure", "timeout", "unknown_effect"],
+    invalidations: [
+      { kind: "lease", value: "lease-1", forbiddenOperations: ["write", "renew"] },
+      { kind: "generation", value: "generation-1", forbiddenOperations: ["dispatch"] },
+      { kind: "token", value: "token-1", forbiddenOperations: ["input"] },
+    ],
+  });
+  expect(result.ok).toBe(true);
+  expect(result.obligations.map(item => item.code)).toContain("MRL-PROOF-RESPONSIBILITY-CLOSED");
+  expect(result.obligations.map(item => item.code)).toContain("MRL-PROOF-RESPONSIBILITY-FENCING");
+});
+
+test("MRL responsibility closure rejects an ownerless handoff and a non-terminal cycle", () => {
+  const result = proveResponsibilityClosure({
+    states: [
+      { name: "running", owner: { role: "operator", actor: "op-1" } },
+      { name: "repair", owner: { role: "operator", actor: "op-1" } },
+    ],
+    transitions: [
+      { from: "running", to: "repair", event: "failure", deadlineSeconds: 30 },
+      { from: "repair", to: "running", event: "timeout", deadlineSeconds: 30 },
+    ],
+    requiredRecoveryEvents: ["failure", "timeout"],
+  });
+  expect(result.ok).toBe(false);
+  const codes = result.obligations.map(item => item.code);
+  expect(codes).toContain("MRL-PROOF-RESPONSIBILITY-BACKUP-MISSING");
+  expect(codes).toContain("MRL-PROOF-RESPONSIBILITY-CLOSURE");
 });
 
 test("MRL closed-loop proof rejects missing responsibility and non-positive deadlines", () => {

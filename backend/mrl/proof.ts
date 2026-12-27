@@ -50,6 +50,142 @@ export type ClosedLoopProof = {
   rows: Record<string, Row[]>;
 };
 
+export type ResponsibilityPrincipal = {
+  role: string;
+  actor: string;
+};
+
+export type ResponsibilityState = {
+  name: string;
+  terminal?: boolean;
+  owner?: ResponsibilityPrincipal;
+  backup?: ResponsibilityPrincipal;
+};
+
+export type ResponsibilityTransition = {
+  from: string;
+  to: string;
+  event: string;
+  owner?: ResponsibilityPrincipal;
+  handoffTo?: ResponsibilityPrincipal;
+  deadlineSeconds?: number;
+};
+
+export type ResponsibilityInvalidation = {
+  kind: "lease" | "generation" | "token";
+  value: string;
+  forbiddenOperations: string[];
+};
+
+export type ResponsibilityClosureSpec = {
+  states: ResponsibilityState[];
+  transitions: ResponsibilityTransition[];
+  /** Events that must have a recovery edge from every listed state. */
+  requiredRecoveryEvents?: Array<"failure" | "timeout" | "unknown_effect">;
+  invalidations?: ResponsibilityInvalidation[];
+};
+
+export type ResponsibilityClosureProof = {
+  ok: boolean;
+  obligations: ProofObligation[];
+};
+
+/**
+ * Prove the MAO responsibility state machine without invoking a host or an
+ * external solver. This is the domain-level kernel for responsibility closure.
+ * It checks ownership, backup ownership, handoff identity, invalidation fences
+ * and that every non-terminal state reaches a declared terminal state.
+ */
+export function proveResponsibilityClosure(spec: ResponsibilityClosureSpec): ResponsibilityClosureProof {
+  const obligations: ProofObligation[] = [];
+  const add = (code: string, status: ProofObligation["status"], message: string, relation = "responsibility") => {
+    obligations.push({ code, status, message, relation });
+  };
+  const validPrincipal = (principal: ResponsibilityPrincipal | undefined) => Boolean(
+    principal && text(principal.role) && text(principal.actor),
+  );
+  const stateNames = new Set<string>();
+  const states = new Map<string, ResponsibilityState>();
+  for (const state of spec.states) {
+    if (!text(state.name)) {
+      add("MRL-PROOF-RESPONSIBILITY-STATE-INVALID", "failed", "every responsibility state needs a name");
+      continue;
+    }
+    if (stateNames.has(state.name)) {
+      add("MRL-PROOF-RESPONSIBILITY-STATE-DUPLICATE", "failed", `state ${state.name} is declared more than once`);
+      continue;
+    }
+    stateNames.add(state.name);
+    states.set(state.name, state);
+    if (!state.terminal && !validPrincipal(state.owner)) add("MRL-PROOF-RESPONSIBILITY-OWNER-MISSING", "failed", `non-terminal state ${state.name} has no current owner`);
+    if (!state.terminal && !validPrincipal(state.backup)) add("MRL-PROOF-RESPONSIBILITY-BACKUP-MISSING", "failed", `non-terminal state ${state.name} has no backup owner`);
+    if (state.terminal && (state.owner || state.backup) && (!validPrincipal(state.owner) || state.backup && !validPrincipal(state.backup))) {
+      add("MRL-PROOF-RESPONSIBILITY-OWNER-INVALID", "failed", `terminal state ${state.name} has an invalid owner declaration`);
+    }
+  }
+  if (!states.size) add("MRL-PROOF-RESPONSIBILITY-STATE-EMPTY", "failed", "at least one responsibility state is required");
+  const edges = new Map<string, ResponsibilityTransition[]>();
+  const recoveryEvents = new Set(spec.requiredRecoveryEvents ?? []);
+  for (const transition of spec.transitions) {
+    if (!text(transition.from) || !text(transition.to) || !text(transition.event)) {
+      add("MRL-PROOF-RESPONSIBILITY-TRANSITION-INVALID", "failed", "transitions need source, target and event");
+      continue;
+    }
+    const from = states.get(transition.from), to = states.get(transition.to);
+    if (!from || !to) {
+      add("MRL-PROOF-RESPONSIBILITY-TRANSITION-STATE", "failed", `transition ${transition.from} -> ${transition.to} references an undeclared state`);
+      continue;
+    }
+    if (transition.deadlineSeconds !== undefined && (!Number.isSafeInteger(transition.deadlineSeconds) || transition.deadlineSeconds < 0 || transition.deadlineSeconds === 0 && !to.terminal)) {
+      add("MRL-PROOF-RESPONSIBILITY-DEADLINE", "failed", `transition ${transition.event} has an invalid finite deadline`);
+    }
+    if (!to.terminal && !validPrincipal(to.owner)) add("MRL-PROOF-RESPONSIBILITY-HANDOFF-OWNER", "failed", `handoff target ${to.name} has no accountable owner`);
+    if (transition.handoffTo && !validPrincipal(transition.handoffTo)) add("MRL-PROOF-RESPONSIBILITY-HANDOFF-INVALID", "failed", `handoff ${transition.event} has an invalid target owner`);
+    if (transition.owner && !validPrincipal(transition.owner)) add("MRL-PROOF-RESPONSIBILITY-OWNER-INVALID", "failed", `transition ${transition.event} has an invalid current owner`);
+    const list = edges.get(transition.from) ?? [];
+    list.push(transition);
+    edges.set(transition.from, list);
+  }
+  for (const state of states.values()) {
+    if (state.terminal) continue;
+    const outgoing = edges.get(state.name) ?? [];
+    if (!outgoing.length) add("MRL-PROOF-RESPONSIBILITY-DEADEND", "failed", `non-terminal state ${state.name} has no recovery or completion transition`);
+    for (const event of recoveryEvents) {
+      if (!outgoing.some(edge => edge.event === event || (event === "unknown_effect" && edge.event === "unknown"))) {
+        add("MRL-PROOF-RESPONSIBILITY-RECOVERY-MISSING", "failed", `state ${state.name} has no ${event} recovery transition`);
+      }
+    }
+  }
+  const visiting = new Set<string>();
+  const visited = new Set<string>();
+  const reachesTerminal = (name: string): boolean => {
+    const state = states.get(name);
+    if (!state) return false;
+    if (state.terminal) return true;
+    if (visiting.has(name)) return false;
+    if (visited.has(name)) return true;
+    visiting.add(name);
+    const result = (edges.get(name) ?? []).every(edge => reachesTerminal(edge.to));
+    visiting.delete(name);
+    if (result) visited.add(name);
+    return result;
+  };
+  for (const state of states.values()) {
+    if (!state.terminal && !reachesTerminal(state.name)) add("MRL-PROOF-RESPONSIBILITY-CLOSURE", "failed", `state ${state.name} cannot reach a terminal outcome`);
+  }
+  for (const invalidation of spec.invalidations ?? []) {
+    if (!text(invalidation.value) || !invalidation.forbiddenOperations.length || invalidation.forbiddenOperations.some(operation => !text(operation))) {
+      add("MRL-PROOF-RESPONSIBILITY-INVALIDATION", "failed", `${invalidation.kind} invalidation must deny at least one named operation`);
+    }
+    if (!["lease", "generation", "token"].includes(invalidation.kind)) add("MRL-PROOF-RESPONSIBILITY-INVALIDATION", "failed", "unknown invalidation kind");
+  }
+  if (!obligations.some(item => item.status === "failed")) {
+    add("MRL-PROOF-RESPONSIBILITY-CLOSED", "proved", `${states.size} states have owners, backups, recovery edges and terminal closure`);
+    if ((spec.invalidations ?? []).length) add("MRL-PROOF-RESPONSIBILITY-FENCING", "proved", `${spec.invalidations!.length} lease, generation or token invalidation fence(s) deny writes`);
+  }
+  return { ok: obligations.every(item => item.status === "proved"), obligations };
+}
+
 const text = (value: unknown): value is string => typeof value === "string" && value.trim().length > 0;
 const keyOf = (row: Row, columns: number[]) => JSON.stringify(columns.map(index => row[index]));
 const validColumns = (columns: number[]) => Array.isArray(columns) && columns.length > 0

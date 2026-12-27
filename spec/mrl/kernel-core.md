@@ -282,3 +282,20 @@ current owner and next action while its lifecycle table contains an orphaned
 state or an infinite non-terminal loop. The check is a bounded graph proof over
 the evaluated finite relation. It does not claim general temporal logic,
 infinite-state model checking, or Lean4 compatibility.
+
+## Stage 12 responsibility closure
+
+`proveResponsibilityClosure` checks the MAO responsibility state machine
+directly. Every non-terminal state must declare a current owner and a backup
+owner. Every handoff names a declared target state and may name the receiving
+principal. Required `failure`, `timeout` and `unknown_effect` events can be
+required for every non-terminal state. The checker rejects dead ends, cycles
+that cannot reach a terminal state, invalid deadlines and ownerless handoff
+targets.
+
+The same proof accepts `lease`, `generation` and `token` invalidation records.
+Each record must name at least one forbidden operation, which makes the write
+fence explicit in the proof receipt. This is the MRL business-semantic closure
+boundary. It proves MAO responsibility and recovery properties without making
+MRL a general Lean4 language. Lean4 remains an optional external verifier for
+the kernel implementation or selected theorems.

@@ -120,7 +120,11 @@ Operator 可以在当前任务内申请观察、调整关注范围和结束监�
 
 `dispatch` 可以列出多个脚本、Agent 或 Harness 接收方。脚本接收方通过受信宿主提供的 `signalDispatch` 适配器按登记的脚本 ID 调用，不把任意路径交给 MCU。没有外部适配器时，未指定会话的 Agent 和 Harness 接收方会投影到同一租约的持久事件流。`notify_agent` 只进入下一次事件读取，`wake_agent` 还通过已有唤醒调度器请求恢复会话。多个接收方共享同一个 `eventId`，各自拥有独立的 `deliveryId`、尝试次数和状态。
 
+delivery claim 不是终态。领取会写入随机 `claimToken`、`claimedBy`、`claimedAt` 和 `claimExpiresAt`，默认 lease 为 60 秒。worker 崩溃或超时后，下一次 pending/claim sweep 将 `DELIVERED` 恢复为 `RETRYING`。settle 必须携带当前 claim token，并且只允许从未过期的 `DELIVERED` 进入 `RETRYING`、`ACCEPTED`、`COMPLETED`、`FAILED` 或 `DROPPED`。终态不能被迟到 worker 覆盖。
+
 MCU 先按 `stableForMs`、`clearForMs`、`cooldownMs`、`minSamples` 和边沿模式防抖。MAO 再按 `mergeWindowMs` 合并同一订阅的重复边沿，并在队列、接收方和因果链上继续做保护。因果标识和深度由 MAO 生成或递增，不能由脚本或 Agent 自行伪造。达到 `maxChainDepth` 时订阅进入 `circuit_open`。来源代次失效时订阅进入 `uncertain`，租约主动结束时关闭订阅。该机制不新增 Agent Token 预算，Agent 仍沿用已有 Harness 事件和回合调度。
+
+订阅状态转移由持久 store 约束。`baseline_pending`、`active`、`paused`、`uncertain` 和 `circuit_open` 只能按定义的恢复或关闭路径变更，`closed` 与 `expired` 是终态，不能被 `activate`、`resume` 或迟到的 source cleanup 复活。
 
 同一作用域同时只允许一份租约。申请时必须给出模式与非空用途，`focus` 为至多 64 个非空字符串，`durationMs` 是正整数毫秒。`observe`、`execute` 和 `executeAsync` 可使用 `perception` 意图对象代替 `leaseId`。相同意图可复用现有租约。更新意图会清空旧观察依据，因此执行前先用目标意图观察。首次启动或更新的回执含 `leaseId`、`mode`、`purpose`、`focus`、`status`、`expiresAt`、`rates` 和 `capabilities`。
 
@@ -151,7 +155,7 @@ MCU 先按 `stableForMs`、`clearForMs`、`cooldownMs`、`minSamples` 和边沿�
 
 `perception_event_subscriptions` 按订阅保留作用域、来源代次、状态、下一个序号 `next_sequence`、连续确认位置及缺口范围。`perception_events` 按订阅和序号记录事件，事件 ID 唯一，载荷、证据引用、优先级和可选帧、动作关联分别保存。证据引用仍受当前授权与保留期约束。
 
-`perception_signal_subscriptions` 保存类型化目标、条件、防抖配置、接收方列表、合并窗口、基线和来源代次。`perception_signal_events` 表示一次确认后的状态边沿，`coalesced_count` 记录合并数量。`perception_signal_deliveries` 为每个接收方保存独立的幂等键、领取次数、重试时间和交付状态。已有数据库若带有早期的 `(subscription_id,event_key)` 唯一约束，迁移会重建事件表以恢复按时间窗口合并的语义。
+`perception_signal_subscriptions` 保存类型化目标、条件、防抖配置、接收方列表、合并窗口、基线和来源代次。`perception_signal_events` 表示一次确认后的状态边沿，`coalesced_count` 记录合并数量。`perception_signal_deliveries` 为每个接收方保存独立的幂等键、领取次数、重试时间、交付状态和 claim lease 字段 `claim_token`、`claimed_at`、`claim_expires_at`、`claimed_by`。已有数据库若带有早期的 `(subscription_id,event_key)` 唯一约束，迁移会重建事件表以恢复按时间窗口合并的语义。
 
 宿主在 `wake` 中传入共享同一事件服务的 `PerceptionWakeScheduler`。`perception_wake_waits` 保存尝试范围、订阅、原会话、授权摘要、来源及代次、租约期限、监听开始时间、条件和通知类型。等待登记与事件确认分开保存。
 
@@ -388,6 +392,9 @@ V6.2.1 的 `mcu.correct({surfaceId, kind: "desktop", leaseId, frame, structureRe
 - 验收：`backend/tests/operator-perception.test.ts#Operator MCU tool arguments and result deltas stay out of public logs`
 - 验收：`backend/tests/perception-signals.test.ts#signal subscriptions establish a baseline before producing events`
 - 验收：`backend/tests/perception-signals.test.ts#events coalesce within the merge window and create a new edge after it`
+- 验收：`backend/tests/perception-signals.test.ts#closed subscriptions cannot be reactivated`
+- 验收：`backend/tests/perception-signals.test.ts#delivery claims recover after expiry and stale settlements are rejected`
+- 验收：`backend/tests/perception-signals.test.ts#delivery settle cannot overwrite a terminal receipt`
 - 验收：`backend/tests/perception-signals.test.ts#legacy event uniqueness is removed so merge windows can create later edges`
 - 验收：`backend/tests/perception-runtime-signals.test.ts#runtime registers MCU signals, projects confirmed edges, and dispatches recipients independently`
 - 验收：`backend/tests/perception-runtime-signals.test.ts#runtime owns causal depth instead of trusting an incoming source depth`

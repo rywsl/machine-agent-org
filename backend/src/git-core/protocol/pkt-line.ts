@@ -9,7 +9,7 @@ const packetError = (message: string): never => { throw new Error(`git-protocol-
 export function encodePktLine(payload: Uint8Array): Buffer {
   if (payload.byteLength > MAX_PAYLOAD_LENGTH) packetError("too-large");
   const length = (payload.byteLength + 4).toString(16).padStart(4, "0");
-  const output = Buffer.allocUnsafe(payload.byteLength + 4);
+  const output = Buffer.alloc(payload.byteLength + 4);
   Buffer.from(length, "ascii").copy(output, 0);
   Buffer.from(payload).copy(output, 4);
   return output;

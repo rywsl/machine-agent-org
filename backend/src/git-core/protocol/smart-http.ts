@@ -111,7 +111,7 @@ export function parseReceivePackCommands(input: Uint8Array): { commands: Receive
     if (fields.length !== 3 || !oid.test(oldOid) || !oid.test(newOid) || !ref?.startsWith("refs/")) protocolError("commands");
     const options = firstNul < 0
       ? []
-      : text.slice(firstNul + 1).split("\0").flatMap(value => value.split(" ")).filter(Boolean);
+      : text.slice(firstNul + 1).split("\0").flatMap((value: string) => value.split(" ")).filter(Boolean);
     commands.push({ oldOid, newOid, ref, options });
   }
   return { commands, pack: bytes.subarray(offset) };

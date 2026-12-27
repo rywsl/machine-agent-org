@@ -41,20 +41,20 @@ function canonicalRemote(value: string): HttpRemote {
   return { protocol: parsed.protocol.slice(0, -1) as "https" | "http", host: parsed.host.toLowerCase(), port: Number(parsed.port || (parsed.protocol === "https:" ? 443 : 80)), repositoryPath: path, canonical: `${parsed.protocol}//${parsed.host.toLowerCase()}${path}` };
 }
 
-function defaultRef(advertisement: Awaited<ReturnType<typeof parseAdvertisement>>): { oid: string; ref: string } | undefined {
+function defaultRef(advertisement: Awaited<ReturnType<typeof parseAdvertisement>>): Awaited<ReturnType<typeof parseAdvertisement>>["refs"][number] | undefined {
   const symbolic = advertisement.symrefs.get("HEAD");
   if (symbolic) {
     const oid = advertisement.refs.find(ref => ref.name === symbolic)?.oid;
-    if (oid) return { oid, ref: symbolic };
+    if (oid) return advertisement.refs.find(ref => ref.name === symbolic);
   }
   for (const name of ["refs/heads/main", "refs/heads/master"]) {
     const oid = advertisement.refs.find(ref => ref.name === name)?.oid;
-    if (oid) return { oid, ref: name };
+    if (oid) return advertisement.refs.find(ref => ref.name === name);
   }
   const fallback = advertisement.refs
     .filter(ref => ref.name.startsWith("refs/heads/"))
     .sort((left, right) => left.name.localeCompare(right.name))[0];
-  return fallback && { oid: fallback.oid, ref: fallback.name };
+  return fallback;
 }
 
 async function responseBytes(response: Response, limit: number, signal?: AbortSignal): Promise<Buffer> {

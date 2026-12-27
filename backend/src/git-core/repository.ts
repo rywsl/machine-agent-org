@@ -29,7 +29,8 @@ function modeKind(mode: string) {
 }
 
 function tarHeader(name: string, size: number, mode: string, type = "0") {
-  const header = Buffer.alloc(512, 0);
+  const header = Buffer.alloc(512);
+  header.fill(0);
   const bytes = Buffer.from(name);
   if (bytes.length > 100) throw new GitCoreError("GIT_ARCHIVE_PATH_INVALID", "archive path is too long");
   bytes.copy(header, 0);
@@ -43,7 +44,7 @@ function tarHeader(name: string, size: number, mode: string, type = "0") {
   header[156] = type.charCodeAt(0);
   Buffer.from("ustar\0").copy(header, 257);
   Buffer.from("00").copy(header, 263);
-  const checksum = header.reduce((sum, value) => sum + value, 0);
+  const checksum = header.reduce((sum: number, value: number) => sum + value, 0);
   Buffer.from(checksum.toString(8).padStart(6, "0") + "\0 ").copy(header, 148);
   return header;
 }
@@ -136,11 +137,11 @@ export class GitRepository {
     const repo = new GitRepository(root, format); await repo.refs.setHead({ kind: "unborn", ref: "refs/heads/main" }); return repo;
   }
   format(): GitObjectFormat { return this.objectFormat; }
-  async resolve(spec: string, expected?: "commit" | "tree" | "blob" | "tag") {
+  async resolve(spec: string, expected?: "commit" | "tree" | "blob" | "tag"): Promise<ObjectId> {
     if (isObjectId(spec, this.objectFormat)) { if (expected) await this.objects.read(spec, expected); return spec; }
     const direct = await this.refs.read(spec).catch(() => null);
     if (direct) { if (expected) await this.objects.read(direct, expected); return direct; }
-    if (/^[A-Za-z0-9][A-Za-z0-9._/-]*$/.test(spec) && !spec.startsWith("refs/")) {
+    if (/^[A-Za-z0-9][A-Za-z0-9._/-]*$/.test(spec) && !String(spec).startsWith("refs/")) {
       const branch = await this.refs.read("refs/heads/" + spec).catch(() => null);
       if (branch) { if (expected) await this.objects.read(branch, expected); return branch; }
     }

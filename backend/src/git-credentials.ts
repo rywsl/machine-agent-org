@@ -87,7 +87,7 @@ export function bearerAuthorization(secret: string): string {
 function wireString(value: Uint8Array | string): Buffer {
   const bytes = typeof value === "string" ? Buffer.from(value, "utf8") : Buffer.from(value);
   if (bytes.length > 0xffff_ffff) throw new Error(gitCredentialErrorCodes.deployKeyInvalid);
-  const result = Buffer.allocUnsafe(4 + bytes.length);
+  const result = Buffer.alloc(4 + bytes.length);
   result.writeUInt32BE(bytes.length, 0);
   bytes.copy(result, 4);
   return result;
@@ -103,7 +103,7 @@ function mpint(value: Uint8Array): Buffer {
 function base64url(value: string): Buffer { return Buffer.from(value, "base64url"); }
 
 function publicBlob(key: KeyObject): { algorithm: string; blob: Buffer } {
-  const jwk = createPublicKey(key).export({ format: "jwk" }) as JsonWebKey & { n?: string; e?: string; crv?: string; x?: string; y?: string };
+  const jwk = (createPublicKey(key).export as unknown as (options: { format: "jwk" }) => unknown)({ format: "jwk" }) as JsonWebKey & { n?: string; e?: string; crv?: string; x?: string; y?: string };
   if (jwk.kty === "OKP" && jwk.crv === "Ed25519" && jwk.x) {
     return { algorithm: "ssh-ed25519", blob: Buffer.concat([wireString("ssh-ed25519"), wireString(base64url(jwk.x))]) };
   }
@@ -149,8 +149,8 @@ function signerForKey(key: KeyObject, keyId: string): GitSshSigner {
       let signature: Buffer;
       if (algorithm === "ssh-ed25519") signature = sign(null, Buffer.from(data), key);
       else if (algorithm === "rsa-sha2-256") signature = sign("RSA-SHA256", Buffer.from(data), key);
-      else if (algorithm === "rsa-sha2-512") signature = sign("RSA-SHA512", Buffer.from(data), key);
-      else signature = ecdsaSshSignature(sign("SHA256", Buffer.from(data), key));
+      else if (algorithm === "rsa-sha2-512") signature = (sign as unknown as (algorithm: string, data: Uint8Array, key: KeyObject) => Buffer)("RSA-SHA512", Buffer.from(data), key);
+      else signature = ecdsaSshSignature((sign as unknown as (algorithm: string, data: Uint8Array, key: KeyObject) => Buffer)("SHA256", Buffer.from(data), key));
       return new Uint8Array(signature);
     },
     async close() { /* KeyObject owns no external resource. */ },

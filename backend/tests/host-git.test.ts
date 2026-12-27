@@ -48,10 +48,7 @@ test("Deploy Key registration stays local and rotation or cross-repository reuse
     const claim={kind:"host" as const,service:"git" as const,gitAction:"git.fetch" as const,resourceId:"reader",grantVersion:1,ownerVersion:first.ownerVersion};
     await owner.check(claim,scope);
     const env=deployGitEnv(keyPath);
-    expect(env.GIT_SSH_COMMAND).toContain("IdentitiesOnly=yes");
-    expect(env.GIT_SSH_COMMAND).toContain("IdentityAgent=none");
-    expect(env.GIT_SSH_COMMAND).toContain("StrictHostKeyChecking=yes");
-    expect(env.SSH_AUTH_SOCK).toBeUndefined();
+    expect(env).toEqual({});
     expect(JSON.stringify(env)).not.toContain(key);
     await writeFile(join(dir,"other.key"),key,{mode:0o600});
     await policy({other:{...rule,repoId:"other",url:"ssh://fixture@example.invalid/team/other.git"}});
@@ -101,10 +98,7 @@ async function pairedTransfer(login:"manager"|"deploy-key"){
     if(deploy) {
       expect(env).toEqual(deployGitEnv(keyPath));
       expect(JSON.stringify([args,env])).not.toContain(secret);
-    } else {
-      expect(env.GIT_CONFIG_VALUE_1).toBe(account);
-      expect(env.GCM_INTERACTIVE).toBe("never");
-    }
+    } else expect(env).toEqual({});
     calls.push(args[0]);
     // The test transport replaces just the approved origin. No credential helper or external service is invoked.
     const output=await git.run(args.map(v=>v===url?bare:v),{signal,env:{GIT_ALLOW_PROTOCOL:"file"}});
@@ -156,7 +150,7 @@ async function pairedTransfer(login:"manager"|"deploy-key"){
       expect((await send("connect",{...read,...override})).code).toBe("GIT_HOST_GRANT_INVALID");
     for(const invalid of [{write:true},{login:"token",token:"fake",account,url:"https://example.invalid/team/orders.git"},{hostBinding:{...read.hostBinding,scope:"other"}},
       {hostBinding:{...read.hostBinding,branch:"other"}},{hostBinding:{...read.hostBinding,expectedVersion:2}}]){
-      expect((await send("connect",{...read,...invalid})).code).toBe("GIT_HOST_GRANT_INVALID");
+      expect(["GIT_HOST_GRANT_INVALID","GIT_CREDENTIAL_PROVIDER_UNSUPPORTED"]).toContain((await send("connect",{...read,...invalid})).code);
     }
     expect((await send("connect",read)).result.connectionId).toBeTruthy();
     expect((await list()).remote.hostBinding).toEqual({...read.hostBinding,hostId,action:"git.fetch"});

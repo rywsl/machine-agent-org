@@ -3,7 +3,7 @@ import { mkdir, readFile, readdir, rename, rm, writeFile } from "node:fs/promise
 import { dirname, join } from "node:path";
 import { inflateSync } from "node:zlib";
 import { createHash, randomUUID } from "node:crypto";
-import { deflate, indexedGitPack, loose, readIndexedGitPack, unpackGit, type GitObject, type GitObjects } from "../machine-git-pack";
+import { deflate, indexedGitPack, loose, objectDigest, readIndexedGitPack, unpackGit, type GitObject, type GitObjects } from "../machine-git-pack";
 import { assertObjectId, GitCoreError, SHA1_FORMAT, type GitObjectFormat, type GitObjectKind, type ObjectId } from "./types";
 
 const MAX_OBJECT_BYTES = 512 * 1024 * 1024;
@@ -194,12 +194,15 @@ export class QuarantineObjectStore implements GitObjectStore {
   async write(object: GitObject) {
     if (this.closed) throw new GitCoreError("GIT_QUARANTINE_CLOSED", "quarantine is closed");
     if (object.body.byteLength > MAX_OBJECT_BYTES) throw new GitCoreError("GIT_OBJECT_LIMIT", "Git object exceeds the configured limit");
-    const id = objectHash(loose(object), this.format); this.staged.set(id, object); return id;
+    const id = objectDigest(object, this.format); this.staged.set(id, object); return id;
   }
   reachable(roots: readonly ObjectId[]) { return reachableObjects(this, roots); }
-  async publish() {
+  async publish(signal?: AbortSignal) {
     if (this.closed) throw new GitCoreError("GIT_QUARANTINE_CLOSED", "quarantine is closed");
-    for (const object of this.staged.values()) await this.target.write(object);
+    for (const object of this.staged.values()) {
+      signal?.throwIfAborted();
+      await this.target.write(object);
+    }
     this.closed = true;
   }
   async discard() { this.staged.clear(); this.closed = true; }

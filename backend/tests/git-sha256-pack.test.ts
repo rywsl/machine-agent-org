@@ -262,3 +262,61 @@ test("packed storage publishes verified SHA-1 and SHA-256 indexes and rejects ta
     }
   } finally { await rm(root, { recursive: true, force: true }); }
 });
+
+async function* fragments(bytes: Buffer, size: number) {
+  for (let offset = 0; offset < bytes.length; offset += size) yield bytes.subarray(offset, offset + size);
+}
+
+test("streamed pack shares delta accounting and accepts split SHA-1 and SHA-256 entries and trailers", async () => {
+  const root = await mkdtemp(join(tmpdir(), "mao-git-stream-pack-"));
+  try {
+    for (const format of [SHA1_FORMAT, SHA256_FORMAT]) {
+      const repo = await GitRepository.init(join(root, format.name), format);
+      const first: GitObject = { kind: "blob", body: Buffer.from("first\n") };
+      const second: GitObject = { kind: "blob", body: Buffer.from("first and second\n") };
+      for (const mode of ["ofs", "ref"] as const) {
+        const pack = buildDeltaPack(first, second, format, mode);
+        const streamed = await repo.importPackStream(fragments(pack, 1));
+        expect(streamed.bytes).toBe(pack.length);
+        expect(streamed.objects).toEqual(unpackGit(pack, true, undefined, format));
+      }
+      const large: GitObject = { kind: "blob", body: Buffer.alloc(200_000, 17) };
+      const objects = new Map([large, first].map(item => [objectDigest(item, format), item]));
+      const pack = gitPack(objects, format);
+      const boundary = 12 + packEntryHeader(3, large.body.length).length + deflate(large.body).length;
+      const streamed = await repo.importPackStream(fragments(pack, boundary));
+      expect(streamed.objects).toEqual(objects);
+      expect(await repo.objects.read(objectDigest(large, format))).toEqual(large);
+    }
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test("streamed pack rejects corrupt input, split overflows, trailing data and aborts before publishing objects", async () => {
+  const root = await mkdtemp(join(tmpdir(), "mao-git-bad-stream-"));
+  try {
+    const repo = await GitRepository.init(root);
+    const blob: GitObject = { kind: "blob", body: Buffer.alloc(110_000, 1) };
+    const id = objectDigest(blob);
+    const pack = gitPack(new Map([[id, blob]]));
+    const damaged = Buffer.from(pack);
+    damaged[damaged.length - 1] ^= 1;
+    const oversized = Buffer.concat([pack.subarray(0, 12), packEntryHeader(3, 3), deflate(blob.body), Buffer.alloc(20)]);
+    for (const invalid of [damaged, pack.subarray(0, -1), pack.subarray(0, 28), Buffer.concat([pack, Buffer.from([0])]), oversized]) {
+      await expect(repo.importPackStream(fragments(invalid, 1))).rejects.toMatchObject({ code: "GIT_PACK_INVALID" });
+    }
+    await expect(repo.importPackStream(fragments(pack, 7), { maxBytes: pack.length - 1 })).rejects.toMatchObject({ code: "GIT_PACK_INVALID" });
+    const controller = new AbortController();
+    let closed = false;
+    async function* aborted() {
+      try {
+        yield pack.subarray(0, 22);
+        controller.abort(new Error("cancelled stream"));
+        yield pack.subarray(22);
+      } finally { closed = true; }
+    }
+    await expect(repo.importPackStream(aborted(), {}, controller.signal)).rejects.toThrow("cancelled stream");
+    expect(closed).toBe(true);
+    expect(await repo.objects.has(id)).toBe(false);
+    expect((await repo.refs.list()).size).toBe(0);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});

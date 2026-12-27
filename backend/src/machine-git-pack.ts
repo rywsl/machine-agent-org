@@ -21,7 +21,8 @@ export const deflate = (bytes: Uint8Array) => zlib.deflateSync(bytes);
 export const sha1 = (bytes: Uint8Array): string => createHash("sha1").update(bytes).digest("hex");
 export const sha256 = (bytes: Uint8Array): string => createHash("sha256").update(bytes).digest("hex");
 export const loose = ({ kind, body }: GitObject): Buffer => Buffer.concat([Buffer.from(kind + " " + body.length + "\0"), body]);
-export const objectDigest = (object: GitObject, format: GitPackFormat = SHA1_PACK_FORMAT): string => createHash(format.hashAlgorithm).update(loose(object)).digest("hex");
+export const objectDigest = (object: GitObject, format: GitPackFormat = SHA1_PACK_FORMAT): string =>
+  createHash(format.hashAlgorithm).update(object.kind + " " + object.body.length + "\0").update(object.body).digest("hex");
 export function invalidGit(): never { machineFailure("MACHINE_GIT_TREE", "Machine Git 归档不完整或格式无效"); }
 export const publishedPrefix="refs/mao/releases/";
 export const validRef = (ref: string, format: GitPackFormat = SHA1_PACK_FORMAT) =>
@@ -121,16 +122,26 @@ function applyDelta(base: Buffer, data: Buffer, limit: number) {
   return result;
 }
 
-export function unpackGit(pack: Buffer, allowTags=false, externalBases?: GitObjects, format: GitPackFormat = SHA1_PACK_FORMAT, entries?: PackEntry[]) {
-  const checksumBytes = format.packChecksumBytes;
-  if (pack.length > maxGitPackBytes || pack.length < 12 + checksumBytes || pack.toString("latin1",0,4) !== "PACK" || ![2,3].includes(pack.readUInt32BE(4))
-    || createHash(format.hashAlgorithm).update(pack.subarray(0,-checksumBytes)).digest("hex") !== pack.toString("hex",pack.length-checksumBytes)) invalidGit();
+type PackRead = { length: number; inflate: boolean };
+type PackPart = { body: Buffer; consumed: number };
+
+// Both in-memory and streamed readers drive this parser. Entry offsets are
+// measured in compressed bytes, independently of the network frame boundaries.
+function* decodePack(allowTags: boolean, externalBases: GitObjects | undefined, format: GitPackFormat, entries?: PackEntry[]):
+  Generator<PackRead, GitObjects, PackPart> {
+  let at = 0, remaining = maxInflated;
+  function* read(length: number, inflate = false): Generator<PackRead, Buffer, PackPart> {
+    const { body, consumed } = yield { length, inflate };
+    if (body.length !== length || consumed <= 0 || (!inflate && consumed !== length)) invalidGit();
+    at += consumed;
+    return body;
+  }
+  const header = yield* read(12);
+  if (header.toString("latin1", 0, 4) !== "PACK" || ![2, 3].includes(header.readUInt32BE(4))) invalidGit();
   const objects: GitObjects = new Map();
   const offsets = new Map<number,GitObject>();
   const depth = new Map<GitObject, number>();
   let pending: { start: number; base: number | string; data: Buffer }[] = [];
-  let at = 12, remaining = maxInflated;
-  const byte = (): number => at < pack.length-checksumBytes ? pack[at++] : invalidGit();
   const store = (start: number, object: GitObject, deltaDepth = 0) => {
     const id = objectDigest(object, format);
     if (objects.has(id) || deltaDepth > 50 || (!allowTags && object.kind === "tag")) invalidGit();
@@ -139,42 +150,37 @@ export function unpackGit(pack: Buffer, allowTags=false, externalBases?: GitObje
     depth.set(object, deltaDepth);
     objects.set(id, object);
   };
-  const count = pack.readUInt32BE(8);
+  const count = header.readUInt32BE(8);
   if (count > maxPackObjects) invalidGit();
   for (let i = 0; i < count; i++) {
     const start = at;
-    let b = byte();
+    let b = (yield* read(1))[0]!;
     const type = (b >> 4) & 7;
     let size = b & 15;
     for (let shift = 4; b & 128; shift += 7) {
       if (shift > 32) invalidGit();
-      b = byte();
+      b = (yield* read(1))[0]!;
       size += (b & 127) * 2 ** shift;
     }
     if (size > remaining) invalidGit();
     remaining -= size;
     let base: string | number | undefined;
     if (type === 6) {
-      b = byte();
+      b = (yield* read(1))[0]!;
       let distance = b & 127;
       while (b & 128) {
-        b = byte();
+        b = (yield* read(1))[0]!;
         distance = (distance + 1) * 128 + (b & 127);
         if (distance > start) invalidGit();
       }
       base = start - distance;
     } else if (type === 7) {
-      if (at + format.oidBytes > pack.length - checksumBytes) invalidGit();
-      base = pack.toString("hex",at,at+format.oidBytes);
-      at += format.oidBytes;
+      base = (yield* read(format.oidBytes)).toString("hex");
     } else if (!types[type] || type===4&&!allowTags) invalidGit();
-    const {buffer,engine} = zlib.inflateSync(pack.subarray(at,-checksumBytes), { info: true, maxOutputLength: Math.max(size,1) });
-    if (buffer.length !== size || !engine.bytesWritten) invalidGit();
-    at += engine.bytesWritten;
+    const buffer = yield* read(size, true);
     if (base !== undefined) pending.push({ start, base, data: buffer });
     else store(start, { kind: types[type] as Kind, body: buffer });
   }
-  if (at !== pack.length - checksumBytes) invalidGit();
   while (pending.length) {
     const unresolved = pending.filter(({ start, base, data }) => {
       const prior = typeof base === "number" ? offsets.get(base) : objects.get(base) ?? externalBases?.get(base);
@@ -190,6 +196,136 @@ export function unpackGit(pack: Buffer, allowTags=false, externalBases?: GitObje
     pending = unresolved;
   }
   return objects;
+}
+
+function inflatePart(bytes: Buffer, length: number): PackPart {
+  const { buffer, engine } = zlib.inflateSync(bytes, { info: true, maxOutputLength: Math.max(length, 1) });
+  return { body: buffer, consumed: engine.bytesWritten };
+}
+
+export function unpackGit(pack: Buffer, allowTags=false, externalBases?: GitObjects, format: GitPackFormat = SHA1_PACK_FORMAT, entries?: PackEntry[]) {
+  const end = pack.length - format.packChecksumBytes;
+  if (pack.length > maxGitPackBytes || end < 12
+    || !createHash(format.hashAlgorithm).update(pack.subarray(0, end)).digest().equals(pack.subarray(end))) invalidGit();
+  const parser = decodePack(allowTags, externalBases, format, entries);
+  let step = parser.next(), at = 0;
+  while (!step.done) {
+    const { length, inflate } = step.value;
+    const part = inflate ? inflatePart(pack.subarray(at, end), length)
+      : { body: pack.subarray(at, Math.min(end, at + length)), consumed: length };
+    at += part.consumed;
+    step = parser.next(part);
+  }
+  if (at !== end) invalidGit();
+  return step.value;
+}
+
+/** Incremental HTTP/relay import. The compressed input is never accumulated.
+ * Only the current frame, decoded objects and pending deltas are retained. */
+export async function unpackGitStream(source: AsyncIterable<Uint8Array>, externalBases: GitObjects | undefined, format: GitPackFormat,
+  limit = maxGitPackBytes, signal?: AbortSignal) {
+  const iterator = source[Symbol.asyncIterator]();
+  const hash = createHash(format.hashAlgorithm);
+  let input: Buffer = Buffer.alloc(0), bytes = 0;
+  const fill = async () => {
+    while (!input.length) {
+      signal?.throwIfAborted();
+      const next = await iterator.next();
+      signal?.throwIfAborted();
+      if (next.done) return false;
+      bytes += next.value.byteLength;
+      if (bytes > maxGitPackBytes || bytes > limit) invalidGit();
+      input = Buffer.from(next.value.buffer, next.value.byteOffset, next.value.byteLength);
+    }
+    return true;
+  };
+  const consume = (length: number, checksum = true) => {
+    if (length < 0 || length > input.length) invalidGit();
+    const body = input.subarray(0, length);
+    if (checksum) hash.update(body);
+    input = input.subarray(length);
+    return body;
+  };
+  const exact = async (length: number, checksum = true): Promise<Buffer> => {
+    if (!input.length && !await fill()) invalidGit();
+    if (length <= input.length) return consume(length, checksum);
+    const body = Buffer.alloc(length);
+    let offset = 0;
+    while (offset < length) {
+      if (!await fill()) invalidGit();
+      offset += consume(Math.min(input.length, length - offset), checksum).copy(body, offset);
+    }
+    return body;
+  };
+  const inflate = async (length: number): Promise<PackPart> => {
+    if (!input.length && !await fill()) invalidGit();
+    // Avoid one asynchronous zlib stream per small object when it fits in
+    // the current frame. Only a truncated input is eligible for resumption.
+    if (length <= 65536) {
+      try {
+        const part = inflatePart(input, length);
+        consume(part.consumed);
+        return part;
+      } catch (error) {
+        if (!(error instanceof Error && "code" in error && error.code === "Z_BUF_ERROR")) throw error;
+      }
+    }
+    const decoder = compression.createInflate();
+    const body = Buffer.alloc(length);
+    let written = 0;
+    let failure: Error | undefined, rejectWrite: ((error: Error) => void) | undefined;
+    const fail = (error: Error) => {
+      failure = error;
+      rejectWrite?.(error);
+    };
+    // Some runtimes report a zlib failure after invoking the write callback.
+    // Keep the error handler installed until the decoder is destroyed.
+    decoder.on("error", fail);
+    decoder.on("data", (chunk: Buffer) => {
+      if (chunk.length > length - written) {
+        fail(new Error("invalid Git object size"));
+        decoder.destroy();
+        return;
+      }
+      written += chunk.copy(body, written);
+    });
+    try {
+      for (;;) {
+        if (!await fill()) invalidGit();
+        if (failure) throw failure;
+        const before = decoder.bytesWritten;
+        const part = input.subarray(0, 65536);
+        await new Promise<void>((resolve, reject) => {
+          rejectWrite = reject;
+          decoder.write(part, (error?: Error | null) => {
+            rejectWrite = undefined;
+            if (error || failure) reject(error ?? failure);
+            else resolve();
+          });
+        });
+        const consumed = decoder.bytesWritten - before;
+        consume(consumed);
+        // zlib leaves the following object header (or checksum) untouched,
+        // including an exact boundary where the next write consumes zero.
+        if (consumed < part.length || decoder.readableEnded) break;
+      }
+      if (written !== length) invalidGit();
+      return { body, consumed: decoder.bytesWritten };
+    } finally { decoder.destroy(); }
+  };
+  try {
+    const parser = decodePack(true, externalBases, format);
+    let step = parser.next();
+    while (!step.done) {
+      signal?.throwIfAborted();
+      const { length, inflate: compressed } = step.value;
+      const part = compressed ? await inflate(length) : { body: await exact(length), consumed: length };
+      step = parser.next(part);
+    }
+    const trailer = await exact(format.packChecksumBytes, false);
+    if (!hash.digest().equals(trailer) || await fill()) invalidGit();
+    return { objects: step.value, bytes };
+  } finally { await iterator.return?.(); }
 }
 
 /** Index entries are sorted by object name, while CRC spans are defined by

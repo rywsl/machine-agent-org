@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { lstat, mkdir, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { restrictedPath } from "../git-content-policy";
-import { gitBundle, gitPack, maxGitPackBytes, readGitBundleHeader, unpackGit, type GitObject, type GitObjects } from "../machine-git-pack";
+import { gitBundle, gitPack, maxGitPackBytes, readGitBundleHeader, unpackGit, unpackGitStream, type GitObject, type GitObjects } from "../machine-git-pack";
 import { LooseObjectStore, parseCommitBody, parseTagBody, parseTreeBody, QuarantineObjectStore } from "./object-store";
 import { assertObjectId, assertRefName, GitCoreError, isObjectId, isReservedGitPathPart, isValidRefName, SHA1_FORMAT, SHA256_FORMAT, type ArchiveOptions, type BundleImportOptions, type BundleOptions, type BundleReceipt, type CommitInput, type CommitNode, type FileEntry, type GitObjectFormat, type HeadState, type ObjectId, type PackOptions, type RefChange, type RefName, type TreeChange } from "./types";
 
@@ -534,10 +534,11 @@ export class GitRepository {
     catch { throw new GitCoreError("GIT_PACK_INVALID", "invalid Git pack"); }
   }
 
-  private async publishChecked(objects: GitObjects, refs?: Map<string, string>, bases?: GitObjects, storage?: PackOptions["storage"]) {
+  private async publishChecked(objects: GitObjects, refs?: Map<string, string>, bases?: GitObjects, storage?: PackOptions["storage"], signal?: AbortSignal) {
     const quarantine = new QuarantineObjectStore(this.objects, bases);
     try {
       for (const [id, object] of objects) {
+        signal?.throwIfAborted();
         if (await quarantine.write(object) !== id) throw new GitCoreError("GIT_PACK_INVALID", "pack object digest mismatch");
       }
       if (refs) {
@@ -546,13 +547,31 @@ export class GitRepository {
         }
       }
       await quarantine.reachable([...objects.keys()]);
+      signal?.throwIfAborted();
       if (storage === "packed") await this.objects.writePacked(objects);
-      else await quarantine.publish();
+      else await quarantine.publish(signal);
     } finally { await quarantine.discard(); }
   }
 
   async exportPack(roots: readonly ObjectId[]) {
     return gitPack(await this.objects.reachable(roots), this.objectFormat);
+  }
+
+  async importPackStream(source: AsyncIterable<Uint8Array>, options: PackOptions = {}, signal?: AbortSignal) {
+    signal?.throwIfAborted();
+    const refs = await this.refs.list();
+    const bases = refs.size ? await this.objects.reachable([...refs.values()]) : undefined;
+    let receipt;
+    try {
+      receipt = await unpackGitStream(source, bases, this.objectFormat, options.maxBytes, signal);
+    } catch (error) {
+      signal?.throwIfAborted();
+      if (error instanceof GitCoreError) throw error;
+      throw new GitCoreError("GIT_PACK_INVALID", "invalid streamed Git pack");
+    }
+    signal?.throwIfAborted();
+    await this.publishChecked(receipt.objects, undefined, undefined, options.storage, signal);
+    return receipt;
   }
 
   async importPack(pack: Uint8Array, options: PackOptions = {}) {

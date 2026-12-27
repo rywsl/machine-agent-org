@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="390" height="844" viewBox="0 0 390 844" role="img" aria-labelledby="title desc">
+  <title id="title">Interactive interface narrow reference</title>
+  <desc id="desc">A narrow dashboard with a compact header, binding cards and scoped controls.</desc>
+  <rect width="390" height="844" fill="#f4f7f8"/>
+  <g font-family="system-ui, sans-serif" fill="#13212a">
+    <rect width="390" height="76" fill="#13242b"/>
+    <rect x="16" y="22" width="30" height="30" rx="9" fill="#a6e0dc"/><text x="31" y="43" text-anchor="middle" font-size="16" font-weight="700" fill="#12353a">交</text><text x="58" y="43" font-size="17" font-weight="700" fill="#e9f2f3">交互界面</text>
+    <rect x="292" y="25" width="80" height="30" rx="15" fill="#fff"/><circle cx="309" cy="40" r="4" fill="#19744c"/><text x="320" y="45" font-size="13" font-weight="650">就绪</text>
+    <text x="18" y="112" font-size="13" letter-spacing="1.6" fill="#5c6d76">INTERACTIVE INTERFACE</text><text x="18" y="146" font-size="27" font-weight="700">订单控制台</text><text x="18" y="173" font-size="14" fill="#5c6d76">最近更新 12:04</text>
+    <rect x="18" y="196" width="354" height="102" rx="16" fill="#fff" stroke="#d5e0e3"/><text x="36" y="228" font-size="14" fill="#5c6d76">关联生产单元</text><text x="36" y="266" font-size="30" font-weight="700">3</text><text x="100" y="262" font-size="14" fill="#5c6d76">2 正常依赖 · 1 待处理</text>
+    <text x="18" y="335" font-size="20" font-weight="700">关联生产单元</text>
+    <g>
+      <rect x="18" y="354" width="354" height="93" rx="12" fill="#fff" stroke="#d5e0e3"/><text x="36" y="384" font-size="16" font-weight="700">Unit A · Machine M-1</text><text x="36" y="410" font-size="13" fill="#5c6d76">ready · api-v12</text><rect x="288" y="375" width="58" height="28" rx="14" fill="#fff" stroke="#d5e0e3"/><circle cx="302" cy="389" r="4" fill="#19744c"/><text x="312" y="394" font-size="12">正常</text>
+      <rect x="18" y="459" width="354" height="93" rx="12" fill="#fff" stroke="#d5e0e3"/><text x="36" y="489" font-size="16" font-weight="700">Unit B · Machine M-2</text><text x="36" y="515" font-size="13" fill="#5c6d76">degraded · 需要检查</text><rect x="288" y="480" width="58" height="28" rx="14" fill="#fff" stroke="#d5e0e3"/><circle cx="302" cy="494" r="4" fill="#a36516"/><text x="312" y="499" font-size="12">降级</text>
+      <rect x="18" y="564" width="354" height="93" rx="12" fill="#fff" stroke="#d5e0e3"/><text x="36" y="594" font-size="16" font-weight="700">Unit C · Machine M-3</text><text x="36" y="620" font-size="13" fill="#5c6d76">pending · 等待回执</text><rect x="288" y="585" width="58" height="28" rx="14" fill="#fff" stroke="#d5e0e3"/><circle cx="302" cy="599" r="4" fill="#a36516"/><text x="312" y="604" font-size="12">待处理</text>
+    </g>
+    <text x="18" y="698" font-size="20" font-weight="700">可用操作</text><rect x="18" y="716" width="354" height="50" rx="10" fill="#176b75"/><text x="195" y="747" text-anchor="middle" font-size="15" font-weight="650" fill="#fff">刷新聚合状态</text><rect x="18" y="778" width="354" height="50" rx="10" fill="#fff" stroke="#176b75"/><text x="195" y="809" text-anchor="middle" font-size="15" font-weight="650" fill="#176b75">请求健康检查</text>
+  </g>
+</svg>

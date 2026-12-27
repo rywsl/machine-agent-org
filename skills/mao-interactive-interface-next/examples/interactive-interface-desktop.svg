@@ -1,0 +1,53 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="900" viewBox="0 0 1440 900" role="img" aria-labelledby="title desc">
+  <title id="title">Interactive interface desktop reference</title>
+  <desc id="desc">A desktop dashboard with a dark navigation rail, ready status, summary metrics, production-unit bindings and scoped actions.</desc>
+  <rect width="1440" height="900" fill="#f4f7f8"/>
+  <rect width="248" height="900" fill="#13242b"/>
+  <rect x="24" y="28" width="30" height="30" rx="9" fill="#a6e0dc"/>
+  <text x="39" y="49" text-anchor="middle" font-family="system-ui, sans-serif" font-size="16" font-weight="700" fill="#12353a">交</text>
+  <text x="66" y="49" font-family="system-ui, sans-serif" font-size="18" font-weight="700" fill="#e9f2f3">交互界面</text>
+  <g font-family="system-ui, sans-serif" font-size="15">
+    <rect x="18" y="106" width="212" height="42" rx="9" fill="#23424a"/>
+    <text x="36" y="132" fill="#fff">总览</text>
+    <text x="36" y="180" fill="#b8c9cc">生产单元</text>
+    <text x="36" y="228" fill="#b8c9cc">操作</text>
+  </g>
+  <g font-family="system-ui, sans-serif" fill="#13212a">
+    <text x="296" y="55" font-size="13" letter-spacing="2" fill="#5c6d76">INTERACTIVE INTERFACE</text>
+    <text x="296" y="99" font-size="34" font-weight="700">订单控制台</text>
+    <text x="296" y="128" font-size="15" fill="#5c6d76">聚合三个生产单元 · 最近更新 12:04</text>
+    <rect x="1230" y="40" width="142" height="38" rx="19" fill="#fff" stroke="#d5e0e3"/>
+    <circle cx="1254" cy="59" r="5" fill="#19744c"/>
+    <text x="1268" y="65" font-size="15" font-weight="650">就绪</text>
+    <g stroke="#d5e0e3" fill="#fff">
+      <rect x="296" y="170" width="248" height="118" rx="16"/>
+      <rect x="560" y="170" width="248" height="118" rx="16"/>
+      <rect x="824" y="170" width="248" height="118" rx="16"/>
+      <rect x="1088" y="170" width="284" height="118" rx="16"/>
+    </g>
+    <g font-size="14" fill="#5c6d76">
+      <text x="318" y="202">关联生产单元</text><text x="582" y="202">正常依赖</text><text x="846" y="202">待处理操作</text><text x="1110" y="202">当前代次</text>
+    </g>
+    <g font-size="30" font-weight="700"><text x="318" y="252">3</text><text x="582" y="252">2</text><text x="846" y="252">1</text><text x="1110" y="252">12</text></g>
+    <rect x="296" y="316" width="690" height="482" rx="16" fill="#fff" stroke="#d5e0e3"/>
+    <rect x="1002" y="316" width="370" height="482" rx="16" fill="#fff" stroke="#d5e0e3"/>
+    <text x="322" y="357" font-size="20" font-weight="700">生产单元与依赖</text>
+    <text x="1028" y="357" font-size="20" font-weight="700">可用操作</text>
+    <g stroke="#d5e0e3">
+      <line x1="322" y1="388" x2="960" y2="388"/><line x1="322" y1="512" x2="960" y2="512"/><line x1="322" y1="636" x2="960" y2="636"/>
+    </g>
+    <g font-size="16">
+      <text x="322" y="430" font-weight="700">Unit A</text><text x="322" y="456" fill="#5c6d76">Machine M-1 · api-v12</text><rect x="820" y="414" width="104" height="32" rx="16" fill="#fff" stroke="#d5e0e3"/><circle cx="840" cy="430" r="5" fill="#19744c"/><text x="853" y="436" font-size="14">正常</text>
+      <text x="322" y="554" font-weight="700">Unit B</text><text x="322" y="580" fill="#5c6d76">Machine M-2 · api-v12</text><rect x="820" y="538" width="104" height="32" rx="16" fill="#fff" stroke="#d5e0e3"/><circle cx="840" cy="554" r="5" fill="#a36516"/><text x="853" y="560" font-size="14">降级</text>
+      <text x="322" y="678" font-weight="700">Unit C</text><text x="322" y="704" fill="#5c6d76">Machine M-3 · api-v11</text><rect x="820" y="662" width="104" height="32" rx="16" fill="#fff" stroke="#d5e0e3"/><circle cx="840" cy="678" r="5" fill="#a36516"/><text x="853" y="684" font-size="14">待处理</text>
+    </g>
+    <g>
+      <rect x="1028" y="390" width="318" height="92" rx="10" fill="#fbfcfc" stroke="#d5e0e3"/>
+      <text x="1048" y="420" font-size="16" font-weight="700">刷新聚合状态</text><text x="1048" y="445" font-size="13" fill="#5c6d76">影响 Unit A、Unit B、Unit C</text><rect x="1220" y="414" width="104" height="36" rx="8" fill="#176b75"/><text x="1272" y="438" text-anchor="middle" font-size="14" fill="#fff">执行</text>
+      <rect x="1028" y="500" width="318" height="92" rx="10" fill="#fbfcfc" stroke="#d5e0e3"/>
+      <text x="1048" y="530" font-size="16" font-weight="700">请求健康检查</text><text x="1048" y="555" font-size="13" fill="#5c6d76">仅影响 Unit B · Machine M-2</text><rect x="1220" y="524" width="104" height="36" rx="8" fill="#176b75"/><text x="1272" y="548" text-anchor="middle" font-size="14" fill="#fff">执行</text>
+      <rect x="1028" y="610" width="318" height="92" rx="10" fill="#eef3f4" stroke="#d5e0e3"/>
+      <text x="1048" y="640" font-size="16" font-weight="700">控制范围说明</text><text x="1048" y="665" font-size="13" fill="#5c6d76">写操作会保留 requestId 和回执</text>
+    </g>
+  </g>
+</svg>

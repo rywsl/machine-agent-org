@@ -145,7 +145,7 @@ function fixture(send?: typeof fetch) {
   return { store, vault, tabs, dialogs, create, applied, base, native, chrome, closedTabs };
 }
 
-function displayDesktop(inventory: {revision:string; displays:Array<{key:string;label:string;kind:"physical"|"virtual";width:number;height:number}>}, withPreview = false, withVirtual = false) {
+function displayDesktop(inventory: DesktopDisplayInventory, withPreview = false, withVirtual = false) {
   return {
     onChange() {}, status: () => "watch", tab: () => undefined, tabs: () => [], matches: () => false,
     controlStatus: () => "free", frame: async () => { throw new Error("unavailable"); },

@@ -920,6 +920,15 @@ export class LocalDesktopGroup implements DesktopControl {
 
   createVirtualDisplay(width:number, height:number) { return this.inventoryOwner.createVirtualDisplay(width,height); }
 
+  private async removeSurface(key:string, failed = false) {
+    const surface = this.surfaces.get(key);
+    if (!surface) return false;
+    this.surfaces.delete(key);
+    if (this.activeKey === key) this.activeKey = this.surfaces.keys().next().value;
+    await surface.disable(failed).catch(() => undefined);
+    return true;
+  }
+
   private async applyDisplayExcluded(key:string, excluded:boolean, revision:string):Promise<DesktopDisplayInventory> {
     const inventory = await this.inventoryOwner.displays();
     if (inventory.revision !== revision) throw new FactoryError("CROSSDESK_DISPLAY_REVISION_STALE", "显示器列表已变化，请刷新显示器权限后重试");
@@ -927,15 +936,12 @@ export class LocalDesktopGroup implements DesktopControl {
     if (!display) throw new FactoryError("CROSSDESK_DISPLAY_NOT_FOUND", "显示器已不可用，请刷新显示器权限后重试");
     let existing = this.surfaces.get(key);
     if (existing?.status() === "failed") {
-      this.surfaces.delete(key);
-      await existing.disable(true).catch(() => undefined);
+      await this.removeSurface(key, true);
       existing = undefined;
     }
     if (excluded) {
       if (existing) {
-        this.surfaces.delete(key);
-        if (this.activeKey === key) this.activeKey = this.surfaces.keys().next().value;
-        await existing.disable();
+        await this.removeSurface(key);
         this.changed();
       }
       return inventory;
@@ -966,9 +972,10 @@ export class LocalDesktopGroup implements DesktopControl {
       const inventory = await this.inventoryOwner.displays();
       if (inventory.revision !== revision) throw new FactoryError("CROSSDESK_DISPLAY_REVISION_STALE", "显示器列表已变化，请刷新显示器权限后重试");
       const excluded = new Set(excludedKeys);
+      let removed = false;
       for (const key of [...this.surfaces.keys()]) {
-        if (excluded.has(key) || !inventory.displays.some(item => item.key === key))
-          await this.applyDisplayExcluded(key, true, revision);
+        const missing = !inventory.displays.some(item => item.key === key);
+        if (excluded.has(key) || missing) removed = await this.removeSurface(key, missing) || removed;
       }
       for (const display of inventory.displays) {
         if (!excluded.has(display.key)) {
@@ -976,6 +983,7 @@ export class LocalDesktopGroup implements DesktopControl {
           catch { this.changed(); }
         }
       }
+      if (removed) this.changed();
     });
   }
 

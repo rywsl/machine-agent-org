@@ -8,6 +8,7 @@ import { canonicalBytes, digestBytes, FakeClock } from "../src/legacy/foundation
 import { CrossDeskRelease, crossDeskProtocol, type HostRelease } from "../src/crossdesk-release";
 import { startCrossDeskLibrary } from "../src/crossdesk-library";
 import { LocalDesktop, LocalDesktopGroup, desktopPlatformTitle, type DesktopCommand } from "../src/crossdesk-local";
+import { DesktopSharingHub } from "../src/desktop-sharing";
 import { WorkbenchViewer } from "../src/browser-socket";
 import type { ManagedBrowser } from "../src/managed-browser";
 import type { BrowserAuthorizations } from "../src/browser-authorization";
@@ -189,6 +190,79 @@ test("desktop group exposes independent tabs for every unexcluded display", asyn
     await group.syncDisplayExclusions(new Set(),inventory.revision);
     expect(group.tabs()).toHaveLength(2);
   } finally { await group.disable(); }
+});
+
+test("desktop group and hub retire tabs when the host removes a display", async () => {
+  let inventory = {revision:"display-rev-topology-1",displays:[
+    {key:"display-main",label:"主显示器",kind:"physical" as const,width:1920,height:1080},
+    {key:"display-aux",label:"辅助显示器",kind:"virtual" as const,width:1280,height:720},
+  ]};
+  let closed = 0;
+  const group = new LocalDesktopGroup({enable:async()=>"signed",disable(){}}, () => ({
+    send: async (op,args = {}) => {
+      if (op === "bind" || op === "list_displays") return {ok:true,epoch:1,mode:"display_inventory",targetScope:"display",displayRevision:inventory.revision,displays:inventory.displays};
+      if (op === "select_display") return {ok:true,epoch:1,targetScope:"display",displayKey:args.displayKey,displayRevision:args.displayRevision};
+      if (op === "capture") return {ok:true,epoch:1,width:1,height:1,pixels:"AQIDBA==",frame:1,format:"bgrx32"};
+      if (op === "pause") return {ok:true,epoch:1};
+      throw new Error(`unexpected ${op}`);
+    },
+    exited:new Promise(()=>{}),
+    close:async()=>{ closed++; },
+  }));
+  const hub = new DesktopSharingHub();
+  hub.add({id:"local",desktop:group});
+  group.setRuntimeLifecycleHook(async()=>{});
+  try {
+    await group.enable();
+    await group.setDisplayExcluded("display-main",false,inventory.revision);
+    await group.setDisplayExcluded("display-aux",false,inventory.revision);
+    expect(hub.tabs().map(item=>item.title)).toEqual(["主显示器","辅助显示器"]);
+
+    inventory = {revision:"display-rev-topology-2",displays:[inventory.displays[1]! ]};
+    await group.syncDisplayExclusions(new Set(),inventory.revision);
+    expect(group.tabs().map(item=>item.title)).toEqual(["辅助显示器"]);
+    expect(hub.tabs().map(item=>item.title)).toEqual(["辅助显示器"]);
+    expect(closed).toBe(1);
+  } finally { await group.disable(); }
+});
+
+test("desktop-only Machine browse retracts a tab after host topology removal", async () => {
+  let inventory = {revision:"display-rev-workbench-1",displays:[
+    {key:"display-main",label:"主显示器",kind:"physical" as const,width:1920,height:1080},
+    {key:"display-aux",label:"辅助显示器",kind:"virtual" as const,width:1280,height:720},
+  ]};
+  const group = new LocalDesktopGroup({enable:async()=>"signed",disable(){}}, () => ({
+    send: async (op,args = {}) => {
+      if (op === "bind" || op === "list_displays") return {ok:true,epoch:1,mode:"display_inventory",targetScope:"display",displayRevision:inventory.revision,displays:inventory.displays};
+      if (op === "select_display") return {ok:true,epoch:1,targetScope:"display",displayKey:args.displayKey,displayRevision:args.displayRevision};
+      if (op === "capture") return {ok:true,epoch:1,width:1,height:1,pixels:"AQIDBA==",frame:1,format:"bgrx32"};
+      if (op === "pause") return {ok:true,epoch:1};
+      throw new Error(`unexpected ${op}`);
+    },
+    exited:new Promise(()=>{}),
+    close:async()=>{},
+  }));
+  const hub = new DesktopSharingHub();
+  hub.add({id:"local",desktop:group});
+  group.setRuntimeLifecycleHook(async()=>{});
+  const states:any[] = [];
+  const viewer = new WorkbenchViewer({status:()=>({enabled:false,state:"disabled"})} as ManagedBrowser, {} as BrowserAuthorizations,
+    async()=>new Response(null,{status:404}), ()=>{}, {now:()=>new Date(),monotonic:()=>Date.now()/1000} as any, ()=>true, undefined, hub);
+  viewer.open({data:{viewer},send(data){if(typeof data === "string") states.push(JSON.parse(data));return 1;},close(){},getBufferedAmount:()=>0});
+  hub.onChange(()=>viewer.refresh());
+  try {
+    await group.enable();
+    await group.setDisplayExcluded("display-main",false,inventory.revision);
+    await group.setDisplayExcluded("display-aux",false,inventory.revision);
+    viewer.receive(JSON.stringify({type:"watch",workspace:true}));
+    await wait(10);
+    expect(states.at(-1)?.workspace?.tabs.map((item:any)=>item.title)).toEqual(["主显示器","辅助显示器"]);
+
+    inventory = {revision:"display-rev-workbench-2",displays:[inventory.displays[1]! ]};
+    await group.syncDisplayExclusions(new Set(),inventory.revision);
+    await wait(10);
+    expect(states.at(-1)?.workspace?.tabs.map((item:any)=>item.title)).toEqual(["辅助显示器"]);
+  } finally { viewer.close(); await group.disable(); }
 });
 
 test("desktop lifecycle hook degrades when CrossDesk startup fails", async () => {

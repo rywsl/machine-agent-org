@@ -170,7 +170,7 @@ export class BrowserWorkbench {
       if (!this.options.desktop?.previewDisplay) return item;
       try {
         const preview = await this.options.desktop.previewDisplay(item.key, inventory.revision);
-        const bitmap = desktopBitmap({ ...preview, frame:1, generation:"display-preview", pixels:preview.pixels });
+        const bitmap = desktopBitmap({ ...preview, frame:1, generation:"display-preview", pixels:preview.pixels },480,270);
         return {...item, previewUrl:`data:image/bmp;base64,${Buffer.from(bitmap).toString("base64")}`};
       } catch { return item; }
     }));

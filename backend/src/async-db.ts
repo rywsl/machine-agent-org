@@ -101,7 +101,7 @@ import type { DeepSeekCheckpointReceipt, DeepSeekCheckpointSource, DeepSeekCheck
 import { humanActionCardTtlSeconds, humanActionClaimTimeoutSeconds, redactHumanActionText, type HumanActionCard, type HumanActionCardKind } from "./human-action-cards";
 import { businessConversionIdentity, conversionRowsById, planConversionUpgrade, sqliteConversionsNeedUpgrade, uniqueConversionIndex, type ConversionIdentityRow } from "./business-conversions";
 import { sqliteBusinessIndexes } from "./sqlite-business-indexes";
-import { interactionLogIndexes, interactionLogSchema } from "./interaction-log";
+import { backfillForemanInteractionsAsync, createInteractionLogAsync, interactionLogIndexes, interactionLogSchema, listInteractionLogsAsync, updateInteractionLogAsync } from "./interaction-log";
 
 export const operatorHarnessWaitReasons: readonly string[] = operatorBindingFaultReasons;
 const operatorHarnessWaitClause = buildInClause(operatorHarnessWaitReasons);
@@ -745,6 +745,7 @@ export class AsyncBusinessStore {
     for (const name of ["business_events", "foreman_outbox", "factory_links"] as const) {
       await this.db.query(insertIgnore(this.dbDialect, "business_sequences", ["name", "value"], ["name"], ["?", "?"])).run(name, 0);
     }
+    await backfillForemanInteractionsAsync(this.db);
     if (this.dbDialect === "sqlite" && !(await asyncTableColumns(this.db, "runtime_permission_grants")).has("grant_json")) {
       this.permissionGrantColumn = "grant";
     }
@@ -4051,6 +4052,10 @@ export class AsyncBusinessStore {
     if (attachmentDigest) await this.setPlatformRecord(attachmentKey(envelope.id), addAttachment(attachmentDigest), transaction);
     message.metadata = { ...message.metadata, inbox_id: envelope.id };
     await transaction.query("UPDATE business_talk_messages SET metadata=? WHERE id=?").run(json(message.metadata), message.id);
+    await createInteractionLogAsync(transaction, {
+      kind: "foreman", conversationId: conversationId(message.metadata), turnId: envelope.id, requestMessageId: message.id,
+      requestText: message.body, status: "queued", startedAt: message.createdAt,
+    });
     const events = [
       await this.appendEventWith(transaction, "talk.message.created", message),
       await this.appendEventWith(transaction, "foreman.message.queued", envelope),
@@ -4330,6 +4335,10 @@ export class AsyncBusinessStore {
         await db.query("UPDATE foreman_outbox SET text=?,last_event_at=? WHERE id=?").run(text, message.createdAt, id);
       }
       const envelope = this.envelopeFromRow(await db.query("SELECT * FROM foreman_outbox WHERE id=?").get(id));
+      const interaction = (await listInteractionLogsAsync(db, { kind: "foreman", turnId: id, limit: 1 }))[0];
+      if (interaction) await updateInteractionLogAsync(db, interaction.id, {
+        requestText: [interaction.requestText, body].filter(Boolean).join("\n\n"), status: "queued", now: message.createdAt,
+      });
       if (envelope.status === "queued") events.push(await this.appendEventWith(db, "foreman.message.requeued", { ...envelope, inboxId: id, reason: "appended" }));
       return { message, envelope, events };
     });

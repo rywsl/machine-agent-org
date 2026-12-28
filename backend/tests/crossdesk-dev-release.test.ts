@@ -1,10 +1,10 @@
 import { createPublicKey, generateKeyPairSync, sign, verify } from "node:crypto";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { expect, test } from "bun:test";
-import { canonicalBytes, digestBytes } from "../src/legacy/foundation";
+import { canonicalBytes, digestBytes, SystemClock } from "../src/legacy/foundation";
 import { CrossDeskRelease, crossDeskProtocol, type HostRelease } from "../src/crossdesk-release";
 import { prepareLocalCrossDeskRelease } from "../src/crossdesk-dev-release";
 
@@ -49,17 +49,37 @@ test("local development auto-config is disabled for production and refreshes a m
 test("local development release prefers the dynamic library ABI", () => {
   const root = mkdtempSync(join(tmpdir(), "mao-crossdesk-dev-library-"));
   try {
-    const library = join(root, process.platform === "win32" ? "mao-crossdesk.dll" : process.platform === "darwin" ? "mao-crossdesk.dylib" : "libmao-crossdesk.so");
+    const library = join(root, process.platform === "win32" ? "mao-computer-use-runtime.dll" : process.platform === "darwin" ? "mao-computer-use-runtime.dylib" : "libmao-computer-use-runtime.so");
     writeFileSync(library, Buffer.from("library artifact"));
     const env = { MAO_CROSSDESK_DEV_LIBRARY: library, MAO_CROSSDESK_DEV_SOURCE: "0123456789012345678901234567890123456789" };
     const config = prepareLocalCrossDeskRelease(join(root, "state"), env);
     expect(config).toBeDefined();
     const envelope = JSON.parse(readFileSync(fileURLToPath(config!.manifest), "utf8")) as { manifest: HostRelease; url: string };
     expect(envelope.url).toBe(pathToFileURL(library).href);
-    expect(envelope.manifest).toMatchObject({ component: "library", abi: "mao-crossdesk/1", protocol: crossDeskProtocol });
+    expect(envelope.manifest).toMatchObject({ component: "library", abi: "mao-computer-use-runtime/1", protocol: crossDeskProtocol });
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+test("local development library manifests sign runtime sidecars without changing the DLL entrypoint", () => {
+  const root = mkdtempSync(join(tmpdir(), "mao-crossdesk-dev-runtime-metadata-"));
+  try {
+    const library = join(root, "mao-computer-use-runtime.dll"), runtime = join(root, "runtime", "vdd");
+    mkdirSync(join(runtime, "x64"), {recursive:true});
+    writeFileSync(library, Buffer.from("library artifact"));
+    writeFileSync(join(runtime, "LICENSE.txt"), Buffer.from("license"));
+    writeFileSync(join(runtime, "x64", "MttVDD.inf"), Buffer.from("inf"));
+    const config = prepareLocalCrossDeskRelease(join(root, "state"), {
+      MAO_CROSSDESK_DEV_LIBRARY: library,
+      MAO_CROSSDESK_DEV_RUNTIME: join(root, "runtime"),
+      MAO_CROSSDESK_DEV_SOURCE: "0123456789012345678901234567890123456789",
+    });
+    const envelope = JSON.parse(readFileSync(fileURLToPath(config!.manifest), "utf8")) as { manifest: HostRelease; url: string };
+    expect(envelope.url).toBe(pathToFileURL(library).href);
+    expect(envelope.manifest.runtime?.map(item => item.name)).toEqual(["runtime/vdd/LICENSE.txt", "runtime/vdd/x64/MttVDD.inf"]);
+    expect(envelope.manifest.component).toBe("library");
+  } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
 test("CrossDesk release can stage an explicitly trusted local file envelope", async () => {
@@ -92,4 +112,63 @@ test("CrossDesk release can stage an explicitly trusted local file envelope", as
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+test("CrossDesk release stages signed runtime sidecars beside the main artifact", async () => {
+  const root = mkdtempSync(join(tmpdir(), "mao-crossdesk-runtime-sidecars-"));
+  try {
+    const library = join(root, "mao-computer-use-runtime.dll"), runtime = join(root, "runtime", "vdd", "x64");
+    mkdirSync(runtime, {recursive:true});
+    const mainBytes = Buffer.from("signed local library"), infBytes = Buffer.from("vdd inf sidecar"), dllBytes = Buffer.from("vdd dll sidecar");
+    writeFileSync(library, mainBytes);
+    writeFileSync(join(runtime, "MttVDD.inf"), infBytes);
+    writeFileSync(join(runtime, "MttVDD.dll"), dllBytes);
+    const keys = generateKeyPairSync("ed25519", {
+      publicKeyEncoding: { type: "spki", format: "pem" },
+      privateKeyEncoding: { type: "pkcs8", format: "pem" },
+    });
+    const manifest: HostRelease = {
+      component: "library", abi: "mao-computer-use-runtime/1", platform: process.platform, arch: process.arch === "arm64" ? "arm64" : process.arch === "ia32" ? "ia32" : "x64",
+      version: "local-runtime", source: "0123456789012345678901234567890123456789", protocol: crossDeskProtocol,
+      digest: digestBytes(mainBytes), size: mainBytes.length,
+      runtime: [
+        {name:"runtime/vdd/x64/MttVDD.inf",url:pathToFileURL(join(runtime,"MttVDD.inf")).href,digest:digestBytes(infBytes),size:infBytes.length},
+        {name:"runtime/vdd/x64/MttVDD.dll",url:pathToFileURL(join(runtime,"MttVDD.dll")).href,digest:digestBytes(dllBytes),size:dllBytes.length},
+      ],
+      channel: { sequence: 1, expiresAt: "2099-01-01T00:00:00.000Z" },
+    };
+    const envelope = join(root, "manifest.json");
+    writeFileSync(envelope, JSON.stringify({ manifest, signature: sign(null, canonicalBytes(manifest), keys.privateKey).toString("base64"), url: pathToFileURL(library).href }));
+    const release = new CrossDeskRelease(() => ({ key: keys.publicKey, manifest: pathToFileURL(envelope).href,
+      cache: join(root, "cache"), requireChannel: true, allowLocalFiles: true }), async () => {}, new SystemClock(), async () => {});
+    const installed = await release.enable();
+    expect(readFileSync(installed)).toEqual(mainBytes);
+    expect(readFileSync(join(installed, "..", "runtime", "vdd", "x64", "MttVDD.inf"))).toEqual(infBytes);
+    expect(readFileSync(join(installed, "..", "runtime", "vdd", "x64", "MttVDD.dll"))).toEqual(dllBytes);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test("CrossDesk release rejects runtime sidecars on the executable host component", async () => {
+  const root = mkdtempSync(join(tmpdir(), "mao-crossdesk-runtime-host-rejected-"));
+  try {
+    const host = join(root, "host.exe"), vdd = join(root, "MttVDD.dll"), bytes = Buffer.from("host"), vddBytes = Buffer.from("vdd");
+    writeFileSync(host, bytes);
+    writeFileSync(vdd, vddBytes);
+    const keys = generateKeyPairSync("ed25519", {
+      publicKeyEncoding: { type: "spki", format: "pem" },
+      privateKeyEncoding: { type: "pkcs8", format: "pem" },
+    });
+    const manifest: HostRelease = {
+      component: "host", platform: process.platform, arch: process.arch === "arm64" ? "arm64" : process.arch === "ia32" ? "ia32" : "x64",
+      version: "host-runtime", source: "0123456789012345678901234567890123456789", protocol: crossDeskProtocol,
+      digest: digestBytes(bytes), size: bytes.length,
+      runtime: [{name:"runtime/vdd/MttVDD.dll",url:pathToFileURL(vdd).href,digest:digestBytes(vddBytes),size:vddBytes.length}],
+      channel: { sequence: 1, expiresAt: "2099-01-01T00:00:00.000Z" },
+    };
+    const envelope = join(root, "manifest.json");
+    writeFileSync(envelope, JSON.stringify({ manifest, signature: sign(null, canonicalBytes(manifest), keys.privateKey).toString("base64"), url: pathToFileURL(host).href }));
+    const release = new CrossDeskRelease(() => ({ key: keys.publicKey, manifest: pathToFileURL(envelope).href,
+      cache: join(root, "cache"), requireChannel: true, allowLocalFiles: true }), async () => {});
+    await expect(release.enable()).rejects.toMatchObject({code:"CROSSDESK_RELEASE_INVALID"});
+  } finally { rmSync(root, { recursive: true, force: true }); }
 });

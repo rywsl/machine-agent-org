@@ -1,15 +1,17 @@
 import { createPublicKey, verify } from "node:crypto";
 import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, isAbsolute, join, relative } from "node:path";
 import { canonicalBytes, digestBytes, digestFileSync, randomUuid, SystemClock, type Clock } from "./legacy/foundation";
 import { FactoryError } from "./legacy/errors";
 import { ManagedDatabase } from "./sqlite";
 
 export const crossDeskProtocol = "mao.crossdesk.local/1";
+export type HostRuntimeArtifact = {name:string; url:string; digest:string; size:number};
 export type HostRelease = {
   component: "host" | "library"; platform: string; arch: string; version: string; source: string;
   protocol: string; digest: string; size: number;
-  abi?: "mao-crossdesk/1";
+  abi?: "mao-computer-use-runtime/1";
+  runtime?: HostRuntimeArtifact[];
   channel?:{sequence:number;expiresAt:string;fallbackDigest?:string};
 };
 export type CrossDeskArtifactKind = HostRelease["component"];
@@ -57,13 +59,13 @@ export async function preflightLibrary(path:string, signal:AbortSignal) {
     const ffi = await import("bun:ffi");
     signal.throwIfAborted();
     const library = ffi.dlopen(path, {
-      mao_crossdesk_create: { args: ["cstring"], returns: "ptr" },
-      mao_crossdesk_request: { args: ["ptr", "cstring"], returns: "ptr" },
-      mao_crossdesk_free_response: { args: ["ptr"], returns: "void" },
-      mao_crossdesk_destroy: { args: ["ptr"], returns: "void" },
+      mao_computer_use_runtime_create: { args: ["cstring"], returns: "ptr" },
+      mao_computer_use_runtime_request: { args: ["ptr", "cstring"], returns: "ptr" },
+      mao_computer_use_runtime_free_response: { args: ["ptr"], returns: "void" },
+      mao_computer_use_runtime_destroy: { args: ["ptr"], returns: "void" },
     });
     try {
-      for (const name of ["mao_crossdesk_create", "mao_crossdesk_request", "mao_crossdesk_free_response", "mao_crossdesk_destroy"])
+      for (const name of ["mao_computer_use_runtime_create", "mao_computer_use_runtime_request", "mao_computer_use_runtime_free_response", "mao_computer_use_runtime_destroy"])
         if (typeof (library.symbols as Record<string, unknown>)[name] !== "function") throw invalid();
     } finally { library.close(); }
   } catch { throw invalid(); }
@@ -73,9 +75,22 @@ const invalid = () => new FactoryError("CROSSDESK_RELEASE_INVALID", "无法验�
 function approved(manifest: HostRelease, signature: string, key: string) {
   const publicKey = createPublicKey(key);
   if (typeof signature!=="string" || signature!==Buffer.from(signature,"base64").toString("base64") ||
-      Object.keys(manifest).some(field=>!["component","platform","arch","version","source","protocol","digest","size","abi","channel"].includes(field))) throw invalid();
+      Object.keys(manifest).some(field=>!["component","platform","arch","version","source","protocol","digest","size","abi","runtime","channel"].includes(field))) throw invalid();
+  if (manifest.runtime !== undefined) {
+    if (!Array.isArray(manifest.runtime) || manifest.runtime.length > 16) throw invalid();
+    const names = new Set<string>();
+    for (const item of manifest.runtime) {
+      if (!item || typeof item !== "object" || Array.isArray(item) || Object.keys(item).some(field=>!["name","url","digest","size"].includes(field))
+        || typeof item.name !== "string" || item.name.length < 10 || item.name.length > 192 || !/^runtime\/vdd\/[A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)*$/.test(item.name)
+        || names.has(item.name) || typeof item.url !== "string" || item.url.length < 1 || item.url.length > 2048 || /[\r\n]/.test(item.url)
+        || typeof item.digest !== "string" || !/^sha256:[0-9a-f]{64}$/.test(item.digest)
+        || !Number.isSafeInteger(item.size) || item.size <= 0 || item.size > 128 * 1024 * 1024) throw invalid();
+      names.add(item.name);
+    }
+  }
   if (publicKey.asymmetricKeyType !== "ed25519" || !verify(null, canonicalBytes(manifest), publicKey, Buffer.from(signature,"base64"))
-      || !["host", "library"].includes(manifest.component) || manifest.component === "library" && manifest.abi !== "mao-crossdesk/1"
+      || !["host", "library"].includes(manifest.component) || manifest.component === "library" && manifest.abi !== "mao-computer-use-runtime/1"
+      || manifest.runtime !== undefined && manifest.component !== "library"
       || manifest.component === "host" && manifest.abi !== undefined
       || manifest.platform !== process.platform || manifest.arch !== process.arch
       || manifest.protocol !== crossDeskProtocol || !/^[0-9a-f]{40}$/.test(manifest.source)
@@ -124,7 +139,7 @@ export class CrossDeskRelease {
   private loading?: { cancel: AbortController; result: Promise<string> };
   private activeKind: CrossDeskArtifactKind = "host";
   constructor(private settings: () => Settings,private readonly probe:Health=preflightHost,
-    private readonly clock:Clock=new SystemClock()) {}
+    private readonly clock:Clock=new SystemClock(), private readonly libraryProbe:Health=preflightLibrary) {}
 
   enable(): Promise<string> {
     if (this.loading) return this.loading.result;
@@ -156,7 +171,7 @@ export class CrossDeskRelease {
     if(!channel){
       if(requireChannel || existsSync(selected))throw invalid();
       const path = await this.stage(manifest,cache,url,signal,allowLocalFiles);
-      if (manifest.component === "library") await preflightLibrary(path,signal);
+      if (manifest.component === "library") await this.libraryProbe(path,signal);
       this.activeKind = manifest.component;
       return path;
     }
@@ -202,7 +217,7 @@ export class CrossDeskRelease {
       save(allowed);
       const verifyCached=async (item:HostRelease,link?:string)=>{
         const path=await this.stage(item,cache,link,signal,allowLocalFiles);
-        await (item.component === "library" ? preflightLibrary(path,signal) : this.probe(path,signal));
+        await (item.component === "library" ? this.libraryProbe(path,signal) : this.probe(path,signal));
         if(!this.valid(path,item))throw invalid();
         return path;
       };
@@ -233,30 +248,73 @@ export class CrossDeskRelease {
     const path = join(directory, artifactName(manifest.component));
     if (existsSync(directory) && !lstatSync(directory).isDirectory())throw invalid();
     const valid = () => this.valid(path,manifest);
-    if (valid()) return path;
-    if (!url) throw invalid();
-    const bytes = await download(url, manifest.size, signal, allowLocalFiles);
-    signal.throwIfAborted();
-    if (bytes.length !== manifest.size || digestBytes(bytes) !== manifest.digest) throw invalid();
-    mkdirSync(directory, {recursive:true, mode:0o700});
-    if (!lstatSync(directory).isDirectory()) throw invalid();
+    if (!valid()) {
+      if (!url) throw invalid();
+      const bytes = await download(url, manifest.size, signal, allowLocalFiles);
+      signal.throwIfAborted();
+      if (bytes.length !== manifest.size || digestBytes(bytes) !== manifest.digest) throw invalid();
+      mkdirSync(directory, {recursive:true, mode:0o700});
+      if (!lstatSync(directory).isDirectory()) throw invalid();
+      this.stageFile(path, bytes, manifest.digest, directory, signal);
+      if (!valid()) throw invalid();
+    }
+    for (const item of manifest.runtime ?? []) {
+      const sidecarPath = runtimePath(directory,item.name);
+      if (this.validRuntime(sidecarPath,item)) continue;
+      const bytes = await download(item.url,item.size,signal,allowLocalFiles);
+      signal.throwIfAborted();
+      if (bytes.length !== item.size || digestBytes(bytes) !== item.digest) throw invalid();
+      const parent = dirname(sidecarPath);
+      ensureDirectory(directory,parent);
+      this.stageFile(sidecarPath,bytes,item.digest,parent,signal);
+      if (!this.validRuntime(sidecarPath,item)) throw invalid();
+    }
+    return path;
+  }
+
+  private stageFile(path:string, bytes:Uint8Array, digest:string, directory:string, signal:AbortSignal) {
     const staged = join(directory, "." + randomUuid());
     try {
       writeFileSync(staged, bytes, {flag:"wx",mode:0o700});
       chmodSync(staged,0o700);
-      if (digestFileSync(staged) !== manifest.digest) throw invalid();
+      if (digestFileSync(staged) !== digest) throw invalid();
       signal.throwIfAborted();
       try { renameSync(staged,path); }
-      catch (error) { if (!valid()) throw error; }
-      if (!valid()) throw invalid();
-      return path;
+      catch (error) { if (!existsSync(path) || digestFileSync(path) !== digest) throw error; }
     } finally { rmSync(staged,{force:true}); }
+  }
+
+  private validRuntime(path:string, item:HostRuntimeArtifact) {
+    if (!existsSync(path)) return false;
+    const info = lstatSync(path);
+    return info.isFile() && info.nlink === 1 && info.size === item.size && digestFileSync(path) === item.digest;
+  }
+}
+
+function runtimePath(directory:string, name:string) {
+  const path = join(directory,...name.split("/"));
+  const relativePath = relative(directory,path);
+  const normalized = relativePath.replaceAll("\\","/");
+  if (isAbsolute(relativePath) || normalized.startsWith("../") ||
+      !(normalized === "runtime/vdd" || normalized.startsWith("runtime/vdd/"))) throw invalid();
+  return path;
+}
+
+function ensureDirectory(root:string, target:string) {
+  const relativePath = relative(root,target).replaceAll("\\", "/");
+  if (isAbsolute(relativePath) || relativePath.startsWith("../")) throw invalid();
+  let current = root;
+  for (const part of relativePath.split("/").filter(Boolean)) {
+    current = join(current,part);
+    const stat = lstatSync(current,{throwIfNoEntry:false});
+    if (!stat) mkdirSync(current,{mode:0o700});
+    else if (!stat.isDirectory() || stat.nlink !== 1) throw invalid();
   }
 }
 
 function artifactName(component: CrossDeskArtifactKind) {
-  if (component === "library") return process.platform === "win32" ? "mao-crossdesk.dll" :
-    process.platform === "darwin" ? "mao-crossdesk.dylib" : "libmao-crossdesk.so";
+  if (component === "library") return process.platform === "win32" ? "mao-computer-use-runtime.dll" :
+    process.platform === "darwin" ? "mao-computer-use-runtime.dylib" : "libmao-computer-use-runtime.so";
   return process.platform === "win32" ? "mao-crossdesk-host.exe" : "mao-crossdesk-host";
 }
 

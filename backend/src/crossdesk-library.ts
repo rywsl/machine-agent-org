@@ -5,10 +5,10 @@ const unavailable = () => new FactoryError("CROSSDESK_UNAVAILABLE", "此桌面�
 const maxReplyBytes = 96 * 1024 * 1024;
 
 type NativeSymbols = {
-  mao_crossdesk_create: (bind: string) => unknown;
-  mao_crossdesk_request: (handle: unknown, request: string) => unknown;
-  mao_crossdesk_free_response: (response: unknown) => void;
-  mao_crossdesk_destroy: (handle: unknown) => void;
+  mao_computer_use_runtime_create: (bind: string) => unknown;
+  mao_computer_use_runtime_request: (handle: unknown, request: string) => unknown;
+  mao_computer_use_runtime_free_response: (response: unknown) => void;
+  mao_computer_use_runtime_destroy: (handle: unknown) => void;
 };
 type NativeLibrary = { symbols: NativeSymbols; close(): void };
 export type NativeDesktopReply = Record<string, unknown> & { ok: boolean; epoch?: number };
@@ -62,12 +62,12 @@ export function startCrossDeskLibrary(path: string, sessionKey = randomUuid(), t
         const ffi = await import("bun:ffi");
         readCString = ffi.CString as unknown as (pointer: unknown) => string;
         const loaded = ffi.dlopen(path, {
-          mao_crossdesk_create: { args: ["cstring"], returns: "ptr" },
-          mao_crossdesk_request: { args: ["ptr", "cstring"], returns: "ptr" },
-          mao_crossdesk_free_response: { args: ["ptr"], returns: "void" },
-          mao_crossdesk_destroy: { args: ["ptr"], returns: "void" },
+          mao_computer_use_runtime_create: { args: ["cstring"], returns: "ptr" },
+          mao_computer_use_runtime_request: { args: ["ptr", "cstring"], returns: "ptr" },
+          mao_computer_use_runtime_free_response: { args: ["ptr"], returns: "void" },
+          mao_computer_use_runtime_destroy: { args: ["ptr"], returns: "void" },
         }) as unknown as NativeLibrary;
-        for (const symbol of ["mao_crossdesk_create", "mao_crossdesk_request", "mao_crossdesk_free_response", "mao_crossdesk_destroy"])
+        for (const symbol of ["mao_computer_use_runtime_create", "mao_computer_use_runtime_request", "mao_computer_use_runtime_free_response", "mao_computer_use_runtime_destroy"])
           if (typeof (loaded.symbols as Record<string, unknown>)[symbol] !== "function") throw unavailable();
         library = loaded;
         return loaded;
@@ -83,21 +83,21 @@ export function startCrossDeskLibrary(path: string, sessionKey = randomUuid(), t
     if (encoded.length > 256 * 1024) throw unavailable();
     if (!handle) {
       if (message.op !== "bind") throw unavailable();
-      try { handle = native.symbols.mao_crossdesk_create(encoded); } catch { throw unavailable(); }
+      try { handle = native.symbols.mao_computer_use_runtime_create(encoded); } catch { throw unavailable(); }
       if (!handle) throw unavailable();
     }
     let response: unknown;
-    try { response = native.symbols.mao_crossdesk_request(handle, encoded); }
+    try { response = native.symbols.mao_computer_use_runtime_request(handle, encoded); }
     catch { throw unavailable(); }
     if (!response) throw unavailable();
     let text: string;
     try { if (!readCString) throw unavailable(); text = readCString(response); }
     catch {
-      try { native.symbols.mao_crossdesk_free_response(response); } catch { /* The native buffer may already be released. */ }
+      try { native.symbols.mao_computer_use_runtime_free_response(response); } catch { /* The native buffer may already be released. */ }
       throw unavailable();
     }
     try { return parseReply(text); }
-    finally { try { native.symbols.mao_crossdesk_free_response(response); } catch { /* The native buffer may already be released. */ } }
+    finally { try { native.symbols.mao_computer_use_runtime_free_response(response); } catch { /* The native buffer may already be released. */ } }
   };
 
   const close = async () => {
@@ -105,7 +105,7 @@ export function startCrossDeskLibrary(path: string, sessionKey = randomUuid(), t
     closing = (async () => {
       if (closed) return;
       closed = true;
-      try { if (handle && library) library.symbols.mao_crossdesk_destroy(handle); } catch { /* The library may already have retired the handle. */ }
+      try { if (handle && library) library.symbols.mao_computer_use_runtime_destroy(handle); } catch { /* The library may already have retired the handle. */ }
       handle = undefined;
       try { library?.close(); } catch { /* Closing an already retired library is harmless. */ }
       library = undefined;

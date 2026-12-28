@@ -1,9 +1,9 @@
 import { createHash, createPrivateKey, createPublicKey, generateKeyPairSync, sign, verify } from "node:crypto";
-import { existsSync, lstatSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { canonicalBytes, digestFileSync, SystemClock, type Clock } from "./legacy/foundation";
-import { crossDeskProtocol, type CrossDeskReleaseConfig, type HostRelease } from "./crossdesk-release";
+import { crossDeskProtocol, type CrossDeskReleaseConfig, type HostRelease, type HostRuntimeArtifact } from "./crossdesk-release";
 
 type Envelope = { manifest: HostRelease; signature: string; url: string };
 
@@ -20,8 +20,8 @@ function hostArch() {
 }
 
 function artifactFileName(kind: "host" | "library") {
-  if (kind === "library") return process.platform === "win32" ? "mao-crossdesk.dll" :
-    process.platform === "darwin" ? "mao-crossdesk.dylib" : "libmao-crossdesk.so";
+  if (kind === "library") return process.platform === "win32" ? "mao-computer-use-runtime.dll" :
+    process.platform === "darwin" ? "mao-computer-use-runtime.dylib" : "libmao-computer-use-runtime.so";
   return process.platform === "win32" ? "mao-crossdesk-host.exe" : "mao-crossdesk-host";
 }
 
@@ -49,6 +49,37 @@ function findArtifact(workspaceRoot: string, env: NodeJS.ProcessEnv, kind: "host
     const stat = lstatSync(path, { throwIfNoEntry: false });
     return stat?.isFile() === true && stat.nlink === 1;
   });
+}
+
+function findRuntimeSidecars(host:string, env:NodeJS.ProcessEnv, workspaceRoot:string):HostRuntimeArtifact[] {
+  const configuredRoot = env.MAO_CROSSDESK_DEV_RUNTIME?.trim()
+    ? resolve(env.MAO_CROSSDESK_DEV_RUNTIME)
+    : undefined;
+  const localRoot = join(dirname(host), "runtime");
+  const checkoutRoot = resolve(workspaceRoot, "..", "crossdesk-mao", "apps", "desktop", "resources", "windows");
+  const root = configuredRoot
+    ?? ([localRoot, ...(process.platform === "win32" ? [checkoutRoot] : [])]
+      .find(candidate => lstatSync(join(candidate, "vdd"), {throwIfNoEntry:false}) !== undefined));
+  if (!root) return [];
+  const artifacts:HostRuntimeArtifact[] = [];
+  const vdd = join(root, "vdd");
+  const visit = (path:string, name:string) => {
+    const stat = lstatSync(path, {throwIfNoEntry:false});
+    if (!stat) return;
+    if (stat.nlink !== 1) throw new Error(`invalid CrossDesk runtime sidecar: ${name}`);
+    if (stat.isDirectory()) {
+      for (const entry of readdirSync(path).sort()) {
+        if (!/^[A-Za-z0-9_.-]+$/.test(entry)) throw new Error(`invalid CrossDesk runtime sidecar: ${name}/${entry}`);
+        visit(join(path, entry), `${name}/${entry}`);
+      }
+      return;
+    }
+    if (!stat.isFile() || stat.size <= 0) throw new Error(`invalid CrossDesk runtime sidecar: ${name}`);
+    artifacts.push({name:`runtime/${name}`,url:pathToFileURL(path).href,digest:digestFileSync(path),size:stat.size});
+    if (artifacts.length > 16) throw new Error("too many CrossDesk runtime sidecars");
+  };
+  visit(vdd, "vdd");
+  return artifacts;
 }
 
 function writePrivateKey(path: string) {
@@ -109,10 +140,13 @@ export function prepareLocalCrossDeskRelease(storageRoot: string, env: NodeJS.Pr
   const { privateKey, publicKey } = loadKeyPair(directory);
   const envelopePath = join(directory, "manifest-envelope.json");
   const digest = digestFileSync(host);
+  const runtime = kind === "library" ? findRuntimeSidecars(host,env,workspaceRoot) : [];
   const prior = previousEnvelope(envelopePath, publicKey);
   const hostUrl = pathToFileURL(host).href;
+  const runtimeFingerprint = (value:HostRuntimeArtifact[]|undefined) => JSON.stringify(value ?? []);
   const sameHost = prior?.manifest.digest === digest && prior.manifest.platform === platformName() && prior.manifest.arch === hostArch()
-    && prior.manifest.channel !== undefined && Date.parse(prior.manifest.channel.expiresAt) > clock.now().getTime() && prior.url === hostUrl;
+    && prior.manifest.channel !== undefined && Date.parse(prior.manifest.channel.expiresAt) > clock.now().getTime() && prior.url === hostUrl
+    && runtimeFingerprint(prior.manifest.runtime) === runtimeFingerprint(runtime);
   const sequence = sameHost ? prior!.manifest.channel!.sequence : (prior?.manifest.channel?.sequence ?? 0) + 1;
   const manifest: HostRelease = sameHost ? prior!.manifest : {
     component: kind,
@@ -123,7 +157,8 @@ export function prepareLocalCrossDeskRelease(storageRoot: string, env: NodeJS.Pr
     protocol: crossDeskProtocol,
     digest,
     size: lstatSync(host).size,
-    ...(kind === "library" && { abi: "mao-crossdesk/1" as const }),
+    ...(runtime.length > 0 && {runtime}),
+    ...(kind === "library" && { abi: "mao-computer-use-runtime/1" as const }),
     channel: { sequence, expiresAt: new Date(clock.now().getTime() + 365 * 24 * 60 * 60 * 1000).toISOString() },
   };
   const signature = sameHost ? prior!.signature : sign(null, canonicalBytes(manifest), createPrivateKey(privateKey)).toString("base64");

@@ -538,7 +538,10 @@ export class BrowserWorkbench {
           // a failed retry never advertises an unavailable MCU capability.
           const updated = await this.saveSettings({desktopExcludedDisplays:[...excluded].sort()}, url.origin);
           return json({...current, displays:current.displays.map(item => item.key === payload.key ? {...item,excluded:payload.excluded} : item), ...updated});
-        } catch (error) { return json({ ...desktopEnableError(error), desktop:this.options.desktop?.status() ?? "off" }, 409); }
+          } catch (error) {
+            return json({ ...desktopEnableError(error), displayKey:payload.key, displayRevision:payload.revision,
+              desiredExcluded:payload.excluded, desktop:this.options.desktop?.status() ?? "off" }, 409);
+          }
       }
       if (op === "desktop" && id === "virtual-displays" && method === "POST") {
         if (!access.admin || access.mailbox || !browserOrigin || this.stopped) return denied();

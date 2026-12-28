@@ -206,6 +206,7 @@ test("desktop display policy stays excluded when the Host surface cannot start",
       method:"POST",headers:{origin,"content-type":"application/json"},body:JSON.stringify({revision,key:"display-main",excluded:false}),
     }),access);
     expect(failed.status).toBe(409);
+    expect(await failed.json()).toMatchObject({displayKey:"display-main",displayRevision:revision,desiredExcluded:false});
     const after = await workbench.handle(new Request(origin+"/api/v1/browser/desktop/displays",{headers:{origin}}),access);
     expect(await after.json()).toMatchObject({displays:[{key:"display-main",excluded:true}]});
   } finally { await workbench.close(); f.store.close(); }

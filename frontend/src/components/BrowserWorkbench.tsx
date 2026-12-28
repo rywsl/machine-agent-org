@@ -10,7 +10,7 @@ import type { ContextReference } from "../types";
 import "./browser-workbench.css";
 
 const message = (reason: unknown) => reason instanceof Error ? reason.message : tr(documentLocale(), "操作未完成");
-export type DesktopFailure = {code?: string; message: string; diagnostic?: string};
+export type DesktopFailure = {code?: string; message: string; diagnostic?: string; displayKey?: string; displayRevision?: string; desiredExcluded?: boolean};
 export function desktopFailure(reason: unknown, locale: ReturnType<typeof useLocale>): DesktopFailure {
   const payload = reason instanceof ApiError && reason.payload && typeof reason.payload === "object" && !Array.isArray(reason.payload)
     ? reason.payload as Record<string, unknown> : undefined;
@@ -18,13 +18,21 @@ export function desktopFailure(reason: unknown, locale: ReturnType<typeof useLoc
   const diagnostic = payload?.diagnostic && typeof payload.diagnostic === "object" && !Array.isArray(payload.diagnostic)
     && typeof (payload.diagnostic as Record<string, unknown>).hostError === "string"
     ? `Host: ${String((payload.diagnostic as Record<string, unknown>).hostError).slice(0, 256)}` : undefined;
-  if (code === "MACHINE_RUNTIME_LIFECYCLE_REQUIRED") return {code, message: tr(locale, "桌面 Machine 生命周期未就绪，请先登记并启用 desktop Machine 后重试")};
-  if (code === "CROSSDESK_RELEASE_INVALID") return {code, message: tr(locale, "桌面组件发行清单或签名无效，请检查受信发行配置后重试")};
+  const displayKey = typeof payload?.displayKey === "string" ? payload.displayKey : undefined;
+  const displayRevision = typeof payload?.displayRevision === "string" ? payload.displayRevision : undefined;
+  const desiredExcluded = typeof payload?.desiredExcluded === "boolean" ? payload.desiredExcluded : undefined;
+  const displayScope = {
+    ...(displayKey ? {displayKey} : {}),
+    ...(displayRevision ? {displayRevision} : {}),
+    ...(desiredExcluded !== undefined ? {desiredExcluded} : {}),
+  };
+  if (code === "MACHINE_RUNTIME_LIFECYCLE_REQUIRED") return {code, message: tr(locale, "桌面 Machine 生命周期未就绪，请先登记并启用 desktop Machine 后重试"), ...displayScope};
+  if (code === "CROSSDESK_RELEASE_INVALID") return {code, message: tr(locale, "桌面组件发行清单或签名无效，请检查受信发行配置后重试"), ...displayScope};
   if (code === "CROSSDESK_DEVICE_INVALID" || code === "CROSSDESK_DEVICE_REGISTRATION_FAILED" || code === "CROSSDESK_DEVICE_NOT_FOUND"
     || code === "CROSSDESK_DEVICE_HEARTBEAT_FAILED" || code === "CROSSDESK_MACHINE_BINDING_CONFLICT") {
-    return {code, message: tr(locale, "桌面设备登记或 Machine 绑定失败，请检查设备配置后重试")};
+    return {code, message: tr(locale, "桌面设备登记或 Machine 绑定失败，请检查设备配置后重试"), ...displayScope};
   }
-  return {code, message: payload && typeof payload.error === "string" ? payload.error : message(reason), diagnostic};
+  return {code, message: payload && typeof payload.error === "string" ? payload.error : message(reason), diagnostic, ...displayScope};
 }
 export const BrowserNavigation = createContext<(authorizationId?: string) => void>(() => {});
 export function MonitorIcon() { return <span aria-hidden="true" className="browser-monitor-icon" />; }
@@ -121,6 +129,20 @@ function DesktopSetting({connection}:{connection:ReturnType<typeof useWorkbench>
     } catch (error) { setFailure(desktopFailure(error,locale)); }
     finally { setBusy(false); }
   };
+  const retryDisplay = async (failed:DesktopFailure) => {
+    if (!failed.displayKey || !failed.displayRevision || failed.desiredExcluded === undefined) return retry();
+    setBusy(true);
+    setFailure(undefined);
+    try {
+      const value = await api<{revision:string; displays:DesktopDisplay[]}>("/api/v1/browser/desktop/exclusions",{
+        method:"POST", headers:{"Content-Type":"application/json"},
+        body:JSON.stringify({revision:failed.displayRevision,key:failed.displayKey,excluded:failed.desiredExcluded}),
+      });
+      setDisplays(Array.isArray(value.displays) ? value.displays : displays);
+      setDisplayRevision(typeof value.revision === "string" && value.revision.length > 0 ? value.revision : failed.displayRevision);
+    } catch (error) { setFailure(desktopFailure(error,locale)); }
+    finally { setBusy(false); }
+  };
   const createVirtualDisplay = async () => {
     setBusy(true);
     setFailure(undefined);
@@ -153,7 +175,8 @@ function DesktopSetting({connection}:{connection:ReturnType<typeof useWorkbench>
           : tr(locale,"开启后可在 MAO Web 预览显示器，并管理 MCU 可使用的显示器范围")}
         {currentFailure?.diagnostic && <small className="desktop-setting-diagnostic" role="alert">{currentFailure.diagnostic}</small>}
       </small></div>
-      {currentFailure && <button className="secondary-button" type="button" disabled={busy} onClick={()=>void retry()}>{t(locale,"recycleRetry")}</button>}
+      {currentFailure && <button className="secondary-button" type="button" disabled={busy}
+        onClick={()=>void (currentFailure.displayKey ? retryDisplay(currentFailure) : retry())}>{t(locale,"recycleRetry")}</button>}
       <button className="browser-switch" type="button" role="switch" disabled={busy} aria-checked={enabled}
         aria-label={tr(locale, enabled ? "关闭桌面控制" : "开启桌面控制")} onClick={()=>void toggle()}><span/></button>
     </div>

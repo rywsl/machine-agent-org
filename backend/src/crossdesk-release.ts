@@ -7,10 +7,12 @@ import { ManagedDatabase } from "./sqlite";
 
 export const crossDeskProtocol = "mao.crossdesk.local/1";
 export type HostRuntimeArtifact = {name:string; url:string; digest:string; size:number};
+export type McuBundle = {version:string; ortSha256:string; modelSha256:string; providers:string[]};
 export type HostRelease = {
   component: "host" | "library"; platform: string; arch: string; version: string; source: string;
   protocol: string; digest: string; size: number;
   abi?: "mao-computer-use-runtime/1";
+  mcu?: McuBundle;
   runtime?: HostRuntimeArtifact[];
   channel?:{sequence:number;expiresAt:string;fallbackDigest?:string};
 };
@@ -75,7 +77,16 @@ const invalid = () => new FactoryError("CROSSDESK_RELEASE_INVALID", "无法验�
 function approved(manifest: HostRelease, signature: string, key: string) {
   const publicKey = createPublicKey(key);
   if (typeof signature!=="string" || signature!==Buffer.from(signature,"base64").toString("base64") ||
-      Object.keys(manifest).some(field=>!["component","platform","arch","version","source","protocol","digest","size","abi","runtime","channel"].includes(field))) throw invalid();
+      Object.keys(manifest).some(field=>!["component","platform","arch","version","source","protocol","digest","size","abi","mcu","runtime","channel"].includes(field))) throw invalid();
+  if (manifest.mcu !== undefined) {
+    if (manifest.component !== "library" || !manifest.mcu || typeof manifest.mcu !== "object" || Array.isArray(manifest.mcu)
+      || Object.keys(manifest.mcu).some(field=>!["version","ortSha256","modelSha256","providers"].includes(field))
+      || typeof manifest.mcu.version !== "string" || !/^[A-Za-z0-9._-]{1,64}$/.test(manifest.mcu.version)
+      || typeof manifest.mcu.ortSha256 !== "string" || !/^sha256:[0-9a-f]{64}$/.test(manifest.mcu.ortSha256)
+      || typeof manifest.mcu.modelSha256 !== "string" || !/^sha256:[0-9a-f]{64}$/.test(manifest.mcu.modelSha256)
+      || !Array.isArray(manifest.mcu.providers) || manifest.mcu.providers.length < 1 || manifest.mcu.providers.length > 8
+      || manifest.mcu.providers.some(provider=>typeof provider !== "string" || !/^[A-Za-z0-9._-]{1,64}$/.test(provider))) throw invalid();
+  }
   if (manifest.runtime !== undefined) {
     if (!Array.isArray(manifest.runtime) || manifest.runtime.length > 16) throw invalid();
     const names = new Set<string>();
@@ -90,6 +101,7 @@ function approved(manifest: HostRelease, signature: string, key: string) {
   }
   if (publicKey.asymmetricKeyType !== "ed25519" || !verify(null, canonicalBytes(manifest), publicKey, Buffer.from(signature,"base64"))
       || !["host", "library"].includes(manifest.component) || manifest.component === "library" && manifest.abi !== "mao-computer-use-runtime/1"
+      || manifest.component === "library" && !manifest.mcu
       || manifest.runtime !== undefined && manifest.component !== "library"
       || manifest.component === "host" && manifest.abi !== undefined
       || manifest.platform !== process.platform || manifest.arch !== process.arch

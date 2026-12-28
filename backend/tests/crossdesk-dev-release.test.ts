@@ -8,6 +8,13 @@ import { canonicalBytes, digestBytes, SystemClock } from "../src/legacy/foundati
 import { CrossDeskRelease, crossDeskProtocol, type HostRelease } from "../src/crossdesk-release";
 import { prepareLocalCrossDeskRelease } from "../src/crossdesk-dev-release";
 
+const testMcu = {
+  version: "test-static-ort",
+  ortSha256: `sha256:${"1".repeat(64)}`,
+  modelSha256: `sha256:${"2".repeat(64)}`,
+  providers: ["CPUExecutionProvider"],
+} as const;
+
 test("local development release is signed from the detected host and remains stable", () => {
   const root = mkdtempSync(join(tmpdir(), "mao-crossdesk-dev-release-"));
   try {
@@ -128,7 +135,7 @@ test("CrossDesk release stages signed runtime sidecars beside the main artifact"
       privateKeyEncoding: { type: "pkcs8", format: "pem" },
     });
     const manifest: HostRelease = {
-      component: "library", abi: "mao-computer-use-runtime/1", platform: process.platform, arch: process.arch === "arm64" ? "arm64" : process.arch === "ia32" ? "ia32" : "x64",
+      component: "library", abi: "mao-computer-use-runtime/1", mcu: testMcu, platform: process.platform, arch: process.arch === "arm64" ? "arm64" : process.arch === "ia32" ? "ia32" : "x64",
       version: "local-runtime", source: "0123456789012345678901234567890123456789", protocol: crossDeskProtocol,
       digest: digestBytes(mainBytes), size: mainBytes.length,
       runtime: [

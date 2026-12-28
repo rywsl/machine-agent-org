@@ -144,9 +144,17 @@ export function prepareLocalCrossDeskRelease(storageRoot: string, env: NodeJS.Pr
   const prior = previousEnvelope(envelopePath, publicKey);
   const hostUrl = pathToFileURL(host).href;
   const runtimeFingerprint = (value:HostRuntimeArtifact[]|undefined) => JSON.stringify(value ?? []);
+  const mcuFingerprint = (value:HostRelease["mcu"]|undefined) => JSON.stringify(value ?? null);
+  const devMcu: NonNullable<HostRelease["mcu"]> = {
+    version: "dev-unverified",
+    ortSha256: `sha256:${"0".repeat(64)}`,
+    modelSha256: `sha256:${"0".repeat(64)}`,
+    providers: ["CPUExecutionProvider"],
+  };
   const sameHost = prior?.manifest.digest === digest && prior.manifest.platform === platformName() && prior.manifest.arch === hostArch()
     && prior.manifest.channel !== undefined && Date.parse(prior.manifest.channel.expiresAt) > clock.now().getTime() && prior.url === hostUrl
-    && runtimeFingerprint(prior.manifest.runtime) === runtimeFingerprint(runtime);
+    && runtimeFingerprint(prior.manifest.runtime) === runtimeFingerprint(runtime)
+    && mcuFingerprint(prior.manifest.mcu) === mcuFingerprint(kind === "library" ? devMcu : undefined);
   const sequence = sameHost ? prior!.manifest.channel!.sequence : (prior?.manifest.channel?.sequence ?? 0) + 1;
   const manifest: HostRelease = sameHost ? prior!.manifest : {
     component: kind,
@@ -157,6 +165,7 @@ export function prepareLocalCrossDeskRelease(storageRoot: string, env: NodeJS.Pr
     protocol: crossDeskProtocol,
     digest,
     size: lstatSync(host).size,
+    ...(kind === "library" && { mcu: devMcu }),
     ...(runtime.length > 0 && {runtime}),
     ...(kind === "library" && { abi: "mao-computer-use-runtime/1" as const }),
     channel: { sequence, expiresAt: new Date(clock.now().getTime() + 365 * 24 * 60 * 60 * 1000).toISOString() },

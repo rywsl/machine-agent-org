@@ -135,8 +135,8 @@ test("desktop binds an opaque display inventory and attaches one display without
     await desktop.setDisplayExcluded("display-main",false,inventory.revision);
     expect(desktop.tab()).toMatchObject({title:"主显示器",desktop:true});
     await expect(desktop.frame()).resolves.toMatchObject({width:1,height:1});
-    expect(operations.map(item => item.op)).toEqual(["bind","list_displays","select_display","capture"]);
-    expect(operations[2]!.args).toMatchObject({displayKey:"display-main",displayRevision:"display-rev-1"});
+    expect(operations.map(item => item.op)).toEqual(["bind","list_displays","preview_display","select_display","capture"]);
+    expect(operations[3]!.args).toMatchObject({displayKey:"display-main",displayRevision:"display-rev-1"});
   } finally { await desktop.disable(); }
 });
 

@@ -133,8 +133,14 @@ export async function activePolicyProblems(api: API, root: string): Promise<stri
           if (fixtureRoots.some((prefix) => target.startsWith(prefix))) {
             problems.push(`${relativePath(root, file)}: 控制面禁止引入 ${entry.path}`);
           }
-        } else if (!builtIn.test(entry.path) || entry.path === "node:child_process") {
-          problems.push(`${relativePath(root, file)}: 控制面不允许依赖 ${entry.path}`);
+        } else {
+          // The MAO dynamic-library boundary is the one approved native FFI
+          // exception. Keep it confined to the release verifier and loader.
+          const crossDeskFfi = entry.path === "bun:ffi" &&
+            /backend[\\/]src[\\/]crossdesk-(?:library|release)\.ts$/.test(relativePath(root, file));
+          if (!builtIn.test(entry.path) && !crossDeskFfi || entry.path === "node:child_process") {
+            problems.push(`${relativePath(root, file)}: 控制面不允许依赖 ${entry.path}`);
+          }
         }
       }
       if (/\bshell\s*:\s*true\b|(?:^|[^\w.])(?:eval|Function)\s*\(/m.test(source)) {

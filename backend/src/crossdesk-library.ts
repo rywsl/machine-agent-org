@@ -1,5 +1,5 @@
-import { randomUUID } from "node:crypto";
 import { FactoryError } from "./legacy/errors";
+import { randomUuid } from "./legacy/foundation";
 
 const unavailable = () => new FactoryError("CROSSDESK_UNAVAILABLE", "此桌面连接已失效或未获授权");
 const maxReplyBytes = 96 * 1024 * 1024;
@@ -31,7 +31,7 @@ function parseReply(value: string): NativeDesktopReply {
 }
 
 /** Load the production MAO shared library through the stable C ABI. */
-export function startCrossDeskLibrary(path: string, sessionKey = randomUUID(), target = randomUUID()): NativeDesktopPipe {
+export function startCrossDeskLibrary(path: string, sessionKey = randomUuid(), target = randomUuid()): NativeDesktopPipe {
   let library: NativeLibrary | undefined;
   let handle: unknown;
   let closed = false;
@@ -80,9 +80,12 @@ export function startCrossDeskLibrary(path: string, sessionKey = randomUUID(), t
     if (!response) throw unavailable();
     let text: string;
     try { if (!readCString) throw unavailable(); text = readCString(response); }
-    catch { try { native.symbols.mao_crossdesk_free_response(response); } catch {} throw unavailable(); }
+    catch {
+      try { native.symbols.mao_crossdesk_free_response(response); } catch { /* The native buffer may already be released. */ }
+      throw unavailable();
+    }
     try { return parseReply(text); }
-    finally { try { native.symbols.mao_crossdesk_free_response(response); } catch {} }
+    finally { try { native.symbols.mao_crossdesk_free_response(response); } catch { /* The native buffer may already be released. */ } }
   };
 
   const close = async () => {
@@ -90,9 +93,9 @@ export function startCrossDeskLibrary(path: string, sessionKey = randomUUID(), t
     closing = (async () => {
       if (closed) return;
       closed = true;
-      try { if (handle && library) library.symbols.mao_crossdesk_destroy(handle); } catch {}
+      try { if (handle && library) library.symbols.mao_crossdesk_destroy(handle); } catch { /* The library may already have retired the handle. */ }
       handle = undefined;
-      try { library?.close(); } catch {}
+      try { library?.close(); } catch { /* Closing an already retired library is harmless. */ }
       library = undefined;
       resolveExit?.();
     })();

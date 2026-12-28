@@ -24,8 +24,7 @@ dist/
 
 node_modules/
 
-!frontend/dist/
-!frontend/dist/**
+/frontend/dist/
 .playwright-cli/
 .codex/
 apps/interactive-interface/.next/

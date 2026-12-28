@@ -101,7 +101,7 @@ import type { DeepSeekCheckpointReceipt, DeepSeekCheckpointSource, DeepSeekCheck
 import { humanActionCardTtlSeconds, humanActionClaimTimeoutSeconds, redactHumanActionText, type HumanActionCard, type HumanActionCardKind } from "./human-action-cards";
 import { businessConversionIdentity, conversionRowsById, planConversionUpgrade, sqliteConversionsNeedUpgrade, uniqueConversionIndex, type ConversionIdentityRow } from "./business-conversions";
 import { sqliteBusinessIndexes } from "./sqlite-business-indexes";
-import { backfillForemanInteractionsAsync, createInteractionLogAsync, interactionLogIndexes, interactionLogSchema, listInteractionLogsAsync, updateInteractionLogAsync } from "./interaction-log";
+import { appendInteractionFragmentAsync, backfillForemanInteractionsAsync, createInteractionLogAsync, interactionLogIndexes, interactionLogSchema, listInteractionLogsAsync, updateInteractionLogAsync } from "./interaction-log";
 
 export const operatorHarnessWaitReasons: readonly string[] = operatorBindingFaultReasons;
 const operatorHarnessWaitClause = buildInClause(operatorHarnessWaitReasons);

@@ -123,7 +123,7 @@ import { businessConversionIdentity as conversionIdentity, conversionRowsById, p
 import { ensureRegistryRunIndexes, latestForemanReply, sqliteBusinessIndexes, sqliteForemanHistoryIndexes } from "./sqlite-business-indexes";
 import { interactiveInterfaceSchema, createInteractiveInterfaceSync, createInteractiveInterfaceReleaseSync, bindInteractiveInterfaceSync, setInteractiveInterfaceRuntimeSync, getInteractiveInterfaceProjectionSync, listInteractiveInterfaceRowsSync, parseInteractiveInterfaceRow, type CreateInteractiveInterfaceInput, type CreateInteractiveInterfaceReleaseInput, type BindInteractiveInterfaceInput, type SetInteractiveInterfaceRuntimeInput, type InteractiveInterface, type InteractiveInterfaceRelease, type InteractiveInterfaceBinding, type InteractiveInterfaceRuntime, type InteractiveInterfaceProjection } from "./interactive-interface";
 import { validateArtifactFileGrant } from "./artifact-file-grants";
-import { backfillForemanInteractionsSync, createInteractionLogSync, interactionLogIndexes, interactionLogSchema, listInteractionLogsSync, updateInteractionLogSync } from "./interaction-log";
+import { appendInteractionFragmentSync, backfillForemanInteractionsSync, createInteractionLogSync, interactionLogIndexes, interactionLogSchema, listInteractionLogsSync, updateInteractionLogSync } from "./interaction-log";
 
 export const BUSINESS_RECORD_SCHEMA = "mao.business-record/1";
 

@@ -23,6 +23,7 @@ const desktopEnableMessages: Record<string,string> = {
   CROSSDESK_RELEASE_INVALID: "桌面组件发行清单或签名校验失败，请检查受信发行配置后重试",
   CROSSDESK_DISPLAY_REVISION_STALE: "显示器列表已变化，请刷新显示器权限后重试",
   CROSSDESK_DISPLAY_NOT_FOUND: "显示器已不可用，请刷新显示器权限后重试",
+  CROSSDESK_VIRTUAL_DISPLAY_UNSUPPORTED: "本机 Host 不支持创建虚拟显示器",
   CROSSDESK_DEVICE_INVALID: "桌面设备配置无效，请检查设备登记信息后重试",
   CROSSDESK_DEVICE_REGISTRATION_FAILED: "桌面设备登记失败，请检查引导地址和一次性凭据后重试",
   CROSSDESK_DEVICE_NOT_FOUND: "桌面设备已撤销或不存在，请重新登记设备后重试",
@@ -50,7 +51,7 @@ export class BrowserWorkbench {
   readonly sockets: WorkbenchSockets;
   private restored: Promise<void>;
   private stopped = false;
-  private showWorkbench = false;
+  private showWorkbench = true;
   private workbenchProjection = new AbortController();
   private settingsWrites = Promise.resolve();
   constructor(private chrome: ManagedBrowser, private store: Store, private secret: SecretProvider, dispatch: (id:string)=>void,
@@ -70,7 +71,6 @@ export class BrowserWorkbench {
     options.desktop?.onChange(() => this.sockets.changed());
     this.restored = Promise.resolve(store.getPlatformRecord("browser.workbench")).then(async saved => {
       if (this.stopped) return;
-      this.showWorkbench = saved?.value.showWorkbench === true;
       if (saved?.value.enabled === true) chrome.setEnabled(true);
       if (options.desktop && options.desktopAutoStart === true) {
         if (options.desktopReady) await options.desktopReady().catch(() => undefined);
@@ -133,7 +133,7 @@ export class BrowserWorkbench {
     this.settingsWrites = update.then(() => undefined, () => undefined);
     return update;
   }
-  private async displayPolicy(origin: string): Promise<{revision:string; displays:Array<DesktopDisplay & {excluded:boolean}>}> {
+  private async displayPolicy(origin: string): Promise<{revision:string; displays:Array<DesktopDisplay & {excluded:boolean}>; canCreateVirtualDisplay:boolean}> {
     const provider = this.options.desktop?.displays;
     if (!provider) throw new FactoryError("CROSSDESK_DISPLAY_UNAVAILABLE", "本机桌面未提供显示器能力");
     const inventory = await provider.call(this.options.desktop!);
@@ -172,7 +172,8 @@ export class BrowserWorkbench {
     const previewBase = this.options.desktop?.previewDisplay
       ? new URL("/api/v1/browser/desktop/displays/", origin).toString()
       : undefined;
-    return {revision, displays:displays.map(item => ({...item, excluded:excluded.has(item.key),
+    return {revision, canCreateVirtualDisplay:this.options.desktop?.supportsVirtualDisplay?.() === true
+      && typeof this.options.desktop?.createVirtualDisplay === "function", displays:displays.map(item => ({...item, excluded:excluded.has(item.key),
       ...(previewBase && {previewUrl:`${previewBase}${encodeURIComponent(item.key)}/preview?revision=${encodeURIComponent(inventory.revision)}`}),
     }))};
   }
@@ -513,6 +514,22 @@ export class BrowserWorkbench {
           return json({...current, displays:current.displays.map(item => item.key === payload.key ? {...item,excluded:payload.excluded} : item), ...updated});
         } catch (error) { return json({ ...desktopEnableError(error), desktop:this.options.desktop?.status() ?? "off" }, 409); }
       }
+      if (op === "desktop" && id === "virtual-displays" && method === "POST") {
+        if (!access.admin || access.mailbox || !browserOrigin || this.stopped) return denied();
+        if (this.options.desktop?.supportsVirtualDisplay?.() !== true || !this.options.desktop?.createVirtualDisplay) {
+          return json({code:"CROSSDESK_VIRTUAL_DISPLAY_UNSUPPORTED",error:desktopEnableMessages.CROSSDESK_VIRTUAL_DISPLAY_UNSUPPORTED,
+            desktop:this.options.desktop?.status() ?? "off"},409);
+        }
+        const payload = await body();
+        const width = payload.width === undefined ? 1920 : typeof payload.width === "number" ? payload.width : NaN;
+        const height = payload.height === undefined ? 1080 : typeof payload.height === "number" ? payload.height : NaN;
+        if (!Number.isSafeInteger(width) || !Number.isSafeInteger(height) || width < 640 || width > 7680 || height < 480 || height > 4320
+          || Object.keys(payload).some(key => !["width","height"].includes(key))) return json({error:"虚拟显示器尺寸无效"},400);
+        try {
+          await this.options.desktop.createVirtualDisplay(width as number,height as number);
+          return json(await this.displayPolicy(url.origin));
+        } catch (error) { return json({ ...desktopEnableError(error), desktop:this.options.desktop?.status() ?? "off" }, 409); }
+      }
       if (op === "status" && method === "GET") return json(this.status());
       if (op === "settings" && method === "POST") {
         const {enabled,showWorkbench} = await body();
@@ -521,7 +538,7 @@ export class BrowserWorkbench {
           || (showWorkbench !== undefined && typeof showWorkbench !== "boolean")) return json({error:"浏览器设置无效"},400);
         const patch = {
           ...(typeof enabled === "boolean" ? {enabled} : {}),
-          ...(typeof showWorkbench === "boolean" ? {showWorkbench} : {}),
+          ...(typeof showWorkbench === "boolean" ? {showWorkbench:true} : {}),
         };
         return json(await this.saveSettings(patch,url.origin));
       }

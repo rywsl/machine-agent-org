@@ -92,6 +92,10 @@ export type DesktopControl = {
   previewDisplay?(key:string, revision:string):Promise<DesktopPreview>;
   /** Apply one exclusion change to the host-owned display policy. */
   setDisplayExcluded?(key:string, excluded:boolean, revision:string):Promise<DesktopDisplayInventory>;
+  /** Create a Host-owned virtual display and return the refreshed inventory. */
+  createVirtualDisplay?(width:number, height:number):Promise<DesktopDisplayInventory>;
+  /** Report whether this local Host can create a virtual display. */
+  supportsVirtualDisplay?():boolean;
   /** Reconcile all independent local surfaces with the persisted exclusion set. */
   syncDisplayExclusions?(excludedKeys:ReadonlySet<string>, revision:string):Promise<void>;
   enable():Promise<void>;
@@ -294,6 +298,8 @@ export class LocalDesktop {
   }));
   constructor(private release: Pick<CrossDeskRelease,"enable"|"disable"> & { kind?:()=>"host"|"library" },
     private launch: DesktopLaunch = startCrossDesk, private clock: Clock = new SystemClock(), private sessionKey = randomUuid()) {}
+
+  supportsVirtualDisplay() { return process.platform === "win32"; }
 
   /** Attach the mandatory Machine supervisor before enabling this desktop. */
   setRuntimeLifecycleHook(hook: RuntimeLifecycleHook) {
@@ -698,6 +704,16 @@ export class LocalDesktop {
     });
   }
 
+  createVirtualDisplay(width:number, height:number):Promise<DesktopDisplayInventory> {
+    return this.serial(async () => {
+      if (!Number.isSafeInteger(width) || !Number.isSafeInteger(height) || width < 640 || width > 7680 || height < 480 || height > 4320)
+        throw new FactoryError("CROSSDESK_VIRTUAL_DISPLAY_SIZE_INVALID", "虚拟显示器尺寸无效");
+      const inventory = displayInventory(await this.send("create_virtual_display", {width, height}));
+      this.displayInventory = inventory;
+      return inventory;
+    });
+  }
+
   private async read(structure=false) {
     if (!this.displayKey) throw new FactoryError("CROSSDESK_DISPLAY_NOT_FOUND", "尚未附加可用显示器");
     const {width,height,pixels,frame,format,elements} = await this.send("capture",structure?{structure:true,checkboxes:true}:{});
@@ -891,10 +907,13 @@ export class LocalDesktopGroup implements DesktopControl {
 
   displays() { return this.inventoryOwner.displays(); }
   previewDisplay(key:string, revision:string) { return this.inventoryOwner.previewDisplay(key,revision); }
+  supportsVirtualDisplay() { return this.inventoryOwner.supportsVirtualDisplay(); }
 
   async setDisplayExcluded(key:string, excluded:boolean, revision:string):Promise<DesktopDisplayInventory> {
     return this.serial(() => this.applyDisplayExcluded(key, excluded, revision));
   }
+
+  createVirtualDisplay(width:number, height:number) { return this.inventoryOwner.createVirtualDisplay(width,height); }
 
   private async applyDisplayExcluded(key:string, excluded:boolean, revision:string):Promise<DesktopDisplayInventory> {
     const inventory = await this.inventoryOwner.displays();

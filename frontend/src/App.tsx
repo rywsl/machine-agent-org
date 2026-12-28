@@ -4811,7 +4811,7 @@ export function App(): ReactElement {
   const operatorReturnPage = useRef<Page>("dashboard");
   const [activeOperators, setActiveOperators] = useState<ActiveOperatorPage[]>([]);
   const browserPreferences = useBrowserPreferences();
-  const showBrowserWorkbench = !!(browserPreferences.status?.enabled && browserPreferences.status.showWorkbench)
+  const showBrowserWorkbench = !!browserPreferences.status?.enabled
     || browserPreferences.status?.desktop === "watch" || browserPreferences.status?.desktop === "paused";
   useEffect(() => {
     if (page === "browser" && browserPreferences.status && !(browserAuthorization ? browserPreferences.status.enabled : showBrowserWorkbench)) setPage(priorPage.current);

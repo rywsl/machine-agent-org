@@ -449,6 +449,7 @@
 `frontend/tests/browser-authorization.test.ts` 检查普通登录卡缺少活动页面时的操作提示、验证状态、九语授权页签及工作台错误提示。
 
 `frontend/tests/browser-workbench.test.tsx` 检查桌面启用错误码映射为可执行的 Machine 生命周期、发行配置或设备登记处理说明，并保留安全服务端错误提示。
+`frontend/tests/browser-visibility.test.ts` 检查内置浏览器启用后工作台默认可见，且设置页不再提供独立的「显示 Machine浏览」开关。
 
 `frontend/tests/api-network.test.ts` 检查 API 和事件流的网络异常本地化为本地服务提示、取消请求保持原语义，并报告离线状态。`frontend/tests/connection-status.test.ts` 检查看板使用实时连接状态，以及首屏和事件流失败时的离线映射。
 

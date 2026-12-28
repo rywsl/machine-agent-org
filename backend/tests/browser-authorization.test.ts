@@ -145,7 +145,7 @@ function fixture(send?: typeof fetch) {
   return { store, vault, tabs, dialogs, create, applied, base, native, chrome, closedTabs };
 }
 
-function displayDesktop(inventory: {revision:string; displays:Array<{key:string;label:string;kind:"physical"|"virtual";width:number;height:number}>}, withPreview = false) {
+function displayDesktop(inventory: {revision:string; displays:Array<{key:string;label:string;kind:"physical"|"virtual";width:number;height:number}>}, withPreview = false, withVirtual = false) {
   return {
     onChange() {}, status: () => "watch", tab: () => undefined, tabs: () => [], matches: () => false,
     controlStatus: () => "free", frame: async () => { throw new Error("unavailable"); },
@@ -157,6 +157,7 @@ function displayDesktop(inventory: {revision:string; displays:Array<{key:string;
       return {...inventory, displays: inventory.displays.map(item => item.key === key ? {...item, excluded} : item)} as never;
     },
     ...(withPreview ? {previewDisplay: async (key:string, revision:string) => ({width:1,height:1,pixels:new Uint8Array([1,2,3,0]),generation:"preview",displayKey:key,displayRevision:revision})} : {}),
+    ...(withVirtual ? {supportsVirtualDisplay: () => true} : {}),
   } satisfies DesktopControl;
 }
 
@@ -204,6 +205,37 @@ test("desktop display previews are bounded and read-only", async () => {
     expect(preview.status).toBe(200);
     expect(preview.headers.get("content-type")).toBe("image/bmp");
     expect([...new Uint8Array(await preview.arrayBuffer()).slice(0,2)]).toEqual([66,77]);
+  } finally { await workbench.close(); f.store.close(); }
+});
+
+test("desktop virtual display creation refreshes inventory and keeps the new display excluded", async () => {
+  const f = fixture();
+  let currentInventory = {revision:"display-rev-virtual-1",displays:[{key:"display-main",label:"主显示器",kind:"physical" as const,width:1920,height:1080}]};
+  let created = 0;
+  const desktop = Object.assign(displayDesktop(currentInventory, false, true), {
+    displays: async () => currentInventory,
+    createVirtualDisplay: async (width:number,height:number) => {
+      expect(width).toBe(1920);
+      expect(height).toBe(1080);
+      created++;
+      currentInventory = {revision:"display-rev-virtual-2",displays:[...currentInventory.displays,{key:"display-virtual",label:"CrossDesk Virtual",kind:"virtual" as const,width,height}]};
+      return currentInventory;
+    },
+  });
+  const hub = new DesktopSharingHub(); hub.add({id:"local",desktop});
+  const workbench = new BrowserWorkbench(f.chrome,f.store,f.vault,()=>{}, {localTest:true,desktop:hub});
+  const access: Parameters<BrowserWorkbench["handle"]>[1] = {admin:true,mailbox:false,canProject:()=>true};
+  try {
+    const listed = await workbench.handle(new Request(origin+"/api/v1/browser/desktop/displays",{headers:{origin}}),access);
+    expect(await listed.json()).toMatchObject({canCreateVirtualDisplay:true});
+    const createdResponse = await workbench.handle(new Request(origin+"/api/v1/browser/desktop/virtual-displays",{
+      method:"POST",headers:{origin,"content-type":"application/json"},body:JSON.stringify({width:1920,height:1080}),
+    }),access);
+    expect(createdResponse.status).toBe(200);
+    expect(created).toBe(1);
+    const createdBody = await createdResponse.json() as {revision:string; displays:Array<{key:string;kind:string;excluded:boolean}>};
+    expect(createdBody.revision).toBe("display-rev-virtual-2");
+    expect(createdBody.displays.some(item => item.key === "display-virtual" && item.kind === "virtual" && item.excluded)).toBe(true);
   } finally { await workbench.close(); f.store.close(); }
 });
 

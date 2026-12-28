@@ -375,13 +375,12 @@ test("TLS-terminating proxies can present tickets only from the configured publi
   } finally {sockets.close();}
 });
 
-test("the full workbench setting is independently persisted and suspends HTTP projection", async () => {
+test("the browser workbench is available by default and ignores the removed visibility toggle", async () => {
   const store = new SqliteStore(":memory:",":memory:");
   const origin = "http://localhost:8000";
   store.setPlatformRecord("browser.workbench",{ enabled:true, origin:"https://factory.example" });
   let chromeEnabled = false;
   let captureCount = 0;
-  let streamSignal: AbortSignal | undefined;
   const chrome = {
     status: () => ({ enabled:chromeEnabled,state:chromeEnabled ? "ready" : "disabled" }),
     setEnabled: (enabled:boolean) => { chromeEnabled = enabled; },
@@ -389,10 +388,7 @@ test("the full workbench setting is independently persisted and suspends HTTP pr
     close: () => Promise.resolve(),
     openTab: () => Promise.resolve(),
     capture: async () => { captureCount++; return {bytes:new Uint8Array([1,2]),width:1,height:2}; },
-    screencast: async (_account:string,_tab:string,_viewport:unknown,signal:AbortSignal) => {
-      streamSignal = signal;
-      return new ReadableStream({start(controller){signal.addEventListener("abort",()=>controller.close());}});
-    },
+    screencast: async () => new ReadableStream(),
   } as unknown as ManagedBrowser;
   const makeWorkbench = () => new BrowserWorkbench(chrome,store,{} as SecretProvider,()=>{});
   let workbench = makeWorkbench();
@@ -404,21 +400,16 @@ test("the full workbench setting is independently persisted and suspends HTTP pr
   const frame = "/accounts/account-one/tabs/tab-one/frame";
   const stream = "/accounts/account-one/tabs/tab-one/stream?width=640&height=480";
   try {
-    expect(await (await get("/status")).json()).toMatchObject({enabled:true,showWorkbench:false});
-    expect(await (await get(frame)).json()).toMatchObject({code:"BROWSER_WORKBENCH_HIDDEN"});
-    expect((await get(stream)).status).toBe(403);
-    expect(captureCount).toBe(0);
+    expect(await (await get("/status")).json()).toMatchObject({enabled:true,showWorkbench:true});
+    expect((await get(frame)).status).toBe(200);
+    expect((await get(stream)).status).toBe(200);
+    expect(captureCount).toBe(1);
     expect((await set({showWorkbench:"true"})).status).toBe(400);
     expect(await (await set({showWorkbench:true})).json()).toMatchObject({enabled:true,showWorkbench:true});
     expect(store.getPlatformRecord("browser.workbench")?.value.origin).toBe("https://factory.example");
     expect((await get(frame)).status).toBe(200);
-    const reader = (await get(stream)).body!.getReader();
-    const received = reader.read();
-    expect(streamSignal?.aborted).toBe(false);
-    expect(await (await set({showWorkbench:false})).json()).toMatchObject({enabled:true,showWorkbench:false});
-    expect(streamSignal?.aborted).toBe(true);
-    expect(await received).toMatchObject({done:true});
-    expect((await get(frame)).status).toBe(403);
+    expect(await (await set({showWorkbench:false})).json()).toMatchObject({enabled:true,showWorkbench:true});
+    expect((await get(frame)).status).toBe(200);
     await Promise.all([set({enabled:false}),set({showWorkbench:true})]);
     await workbench.close();
     workbench = makeWorkbench();

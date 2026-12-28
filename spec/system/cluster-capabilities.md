@@ -42,7 +42,7 @@
 7. `unknown` 写入必须通过 `/api/v1/capabilities/reconcile` 或 `/api/async/capabilities/reconcile` 完成。对账请求必须绑定原始 request、action、input digest、source generation、connection epoch、catalog digest 和 lifecycle 引用，并持久化原始租约围栏、reconciliation ID、evidence digest、reconciler ID 及最终回执。相同对账请求只回放同一回执，不同结论拒绝写入。`factory cluster reconcile` 提供 CLI 入口。对账要求投影仍为 active。进程在写入 `pending` 台账后崩溃时，后续对账会在原始租约仍有效期间返回 `CLUSTER_CAPABILITY_RECONCILIATION_PENDING`，待该租约过期或被新 epoch 围栏后将 `pending` 原子提升为 `unknown` 再校验回执，避免并发中的旧调用覆盖对账结果。投影已过期或撤销时旧 unknown 会继续保持不确定，是否由 sweep 生成失败终态或等待节点重连需要部署策略决定。
 8. 本阶段提供 AsyncStateDatabase 本地实现、双节点进程内 fixture 和多个真实 Bun 子进程的本机回环 HTTP harness。进程级 harness 使用独立 SQLite 根目录、独立 HTTP 端口，并验证 CrossDesk 桌面投影、默认观看、显式接管/交还、MCP 写租约、调用回执、生产 `startServer`/`startAsyncServer` 能力 relay、节点重启恢复、节点故障清理和旧来源代次 fencing。它是自包含的真实多 MAO 进程网络验收，仍不等同于跨物理主机公网部署。
 9. 目标节点使用 `ClusterCapabilityTargetDirectory` 维护 Machine、runtime 和 source 的进程内 provider 绑定。`register`、`replace` 和 `revoke` 均按完整投影身份围栏。替换会先安装新绑定，再关闭旧 provider，因此旧代次立即失败关闭。每次 `resolve` 都执行 ready callback，回调返回 false 或抛错时均失败关闭。
-10. Workbench 将本机和集群 CrossDesk surface 合并为同一组 desktop tabs。浏览器工作台默认只读，只有收到当前 generation 的显式 takeover challenge 才能写入，handback 后旧 token 立即失效。Windows、macOS 和 Linux 使用各自平台标题，桌面控制启用后即使浏览器工作台开关关闭也可通过 `/workspace` 读取桌面 tab。
+10. Workbench 将本机和集群 CrossDesk surface 合并为同一组 desktop tabs。内置浏览器启用后工作台默认显示，不再提供单独的显示开关。工作台默认只读，只有收到当前 generation 的显式 takeover challenge 才能写入，handback 后旧 token 立即失效。Windows、macOS 和 Linux 使用各自平台标题，桌面控制启用后可通过 `/workspace` 读取桌面 tab。
 
 ## 6. 错误
 

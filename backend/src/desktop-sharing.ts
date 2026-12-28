@@ -409,6 +409,17 @@ export class DesktopSharingHub implements DesktopControl {
     return local.desktop.setDisplayExcluded(key, excluded, revision);
   }
 
+  async createVirtualDisplay(width:number, height:number): Promise<DesktopDisplayInventory> {
+    const local = this.entries.get("local");
+    if (!local || !local.desktop.createVirtualDisplay) throw new Error("本机不支持创建虚拟显示器");
+    return local.desktop.createVirtualDisplay(width,height);
+  }
+
+  supportsVirtualDisplay() {
+    const local = this.entries.get("local");
+    return local?.desktop.supportsVirtualDisplay?.() === true;
+  }
+
   async syncDisplayExclusions(excludedKeys:ReadonlySet<string>, revision:string): Promise<void> {
     const local = this.entries.get("local");
     if (!local || !local.desktop.syncDisplayExclusions) return;

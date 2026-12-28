@@ -1,4 +1,4 @@
-import { LocalDesktop } from "./crossdesk-local";
+import { LocalDesktopGroup } from "./crossdesk-local";
 import { DesktopSharingHub, type RemoteDesktopRegistration } from "./desktop-sharing";
 import { CrossDeskDeviceRegistry } from "./crossdesk-device-registry";
 import { crossDeskDeviceApiPath, handleCrossDeskDeviceApi } from "./crossdesk-device-http";
@@ -470,7 +470,7 @@ export function createAsyncApp(options: AsyncBusinessAppOptions = {}): AsyncBusi
   const platformBackupRoot = resolve(options.env?.MAO_PLATFORM_BACKUP_ROOT ?? process.env.MAO_PLATFORM_BACKUP_ROOT ?? join(options.root ?? options.env?.FACTORY_ROOT ?? process.env.FACTORY_ROOT ?? ".factory", "platform-backups"));
   const desktopMachineId = resolveDesktopMachineId(env);
   let desktopLifecycleReady: Promise<void> | undefined;
-  const desktop = new LocalDesktop(hostRelease(asyncRoot,env,options.crossdeskRelease));
+  const desktop = new LocalDesktopGroup(hostRelease(asyncRoot,env,options.crossdeskRelease));
   // Revoke is terminal for this host projection. Tear down the local desktop
   // immediately so the workbench cannot keep a stale watch target alive.
   const onCrossDeskDeviceRevoked = () => {

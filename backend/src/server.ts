@@ -1,4 +1,4 @@
-import { LocalDesktop } from "./crossdesk-local";
+import { LocalDesktopGroup } from "./crossdesk-local";
 import { DesktopSharingHub, type RemoteDesktopRegistration } from "./desktop-sharing";
 import { CrossDeskDeviceRegistry } from "./crossdesk-device-registry";
 import { crossDeskDeviceApiPath, handleCrossDeskDeviceApi } from "./crossdesk-device-http";
@@ -602,7 +602,7 @@ export function createApp(options: BackendAppOptions = {}): BackendApp {
   });
   const clusterCapabilityResolver = options.clusterCapabilityResolver
     ?? ((projection: import("./capabilities/common").ClusterCapabilityProjectionRef) => management.resolveClusterCapabilityProjection(projection));
-  const desktop = new LocalDesktop(hostRelease(storageRoot,process.env,options.crossdeskRelease));
+  const desktop = new LocalDesktopGroup(hostRelease(storageRoot,process.env,options.crossdeskRelease));
   // A registry revoke is a terminal host condition. Stop the local CrossDesk
   // surface as soon as its device lease is rejected so a stale watch session
   // cannot remain selectable after the device disappeared from the cluster.

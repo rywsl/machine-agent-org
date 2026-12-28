@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { canonicalBytes, digestBytes, FakeClock } from "../src/legacy/foundation";
 import { CrossDeskRelease, crossDeskProtocol, type HostRelease } from "../src/crossdesk-release";
-import { LocalDesktop, desktopPlatformTitle, type DesktopCommand } from "../src/crossdesk-local";
+import { LocalDesktop, LocalDesktopGroup, desktopPlatformTitle, type DesktopCommand } from "../src/crossdesk-local";
 import { WorkbenchViewer } from "../src/browser-socket";
 import type { ManagedBrowser } from "../src/managed-browser";
 import type { BrowserAuthorizations } from "../src/browser-authorization";
@@ -135,6 +135,45 @@ test("desktop binds an opaque display inventory and attaches one display without
     expect(operations.map(item => item.op)).toEqual(["bind","list_displays","select_display","capture"]);
     expect(operations[2]!.args).toMatchObject({displayKey:"display-main",displayRevision:"display-rev-1"});
   } finally { await desktop.disable(); }
+});
+
+test("desktop group exposes independent tabs for every unexcluded display", async () => {
+  const inventory = {revision:"display-rev-2",displays:[
+    {key:"display-main",label:"主显示器",kind:"physical" as const,width:1920,height:1080},
+    {key:"display-aux",label:"辅助显示器",kind:"virtual" as const,width:1280,height:720},
+  ]};
+  let launches = 0;
+  const group = new LocalDesktopGroup({enable:async()=>"signed",disable(){}}, () => {
+    launches++;
+    let epoch = 1, frame = 0;
+    return {
+      send: async (op,args = {}) => {
+        if (op === "bind" || op === "list_displays") return {ok:true,epoch,mode:"display_inventory",targetScope:"display",displayRevision:inventory.revision,displays:inventory.displays};
+        if (op === "select_display") return {ok:true,epoch,targetScope:"display",displayKey:args.displayKey,displayRevision:args.displayRevision};
+        if (op === "capture") return {ok:true,epoch,width:1,height:1,pixels:"AQIDBA==",frame:++frame,format:"bgrx32"};
+        if (op === "pause") return {ok:true,epoch:++epoch};
+        throw new Error(`unexpected ${op}`);
+      },
+      exited:new Promise(()=>{}),
+      close:async()=>{},
+    };
+  });
+  group.setRuntimeLifecycleHook(async()=>{});
+  try {
+    await group.enable();
+    expect(launches).toBe(1);
+    expect(group.tabs()).toEqual([]);
+    await expect(group.displays()).resolves.toEqual(inventory);
+    await group.setDisplayExcluded("display-main",false,inventory.revision);
+    await group.setDisplayExcluded("display-aux",false,inventory.revision);
+    expect(launches).toBe(3);
+    expect(group.tabs()).toHaveLength(2);
+    const tabs = group.tabs();
+    expect(group.selectTab(tabs[0]!.accountId,tabs[0]!.id)).toBeDefined();
+    await expect(group.frame()).resolves.toMatchObject({width:1,height:1});
+    await group.setDisplayExcluded("display-main",true,inventory.revision);
+    expect(group.tabs()).toHaveLength(1);
+  } finally { await group.disable(); }
 });
 
 test("desktop lifecycle hook degrades when CrossDesk startup fails", async () => {

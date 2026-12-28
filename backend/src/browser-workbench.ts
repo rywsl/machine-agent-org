@@ -140,7 +140,10 @@ export class BrowserWorkbench {
     if (!inventory || typeof inventory.revision !== "string" || !inventory.revision.trim() || inventory.revision.length > 256 || !Array.isArray(inventory.displays)) {
       throw new FactoryError("CROSSDESK_DISPLAY_INVALID", "本机显示器清单无效");
     }
-    const displays = inventory.displays.filter(item => item && typeof item.key === "string" && item.key.length > 0 && item.key.length <= 192);
+    const displays = inventory.displays.filter(item => item && typeof item.key === "string" && item.key.trim().length > 0 && item.key.length <= 192 && !/[\r\n]/.test(item.key));
+    if (displays.length !== inventory.displays.length || new Set(displays.map(item => item.key)).size !== displays.length) {
+      throw new FactoryError("CROSSDESK_DISPLAY_INVALID", "本机显示器清单无效");
+    }
     const saved = await this.store.getPlatformRecord("browser.workbench");
     const priorExcluded = Array.isArray(saved?.value.desktopExcludedDisplays)
       ? saved!.value.desktopExcludedDisplays.filter((key): key is string => typeof key === "string") : [];
@@ -463,8 +466,8 @@ export class BrowserWorkbench {
       if (op === "desktop" && id === "exclusions" && method === "POST") {
         if (!access.admin || access.mailbox || !browserOrigin || this.stopped) return denied();
         const payload = await body();
-        if (typeof payload.revision !== "string" || !payload.revision.trim() || payload.revision.length > 256 ||
-            typeof payload.key !== "string" || !/^[A-Za-z0-9_.:-]{1,192}$/.test(payload.key) ||
+        if (typeof payload.revision !== "string" || !payload.revision.trim() || payload.revision.length > 256 || /[\r\n]/.test(payload.revision) ||
+            typeof payload.key !== "string" || !payload.key.trim() || payload.key.length > 192 || /[\r\n]/.test(payload.key) ||
             typeof payload.excluded !== "boolean" || Object.keys(payload).some(key => !["revision","key","excluded"].includes(key))) {
           return json({error:"显示器排除参数无效"},400);
         }

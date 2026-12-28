@@ -187,6 +187,7 @@ button.browser-switch:hover:enabled { box-shadow: var(--control-ring); }
 .browser-window button:disabled { opacity:.42; cursor:default; }
 .browser-dialog-readonly { position:absolute; inset:50% auto auto 50%; transform:translate(-50%,-50%); padding:18px; border-radius:12px; background:var(--bg-surface-strong); box-shadow:var(--shadow-sm); overflow-wrap:anywhere; max-height:50%; overflow:auto; width:min(85%,420px); }
 .desktop-setting { margin-top:10px; padding-top:12px; border-top:1px solid var(--border-subtle); }
+.desktop-setting-diagnostic { display:block; margin-top:4px; color:var(--text-secondary); font-family:ui-monospace,SFMono-Regular,Consolas,monospace; font-size:11px; overflow-wrap:anywhere; }
 .desktop-display-permissions { margin: 8px 0 0 52px; padding: 14px; border: 1px solid var(--border-subtle); border-radius: 12px; background: var(--bg-canvas); }
 .desktop-display-heading { display:flex; align-items:flex-start; justify-content:space-between; gap:12px; margin-bottom:12px; }
 .desktop-display-heading strong,.desktop-display-heading small { display:block; }

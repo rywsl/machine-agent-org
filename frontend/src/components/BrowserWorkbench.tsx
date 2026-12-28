@@ -10,18 +10,21 @@ import type { ContextReference } from "../types";
 import "./browser-workbench.css";
 
 const message = (reason: unknown) => reason instanceof Error ? reason.message : tr(documentLocale(), "操作未完成");
-export type DesktopFailure = {code?: string; message: string};
+export type DesktopFailure = {code?: string; message: string; diagnostic?: string};
 export function desktopFailure(reason: unknown, locale: ReturnType<typeof useLocale>): DesktopFailure {
   const payload = reason instanceof ApiError && reason.payload && typeof reason.payload === "object" && !Array.isArray(reason.payload)
     ? reason.payload as Record<string, unknown> : undefined;
   const code = typeof payload?.code === "string" ? payload.code : undefined;
+  const diagnostic = payload?.diagnostic && typeof payload.diagnostic === "object" && !Array.isArray(payload.diagnostic)
+    && typeof (payload.diagnostic as Record<string, unknown>).hostError === "string"
+    ? `Host: ${String((payload.diagnostic as Record<string, unknown>).hostError).slice(0, 256)}` : undefined;
   if (code === "MACHINE_RUNTIME_LIFECYCLE_REQUIRED") return {code, message: tr(locale, "桌面 Machine 生命周期未就绪，请先登记并启用 desktop Machine 后重试")};
   if (code === "CROSSDESK_RELEASE_INVALID") return {code, message: tr(locale, "桌面组件发行清单或签名无效，请检查受信发行配置后重试")};
   if (code === "CROSSDESK_DEVICE_INVALID" || code === "CROSSDESK_DEVICE_REGISTRATION_FAILED" || code === "CROSSDESK_DEVICE_NOT_FOUND"
     || code === "CROSSDESK_DEVICE_HEARTBEAT_FAILED" || code === "CROSSDESK_MACHINE_BINDING_CONFLICT") {
     return {code, message: tr(locale, "桌面设备登记或 Machine 绑定失败，请检查设备配置后重试")};
   }
-  return {code, message: payload && typeof payload.error === "string" ? payload.error : message(reason)};
+  return {code, message: payload && typeof payload.error === "string" ? payload.error : message(reason), diagnostic};
 }
 export const BrowserNavigation = createContext<(authorizationId?: string) => void>(() => {});
 export function MonitorIcon() { return <span aria-hidden="true" className="browser-monitor-icon" />; }
@@ -148,6 +151,7 @@ function DesktopSetting({connection}:{connection:ReturnType<typeof useWorkbench>
           : state === "connecting" ? tr(locale,"正在启动桌面 Host")
           : enabled ? tr(locale,"桌面控制已开启。MAO Web 可预览显示器，只有允许 MCU 使用的显示器才会提供给 Agent")
           : tr(locale,"开启后可在 MAO Web 预览显示器，并管理 MCU 可使用的显示器范围")}
+        {currentFailure?.diagnostic && <small className="desktop-setting-diagnostic" role="alert">{currentFailure.diagnostic}</small>}
       </small></div>
       {currentFailure && <button className="secondary-button" type="button" disabled={busy} onClick={()=>void retry()}>{t(locale,"recycleRetry")}</button>}
       <button className="browser-switch" type="button" role="switch" disabled={busy} aria-checked={enabled}

@@ -19,6 +19,18 @@ export type NativeDesktopPipe = {
   setApplicationProvider?: (handler: (request: Record<string, unknown>) => Promise<Record<string, unknown>>) => void;
 };
 
+/** Convert a bounded Host diagnostic into the MAO stable error-code space. */
+export function crossDeskHostErrorCode(raw: string): string {
+  const token = raw.trim().split(":", 1)[0].replace(/[^A-Za-z0-9]+/g, "_").toUpperCase();
+  if (!token) return "CROSSDESK_UNAVAILABLE";
+  return `CROSSDESK_${token}`.slice(0, 96);
+}
+
+export function crossDeskHostError(raw: unknown): FactoryError {
+  const value = typeof raw === "string" && raw.trim() ? raw.trim().slice(0, 256) : "host_operation_failed";
+  return new FactoryError(crossDeskHostErrorCode(value), value, {hostError:value});
+}
+
 function parseReply(value: string): NativeDesktopReply {
   if (typeof value !== "string" || value.length === 0 || value.length > maxReplyBytes) throw unavailable();
   let parsed: unknown;
@@ -109,7 +121,9 @@ export function startCrossDeskLibrary(path: string, sessionKey = randomUuid(), t
         const reply = await request({ ...args, session: sessionKey, target, op });
         if (!reply.ok) {
           const code = typeof reply.code === "string" && /^[A-Z0-9_]{1,96}$/.test(reply.code) ? reply.code : undefined;
-          throw code ? new FactoryError(code, typeof reply.error === "string" ? reply.error : code) : unavailable();
+          throw code
+            ? new FactoryError(code, typeof reply.error === "string" ? reply.error : code)
+            : crossDeskHostError(reply.error);
         }
         return reply;
       });

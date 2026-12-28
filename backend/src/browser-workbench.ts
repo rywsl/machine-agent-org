@@ -24,6 +24,24 @@ const desktopEnableMessages: Record<string,string> = {
   CROSSDESK_DISPLAY_REVISION_STALE: "显示器列表已变化，请刷新显示器权限后重试",
   CROSSDESK_DISPLAY_NOT_FOUND: "显示器已不可用，请刷新显示器权限后重试",
   CROSSDESK_VIRTUAL_DISPLAY_UNSUPPORTED: "本机 Host 不支持创建虚拟显示器",
+  CROSSDESK_VIRTUAL_DISPLAY_FAILED: "虚拟显示器创建失败，请检查 CrossDesk VDD 驱动和本机权限",
+  CROSSDESK_VIRTUAL_DISPLAY_NOT_VISIBLE: "虚拟显示器已创建，但 Windows 尚未发现它，请稍后刷新显示器清单",
+  CROSSDESK_VDD_PACKAGE_MISSING: "缺少 CrossDesk VDD 驱动包，请重新安装或重新准备桌面组件",
+  CROSSDESK_VDD_UNSUPPORTED_ARCHITECTURE: "当前 Windows 架构没有可用的 CrossDesk VDD 驱动包",
+  CROSSDESK_VDD_SETUP_BUSY: "CrossDesk VDD 正在被其他安装或桌面会话占用，请稍后重试",
+  CROSSDESK_VDD_QUERY_FAILED: "无法查询 CrossDesk VDD 驱动状态，请检查管理员权限和系统设备服务",
+  CROSSDESK_VDD_STAGE_FAILED: "CrossDesk VDD 驱动暂存失败，请使用管理员权限重新准备组件",
+  CROSSDESK_VDD_PACKAGE_NOT_STAGED: "CrossDesk VDD 驱动没有完成暂存，请重新准备桌面组件",
+  CROSSDESK_VDD_RESTART_REQUIRED: "CrossDesk VDD 需要重启 Windows 后才能创建虚拟显示器",
+  CROSSDESK_VDD_CREATE_FAILED: "Windows 无法创建设备形式的 CrossDesk VDD 显示器",
+  CROSSDESK_VDD_ENUMERATION_FAILED: "Windows 没有完成 CrossDesk VDD 显示器枚举",
+  CROSSDESK_VDD_ENUMERATION_TIMEOUT: "等待 Windows 枚举 CrossDesk VDD 显示器超时",
+  CROSSDESK_VDD_MONITOR_NOT_ATTACHED: "CrossDesk VDD 已响应，但没有附加到当前桌面",
+  CROSSDESK_VDD_DEVICE_BUSY: "CrossDesk VDD 设备正在使用中，请关闭其他桌面会话后重试",
+  CROSSDESK_VDD_OWNER_UNAVAILABLE: "CrossDesk VDD 所有者进程不可用",
+  CROSSDESK_VDD_BROKER_TIMEOUT: "等待 CrossDesk VDD broker 超时",
+  CROSSDESK_VDD_ACQUIRE_FAILED: "CrossDesk VDD 没有完成虚拟显示器准备",
+  CROSSDESK_VDD_ELEVATION_FAILED: "CrossDesk VDD 提权进程启动失败，请检查桌面组件是否完整安装",
   CROSSDESK_DEVICE_INVALID: "桌面设备配置无效，请检查设备登记信息后重试",
   CROSSDESK_DEVICE_REGISTRATION_FAILED: "桌面设备登记失败，请检查引导地址和一次性凭据后重试",
   CROSSDESK_DEVICE_NOT_FOUND: "桌面设备已撤销或不存在，请重新登记设备后重试",
@@ -31,9 +49,14 @@ const desktopEnableMessages: Record<string,string> = {
   CROSSDESK_MACHINE_BINDING_CONFLICT: "桌面设备与当前 Machine 不匹配，请检查 Machine 绑定后重试",
   CROSSDESK_UNAVAILABLE: "桌面组件无法启动，请检查本机授权、组件来源和运行日志后重试",
 };
-const desktopEnableError = (error: unknown) => {
+const desktopEnableError = (error: unknown, operation?: string) => {
   const code = error instanceof FactoryError && /^[A-Z0-9_]{1,96}$/.test(error.code) ? error.code : "CROSSDESK_UNAVAILABLE";
-  return {code, error: desktopEnableMessages[code] ?? desktopEnableMessages.CROSSDESK_UNAVAILABLE};
+  const hostError = error instanceof FactoryError && typeof error.detail.hostError === "string" ? error.detail.hostError : undefined;
+  if (operation && (code.startsWith("CROSSDESK_VIRTUAL_DISPLAY_") || code.startsWith("CROSSDESK_VDD_") || hostError)) {
+    console.error("CrossDesk desktop operation failed", {operation, code, hostError});
+  }
+  return {code, error: desktopEnableMessages[code] ?? desktopEnableMessages.CROSSDESK_UNAVAILABLE,
+    ...(hostError && {diagnostic:{operation:operation ?? "desktop", hostError}})};
 };
 export const browserCallbackPath = "/api/v1/browser/oauth/callback";
 export const browserStreamPath = /^\/api\/(?:v1|async)\/browser\/accounts\/[^/]+\/tabs\/[^/]+\/stream$/;
@@ -528,7 +551,7 @@ export class BrowserWorkbench {
         try {
           await this.options.desktop.createVirtualDisplay(width as number,height as number);
           return json(await this.displayPolicy(url.origin));
-        } catch (error) { return json({ ...desktopEnableError(error), desktop:this.options.desktop?.status() ?? "off" }, 409); }
+        } catch (error) { return json({ ...desktopEnableError(error, "create_virtual_display"), desktop:this.options.desktop?.status() ?? "off" }, 409); }
       }
       if (op === "status" && method === "GET") return json(this.status());
       if (op === "settings" && method === "POST") {

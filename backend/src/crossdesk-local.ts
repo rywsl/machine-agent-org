@@ -1,7 +1,7 @@
 import { digestBytes, randomUuid, SystemClock, type Clock } from "./legacy/foundation";
 import { FactoryError } from "./legacy/errors";
 import { crossDeskProtocol, type CrossDeskRelease } from "./crossdesk-release";
-import { startCrossDeskLibrary, type NativeDesktopPipe } from "./crossdesk-library";
+import { crossDeskHostError, startCrossDeskLibrary, type NativeDesktopPipe } from "./crossdesk-library";
 import type { BrowserInput } from "./managed-browser";
 import { CrossDeskApplicationCatalog } from "./crossdesk-application-catalog";
 import type { Action, Obj, Provider } from "./capabilities/common";
@@ -143,8 +143,12 @@ type DeviceLease = Pick<import("./crossdesk-device-lease").CrossDeskDeviceLease,
 export function startCrossDesk(executable:string, sessionKey = randomUuid()): Pipe {
   const env: Record<string,string> = {};
   for (const key of ["SystemRoot","WINDIR","TMP","TEMP"]) if (process.env[key]) env[key] = process.env[key]!;
-  const child = Bun.spawn([executable],{stdin:"pipe",stdout:"pipe",stderr:"ignore",env,
+  const child = Bun.spawn([executable],{stdin:"pipe",stdout:"pipe",stderr:"pipe",env,
     ...(process.platform==="win32" && {windowsHide:true})});
+  if (child.stderr) void new Response(child.stderr).text().then(text => {
+    const detail = text.trim().slice(-4096);
+    if (detail) console.error("CrossDesk Host stderr", detail);
+  }).catch(() => undefined);
   const reader = child.stdout.getReader();
   const session = sessionKey;
   const target = randomUuid();
@@ -218,7 +222,7 @@ export function startCrossDesk(executable:string, sessionKey = randomUuid()): Pi
       if (!result.ok) {
         const code = typeof result.code === "string" && /^[A-Z0-9_]{1,96}$/.test(result.code) ? result.code : undefined;
         if (code) throw new FactoryError(code, typeof result.error === "string" ? result.error : code);
-        throw unavailable();
+        throw crossDeskHostError(result.error);
       }
       if (!Number.isSafeInteger(result.epoch)) throw unavailable();
       return result;
@@ -630,7 +634,8 @@ export class LocalDesktop {
       this.epoch = reply.epoch;
       return reply;
     } catch (error) {
-      const displayFailure = error instanceof FactoryError && error.code.startsWith("CROSSDESK_DISPLAY_");
+      const displayFailure = error instanceof FactoryError &&
+        (error.code.startsWith("CROSSDESK_DISPLAY_") || error.code.startsWith("CROSSDESK_VIRTUAL_DISPLAY_") || error.code.startsWith("CROSSDESK_VDD_"));
       if (pipe === this.pipe && !displayFailure) void this.disable(true);
       throw error instanceof FactoryError ? error : unavailable();
     }

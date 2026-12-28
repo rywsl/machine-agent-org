@@ -239,6 +239,29 @@ test("desktop virtual display creation refreshes inventory and keeps the new dis
   } finally { await workbench.close(); f.store.close(); }
 });
 
+test("desktop virtual display failures preserve the Host diagnostic without stopping desktop control", async () => {
+  const f = fixture();
+  const desktop = Object.assign(displayDesktop({revision:"display-rev-failure",displays:[{key:"display-main",label:"主显示器",kind:"physical",width:1920,height:1080}]}, false, true), {
+    createVirtualDisplay: async () => {
+      throw new FactoryError("CROSSDESK_VDD_ELEVATION_FAILED", "vdd_elevation_failed:2", {hostError:"vdd_elevation_failed:2"});
+    },
+  });
+  const hub = new DesktopSharingHub(); hub.add({id:"local",desktop});
+  const workbench = new BrowserWorkbench(f.chrome,f.store,f.vault,()=>{}, {localTest:true,desktop:hub});
+  const access: Parameters<BrowserWorkbench["handle"]>[1] = {admin:true,mailbox:false,canProject:()=>true};
+  try {
+    const response = await workbench.handle(new Request(origin+"/api/v1/browser/desktop/virtual-displays",{
+      method:"POST",headers:{origin,"content-type":"application/json"},body:JSON.stringify({width:1920,height:1080}),
+    }),access);
+    expect(response.status).toBe(409);
+    expect(await response.json()).toMatchObject({
+      code:"CROSSDESK_VDD_ELEVATION_FAILED",
+      diagnostic:{operation:"create_virtual_display",hostError:"vdd_elevation_failed:2"},
+      desktop:"watch",
+    });
+  } finally { await workbench.close(); f.store.close(); }
+});
+
 test("desktop enable returns a safe setup code and current failed status", async () => {
   const f = fixture();
   const desktop = {

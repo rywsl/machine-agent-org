@@ -26,6 +26,19 @@ test("desktop setup errors keep the safe server message for unknown codes", () =
   });
 });
 
+test("virtual display failures preserve the Host diagnostic and keep the desktop error actionable", () => {
+  const failure = desktopFailure(new ApiError("raw", 409, {
+    code: "CROSSDESK_VDD_PACKAGE_MISSING",
+    error: "缺少 CrossDesk VDD 驱动包，请重新安装或重新准备桌面组件",
+    diagnostic: {operation:"create_virtual_display",hostError:"vdd_package_missing"},
+  }), "zh-CN");
+  expect(failure).toEqual({
+    code: "CROSSDESK_VDD_PACKAGE_MISSING",
+    message: "缺少 CrossDesk VDD 驱动包，请重新安装或重新准备桌面组件",
+    diagnostic: "Host: vdd_package_missing",
+  });
+});
+
 test("Agent-created browser tabs keep the user close control disabled", () => {
   const source = readFileSync(join(import.meta.dir, "../src/components/BrowserWorkbench.tsx"), "utf8");
   expect(source).toContain('t.createdBy === "agent"');

@@ -1,5 +1,6 @@
 import type { AsyncStateDatabase, StateDatabase } from "./state-database";
 import type { SqlDialect } from "./sql";
+import { listInteractionChildrenAsync, listInteractionChildrenSync } from "./interaction-log";
 
 type Db = StateDatabase | AsyncStateDatabase;
 
@@ -27,7 +28,14 @@ type InteractionRow = {
 const rowObject = (value: unknown): Record<string, unknown> =>
   value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
 
-function record(row: InteractionRow): InteractionLogRecord {
+type InteractionChildren = {
+  fragments: Array<Record<string, unknown>>;
+  operations: Array<Record<string, unknown>>;
+};
+
+const emptyChildren = (): InteractionChildren => ({ fragments: [], operations: [] });
+
+function record(row: InteractionRow, children: InteractionChildren = emptyChildren()): InteractionLogRecord {
   const firstSeq = row.first_seq == null ? undefined : Number(row.first_seq);
   const lastSeq = row.last_seq == null ? undefined : Number(row.last_seq);
   const data: Record<string, unknown> = {
@@ -50,6 +58,8 @@ function record(row: InteractionRow): InteractionLogRecord {
     error: row.error ?? undefined,
     chunkCount: Number(row.chunk_count ?? 0),
     rawEventCount: Number(row.raw_event_count ?? 0),
+    fragments: children.fragments,
+    operations: children.operations,
     legacyInferred: Boolean(row.legacy_inferred),
     startedAt: row.started_at,
     completedAt: row.completed_at ?? undefined,
@@ -58,6 +68,60 @@ function record(row: InteractionRow): InteractionLogRecord {
   };
   for (const key of Object.keys(data)) if (data[key] === undefined) delete data[key];
   return { id: row.id, recordType: "interaction", kind: "conversation.interaction", seq: lastSeq, firstSeq, lastSeq, at: row.started_at, data };
+}
+
+function childrenSync(db: StateDatabase, interactionId: string): InteractionChildren {
+  try {
+    const children = listInteractionChildrenSync(db, interactionId);
+    return {
+      fragments: children.fragments.map(fragment => ({
+        id: fragment.id, kind: fragment.kind, ordinal: fragment.ordinal,
+        ...(fragment.streamId ? { streamId: fragment.streamId } : {}),
+        ...(fragment.text !== undefined ? { text: fragment.text } : {}),
+        ...(fragment.sourceEventId ? { sourceEventId: fragment.sourceEventId } : {}),
+        at: fragment.createdAt, ...(Object.keys(fragment.payload).length ? { payload: fragment.payload } : {}),
+      })),
+      operations: children.operations.map(operation => ({
+        id: operation.id, kind: operation.kind, status: operation.status,
+        ...(operation.operationId ? { operationId: operation.operationId } : {}),
+        ...(operation.name ? { name: operation.name } : {}),
+        ...(operation.input !== undefined ? { input: operation.input } : {}),
+        ...(operation.output !== undefined ? { output: operation.output } : {}),
+        ...(operation.error ? { error: operation.error } : {}),
+        ...(operation.startedAt ? { startedAt: operation.startedAt } : {}),
+        ...(operation.completedAt ? { completedAt: operation.completedAt } : {}),
+      })),
+    };
+  } catch {
+    return emptyChildren();
+  }
+}
+
+async function childrenAsync(db: AsyncStateDatabase, interactionId: string): Promise<InteractionChildren> {
+  try {
+    const children = await listInteractionChildrenAsync(db, interactionId);
+    return {
+      fragments: children.fragments.map(fragment => ({
+        id: fragment.id, kind: fragment.kind, ordinal: fragment.ordinal,
+        ...(fragment.streamId ? { streamId: fragment.streamId } : {}),
+        ...(fragment.text !== undefined ? { text: fragment.text } : {}),
+        ...(fragment.sourceEventId ? { sourceEventId: fragment.sourceEventId } : {}),
+        at: fragment.createdAt, ...(Object.keys(fragment.payload).length ? { payload: fragment.payload } : {}),
+      })),
+      operations: children.operations.map(operation => ({
+        id: operation.id, kind: operation.kind, status: operation.status,
+        ...(operation.operationId ? { operationId: operation.operationId } : {}),
+        ...(operation.name ? { name: operation.name } : {}),
+        ...(operation.input !== undefined ? { input: operation.input } : {}),
+        ...(operation.output !== undefined ? { output: operation.output } : {}),
+        ...(operation.error ? { error: operation.error } : {}),
+        ...(operation.startedAt ? { startedAt: operation.startedAt } : {}),
+        ...(operation.completedAt ? { completedAt: operation.completedAt } : {}),
+      })),
+    };
+  } catch {
+    return emptyChildren();
+  }
 }
 
 function orderAndFilter(items: InteractionLogRecord[], category: string) {
@@ -110,7 +174,7 @@ export function readInteractionLogPage(db: StateDatabase, limit: number, before?
   } catch {
     rows = db.query<InteractionRow>(`SELECT * FROM interaction_logs l ${where} ORDER BY l.created_at DESC,l.id DESC LIMIT ?`).all(...args, bounded + 1);
   }
-  const all = orderAndFilter(rows.map(record), category);
+  const all = orderAndFilter(rows.map(row => record(row, childrenSync(db, row.id))), category);
   const page = all.slice(0, bounded);
   return { items: page, olderCursor: all.length > bounded ? String(page.at(-1)?.lastSeq ?? 0) : null, newerCursor: null };
 }
@@ -126,7 +190,7 @@ export async function readInteractionLogPageAsync(db: AsyncStateDatabase, limit:
   } catch {
     rows = await db.query<InteractionRow>(`SELECT * FROM interaction_logs l ${where} ORDER BY l.created_at DESC,l.id DESC LIMIT ?`).all(...args, bounded + 1);
   }
-  const all = orderAndFilter(rows.map(record), category);
+  const all = orderAndFilter(await Promise.all(rows.map(async row => record(row, await childrenAsync(db, row.id)))), category);
   const page = all.slice(0, bounded);
   return { items: page, olderCursor: all.length > bounded ? String(page.at(-1)?.lastSeq ?? 0) : null, newerCursor: null };
 }

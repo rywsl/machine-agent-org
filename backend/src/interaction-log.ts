@@ -413,11 +413,22 @@ export async function getInteractionLogAsync(db: AsyncStateDatabase, id: string)
   const row = await db.query<InteractionLogRow>("SELECT * FROM interaction_logs WHERE id=?").get(id); return row ? interactionLogFromRow(row) : undefined;
 }
 
-export type InteractionLogListOptions = { limit?: number; before?: string; conversationId?: string; turnId?: string; status?: string; kind?: string };
+export type InteractionLogListOptions = {
+  limit?: number;
+  before?: string;
+  conversationId?: string;
+  turnId?: string;
+  runId?: string;
+  unitRunId?: string;
+  status?: string;
+  kind?: string;
+};
 const listSql = (options: InteractionLogListOptions) => {
   const where: string[] = []; const params: unknown[] = [];
   if (options.conversationId) { where.push("conversation_id=?"); params.push(options.conversationId); }
   if (options.turnId) { where.push("turn_id=?"); params.push(options.turnId); }
+  if (options.runId) { where.push("run_id=?"); params.push(options.runId); }
+  if (options.unitRunId) { where.push("unit_run_id=?"); params.push(options.unitRunId); }
   if (options.status) { where.push("status=?"); params.push(options.status); }
   if (options.kind) { where.push("kind=?"); params.push(options.kind); }
   if (options.before) { where.push("(created_at,id)<(?,?)"); params.push(options.before, options.before); }

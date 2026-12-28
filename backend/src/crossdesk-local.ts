@@ -32,7 +32,7 @@ export function normalizeControlGeometry(elements: unknown, width: number, heigh
   return controls;
 }
 export type CheckboxEnable={type:"enable_checkbox";box:[number,number,number,number]};
-type Reply = { status?:string; mode?:string; targetScope?:string; displayKey?:string; displayRevision?:string; displays?:unknown;
+type Reply = { status?:string; mode?:string; targetScope?:string; displayKey?:unknown; displayRevision?:unknown; displays?:unknown;
   code?:string; error?:string;
   elements?:unknown; ok:boolean; epoch:number; writer?:string; frame?:number; format?:string; width?:number; height?:number; pixels?:string };
 export type DesktopFrame = { elements?:ControlGeometry[]; width:number; height:number; frame:number; pixels:Uint8Array; generation:string };
@@ -642,8 +642,9 @@ export class LocalDesktop {
       if (!inventory.displays.some(item => item.key === key)) throw new FactoryError("CROSSDESK_DISPLAY_NOT_FOUND", "显示器已不可用，请刷新显示器权限后重试");
       const reply = await this.send("preview_display",{displayKey:key,displayRevision:revision});
       const width = reply.width, height = reply.height;
-      if (reply.mode !== "display_preview" || reply.targetScope !== "display" || reply.displayKey !== key
-        || reply.displayRevision !== revision || reply.format !== "bgrx32" || typeof width !== "number" || !Number.isSafeInteger(width)
+      if (reply.mode !== "display_preview" || reply.targetScope !== "display" || typeof reply.displayKey !== "string"
+        || reply.displayKey !== key || typeof reply.displayRevision !== "string" || reply.displayRevision !== revision
+        || reply.format !== "bgrx32" || typeof width !== "number" || !Number.isSafeInteger(width)
         || typeof height !== "number" || !Number.isSafeInteger(height) || width < 1 || height < 1 || width * height > 16_777_216
         || typeof reply.pixels !== "string") throw new FactoryError("CROSSDESK_DISPLAY_INVALID", "本机显示器预览无效");
       const pixels = Buffer.from(reply.pixels,"base64");
@@ -684,7 +685,8 @@ export class LocalDesktop {
         return inventory;
       }
       const reply = await this.send("select_display",{displayKey:key,displayRevision:revision});
-      if (reply.targetScope !== "display" || reply.displayKey !== key || reply.displayRevision !== revision)
+      if (reply.targetScope !== "display" || typeof reply.displayKey !== "string" || reply.displayKey !== key
+        || typeof reply.displayRevision !== "string" || reply.displayRevision !== revision)
         throw new FactoryError("CROSSDESK_DISPLAY_REVISION_STALE", "显示器列表已变化，请刷新显示器权限后重试");
       this.displayKey = key;
       this.displayLabel = display.label;

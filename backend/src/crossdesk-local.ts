@@ -1,6 +1,7 @@
 import { digestBytes, randomUuid, SystemClock, type Clock } from "./legacy/foundation";
 import { FactoryError } from "./legacy/errors";
 import { crossDeskProtocol, type CrossDeskRelease } from "./crossdesk-release";
+import { startCrossDeskLibrary, type NativeDesktopPipe } from "./crossdesk-library";
 import type { BrowserInput } from "./managed-browser";
 import { CrossDeskApplicationCatalog } from "./crossdesk-application-catalog";
 import type { Action, Obj, Provider } from "./capabilities/common";
@@ -291,7 +292,7 @@ export class LocalDesktop {
     if (this.mode !== "watch" || this.handoff || this.token || this.agent) throw unavailable();
     return await this.send(op, args) as unknown as Record<string, unknown>;
   }));
-  constructor(private release: Pick<CrossDeskRelease,"enable"|"disable">,
+  constructor(private release: Pick<CrossDeskRelease,"enable"|"disable"> & { kind?:()=>"host"|"library" },
     private launch: DesktopLaunch = startCrossDesk, private clock: Clock = new SystemClock(), private sessionKey = randomUuid()) {}
 
   /** Attach the mandatory Machine supervisor before enabling this desktop. */
@@ -542,7 +543,9 @@ export class LocalDesktop {
       await lifecycleHook("start");
       const path = await this.release.enable();
       if (this.generation !== generation) throw unavailable();
-      const pipe = this.pipe = this.launch(path, this.sessionKey);
+      const pipe = this.pipe = this.release.kind?.() === "library"
+        ? startCrossDeskLibrary(path, this.sessionKey) as unknown as Pipe
+        : this.launch(path, this.sessionKey);
       pipe.setApplicationProvider?.((request) => this.applicationProviderRequest(request));
       void pipe.exited.finally(() => { if (this.pipe === pipe) void this.disable(true); });
       const bound = await pipe.send("bind",{protocol:crossDeskProtocol,human:true,agent:this.agentAllowed});
@@ -813,7 +816,7 @@ export class LocalDesktopGroup implements DesktopControl {
       String(args.applicationGeneration),typeof args.requestId === "string" ? args.requestId : undefined)};
   });
 
-  constructor(private readonly release: Pick<CrossDeskRelease,"enable"|"disable">,
+  constructor(private readonly release: Pick<CrossDeskRelease,"enable"|"disable"> & { kind?:()=>"host"|"library" },
     private readonly launch = startCrossDesk, private readonly clock: Clock = new SystemClock()) {
     this.inventoryOwner = new LocalDesktop(release,launch,clock,this.sessionKey);
     this.inventoryOwner.onChange(() => this.changed());

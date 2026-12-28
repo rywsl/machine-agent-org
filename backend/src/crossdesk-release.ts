@@ -7,10 +7,12 @@ import { ManagedDatabase } from "./sqlite";
 
 export const crossDeskProtocol = "mao.crossdesk.local/1";
 export type HostRelease = {
-  component: "host"; platform: string; arch: string; version: string; source: string;
+  component: "host" | "library"; platform: string; arch: string; version: string; source: string;
   protocol: string; digest: string; size: number;
+  abi?: "mao-crossdesk/1";
   channel?:{sequence:number;expiresAt:string;fallbackDigest?:string};
 };
+export type CrossDeskArtifactKind = HostRelease["component"];
 export type CrossDeskReleaseConfig = {
   publicKey: string;
   manifest: string;
@@ -49,14 +51,33 @@ export async function preflightHost(path:string,signal:AbortSignal) {
     await child.exited;
   }
 }
+export async function preflightLibrary(path:string, signal:AbortSignal) {
+  signal.throwIfAborted();
+  try {
+    const ffi = await import("bun:ffi");
+    signal.throwIfAborted();
+    const library = ffi.dlopen(path, {
+      mao_crossdesk_create: { args: ["cstring"], returns: "ptr" },
+      mao_crossdesk_request: { args: ["ptr", "cstring"], returns: "ptr" },
+      mao_crossdesk_free_response: { args: ["ptr"], returns: "void" },
+      mao_crossdesk_destroy: { args: ["ptr"], returns: "void" },
+    });
+    try {
+      for (const name of ["mao_crossdesk_create", "mao_crossdesk_request", "mao_crossdesk_free_response", "mao_crossdesk_destroy"])
+        if (typeof (library.symbols as Record<string, unknown>)[name] !== "function") throw invalid();
+    } finally { library.close(); }
+  } catch { throw invalid(); }
+}
 const invalid = () => new FactoryError("CROSSDESK_RELEASE_INVALID", "无法验证桌面组件，请检查发行配置");
 
 function approved(manifest: HostRelease, signature: string, key: string) {
   const publicKey = createPublicKey(key);
   if (typeof signature!=="string" || signature!==Buffer.from(signature,"base64").toString("base64") ||
-      Object.keys(manifest).some(field=>!["component","platform","arch","version","source","protocol","digest","size","channel"].includes(field))) throw invalid();
+      Object.keys(manifest).some(field=>!["component","platform","arch","version","source","protocol","digest","size","abi","channel"].includes(field))) throw invalid();
   if (publicKey.asymmetricKeyType !== "ed25519" || !verify(null, canonicalBytes(manifest), publicKey, Buffer.from(signature,"base64"))
-      || manifest.component !== "host" || manifest.platform !== process.platform || manifest.arch !== process.arch
+      || !["host", "library"].includes(manifest.component) || manifest.component === "library" && manifest.abi !== "mao-crossdesk/1"
+      || manifest.component === "host" && manifest.abi !== undefined
+      || manifest.platform !== process.platform || manifest.arch !== process.arch
       || manifest.protocol !== crossDeskProtocol || !/^[0-9a-f]{40}$/.test(manifest.source)
       || !/^[a-zA-Z0-9._-]{1,64}$/.test(manifest.version) || !/^sha256:[0-9a-f]{64}$/.test(manifest.digest)
       || !Number.isSafeInteger(manifest.size) || manifest.size <= 0 || manifest.size > 128 * 1024 * 1024) throw invalid();
@@ -101,6 +122,7 @@ async function download(value: string, limit: number, signal: AbortSignal, allow
 /** No network, identity, cache or host work happens until enable() is called. */
 export class CrossDeskRelease {
   private loading?: { cancel: AbortController; result: Promise<string> };
+  private activeKind: CrossDeskArtifactKind = "host";
   constructor(private settings: () => Settings,private readonly probe:Health=preflightHost,
     private readonly clock:Clock=new SystemClock()) {}
 
@@ -119,6 +141,9 @@ export class CrossDeskRelease {
     this.loading = undefined;
   }
 
+  /** The signed artifact kind selected by the most recent enable operation. */
+  kind(): CrossDeskArtifactKind { return this.activeKind; }
+
   private async install(signal: AbortSignal) {
     const settings = this.settings();
     const { key, manifest: address, cache,requireChannel,allowLocalFiles } = settings;
@@ -130,7 +155,10 @@ export class CrossDeskRelease {
     const selected=join(cache,"channel.sqlite");
     if(!channel){
       if(requireChannel || existsSync(selected))throw invalid();
-      return this.stage(manifest,cache,url,signal,allowLocalFiles);
+      const path = await this.stage(manifest,cache,url,signal,allowLocalFiles);
+      if (manifest.component === "library") await preflightLibrary(path,signal);
+      this.activeKind = manifest.component;
+      return path;
     }
     if(Object.keys(channel).some(field=>!["sequence","expiresAt","fallbackDigest"].includes(field)) ||
       !Number.isSafeInteger(channel.sequence) || channel.sequence<1 || typeof channel.expiresAt!=="string" ||
@@ -174,18 +202,20 @@ export class CrossDeskRelease {
       save(allowed);
       const verifyCached=async (item:HostRelease,link?:string)=>{
         const path=await this.stage(item,cache,link,signal,allowLocalFiles);
-        await this.probe(path,signal);
+        await (item.component === "library" ? preflightLibrary(path,signal) : this.probe(path,signal));
         if(!this.valid(path,item))throw invalid();
         return path;
       };
       try {
         const path=await verifyCached(manifest,url);
+        this.activeKind = manifest.component;
         save({manifest,signature});
         return path;
       } catch(error) {
         signal.throwIfAborted();
         if(!allowed || allowed.manifest.digest===manifest.digest)throw error;
         const path=await verifyCached(allowed.manifest);
+        this.activeKind = allowed.manifest.component;
         save(allowed);
         return path;
       }
@@ -200,7 +230,7 @@ export class CrossDeskRelease {
 
   private async stage(manifest:HostRelease,cache:string,url:string|undefined,signal:AbortSignal,allowLocalFiles = false) {
     const directory = join(cache, manifest.digest.slice(7));
-    const path = join(directory, process.platform === "win32" ? "mao-crossdesk-host.exe" : "mao-crossdesk-host");
+    const path = join(directory, artifactName(manifest.component));
     if (existsSync(directory) && !lstatSync(directory).isDirectory())throw invalid();
     const valid = () => this.valid(path,manifest);
     if (valid()) return path;
@@ -222,6 +252,12 @@ export class CrossDeskRelease {
       return path;
     } finally { rmSync(staged,{force:true}); }
   }
+}
+
+function artifactName(component: CrossDeskArtifactKind) {
+  if (component === "library") return process.platform === "win32" ? "mao-crossdesk.dll" :
+    process.platform === "darwin" ? "mao-crossdesk.dylib" : "libmao-crossdesk.so";
+  return process.platform === "win32" ? "mao-crossdesk-host.exe" : "mao-crossdesk-host";
 }
 
 export function hostRelease(root: string, env: NodeJS.ProcessEnv, configured?: CrossDeskReleaseConfigSource) {

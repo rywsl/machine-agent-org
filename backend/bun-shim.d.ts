@@ -39,6 +39,14 @@ declare module "bun:sqlite" {
   }
 }
 
+declare module "bun:ffi" {
+  export const CString: (pointer: unknown) => string;
+  export function dlopen(path: string, symbols: Record<string, unknown>): {
+    symbols: Record<string, (...args: any[]) => any>;
+    close(): void;
+  };
+}
+
 declare module "node:url" {
   export function pathToFileURL(path: string): URL;
 }

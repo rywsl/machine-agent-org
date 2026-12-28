@@ -46,6 +46,22 @@ test("local development auto-config is disabled for production and refreshes a m
   }
 });
 
+test("local development release prefers the dynamic library ABI", () => {
+  const root = mkdtempSync(join(tmpdir(), "mao-crossdesk-dev-library-"));
+  try {
+    const library = join(root, process.platform === "win32" ? "mao-crossdesk.dll" : process.platform === "darwin" ? "mao-crossdesk.dylib" : "libmao-crossdesk.so");
+    writeFileSync(library, Buffer.from("library artifact"));
+    const env = { MAO_CROSSDESK_DEV_LIBRARY: library, MAO_CROSSDESK_DEV_SOURCE: "0123456789012345678901234567890123456789" };
+    const config = prepareLocalCrossDeskRelease(join(root, "state"), env);
+    expect(config).toBeDefined();
+    const envelope = JSON.parse(readFileSync(fileURLToPath(config!.manifest), "utf8")) as { manifest: HostRelease; url: string };
+    expect(envelope.url).toBe(pathToFileURL(library).href);
+    expect(envelope.manifest).toMatchObject({ component: "library", abi: "mao-crossdesk/1", protocol: crossDeskProtocol });
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("CrossDesk release can stage an explicitly trusted local file envelope", async () => {
   const root = mkdtempSync(join(tmpdir(), "mao-crossdesk-local-file-"));
   try {

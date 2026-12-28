@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { canonicalBytes, digestBytes, FakeClock } from "../src/legacy/foundation";
 import { CrossDeskRelease, crossDeskProtocol, type HostRelease } from "../src/crossdesk-release";
+import { startCrossDeskLibrary } from "../src/crossdesk-library";
 import { LocalDesktop, LocalDesktopGroup, desktopPlatformTitle, type DesktopCommand } from "../src/crossdesk-local";
 import { WorkbenchViewer } from "../src/browser-socket";
 import type { ManagedBrowser } from "../src/managed-browser";
@@ -18,6 +19,12 @@ test("desktop platform labels match the native CrossDesk target",()=>{
   expect(desktopPlatformTitle("win32")).toBe("Windows");
   expect(desktopPlatformTitle("darwin")).toBe("macOS");
   expect(desktopPlatformTitle("linux")).toBe("Linux");
+});
+
+test("dynamic library loader fails closed when the ABI artifact is missing", async () => {
+  const pipe = startCrossDeskLibrary(join(tmpdir(), "missing-mao-crossdesk-library"), "session-key-for-test-000000");
+  await expect(pipe.send("bind", { protocol: crossDeskProtocol, human: true, agent: false })).rejects.toMatchObject({ code: "CROSSDESK_UNAVAILABLE" });
+  await pipe.close();
 });
 
 test("desktop cannot enable without a Machine lifecycle supervisor", async () => {

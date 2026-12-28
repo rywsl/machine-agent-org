@@ -19,26 +19,33 @@ function hostArch() {
   return process.arch === "arm64" ? "arm64" : "x64";
 }
 
-function hostFileName() {
+function artifactFileName(kind: "host" | "library") {
+  if (kind === "library") return process.platform === "win32" ? "mao-crossdesk.dll" :
+    process.platform === "darwin" ? "mao-crossdesk.dylib" : "libmao-crossdesk.so";
   return process.platform === "win32" ? "mao-crossdesk-host.exe" : "mao-crossdesk-host";
 }
 
-function candidateHostPaths(workspaceRoot: string, env: NodeJS.ProcessEnv) {
-  const explicit = env.MAO_CROSSDESK_DEV_HOST?.trim();
+function candidateArtifactPaths(workspaceRoot: string, env: NodeJS.ProcessEnv, kind: "host" | "library") {
+  const explicit = (kind === "library" ? env.MAO_CROSSDESK_DEV_LIBRARY : env.MAO_CROSSDESK_DEV_HOST)?.trim();
   if (explicit) return [resolve(explicit)];
   const crossdeskRoot = resolve(workspaceRoot, "..", "crossdesk-mao");
-  const name = hostFileName();
+  const name = artifactFileName(kind);
   return [
     join(crossdeskRoot, "build", "mao", name),
     join(crossdeskRoot, "build", "mao", "candidate", name),
     join(crossdeskRoot, "build", "mao", "source-control", name),
+    join(crossdeskRoot, "build", hostArch(), "release", name),
+    join(crossdeskRoot, "build", platformName(), hostArch(), "release", name),
+    join(crossdeskRoot, "build", "windows", hostArch(), "release", name),
+    join(crossdeskRoot, "build", "macosx", hostArch(), "release", name),
+    join(crossdeskRoot, "build", "linux", hostArch(), "release", name),
     ...(process.platform === "linux" ? [join(crossdeskRoot, "build", "linux", "x86_64", "release", name)] : []),
     ...(process.platform === "darwin" ? [join(crossdeskRoot, "build", "macosx", hostArch(), "release", name)] : []),
   ];
 }
 
-function findHost(workspaceRoot: string, env: NodeJS.ProcessEnv) {
-  return candidateHostPaths(workspaceRoot, env).find(path => {
+function findArtifact(workspaceRoot: string, env: NodeJS.ProcessEnv, kind: "host" | "library") {
+  return candidateArtifactPaths(workspaceRoot, env, kind).find(path => {
     const stat = lstatSync(path, { throwIfNoEntry: false });
     return stat?.isFile() === true && stat.nlink === 1;
   });
@@ -83,7 +90,10 @@ export function prepareLocalCrossDeskRelease(storageRoot: string, env: NodeJS.Pr
   if (env.MAO_CROSSDESK_AUTO_CONFIG === "0" || production && env.MAO_CROSSDESK_AUTO_CONFIG !== "1"
     || env.MAO_CROSSDESK_MANIFEST || env.MAO_CROSSDESK_PUBLIC_KEY) return undefined;
   const workspaceRoot = resolve(dirname(import.meta.dir), "..");
-  const host = findHost(workspaceRoot, env);
+  // Prefer the dynamic library. The executable remains an explicit adapter.
+  const kind = env.MAO_CROSSDESK_DEV_LIBRARY?.trim() ? "library" :
+    env.MAO_CROSSDESK_DEV_HOST?.trim() ? "host" : "library";
+  const host = findArtifact(workspaceRoot, env, kind);
   if (!host) return undefined;
   const configuredSource = env.MAO_CROSSDESK_DEV_SOURCE?.trim();
   // Development release metadata must remain usable in a source checkout that
@@ -105,7 +115,7 @@ export function prepareLocalCrossDeskRelease(storageRoot: string, env: NodeJS.Pr
     && prior.manifest.channel !== undefined && Date.parse(prior.manifest.channel.expiresAt) > clock.now().getTime() && prior.url === hostUrl;
   const sequence = sameHost ? prior!.manifest.channel!.sequence : (prior?.manifest.channel?.sequence ?? 0) + 1;
   const manifest: HostRelease = sameHost ? prior!.manifest : {
-    component: "host",
+    component: kind,
     platform: platformName(),
     arch: hostArch(),
     version: `dev-${digest.slice(7, 19)}`,
@@ -113,6 +123,7 @@ export function prepareLocalCrossDeskRelease(storageRoot: string, env: NodeJS.Pr
     protocol: crossDeskProtocol,
     digest,
     size: lstatSync(host).size,
+    ...(kind === "library" && { abi: "mao-crossdesk/1" as const }),
     channel: { sequence, expiresAt: new Date(clock.now().getTime() + 365 * 24 * 60 * 60 * 1000).toISOString() },
   };
   const signature = sameHost ? prior!.signature : sign(null, canonicalBytes(manifest), createPrivateKey(privateKey)).toString("base64");

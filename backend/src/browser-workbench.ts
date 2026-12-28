@@ -166,15 +166,15 @@ export class BrowserWorkbench {
       await this.saveSettings({desktopExcludedDisplays:[...excluded].sort(), desktopDisplayKnownDisplays:[...known].sort(),
         desktopDisplayRevision:revision, desktopDisplayHostRevision:inventory.revision}, origin);
     }
-    const enriched = await Promise.all(displays.map(async item => {
-      if (!this.options.desktop?.previewDisplay) return item;
-      try {
-        const preview = await this.options.desktop.previewDisplay(item.key, inventory.revision);
-        const bitmap = desktopBitmap({ ...preview, frame:1, generation:"display-preview", pixels:preview.pixels },480,270);
-        return {...item, previewUrl:`data:image/bmp;base64,${Buffer.from(bitmap).toString("base64")}`};
-      } catch { return item; }
-    }));
-    return {revision, displays:enriched.map(item => ({...item, excluded:excluded.has(item.key)}))};
+    if (this.options.desktop?.syncDisplayExclusions) {
+      await this.options.desktop.syncDisplayExclusions(new Set(excluded), revision);
+    }
+    const previewBase = this.options.desktop?.previewDisplay
+      ? new URL("/api/v1/browser/desktop/displays/", origin).toString()
+      : undefined;
+    return {revision, displays:displays.map(item => ({...item, excluded:excluded.has(item.key),
+      ...(previewBase && {previewUrl:`${previewBase}${encodeURIComponent(item.key)}/preview?revision=${encodeURIComponent(inventory.revision)}`}),
+    }))};
   }
   async callback(request: Request) {
     try {
@@ -466,8 +466,28 @@ export class BrowserWorkbench {
           return json({ ...desktopEnableError(error), desktop:this.options.desktop.status() }, 409);
         }
       }
+      if (op === "desktop" && id === "displays" && sub && tabId === "preview" && method === "GET") {
+        if (!access.admin || access.mailbox || this.stopped || !this.options.desktop?.previewDisplay) return denied();
+        let key: string;
+        try { key = decodeURIComponent(sub); } catch { return json({error:"显示器预览参数无效"},400); }
+        const revision = url.searchParams.get("revision");
+        if (!key || key.length > 192 || /[\r\n]/.test(key) || !revision || revision.length > 256 || /[\r\n]/.test(revision))
+          return json({error:"显示器预览参数无效"},400);
+        try {
+          const current = await this.displayPolicy(url.origin);
+          if (revision !== current.revision) return json({code:"CROSSDESK_DISPLAY_REVISION_STALE",error:desktopEnableMessages.CROSSDESK_DISPLAY_REVISION_STALE,
+            revision:current.revision,displays:current.displays},409);
+          if (!current.displays.some(item => item.key === key)) return json({code:"CROSSDESK_DISPLAY_NOT_FOUND",error:desktopEnableMessages.CROSSDESK_DISPLAY_NOT_FOUND,
+            revision:current.revision,displays:current.displays},409);
+          const preview = await this.options.desktop.previewDisplay(key, revision);
+          const bitmap = desktopBitmap({...preview, frame:1, generation:"display-preview"},480,270);
+          return new Response(bitmap,{status:200,headers:{"content-type":"image/bmp","cache-control":"no-store","x-content-type-options":"nosniff"}});
+        } catch (error) {
+          return json({...desktopEnableError(error),desktop:this.options.desktop.status()},409);
+        }
+      }
       if (op === "desktop" && id === "displays" && method === "GET") {
-        if (!access.admin || access.mailbox || !browserOrigin || this.stopped) return denied();
+        if (!access.admin || access.mailbox || this.stopped) return denied();
         try { return json(await this.displayPolicy(url.origin)); }
         catch (error) { return json({ ...desktopEnableError(error), desktop:this.options.desktop?.status() ?? "off" }, 409); }
       }

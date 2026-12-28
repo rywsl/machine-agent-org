@@ -196,7 +196,11 @@ export class DesktopSharingHub implements DesktopControl {
   }
 
   list() { return [...this.entries.values()]; }
-  tabs():DesktopTab[] { return this.list().flatMap(({desktop}) => desktop.tab() ? [desktop.tab()!] : []); }
+  tabs():DesktopTab[] {
+    return this.list().flatMap(({desktop}) => (desktop.status() === "off" || desktop.status() === "failed") ? [] : desktop.tabs
+      ? desktop.tabs()
+      : desktop.tab() ? [desktop.tab()!] : []);
+  }
 
   /**
    * Resolve the application MCP catalog attached to one Machine desktop.
@@ -387,13 +391,6 @@ export class DesktopSharingHub implements DesktopControl {
     throw new Error("桌面操作不支持");
   }
 
-  /** Confirm the host window independently of the tab being viewed. */
-  async select() {
-    const local = this.entries.get("local");
-    if (!local || local.endpoint !== undefined || !local.desktop.select) throw new Error("本机桌面不可用");
-    await local.desktop.select();
-  }
-
   async displays(): Promise<DesktopDisplayInventory> {
     const local = this.entries.get("local");
     if (!local || !local.desktop.displays) throw new Error("本机显示器能力不可用");
@@ -410,6 +407,12 @@ export class DesktopSharingHub implements DesktopControl {
     const local = this.entries.get("local");
     if (!local || !local.desktop.setDisplayExcluded) throw new Error("本机显示器能力不可用");
     return local.desktop.setDisplayExcluded(key, excluded, revision);
+  }
+
+  async syncDisplayExclusions(excludedKeys:ReadonlySet<string>, revision:string): Promise<void> {
+    const local = this.entries.get("local");
+    if (!local || !local.desktop.syncDisplayExclusions) return;
+    await local.desktop.syncDisplayExclusions(excludedKeys, revision);
   }
 
   selectTab(account:string,tab:string) {

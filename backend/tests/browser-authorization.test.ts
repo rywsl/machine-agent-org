@@ -145,7 +145,7 @@ function fixture(send?: typeof fetch) {
   return { store, vault, tabs, dialogs, create, applied, base, native, chrome, closedTabs };
 }
 
-function displayDesktop(inventory: {revision:string; displays:Array<{key:string;label:string;kind:"physical"|"virtual";width:number;height:number}>}) {
+function displayDesktop(inventory: {revision:string; displays:Array<{key:string;label:string;kind:"physical"|"virtual";width:number;height:number}>}, withPreview = false) {
   return {
     onChange() {}, status: () => "watch", tab: () => undefined, tabs: () => [], matches: () => false,
     controlStatus: () => "free", frame: async () => { throw new Error("unavailable"); },
@@ -156,6 +156,7 @@ function displayDesktop(inventory: {revision:string; displays:Array<{key:string;
       if (revision !== inventory.revision) throw new FactoryError("CROSSDESK_DISPLAY_REVISION_STALE", "stale");
       return {...inventory, displays: inventory.displays.map(item => item.key === key ? {...item, excluded} : item)} as never;
     },
+    ...(withPreview ? {previewDisplay: async (key:string, revision:string) => ({width:1,height:1,pixels:new Uint8Array([1,2,3,0]),generation:"preview",displayKey:key,displayRevision:revision})} : {}),
   } satisfies DesktopControl;
 }
 
@@ -179,7 +180,7 @@ test("desktop display exclusion updates require the current revision", async () 
   const workbench = new BrowserWorkbench(f.chrome,f.store,f.vault,()=>{}, {localTest:true,desktop:hub});
   const access: Parameters<BrowserWorkbench["handle"]>[1] = {admin:true,mailbox:false,canProject:()=>true};
   try {
-    const listed = await workbench.handle(new Request(origin+"/api/v1/browser/desktop/displays",{headers:{origin}}),access);
+    const listed = await workbench.handle(new Request(origin+"/api/v1/browser/desktop/displays"),access);
     const revision = (await listed.json()).revision;
     const stale = await workbench.handle(new Request(origin+"/api/v1/browser/desktop/exclusions",{method:"POST",headers:{origin,"content-type":"application/json"},body:JSON.stringify({revision:"display-rev-stale",key:"display-main",excluded:false})}),access);
     expect(stale.status).toBe(409);
@@ -187,7 +188,26 @@ test("desktop display exclusion updates require the current revision", async () 
     expect(updated.status).toBe(200);
     expect(await updated.json()).toMatchObject({displays:[{key:"display-main",excluded:false}]});
   } finally { await workbench.close(); f.store.close(); }
-});test("desktop enable returns a safe setup code and current failed status", async () => {
+});
+
+test("desktop display previews are bounded and read-only", async () => {
+  const f = fixture();
+  const desktop = displayDesktop({revision:"display-rev-preview",displays:[{key:"display-main",label:"主显示器",kind:"physical",width:1920,height:1080}]}, true);
+  const hub = new DesktopSharingHub(); hub.add({id:"local",desktop});
+  const workbench = new BrowserWorkbench(f.chrome,f.store,f.vault,()=>{}, {localTest:true,desktop:hub});
+  const access: Parameters<BrowserWorkbench["handle"]>[1] = {admin:true,mailbox:false,canProject:()=>true};
+  try {
+    const listed = await workbench.handle(new Request(origin+"/api/v1/browser/desktop/displays",{headers:{origin}}),access);
+    const body = await listed.json() as {displays:Array<{previewUrl?:string}>};
+    expect(body.displays[0]?.previewUrl).toMatch(/^http:\/\/127\.0\.0\.1(?::\d+)?\/api\/v1\/browser\/desktop\/displays\/.+\/preview\?/);
+    const preview = await workbench.handle(new Request(body.displays[0]!.previewUrl!),access);
+    expect(preview.status).toBe(200);
+    expect(preview.headers.get("content-type")).toBe("image/bmp");
+    expect([...new Uint8Array(await preview.arrayBuffer()).slice(0,2)]).toEqual([66,77]);
+  } finally { await workbench.close(); f.store.close(); }
+});
+
+test("desktop enable returns a safe setup code and current failed status", async () => {
   const f = fixture();
   const desktop = {
     onChange() {},

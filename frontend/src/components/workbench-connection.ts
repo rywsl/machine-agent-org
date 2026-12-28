@@ -4,7 +4,7 @@ import { api } from "../api";
 import type { WebVerificationProgress } from "../../../backend/src/browser-authorization-status";
 
 export type DesktopDisplay = {key:string; label:string; kind?:"physical"|"virtual"|string; width?:number; height?:number; excluded:boolean; previewUrl?:string};
-export type Status = {desktop?:"off"|"connecting"|"selecting"|"watch"|"paused"|"failed"; enabled:boolean; showWorkbench:boolean; state:"disabled"|"starting"|"installing"|"ready"|"failed"; progress?:number; error?:string; version?:string; desktopDisplays?:DesktopDisplay[]; desktopDisplaysRevision?:number};
+export type Status = {desktop?:"off"|"connecting"|"watch"|"paused"|"failed"; enabled:boolean; showWorkbench:boolean; state:"disabled"|"starting"|"installing"|"ready"|"failed"; progress?:number; error?:string; version?:string};
 export type Tab = {desktop?:boolean;accountId:string; id:string; title:string; url:string; openerId?:string; createdBy?:"human"|"agent"};
 export function browserTabTitle(tab: Pick<Tab, "title" | "url">, authorization: boolean, locale = documentLocale()) {
   if (authorization && (tab.title === "授权弹窗" || tab.title === "授权页面")) return tr(locale, tab.title);

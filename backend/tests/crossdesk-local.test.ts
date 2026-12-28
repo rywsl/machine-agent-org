@@ -146,8 +146,10 @@ test("desktop group exposes independent tabs for every unexcluded display", asyn
     {key:"display-aux",label:"辅助显示器",kind:"virtual" as const,width:1280,height:720},
   ]};
   let launches = 0;
-  const group = new LocalDesktopGroup({enable:async()=>"signed",disable(){}}, () => {
+  const sessionKeys: string[] = [];
+  const group = new LocalDesktopGroup({enable:async()=>"signed",disable(){}}, (_path, sessionKey) => {
     launches++;
+    sessionKeys.push(String(sessionKey));
     let epoch = 1, frame = 0;
     return {
       send: async (op,args = {}) => {
@@ -170,12 +172,15 @@ test("desktop group exposes independent tabs for every unexcluded display", asyn
     await group.setDisplayExcluded("display-main",false,inventory.revision);
     await group.setDisplayExcluded("display-aux",false,inventory.revision);
     expect(launches).toBe(3);
+    expect(new Set(sessionKeys).size).toBe(1);
     expect(group.tabs()).toHaveLength(2);
     const tabs = group.tabs();
     expect(group.selectTab(tabs[0]!.accountId,tabs[0]!.id)).toBeDefined();
     await expect(group.frame()).resolves.toMatchObject({width:1,height:1});
     await group.setDisplayExcluded("display-main",true,inventory.revision);
     expect(group.tabs()).toHaveLength(1);
+    await group.syncDisplayExclusions(new Set(),inventory.revision);
+    expect(group.tabs()).toHaveLength(2);
   } finally { await group.disable(); }
 });
 

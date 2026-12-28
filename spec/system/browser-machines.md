@@ -218,7 +218,7 @@ Operator 将 `browser.research.open` 返回的 `id` 作为后续操作的 `sessi
 
 本机桌面能力使用独立的管理员入口 `POST /api/v1/browser/desktop`，只接受布尔 `enabled`，并由显示器排除配置决定哪些本机显示器可以作为 Machine surface 暴露。要求有效来源并禁止邮箱请求。首次准备本机桌面时，服务端在隐藏的平台业务系统中幂等创建 Machine 和 `kind=desktop` 运行生命周期。`MAO_DESKTOP_MACHINE_ID` 可指定身份，缺少时使用稳定的 `desktop.local`。本机桌面默认懒启动，只有管理员点击开启或调用该入口时才准备发行配置、校验并启动 Host。服务启动时不访问制品源、生成本地开发发行清单、启动宿主或采集画面。`MAO_DESKTOP_AUTOSTART=1` 显式启用启动时恢复，`MAO_DESKTOP_AUTOSTART=0` 保持懒启动。
 
-MAO 设置不替 Agent 划分应用窗口，也不使用快捷键选择窗口。首次发现显示器时默认排除所有物理显示器。管理员只能在 MAO Web 中取消某个显示器的排除。新出现的物理或虚拟显示器自动进入排除表，直到管理员显式取消。显示器排除表保存显示器 key 和清单 revision，拓扑变化会轮换 revision，旧 revision 的更新被拒绝。Host 只在本机进程内维护显示器身份和采集对象，父端只能提交 Host 生成的 opaque display key，不能提交 HWND、PID、窗口标题或窗口清单。每个未排除显示器都作为独立 desktop surface 提供给 `DesktopSharingHub` 和 MCU，不设产品层数量上限。显示器预览是只读能力，不等同于 MCU 输入授权。`Ctrl+Shift+F12` 仅保留为本机紧急停止，不参与选择或授权。
+MAO 设置不替 Agent 划分应用窗口，也不使用快捷键选择窗口。首次发现显示器时默认排除所有物理显示器。管理员只能在 MAO Web 中取消某个显示器的排除。新出现的物理或虚拟显示器自动进入排除表，直到管理员显式取消。显示器排除表保存显示器 key 和清单 revision，拓扑变化会轮换 revision，旧 revision 的更新被拒绝。Host 只在本机进程内维护显示器身份和采集对象，父端只能提交 Host 生成的 opaque display key，不能提交 HWND、PID、窗口标题或窗口清单。每个未排除显示器都作为独立 desktop surface 提供给 `DesktopSharingHub` 和 MCU，不设产品层数量上限。显示器预览是只读能力，不等同于 MCU 输入授权。桌面停止和恢复均由 MAO Web 页面控制，不使用本机快捷键。
 
 宿主校验可信公钥对规范 JSON 清单的签名及系统、架构、协议、长度和摘要。并发开启合并，撤销使所有未完成的启动回调失效。启用后父子进程使用匿名管道，关闭、断开和进程重启会保留可恢复的 Machine 生命周期状态。启用请求会等待本机启用完成，失败时返回受限的稳定错误码、可执行的处理说明和当前桌面状态，网页端保留状态并提供重试。显示器发现、排除变更和单个 surface 恢复不会返回窗口选择冲突。远端桌面启用失败不会掩盖本机失败，也不会阻断其他健康桌面。
 
@@ -380,13 +380,12 @@ MAO 持有标签页、租约和长期经验。同步和异步仓储共用 `ui_ex
 - 验收：`backend/tests/crossdesk-local.test.ts#signed host upgrades preflight before activation and only fall back to a freshly authorized digest`
 - 验收：`backend/tests/crossdesk-local.test.ts#the distribution binary can pass preflight without opening a desktop session`
 
-- 验收：`backend/tests/crossdesk-local.test.ts#window semantics preserve model indices and conflicts without granting input`
-- 验收：`backend/tests/crossdesk-local.test.ts#the native MCU model observes an authorized CrossDesk window and retains geometric controls`
-
 - 验收：`backend/tests/crossdesk-local.test.ts#desktop installation is opt-in, coalesced, pinned to the platform and cancelled by revocation`
 - 验收：`backend/tests/crossdesk-local.test.ts#desktop binds an opaque display inventory and attaches one display without window selection`
+- 验收：`backend/tests/crossdesk-local.test.ts#desktop group exposes independent tabs for every unexcluded display`
 - 验收：`backend/tests/browser-authorization.test.ts#desktop displays default to excluded and can be listed from the workbench`
-- 验收：`backend/tests/desktop-sharing.test.ts#window confirmation targets only the local host and preserves the viewed remote tab`
+- 验收：`backend/tests/browser-authorization.test.ts#desktop display previews are bounded and read-only`
+- 验收：`backend/tests/desktop-sharing.test.ts#desktop sharing hub forwards local display capability operations`
 - 验收：`backend/tests/desktop-sharing.test.ts#workbench state publishes every platform desktop and keeps the viewer read-only until takeover`
 - 验收：`backend/tests/crossdesk-local.test.ts#a desktop-only workbench streams a real frame format, gates input on source confirmation and pauses on viewer loss`
 - 验收：`backend/tests/crossdesk-local.test.ts#desktop takeover invalidates the old MCU source and requires a new observation before agent input`

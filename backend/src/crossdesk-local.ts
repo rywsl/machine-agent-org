@@ -32,7 +32,7 @@ export function normalizeControlGeometry(elements: unknown, width: number, heigh
 }
 export type CheckboxEnable={type:"enable_checkbox";box:[number,number,number,number]};
 type Reply = { status?:string; mode?:string; targetScope?:string; displayKey?:string; displayRevision?:string; displays?:unknown;
-  selectionPending?:boolean; selectionArmed?:boolean; selectionError?:string; code?:string; error?:string;
+  code?:string; error?:string;
   elements?:unknown; ok:boolean; epoch:number; writer?:string; frame?:number; format?:string; width?:number; height?:number; pixels?:string };
 export type DesktopFrame = { elements?:ControlGeometry[]; width:number; height:number; frame:number; pixels:Uint8Array; generation:string };
 export type DesktopPreview = { width:number; height:number; pixels:Uint8Array; generation:string; displayKey:string; displayRevision:string };
@@ -42,7 +42,6 @@ export type DesktopDisplay = {
   key:string; label:string; kind:"physical"|"virtual"|string; primary?:boolean;
   left?:number; top?:number; width?:number; height?:number; previewUrl?:string;
 };
-export type DesktopPreview = {width:number; height:number; pixels:Uint8Array};
 /** Host-owned topology revision. It is intentionally opaque and may be a hash. */
 export type DesktopDisplayInventory = {revision:string; displays:DesktopDisplay[]};
 
@@ -94,9 +93,6 @@ export type DesktopControl = {
   setDisplayExcluded?(key:string, excluded:boolean, revision:string):Promise<DesktopDisplayInventory>;
   /** Reconcile all independent local surfaces with the persisted exclusion set. */
   syncDisplayExclusions?(excludedKeys:ReadonlySet<string>, revision:string):Promise<void>;
-  /** Capture a bounded, read-only preview without granting input authority. */
-  previewDisplay?(key:string, revision:string):Promise<DesktopPreview>;
-  select?():Promise<void>;
   enable():Promise<void>;
   disable(failed?:boolean):Promise<void>;
 };
@@ -129,6 +125,7 @@ type Pipe = {
   /** Install the parent-side provider callback before the host is bound. */
   setApplicationProvider?(handler: ApplicationProviderRequest): void;
 };
+type DesktopLaunch = (executable:string, sessionKey?:string) => Pipe;
 export type RuntimeLifecycleDetails = {
   configurationRef?: string;
   releaseId?: string;
@@ -138,13 +135,13 @@ export type RuntimeLifecycleDetails = {
 type RuntimeLifecycleHook = (type: "start" | "ready" | "degrade" | "stop" | "stopped", details?: RuntimeLifecycleDetails) => Promise<unknown>;
 type DeviceLease = Pick<import("./crossdesk-device-lease").CrossDeskDeviceLease, "start" | "stop">;
 
-export function startCrossDesk(executable:string): Pipe {
+export function startCrossDesk(executable:string, sessionKey = randomUuid()): Pipe {
   const env: Record<string,string> = {};
   for (const key of ["SystemRoot","WINDIR","TMP","TEMP"]) if (process.env[key]) env[key] = process.env[key]!;
   const child = Bun.spawn([executable],{stdin:"pipe",stdout:"pipe",stderr:"ignore",env,
     ...(process.platform==="win32" && {windowsHide:true})});
   const reader = child.stdout.getReader();
-  const session = randomUuid();
+  const session = sessionKey;
   const target = randomUuid();
   let closed = false;
   let pending = Buffer.alloc(0);
@@ -295,7 +292,7 @@ export class LocalDesktop {
     return await this.send(op, args) as unknown as Record<string, unknown>;
   }));
   constructor(private release: Pick<CrossDeskRelease,"enable"|"disable">,
-    private launch = startCrossDesk, private clock: Clock = new SystemClock()) {}
+    private launch: DesktopLaunch = startCrossDesk, private clock: Clock = new SystemClock(), private sessionKey = randomUuid()) {}
 
   /** Attach the mandatory Machine supervisor before enabling this desktop. */
   setRuntimeLifecycleHook(hook: RuntimeLifecycleHook) {
@@ -518,7 +515,7 @@ export class LocalDesktop {
       ? {accountId,id:this.generation,title:this.displayLabel || desktopPlatformTitle(),url:"",desktop:true} : undefined;
   }
   matches(account:string,tab:string) { return account === accountId && this.tab()?.id === tab; }
-  controlStatus() { return this.token ? "human" : this.agent ? "agent" : this.mode === "paused" ? "paused" : "free"; }
+  controlStatus(_account?:string,_tab?:string) { return this.token ? "human" : this.agent ? "agent" : this.mode === "paused" ? "paused" : "free"; }
 
   enable() {
     if (this.connecting) return this.connecting;
@@ -545,7 +542,7 @@ export class LocalDesktop {
       await lifecycleHook("start");
       const path = await this.release.enable();
       if (this.generation !== generation) throw unavailable();
-      const pipe = this.pipe = this.launch(path);
+      const pipe = this.pipe = this.launch(path, this.sessionKey);
       pipe.setApplicationProvider?.((request) => this.applicationProviderRequest(request));
       void pipe.exited.finally(() => { if (this.pipe === pipe) void this.disable(true); });
       const bound = await pipe.send("bind",{protocol:crossDeskProtocol,human:true,agent:this.agentAllowed});
@@ -554,10 +551,10 @@ export class LocalDesktop {
       this.seq = 0;
       if (bound.mode === "display_inventory" && bound.targetScope === "display") {
         this.displayInventory = displayInventory(bound);
-      } else if (bound.displayRevision === undefined && bound.displays === undefined && bound.selectionPending !== true) {
+      } else if (bound.displayRevision === undefined && bound.displays === undefined && bound.targetScope === undefined && bound.mode === undefined) {
         // Keep older in-process test/relay adapters usable while all production
         // Hosts use the display inventory contract above. They receive a
-        // private compatibility surface and never participate in selection.
+        // private compatibility surface and never participates in display authorization.
         this.displayInventory = {revision:"legacy",displays:[{key:"legacy",label:desktopPlatformTitle(),kind:"physical"}]};
         this.displayKey = "legacy";
         this.displayLabel = desktopPlatformTitle();
@@ -641,13 +638,14 @@ export class LocalDesktop {
       if (inventory.revision !== revision) throw new FactoryError("CROSSDESK_DISPLAY_REVISION_STALE", "显示器列表已变化，请刷新显示器权限后重试");
       if (!inventory.displays.some(item => item.key === key)) throw new FactoryError("CROSSDESK_DISPLAY_NOT_FOUND", "显示器已不可用，请刷新显示器权限后重试");
       const reply = await this.send("preview_display",{displayKey:key,displayRevision:revision});
+      const width = reply.width, height = reply.height;
       if (reply.mode !== "display_preview" || reply.targetScope !== "display" || reply.displayKey !== key
-        || reply.displayRevision !== revision || reply.format !== "bgrx32" || !Number.isSafeInteger(reply.width)
-        || !Number.isSafeInteger(reply.height) || reply.width < 1 || reply.height < 1 || reply.width * reply.height > 16_777_216
+        || reply.displayRevision !== revision || reply.format !== "bgrx32" || typeof width !== "number" || !Number.isSafeInteger(width)
+        || typeof height !== "number" || !Number.isSafeInteger(height) || width < 1 || height < 1 || width * height > 16_777_216
         || typeof reply.pixels !== "string") throw new FactoryError("CROSSDESK_DISPLAY_INVALID", "本机显示器预览无效");
       const pixels = Buffer.from(reply.pixels,"base64");
-      if (pixels.length !== reply.width * reply.height * 4) throw new FactoryError("CROSSDESK_DISPLAY_INVALID", "本机显示器预览无效");
-      return {width:reply.width,height:reply.height,pixels,generation:this.generation,displayKey:key,displayRevision:revision};
+      if (pixels.length !== width * height * 4) throw new FactoryError("CROSSDESK_DISPLAY_INVALID", "本机显示器预览无效");
+      return {width,height,pixels,generation:this.generation,displayKey:key,displayRevision:revision};
     });
   }
 
@@ -802,6 +800,8 @@ export class LocalDesktopGroup implements DesktopControl {
   private activeKey?: string;
   private listener = () => {};
   private runtimeHook?: RuntimeLifecycleHook;
+  private tail:Promise<unknown> = Promise.resolve();
+  private readonly sessionKey = randomUuid();
   readonly applicationCatalog = new CrossDeskApplicationCatalog(async (op,args) => {
     const catalog = this.target()?.applicationCatalog;
     if (!catalog) throw unavailable();
@@ -815,7 +815,7 @@ export class LocalDesktopGroup implements DesktopControl {
 
   constructor(private readonly release: Pick<CrossDeskRelease,"enable"|"disable">,
     private readonly launch = startCrossDesk, private readonly clock: Clock = new SystemClock()) {
-    this.inventoryOwner = new LocalDesktop(release,launch,clock);
+    this.inventoryOwner = new LocalDesktop(release,launch,clock,this.sessionKey);
     this.inventoryOwner.onChange(() => this.changed());
   }
 
@@ -830,6 +830,11 @@ export class LocalDesktopGroup implements DesktopControl {
 
   onChange(callback:()=>void) { this.listener = callback; }
   private changed() { try { this.listener(); } catch { /* observers cannot break desktop control */ } }
+  private serial<T>(work:()=>Promise<T>):Promise<T> {
+    const next = this.tail.catch(() => undefined).then(work);
+    this.tail = next.then(() => undefined, () => undefined);
+    return next;
+  }
 
   status() {
     const active = [...this.surfaces.values()].find(surface => surface.status() === "watch" || surface.status() === "paused");
@@ -855,7 +860,7 @@ export class LocalDesktopGroup implements DesktopControl {
     if (!target) throw new Error("桌面目标不存在");
     return target;
   }
-  controlStatus(account?:string, tab?:string) { return this.target(account,tab)?.controlStatus(account,tab) ?? "free"; }
+  controlStatus(account?:string, tab?:string) { return this.target(account,tab)?.controlStatus() ?? "free"; }
   frame() { const target = this.target(); return target ? target.frame() : Promise.reject(unavailable()); }
   checkHumanControl(account:string,tab:string,token:string) { return this.selectTab(account,tab).checkHumanControl(account,tab,token); }
   claim(account:string,tab:string,current:()=>Promise<boolean>) { return this.selectTab(account,tab).claim(account,tab,current); }
@@ -867,25 +872,36 @@ export class LocalDesktopGroup implements DesktopControl {
     return this.selectTab(account,tab).input(account,tab,token,value,current);
   }
 
-  async enable() { await this.inventoryOwner.enable(); this.changed(); }
+  async enable() { await this.serial(async () => { await this.inventoryOwner.enable(); this.changed(); }); }
 
   async disable(failed = false) {
-    await Promise.allSettled([...this.surfaces.values()].map(surface => surface.disable(failed)));
-    this.surfaces.clear();
-    this.activeKey = undefined;
-    await this.inventoryOwner.disable(failed);
-    this.changed();
+    await this.serial(async () => {
+      await Promise.allSettled([...this.surfaces.values()].map(surface => surface.disable(failed)));
+      this.surfaces.clear();
+      this.activeKey = undefined;
+      await this.inventoryOwner.disable(failed);
+      this.changed();
+    });
   }
 
   displays() { return this.inventoryOwner.displays(); }
   previewDisplay(key:string, revision:string) { return this.inventoryOwner.previewDisplay(key,revision); }
 
   async setDisplayExcluded(key:string, excluded:boolean, revision:string):Promise<DesktopDisplayInventory> {
+    return this.serial(() => this.applyDisplayExcluded(key, excluded, revision));
+  }
+
+  private async applyDisplayExcluded(key:string, excluded:boolean, revision:string):Promise<DesktopDisplayInventory> {
     const inventory = await this.inventoryOwner.displays();
     if (inventory.revision !== revision) throw new FactoryError("CROSSDESK_DISPLAY_REVISION_STALE", "显示器列表已变化，请刷新显示器权限后重试");
     const display = inventory.displays.find(item => item.key === key);
     if (!display) throw new FactoryError("CROSSDESK_DISPLAY_NOT_FOUND", "显示器已不可用，请刷新显示器权限后重试");
-    const existing = this.surfaces.get(key);
+    let existing = this.surfaces.get(key);
+    if (existing?.status() === "failed") {
+      this.surfaces.delete(key);
+      await existing.disable(true).catch(() => undefined);
+      existing = undefined;
+    }
     if (excluded) {
       if (existing) {
         this.surfaces.delete(key);
@@ -896,7 +912,7 @@ export class LocalDesktopGroup implements DesktopControl {
       return inventory;
     }
     if (existing) return inventory;
-    const surface = new LocalDesktop(this.release,this.launch,this.clock);
+    const surface = new LocalDesktop(this.release,this.launch,this.clock,this.sessionKey);
     // The inventory owner emits lifecycle events. Child Host processes use a
     // no-op hook so one display toggle cannot duplicate Machine lifecycle
     // transitions. They still require a hook to satisfy LocalDesktop's guard.
@@ -914,6 +930,24 @@ export class LocalDesktopGroup implements DesktopControl {
     this.activeKey ??= key;
     this.changed();
     return inventory;
+  }
+
+  async syncDisplayExclusions(excludedKeys:ReadonlySet<string>, revision:string):Promise<void> {
+    await this.serial(async () => {
+      const inventory = await this.inventoryOwner.displays();
+      if (inventory.revision !== revision) throw new FactoryError("CROSSDESK_DISPLAY_REVISION_STALE", "显示器列表已变化，请刷新显示器权限后重试");
+      const excluded = new Set(excludedKeys);
+      for (const key of [...this.surfaces.keys()]) {
+        if (excluded.has(key) || !inventory.displays.some(item => item.key === key))
+          await this.applyDisplayExcluded(key, true, revision);
+      }
+      for (const display of inventory.displays) {
+        if (!excluded.has(display.key)) {
+          try { await this.applyDisplayExcluded(display.key, false, revision); }
+          catch { this.changed(); }
+        }
+      }
+    });
   }
 
   applicationBinding():DesktopApplicationBinding {

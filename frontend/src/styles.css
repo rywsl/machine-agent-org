@@ -3785,6 +3785,7 @@ details[open] > .foreman-trace-summary::before { transform: rotate(45deg); }
   max-height: calc(100vh - 250px);
   overflow: auto;
 }
+.log-detail-back { display: none; }
 
 /* Lineage & Drawers */
 .asset-lineage {
@@ -5515,22 +5516,38 @@ html:has(.asset-preview-modal-backdrop[open]) { overflow: hidden; }
   .context-drawer.run-detail-drawer {
     width: calc(100vw - 24px);
   }
-  /* On phones the selected log context must be reachable before the long list.
-     Release the desktop inner scrollers so the page itself owns vertical scroll. */
+  /* On phones a selected log becomes its own detail page instead of sharing the viewport with the list. */
   .log-layout {
     display: flex;
     flex-direction: column;
   }
-  .log-layout:has(> .log-context) > .log-context {
-    order: -1;
+  .log-detail-page > .page-heading,
+  .log-detail-page > .log-filter-bar,
+  .log-detail-page .log-list {
+    display: none;
+  }
+  .log-detail-page .log-layout {
+    display: block;
+  }
+  .log-detail-page .log-context {
     max-height: none;
     min-height: 0;
     overflow: visible;
-    scroll-margin-top: 76px;
+    padding: 18px 16px 24px;
   }
   .log-list {
     max-height: none;
     overflow: visible;
+  }
+  .log-layout > .log-placeholder {
+    display: none;
+  }
+  .log-detail-back {
+    display: inline-flex;
+    align-items: center;
+    margin: -4px 0 14px;
+    padding: 0;
+    font-size: 13px;
   }
 }
 /* Portalled detail cards share a row without changing the canvas or page width. */

@@ -455,7 +455,7 @@
 
 `backend/tests/foreman-plan-turn.test.ts` 检查网页日志投影会移除 Operator 原始 metadata、凭据和思考内容。Operator 页面读取 `/api/v1/.../work-log` 的安全投影，不在 Machine浏览页下方附加全局轨迹面板。
 
-`frontend/tests/logs-mobile.test.ts` 检查移动端选中日志时上下文详情位于长列表之前，并释放桌面内部滚动限制。
+`frontend/tests/logs-mobile.test.ts` 检查移动端选中日志时切换到独立详情页、隐藏长列表、提供返回日志入口，并释放桌面内部滚动限制。
 
 `frontend/tests/orchestration-detail.test.tsx` 检查工厂编排中的生产单元和节点详情提升到屏幕级层，避免被画布高度裁剪，并保留窄屏上下内边距。
 

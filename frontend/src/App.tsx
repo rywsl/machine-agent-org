@@ -3630,7 +3630,7 @@ function LogsPage({
   logs: EventRecord[];
   locale: Locale;
   active: EventRecord | null;
-  onOpen: (item: EventRecord) => void;
+  onOpen: (item: EventRecord | null) => void;
   onAskForeman: (ref: ContextReference) => void;
   scope?: WebScope;
   initialCategory?: WebLogCategory;
@@ -3677,6 +3677,7 @@ function LogsPage({
   }, [category, scope?.business_system_id, scope?.project_id]);
 
   const pageLogs = useMemo(() => pageData.items.slice().reverse(), [pageData.items]);
+  const activeItem = active && pageLogs.some((item) => item.id === active.id) ? active : null;
   const changeCategory = (next: typeof category) => {
     if (next === category) return;
     setCategory(next);
@@ -3689,7 +3690,7 @@ function LogsPage({
   };
 
   return (
-    <section className="page list-page">
+    <section className={`page list-page${activeItem ? " log-detail-page" : ""}`}>
       <div className="page-heading">
         <div>
           <span className="eyebrow">{tr(locale, "自治日志")}</span>
@@ -3738,8 +3739,8 @@ function LogsPage({
             {history.length > 0 && <button type="button" className="text-button" disabled={pending} onClick={returnLatest}>{tr(locale, "返回最新")}</button>}
           </nav>}
         </div>
-        {active && pageLogs.some((item) => item.id === active.id) ? (
-          <LogContext log={active} locale={locale} onAskForeman={onAskForeman} />
+        {activeItem ? (
+          <LogContext log={activeItem} locale={locale} onAskForeman={onAskForeman} onBack={() => onOpen(null)} />
         ) : (
           <div className="panel log-placeholder">
             <span className="eyebrow">{tr(locale, "上下文")}</span>
@@ -3756,10 +3757,12 @@ function LogContext({
   log,
   locale,
   onAskForeman,
+  onBack,
 }: {
   log: EventRecord;
   locale: Locale;
   onAskForeman: (ref: ContextReference) => void;
+  onBack?: () => void;
 }): ReactElement {
   const mismatch = log.data?.reason === operatorHarnessMismatch || log.data?.error === operatorHarnessMismatch;
   const runId = log.run_id ?? log.data?.runId ?? log.data?.run_id ?? log.job_id;
@@ -3775,6 +3778,11 @@ function LogContext({
   }
   return (
     <div className="panel log-context">
+      {onBack && (
+        <button type="button" className="log-detail-back text-button" onClick={onBack}>
+          ‹ {tr(locale, "返回日志")}
+        </button>
+      )}
       <div className="panel-head">
         <div>
           <span className="eyebrow">{tr(locale, "事件上下文")}</span>

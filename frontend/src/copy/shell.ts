@@ -22,6 +22,7 @@ export const shell = {
   "Harness 待选择": ["Select a Harness", "Harness を選択", "Harness 선택", "Sélectionner un Harness", "Harness wählen", "Seleccionar Harness", "Selecionar Harness", "Выберите Harness"],
   "项目来源待识别": ["Project source not yet identified", "プロジェクトの取得元は未特定です", "프로젝트 출처 미확인", "Source du projet à identifier", "Projektquelle noch unbekannt", "Origen del proyecto sin identificar", "Origem do projeto não identificada", "Источник проекта ещё не определён"],
   "主导航": ["Main navigation", "メインナビゲーション", "기본 탐색", "Navigation principale", "Hauptnavigation", "Navegación principal", "Navegação principal", "Основная навигация"],
+  "返回日志": ["Back to logs", "ログに戻る", "로그로 돌아가기", "Retour aux journaux", "Zurück zu den Logs", "Volver a los registros", "Voltar aos logs", "Вернуться к журналам"],
   "关闭侧边栏": ["Close sidebar", "サイドバーを閉じる", "사이드바 닫기", "Fermer la barre latérale", "Seitenleiste schließen", "Cerrar barra lateral", "Fechar barra lateral", "Закрыть боковую панель"],
   "固定侧边栏": ["Pin sidebar", "サイドバーを固定", "사이드바 고정", "Épingler la barre latérale", "Seitenleiste anheften", "Fijar barra lateral", "Fixar barra lateral", "Закрепить боковую панель"],
   "全局操作": ["Global actions", "共通操作", "전체 작업", "Actions globales", "Globale Aktionen", "Acciones globales", "Ações globais", "Общие действия"],

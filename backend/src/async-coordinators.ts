@@ -78,6 +78,7 @@ import { DeepSeekCheckpointHandoffRun, type DeepSeekHandoffStorage } from "./dee
 import { validateOperatorSandboxGrant, type OperatorSandboxGrant } from "./runtime-revisions";
 import { businessResourceSignal, listBusinessResourceGrants, readBoundBusinessSecrets } from "./business-resource-grants";
 import { foremanFaultEvidence, operatorTerminalDelta, operatorVisibleText, scriptMachineCall } from "./run-work-log";
+import { createInteractionLogAsync, appendInteractionFragmentAsync, updateInteractionLogAsync, listInteractionLogsAsync, upsertInteractionOperationAsync } from "./interaction-log";
 import type { ResearchBrowserRuntime } from "./research-browser";
 import type { A2AClient } from "./a2a-client";
 import type { ClusterCapabilityProjectionResolver } from "./capabilities/cluster";
@@ -488,6 +489,14 @@ export class AsyncForemanCoordinator {
     if (!claim) return;
     const { execution, envelope: claimed } = claim;
     let turn = foremanTurn();
+    const interaction = (await listInteractionLogsAsync(store.db, { kind: "foreman", turnId: id, limit: 1 }))[0]
+      ?? await createInteractionLogAsync(store.db, {
+        kind: "foreman", conversationId: conversationId(metadata), turnId: id, requestMessageId: claimed.messageId,
+        requestText: claimed.text, status: "streaming", harness: selectedProfile.runtime,
+        transport: undefined,
+        startedAt: claimed.startedAt ?? claimed.createdAt,
+      });
+    let interactionOrdinal = interaction.chunkCount;
     this.turns.set(id, turn);
     const lease = setInterval(() => {
       void store.touchForemanClaim(id, claimToken).then((owned) => { if (!owned) return turn.close(); })
@@ -506,6 +515,12 @@ export class AsyncForemanCoordinator {
       const profile = execution.profile;
       const { definition, transport } = transportFor(profile, this.options.spawn, this.options.acpSpawn, turn, this.options.factoryRoot);
       const useAcp = transport instanceof AcpTransport;
+      // The queued row may only know the configured runtime alias. Replace it
+      // with the resolved harness and transport that actually handled the turn.
+      await updateInteractionLogAsync(store.db, interaction.id, {
+        harness: definition.id,
+        transport: useAcp ? "acp" : "official-cli",
+      });
       if (!execution.origin?.login) {
         const readSecret = store.harnessHost ? async (ref: string) => {
           const key = await this.options.readSecret?.(ref);
@@ -761,6 +776,11 @@ export class AsyncForemanCoordinator {
             if (delta) {
               text += delta;
               await plan.observeText(text);
+              await appendInteractionFragmentAsync(store.db, {
+                interactionId: interaction.id, streamId: session.id, ordinal: interactionOrdinal++,
+                kind: handlingResourceRequest ? "resource_text" : "assistant_text", text: delta,
+                payload: { inboxId: id, sessionId: session.id, systemId, projectId },
+              });
               // Persist Harness prose for diagnostics. Only settlement can publish a resource outcome.
               await store.appendEvent(handlingResourceRequest ? "foreman.session.text.delta" : "foreman.reply.delta",
                 { inboxId: id, sessionId: session.id, businessSystemId: systemId, projectId, text: delta });
@@ -787,6 +807,10 @@ export class AsyncForemanCoordinator {
       if (session?.reportedCost && !await store.recordHarnessCostReceipt("foreman", id, claimToken, session.reportedCost)) return;
       await turn.close();
       if (failure) {
+        await updateInteractionLogAsync(store.db, interaction.id, {
+          status: "failed", error: failure, sessionId: session?.id ?? resumeId,
+          completedAt: store.clock.now().toISOString(),
+        });
         await this.options.store.failForemanMessage(id, failure, claimToken, Boolean(persistentSession && definition.supportsResume && (officialSessionId ?? resumeId)));
         return;
       }
@@ -796,6 +820,10 @@ export class AsyncForemanCoordinator {
       else if (mailbox?.faultRetryAccepted) text = renderPrompt("foreman.feedback-retry-accepted", locale);
       else text += redactor.finish();
       await plan.complete(text);
+      await updateInteractionLogAsync(store.db, interaction.id, {
+        status: "completed", replyText: text, sessionId: session?.id ?? resumeId,
+        completedAt: store.clock.now().toISOString(),
+      });
       let projectSourceReady = false;
       if (plan.canWrite && sourceWait && projectId && this.options.prepareSources) {
         const project = await store.getProject(projectId);
@@ -814,6 +842,10 @@ export class AsyncForemanCoordinator {
         harness: definition.id, session_id: officialSessionId, ...(planning && { foreman_mode: "plan" }),
       }, claimToken,
         applied ? "applied" : sourceWait ? "blocked_input" : "no_change", persistentSession ? officialSessionId : undefined, projectSourceReady, mailbox?.recoveryReason, locale);
+      if (reply) await updateInteractionLogAsync(store.db, interaction.id, {
+        replyMessageId: reply.message.id, replyText: reply.message.body, status: "completed", sessionId: officialSessionId ?? resumeId,
+        completedAt: store.clock.now().toISOString(),
+      });
       const runId = message?.metadata.run_id;
       const unitRunId = message?.metadata.unit_run_id;
       if (handlingResourceRequest || mailbox?.rebuildAccepted) {
@@ -831,6 +863,10 @@ export class AsyncForemanCoordinator {
       await turn.close();
       if (!this.closed) {
         const reason = redactForemanText(error instanceof Error ? error.message : String(error), credential?.value);
+        await updateInteractionLogAsync(store.db, interaction.id, {
+          status: "failed", error: reason, sessionId: officialSessionId ?? resumeId,
+          completedAt: store.clock.now().toISOString(),
+        });
         await this.options.store.failForemanMessage(id, reason, claimToken, Boolean(persistentSession && (officialSessionId ?? resumeId)));
       }
     } finally {
@@ -1277,6 +1313,14 @@ export class AsyncOperatorCoordinator {
     const { unit, credentialRef: configuredRef, revision } = execution;
     const projectId = unit.projectId;
     const developer = isDeveloperOperator(unit);
+    const interaction = (await listInteractionLogsAsync(store.db, { kind: "operator", unitRunId: claimed.id, limit: 1 }))[0]
+      ?? await createInteractionLogAsync(store.db, {
+        kind: "operator", turnId: claimed.id, runId: claimed.runId, unitRunId: claimed.id, attempt: claimed.attempt,
+        requestText: `Operator ${unit.name}`, status: "streaming", sessionId: claimId,
+        harness: profile.runtime, transport: "acp", startedAt: store.clock.now().toISOString(),
+      });
+    let interactionOrdinal = interaction.chunkCount;
+    let interactionText = interaction.replyText ?? "";
     const credentials: Record<string, string> = Object.create(null);
     const requested = new Map<string, string | undefined>();
     let signalWaiting = false;
@@ -1611,13 +1655,27 @@ export class AsyncOperatorCoordinator {
               await skills.observe(skillScope, selectedSkills, event, profile.image ? platformContractTarget : platformContractRoot);
             }
             if (event.type === "tool.started" || event.type === "tool.finished" || operatorTerminalDelta(event)) {
+              await upsertInteractionOperationAsync(store.db, {
+                interactionId: interaction.id, operationId: String(event.metadata?.callId ?? event.metadata?.toolCallId ?? event.raw?.callId ?? "") || undefined,
+                kind: event.type === "raw" ? "terminal" : event.type, status: event.type.endsWith("finished") ? "completed" : "running",
+                name: typeof event.metadata?.toolName === "string" ? event.metadata.toolName : undefined,
+                output: event.text, completedAt: event.type.endsWith("finished") ? store.clock.now().toISOString() : undefined,
+              });
               await store.appendEvent(event.type === "raw" ? "operator.session.tool.delta" : `operator.session.${event.type}`,
                 privateTool(event) ? activity : { ...activity, metadata: event.metadata, text: event.text });
             }
             const visible = emitted.type === "text.delta" && operatorVisibleText(emitted);
             if (visible) {
               const safe = redactForemanText(redactors.reduce((text, redactor) => redactor.write(text), visible));
-              if (safe) await store.appendEvent("operator.message.delta", { ...activity, text: safe });
+              if (safe) {
+                interactionText += safe;
+                await appendInteractionFragmentAsync(store.db, {
+                  interactionId: interaction.id, streamId: activity.sessionId, ordinal: interactionOrdinal++, kind: "assistant_text", text: safe,
+                  payload: activity,
+                });
+                await updateInteractionLogAsync(store.db, interaction.id, { replyText: interactionText, sessionId: activity.sessionId });
+                await store.appendEvent("operator.message.delta", { ...activity, text: safe });
+              }
             }
             if (event.type === "record") {
               failure = "operator-direct-product-forbidden";
@@ -1650,7 +1708,15 @@ export class AsyncOperatorCoordinator {
         if (session.reportedCost && !await store.recordHarnessCostReceipt("operator", claimed.id, claimId,
           session.reportedCost, productionTask.program?.interventions, wakeRound)) return;
         const tail = redactors.reduce((text, redactor) => redactor.write(text) + redactor.finish(), "");
-        if (tail) await store.appendEvent("operator.message.delta", { ...activity, text: tail });
+        if (tail) {
+          interactionText += tail;
+          await appendInteractionFragmentAsync(store.db, {
+            interactionId: interaction.id, streamId: activity.sessionId, ordinal: interactionOrdinal++, kind: "assistant_text", text: tail,
+            payload: activity,
+          });
+          await updateInteractionLogAsync(store.db, interaction.id, { replyText: interactionText, sessionId: activity.sessionId });
+          await store.appendEvent("operator.message.delta", { ...activity, text: tail });
+        }
         if (program?.yielding) return;
         const drainedSessionId = requested.size && finished && !failure ? execution.resumeId : undefined;
         if (handoff && drainedSessionId) await handoff.markDrained(drainedSessionId);
@@ -1667,9 +1733,16 @@ export class AsyncOperatorCoordinator {
           return;
         }
         if (!finished || failure) {
+          await updateInteractionLogAsync(store.db, interaction.id, {
+            status: "failed", replyText: interactionText, error: failure ?? "official-harness-did-not-finish",
+            completedAt: store.clock.now().toISOString(), sessionId: activity.sessionId,
+          });
           await store.completeUnitRun(claimed.id, "failed", [...machineOutputs], failure ?? "official-harness-did-not-finish", claimId);
           return;
         }
+        await updateInteractionLogAsync(store.db, interaction.id, {
+          status: "completed", replyText: interactionText, completedAt: store.clock.now().toISOString(), sessionId: activity.sessionId,
+        });
         return { sessionId: cursor.confirmed(), complete: async () => {
           signal.throwIfAborted();
           if (program?.unresolved && (!machineOutputs.size || productionTask.outstanding && machineOutputs.size === productionTask.receipts.length)) {

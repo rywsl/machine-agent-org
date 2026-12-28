@@ -64,13 +64,16 @@ function DesktopSetting({connection}:{connection:ReturnType<typeof useWorkbench>
   const [displays,setDisplays] = useState<DesktopDisplay[]>([]);
   const [displayRevision,setDisplayRevision] = useState<string>();
   const [selectedDisplay,setSelectedDisplay] = useState<string>();
+  const [canCreateVirtualDisplay,setCanCreateVirtualDisplay] = useState(false);
+  const [previewTick,setPreviewTick] = useState(0);
   const [failedPreviews,setFailedPreviews] = useState<Set<string>>(() => new Set());
   const state = connection.status?.desktop;
   const enabled = state === "watch" || state === "paused" || state === "connecting";
   const loadDisplays = useCallback(async () => {
     try {
-      const value = await api<{revision:string; displays:DesktopDisplay[]}>("/api/v1/browser/desktop/displays");
+      const value = await api<{revision:string; displays:DesktopDisplay[]; canCreateVirtualDisplay?:boolean}>("/api/v1/browser/desktop/displays");
       setDisplays(Array.isArray(value.displays) ? value.displays : []);
+      setCanCreateVirtualDisplay(value.canCreateVirtualDisplay === true);
       setDisplayRevision(typeof value.revision === "string" && value.revision.length > 0 ? value.revision : undefined);
       setSelectedDisplay(current => current && value.displays.some(item => item.key === current) ? current : value.displays[0]?.key);
     } catch (error) { setFailure(desktopFailure(error,locale)); }
@@ -78,6 +81,11 @@ function DesktopSetting({connection}:{connection:ReturnType<typeof useWorkbench>
   useEffect(() => {
     if (state === "watch" || state === "paused") void loadDisplays();
   }, [state,loadDisplays]);
+  useEffect(() => {
+    if (!enabled || !selectedDisplay) return;
+    const timer = window.setInterval(() => setPreviewTick(Date.now()), 500);
+    return () => window.clearInterval(timer);
+  }, [enabled, selectedDisplay]);
   const toggle = async (next = !enabled) => {
     setBusy(true);
     setFailure(undefined);
@@ -110,9 +118,27 @@ function DesktopSetting({connection}:{connection:ReturnType<typeof useWorkbench>
     } catch (error) { setFailure(desktopFailure(error,locale)); }
     finally { setBusy(false); }
   };
+  const createVirtualDisplay = async () => {
+    setBusy(true);
+    setFailure(undefined);
+    try {
+      const value = await api<{revision:string; displays:DesktopDisplay[]; canCreateVirtualDisplay?:boolean}>("/api/v1/browser/desktop/virtual-displays", {
+        method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({width:1920,height:1080}),
+      });
+      setDisplays(Array.isArray(value.displays) ? value.displays : []);
+      setCanCreateVirtualDisplay(value.canCreateVirtualDisplay === true);
+      setDisplayRevision(typeof value.revision === "string" && value.revision.length > 0 ? value.revision : displayRevision);
+      setSelectedDisplay(current => current && value.displays.some(item => item.key === current) ? current : value.displays.find(item => item.kind === "virtual")?.key ?? value.displays[0]?.key);
+    } catch (error) { setFailure(desktopFailure(error,locale)); }
+    finally { setBusy(false); }
+  };
   if (!state) return null;
   const currentFailure = failure || (state === "failed" ? {message:tr(locale,"桌面连接未完成，请检查本机授权和组件来源")} : undefined);
   const selected = displays.find(item => item.key === selectedDisplay);
+  const liveSelected = selected && selected.previewUrl ? {
+    ...selected,
+    previewUrl: `${selected.previewUrl}${selected.previewUrl.includes("?") ? "&" : "?"}frame=${previewTick}`,
+  } : selected;
   const markPreviewFailed = (key:string) => setFailedPreviews(current => current.has(key) ? current : new Set(current).add(key));
   return <div className="desktop-setting">
     <div className="browser-setting">
@@ -120,16 +146,17 @@ function DesktopSetting({connection}:{connection:ReturnType<typeof useWorkbench>
       <div><strong>{tr(locale,"本机桌面控制")}</strong><small role="status">
         {currentFailure ? currentFailure.message
           : state === "connecting" ? tr(locale,"正在启动桌面 Host")
-          : enabled ? tr(locale,"显示器权限由 MAO 管理，Agent 可在未排除的显示器上配置 Machine")
-          : tr(locale,"开启后管理可提供给 Agent 的显示器权限")}
+          : enabled ? tr(locale,"桌面控制已开启。MAO Web 可预览显示器，只有允许 MCU 使用的显示器才会提供给 Agent")
+          : tr(locale,"开启后可在 MAO Web 预览显示器，并管理 MCU 可使用的显示器范围")}
       </small></div>
       {currentFailure && <button className="secondary-button" type="button" disabled={busy} onClick={()=>void retry()}>{t(locale,"recycleRetry")}</button>}
       <button className="browser-switch" type="button" role="switch" disabled={busy} aria-checked={enabled}
-        aria-label={tr(locale,"开启桌面控制")} onClick={()=>void toggle()}><span/></button>
+        aria-label={tr(locale, enabled ? "关闭桌面控制" : "开启桌面控制")} onClick={()=>void toggle()}><span/></button>
     </div>
-    {enabled && <section className="desktop-display-permissions" aria-label={tr(locale,"显示器权限") }>
-      <div className="desktop-display-heading"><div><strong>{tr(locale,"显示器权限")}</strong><small>{tr(locale,"默认排除所有物理显示器。取消排除后，MCU 才能附加该显示器能力。")}</small></div>
-        <span className="desktop-display-count">{displays.filter(item=>!item.excluded).length}/{displays.length}</span></div>
+    {enabled && <section className="desktop-display-permissions" aria-label={tr(locale,"MCU 可用显示器") }>
+      <div className="desktop-display-heading"><div><strong>{tr(locale,"MCU 可用显示器")}</strong><small>{tr(locale,"MAO Web 仍可预览所有显示器。只有允许 MCU 使用的显示器，才会作为独立 desktop surface 提供给 Agent。")}</small></div>
+        {canCreateVirtualDisplay && <button type="button" className="secondary-button desktop-display-create" disabled={busy} onClick={()=>void createVirtualDisplay()}>{tr(locale,"创建虚拟显示器")}</button>}
+        <span className="desktop-display-count">{tr(locale,"MCU 可用 {0}/{1}", displays.filter(item=>!item.excluded).length, displays.length)}</span></div>
       {!displays.length ? <div className="desktop-display-empty" role="status">{tr(locale,"正在发现显示器，或当前没有可用显示器")}</div> :
         <div className="desktop-display-layout">
           <div className="desktop-display-cards">
@@ -137,14 +164,14 @@ function DesktopSetting({connection}:{connection:ReturnType<typeof useWorkbench>
               onClick={()=>setSelectedDisplay(display.key)} disabled={busy}>
               <span className="desktop-display-thumb"><DisplayPreview display={display} broken={failedPreviews.has(display.key)} onError={()=>markPreviewFailed(display.key)}/></span>
               <span className="desktop-display-card-copy"><b>{display.label}</b><small>{display.kind === "virtual" ? tr(locale,"虚拟显示器") : tr(locale,"物理显示器")}{display.width && display.height ? ` · ${display.width}×${display.height}` : ""}</small></span>
-              <span className="desktop-display-state">{display.excluded ? tr(locale,"已排除") : tr(locale,"可提供")}</span>
+              <span className="desktop-display-state">{display.excluded ? tr(locale,"仅 MAO 可预览") : tr(locale,"MCU 可使用")}</span>
             </button>)}
           </div>
           <div className="desktop-display-preview" aria-live="polite">
-            {selected ? <><div className="desktop-display-preview-frame"><DisplayPreview display={selected} large broken={failedPreviews.has(selected.key)} onError={()=>markPreviewFailed(selected.key)}/></div>
-              <strong>{selected.label}</strong><small>{selected.excluded ? tr(locale,"此显示器当前不会提供给 MCU") : tr(locale,"此显示器可作为独立 desktop surface 提供给 MCU")}</small>
+            {selected ? <><div className="desktop-display-preview-frame"><DisplayPreview display={liveSelected ?? selected} large broken={failedPreviews.has(selected.key)} onError={()=>markPreviewFailed(selected.key)}/></div>
+              <strong>{selected.label}</strong><small>{tr(locale,"只读动态预览 · 约 500ms 刷新")}</small><small>{selected.excluded ? tr(locale,"MAO Web 仍可预览，当前未允许 MCU 使用") : tr(locale,"MCU 可将此显示器附加为独立 desktop surface")}</small>
               <button type="button" className={selected.excluded ? "primary-button" : "secondary-button"} disabled={busy} onClick={()=>void updateExclusion(selected)}>
-                {selected.excluded ? tr(locale,"取消排除并提供能力") : tr(locale,"排除该显示器")}
+                {selected.excluded ? tr(locale,"允许 MCU 使用") : tr(locale,"停止 MCU 使用")}
               </button></> : <div className="desktop-display-empty">{tr(locale,"选择一个显示器查看预览")}</div>}
           </div>
         </div>}
@@ -173,12 +200,6 @@ function BrowserSettingControl({connection}:{connection:ReturnType<typeof useWor
     <button className="browser-switch" type="button" role="switch" aria-label={tr(locale, "启用内置浏览器")} aria-checked={!!status?.enabled} disabled={!status || saving}
       onClick={() => void update({enabled:!status?.enabled})}><span/></button>
   </div>
-    {status?.enabled && <div className="browser-setting-child">
-      <span>{tr(locale, "显示 Machine浏览")}</span>
-      <button className="browser-switch" type="button" role="switch" aria-label={tr(locale, "显示 Machine浏览")}
-        aria-checked={status.showWorkbench === true} disabled={saving}
-        onClick={() => void update({showWorkbench:!status.showWorkbench})}><span/></button>
-    </div>}
   </>;
 }
 export function BrowserCardAction({id, disabled, busy, secondary}:{id:string; disabled:boolean; busy:boolean; secondary:boolean}) {

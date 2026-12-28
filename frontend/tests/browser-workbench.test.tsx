@@ -58,10 +58,23 @@ test("desktop settings use display permissions instead of window hotkeys", () =>
   const source = readFileSync(join(import.meta.dir, "../src/components/BrowserWorkbench.tsx"), "utf8");
   expect(source).toContain("/api/v1/browser/desktop/displays");
   expect(source).toContain("/api/v1/browser/desktop/exclusions");
-  expect(source).toContain("显示器权限");
+  expect(source).toContain("MCU 可用显示器");
   expect(source).not.toContain("Ctrl+Shift+F10");
   expect(source).not.toContain("Ctrl+Shift+F12");
   expect(source).not.toContain("开始选择窗口");
+});
+
+test("desktop settings distinguish MAO preview from MCU display availability", () => {
+  const source = readFileSync(join(import.meta.dir, "../src/components/BrowserWorkbench.tsx"), "utf8");
+  expect(source).toContain("桌面控制已开启。MAO Web 可预览显示器");
+  expect(source).toContain("MCU 可用 {0}/{1}");
+  expect(source).toContain("MAO Web 仍可预览，当前未允许 MCU 使用");
+  expect(source).toContain("允许 MCU 使用");
+  expect(source).toContain("停止 MCU 使用");
+  expect(source).toContain("创建虚拟显示器");
+  expect(source).toContain("frame=${previewTick}");
+  expect(source).not.toContain("取消排除并提供能力");
+  expect(source).not.toContain("默认排除所有物理显示器。取消排除后");
 });
 
 test("desktop display cards render read-only preview URLs with an icon fallback", () => {

@@ -191,7 +191,8 @@ button.browser-switch:hover:enabled { box-shadow: var(--control-ring); }
 .desktop-display-heading { display:flex; align-items:flex-start; justify-content:space-between; gap:12px; margin-bottom:12px; }
 .desktop-display-heading strong,.desktop-display-heading small { display:block; }
 .desktop-display-heading small { margin-top:4px; color:var(--text-secondary); line-height:1.45; }
-.desktop-display-count { flex:none; padding:4px 9px; border-radius:999px; background:var(--bg-active); color:var(--text-secondary); font-size:12px; }
+.desktop-display-create { flex:none; min-height:32px; white-space:nowrap; }
+.desktop-display-count { flex:none; padding:4px 9px; border-radius:999px; background:var(--bg-active); color:var(--text-secondary); font-size:12px; white-space:nowrap; }
 .desktop-display-layout { display:grid; grid-template-columns:minmax(0,1fr) minmax(220px,.85fr); gap:12px; }
 .desktop-display-cards { display:grid; gap:8px; min-width:0; }
 .desktop-display-card { display:grid; grid-template-columns:82px minmax(0,1fr) auto; align-items:center; gap:10px; width:100%; padding:8px; border:1px solid var(--border-subtle); border-radius:10px; background:var(--bg-surface-strong); color:var(--text-primary); text-align:left; }

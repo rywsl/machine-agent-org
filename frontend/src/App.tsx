@@ -3865,7 +3865,7 @@ function LogContext({
       )}
       <div className="panel-head">
         <div>
-          <span className="eyebrow">{interaction ? "交互记录" : tr(locale, "事件上下文")}</span>
+          <span className="eyebrow">{interaction ? tr(locale, "交互记录") : tr(locale, "事件上下文")}</span>
           <div className="inline-reference-title">
             <h2>
               <AskForemanButton
@@ -3878,47 +3878,47 @@ function LogContext({
                 }}
                 onAsk={onAskForeman}
               />
-              {interaction ? `请求与回复 · ${interaction.status ?? "进行中"}` : review?.title ?? log.kind}
+              {interaction ? tr(locale, "请求与回复 · {0}", interaction.status ?? tr(locale, "进行中")) : review?.title ?? log.kind}
             </h2>
           </div>
         </div>
       </div>
       {interaction ? (
         <div className="canonical-interaction">
-          <p className="interaction-help">这是一条完整的请求记录。流式片段和工具操作保留在下方，默认按同一交互展开，不需要通过时间或事件序号反查。</p>
-          <div className="context-line"><span>状态</span><strong>{display(interaction.status, "进行中")}</strong></div>
-          <div className="context-line"><span>交互编号</span><strong>{interaction.interactionId}</strong></div>
-          {interaction.turnId && <div className="context-line"><span>轮次</span><strong>{interaction.turnId}</strong></div>}
-          {interaction.conversationId && <div className="context-line"><span>会话</span><strong>{interaction.conversationId}</strong></div>}
-          {interaction.requestMessageId && <div className="context-line"><span>请求消息</span><strong>{interaction.requestMessageId}</strong></div>}
-          {interaction.replyMessageId && <div className="context-line"><span>回复消息</span><strong>{interaction.replyMessageId}</strong></div>}
-          {interaction.startedAt && <div className="context-line"><span>开始</span><strong>{formatLogTime(interaction.startedAt, locale)}</strong></div>}
-          {interaction.completedAt && <div className="context-line"><span>完成</span><strong>{formatLogTime(interaction.completedAt, locale)}</strong></div>}
+          <p className="interaction-help">{tr(locale, "这是一条完整的请求记录。流式片段和工具操作保留在下方，默认按同一交互展开，不需要通过时间或事件序号反查。")}</p>
+          <div className="context-line"><span>{tr(locale, "状态")}</span><strong>{display(interaction.status, tr(locale, "进行中"))}</strong></div>
+          <div className="context-line"><span>{tr(locale, "交互编号")}</span><strong>{interaction.interactionId}</strong></div>
+          {interaction.turnId && <div className="context-line"><span>{tr(locale, "轮次")}</span><strong>{interaction.turnId}</strong></div>}
+          {interaction.conversationId && <div className="context-line"><span>{tr(locale, "会话")}</span><strong>{interaction.conversationId}</strong></div>}
+          {interaction.requestMessageId && <div className="context-line"><span>{tr(locale, "请求消息")}</span><strong>{interaction.requestMessageId}</strong></div>}
+          {interaction.replyMessageId && <div className="context-line"><span>{tr(locale, "回复消息")}</span><strong>{interaction.replyMessageId}</strong></div>}
+          {interaction.startedAt && <div className="context-line"><span>{tr(locale, "开始")}</span><strong>{formatLogTime(interaction.startedAt, locale)}</strong></div>}
+          {interaction.completedAt && <div className="context-line"><span>{tr(locale, "完成")}</span><strong>{formatLogTime(interaction.completedAt, locale)}</strong></div>}
           {interaction.failureReason && <p className="log-reason">{interaction.failureReason}</p>}
           {interaction.requestText && (
             <section className="interaction-message">
-              <h3>完整请求</h3>
+              <h3>{tr(locale, "完整请求")}</h3>
               <pre>{interaction.requestText}</pre>
             </section>
           )}
           {interaction.replyText && (
             <section className="interaction-message">
-              <h3>完整回复</h3>
+              <h3>{tr(locale, "完整回复")}</h3>
               <pre>{interaction.replyText}</pre>
             </section>
           )}
           <div className="interaction-counts">
-            <span>流片段 {interaction.fragmentCount ?? interaction.fragments.length}</span>
-            <span>操作 {interaction.operationCount ?? interaction.operations.length}</span>
+            <span>{tr(locale, "流片段 {0}", interaction.fragmentCount ?? interaction.fragments.length)}</span>
+            <span>{tr(locale, "操作 {0}", interaction.operationCount ?? interaction.operations.length)}</span>
           </div>
           {interaction.operations.length > 0 && (
             <details open>
-              <summary>关联操作</summary>
+              <summary>{tr(locale, "关联操作")}</summary>
               <div className="interaction-children">
                 {interaction.operations.map((operation, index) => (
                   <div className="interaction-child" key={String(operation.id ?? index)}>
-                    <strong>{display(operation.name ?? operation.kind, "操作")}</strong>
-                    <small>{display(operation.status, "未知状态")}{operation.summary ? ` · ${display(operation.summary)}` : ""}</small>
+                    <strong>{display(operation.name ?? operation.kind, tr(locale, "操作"))}</strong>
+                    <small>{display(operation.status, tr(locale, "未知状态"))}{operation.summary ? ` · ${display(operation.summary)}` : ""}</small>
                   </div>
                 ))}
               </div>
@@ -3926,7 +3926,7 @@ function LogContext({
           )}
           {interaction.fragments.length > 0 && (
             <details>
-              <summary>原始流片段（诊断）</summary>
+              <summary>{tr(locale, "原始流片段（诊断）")}</summary>
               <div className="interaction-children">
                 {interaction.fragments.map((fragment, index) => (
                   <div className="interaction-child" key={String(fragment.id ?? fragment.sourceEventId ?? index)}>

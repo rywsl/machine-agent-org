@@ -384,8 +384,8 @@ MAO 持有标签页、租约和长期经验。同步和异步仓储共用 `ui_ex
 - 验收：`backend/tests/crossdesk-local.test.ts#the native MCU model observes an authorized CrossDesk window and retains geometric controls`
 
 - 验收：`backend/tests/crossdesk-local.test.ts#desktop installation is opt-in, coalesced, pinned to the platform and cancelled by revocation`
-- 验收：`backend/tests/crossdesk-local.test.ts#desktop selection stays pending until the parent confirms the foreground window`
-- 验收：`backend/tests/browser-authorization.test.ts#desktop select route confirms the host-owned window selection`
+- 验收：`backend/tests/crossdesk-local.test.ts#desktop binds an opaque display inventory and attaches one display without window selection`
+- 验收：`backend/tests/browser-authorization.test.ts#desktop displays default to excluded and can be listed from the workbench`
 - 验收：`backend/tests/desktop-sharing.test.ts#window confirmation targets only the local host and preserves the viewed remote tab`
 - 验收：`backend/tests/desktop-sharing.test.ts#workbench state publishes every platform desktop and keeps the viewer read-only until takeover`
 - 验收：`backend/tests/crossdesk-local.test.ts#a desktop-only workbench streams a real frame format, gates input on source confirmation and pauses on viewer loss`

@@ -177,7 +177,7 @@
 | `backend/tests/crossdesk-device-source.test.ts` | MAO 节点间受管理员 Bearer 保护的 relay-projections 读取、集群筛选、地址校验、恶意投影回执拒绝，多 peer 相同回执合并和冲突拒绝，以及单 peer 暂时失联时保留最近成功投影、全 peer 失联时失败关闭 |
 | `backend/tests/crossdesk-device-route.test.ts` | 同步和异步 MAO HTTP 路由允许设备令牌完成注册、自身桌面投影和 lease acquire/renew/release，不把设备请求误判为缺少 MAO Bearer；同步 relay-projections 与 browser desktop relay 验证管理员 Bearer、投影脱敏和目标中继行为；事件查询验证管理员 Bearer、游标分页与凭据不泄漏，同时拒绝伪造凭据 |
 | `backend/tests/crossdesk-device-lease.test.ts` | 宿主持有注册回执的内存心跳客户端、首个心跳失败阻止 LocalDesktop ready、撤销停止续租、传输重试、可选 projection/self 自注册、桌面 Machine 绑定 fencing 和桌面停用清理 |
-| `backend/tests/crossdesk-dev-release.test.ts` | 本地开发发行配置只在启用时生成，使用真实 Host 文件摘要和 Ed25519 签名，重复启动复用稳定清单，并允许显式受信的本地 file URL 发行包完成校验与暂存 |
+| `backend/tests/crossdesk-dev-release.test.ts` | 本地开发发行配置只在启用时生成，优先使用 MAO 动态库并校验 `mao-crossdesk/1` ABI，使用真实文件摘要和 Ed25519 签名，重复启动复用稳定清单，并允许显式受信的本地 file URL 发行包完成校验与暂存。EXE 仅覆盖显式开发适配器 |
 | `backend/tests/crossdesk-application-catalog.test.ts` | 受控主机通过 CrossDesk pipe 发现受限 application MCP tools/resources/prompts，校验应用身份、代次、目录边界并通过同一传输调用 |
 | `backend/tests/desktop-sharing.test.ts` | 多桌面目录登记与按目标路由、远端桌面只读观看、显式接管、输入和交还、工作台三平台 desktop tab 投影、投影 reconcile、重复标识与同一 Machine surface 冲突拒绝（含本机/静态桌面冲突）、relay 凭据轮换时连接代次推进并撤销旧写租约、旧帧回放退休和坏节点隔离、按 Machine 解析本机或集群应用 MCP catalog/provider、拒绝歧义 Machine 路由、按 requestId 区分远端写者、节点心跳失效时撤销桌面投影并验证恢复后的旧租约围栏、远端失败部分成功且本机启用失败可见，并验证远端 application observe/dispatch 修复代次及 resources/prompts 读取 |
 | `backend/tests/machine-lifecycle-contract.test.ts` | 配置任务的 default/custom 生命周期、运行能力生命周期、责任交接、配置摘要一致性、代次和截止期限、可执行 recovery 事件，以及逾期监管判定 |

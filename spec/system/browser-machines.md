@@ -216,7 +216,7 @@ Operator 将 `browser.research.open` 返回的 `id` 作为后续操作的 `sessi
 
 人工接管先等待标签串行队列，确认后才签发租约。心跳每 8 秒续期，30 秒无续期即停写。导航、关闭、键鼠、中文输入、上传分块和弹窗答复都要持有效授权。失焦清理已按下的键鼠，隐藏、换页或断线撤回本连接的控制权并保留持久暂停。手势结束没有自动交还。重新接管后须明确交还，旧的 Agent 令牌始终失效。交还后重新取得标签控制权与业务效果核对是独立步骤，不能据此重放未知效果。
 
-本机桌面能力使用独立的管理员入口 `POST /api/v1/browser/desktop`，只接受布尔 `enabled`，并由显示器排除配置决定哪些本机显示器可以作为 Machine surface 暴露。要求有效来源并禁止邮箱请求。首次准备本机桌面时，服务端在隐藏的平台业务系统中幂等创建 Machine 和 `kind=desktop` 运行生命周期。`MAO_DESKTOP_MACHINE_ID` 可指定身份，缺少时使用稳定的 `desktop.local`。本机桌面默认懒启动，只有管理员点击开启或调用该入口时才准备发行配置、校验并启动 Host。服务启动时不访问制品源、生成本地开发发行清单、启动宿主或采集画面。`MAO_DESKTOP_AUTOSTART=1` 显式启用启动时恢复，`MAO_DESKTOP_AUTOSTART=0` 保持懒启动。
+本机桌面能力使用独立的管理员入口 `POST /api/v1/browser/desktop`，只接受布尔 `enabled`，并由显示器排除配置决定哪些本机显示器可以作为 Machine surface 暴露。要求有效来源并禁止邮箱请求。首次准备本机桌面时，服务端在隐藏的平台业务系统中幂等创建 Machine 和 `kind=desktop` 运行生命周期。`MAO_DESKTOP_MACHINE_ID` 可指定身份，缺少时使用稳定的 `desktop.local`。本机桌面默认懒启动，只有管理员点击开启或调用该入口时才准备发行配置、校验并加载 CrossDesk 动态库。服务启动时不访问制品源、生成本地开发发行清单、加载动态库或采集画面。`MAO_DESKTOP_AUTOSTART=1` 显式启用启动时恢复，`MAO_DESKTOP_AUTOSTART=0` 保持懒启动。正式发行对象是带 `mao-crossdesk/1` ABI 的 DLL、dylib 或 `.so`，EXE 仅为开发和验收适配器。
 
 MAO 设置不替 Agent 划分应用窗口，也不使用快捷键选择窗口。首次发现显示器时默认排除所有物理显示器。管理员只能在 MAO Web 中取消某个显示器的排除。新出现的物理或虚拟显示器自动进入排除表，直到管理员显式取消。显示器排除表保存显示器 key 和清单 revision，拓扑变化会轮换 revision，旧 revision 的更新被拒绝。Host 只在本机进程内维护显示器身份和采集对象，父端只能提交 Host 生成的 opaque display key，不能提交 HWND、PID、窗口标题或窗口清单。每个未排除显示器都作为独立 desktop surface 提供给 `DesktopSharingHub` 和 MCU，不设产品层数量上限。显示器预览是只读能力，不等同于 MCU 输入授权。桌面停止和恢复均由 MAO Web 页面控制，不使用本机快捷键。
 

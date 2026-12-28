@@ -591,6 +591,8 @@ export class OperatorCoordinator {
     let foremanActionRequested = false;
     let finishing = false;
     let claimed: UnitRun | undefined;
+    let interaction!: ReturnType<typeof createInteractionLogSync>;
+    let interactionText = "";
     let delegation: Awaited<ReturnType<typeof prepareOperatorCredentialDelegation>>;
     let startup: (Parameters<typeof operatorStartupPermission>[1] & { network: ReturnType<typeof operatorContainerNetwork> }) | undefined;
     try {
@@ -632,14 +634,13 @@ export class OperatorCoordinator {
       if (this.closed || this.cancelledRuns.has(runId)) return null;
       claimed = this.options.store.claimUnitRun(runId, unit.id, sessionId, owner, unitRun.attempt);
       if (!claimed) return;
-      const interaction = createInteractionLogSync(this.options.store.db, {
+      interaction = createInteractionLogSync(this.options.store.db, {
         kind: "operator", turnId: claimed.id, runId, unitRunId: claimed.id, attempt: claimed.attempt,
         requestText: `Operator ${unit.name}`, status: "streaming", sessionId,
         harness: definition.id, transport: remote ? "remote" : useAcp ? "acp" : "official-cli",
         startedAt: this.options.store.clock.now().toISOString(),
       });
       let interactionOrdinal = 0;
-      let interactionText = "";
       secretRestartTimer = setInterval(() => {
         if (secretRestartPending() || !this.options.store.ownsRunningUnitRun(unitRun.id, owner.token)) {
           this.programs.get(unitRun.id)?.abort();
@@ -1085,7 +1086,7 @@ export class OperatorCoordinator {
       }
       const message = redactCredentialValues(error instanceof Error ? error.message : "official-harness-failed", Object.values(credentials)) as string;
       const completed = this.options.store.completeUnitRun(unitRun.id, "failed", [...outputIds], message, owner.token);
-      if (claimed) updateInteractionLogSync(this.options.store.db, interaction.id, {
+      if (claimed && interaction) updateInteractionLogSync(this.options.store.db, interaction.id, {
         status: "failed", replyText: interactionText, error: message,
         completedAt: this.options.store.clock.now().toISOString(), sessionId: recordedSessionId,
       });

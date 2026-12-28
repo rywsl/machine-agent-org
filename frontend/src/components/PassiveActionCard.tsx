@@ -282,8 +282,7 @@ export function PassiveActionCard({
           {!browserAuthorization && <span className={`status-badge ${resolved ? "good" : badge.tone}`}>
             {resolved ? statusLabel(cancelledLocally ? "cancelled" : card.status, locale) : badge.label}
           </span>}
-          {referenceButton}
-          <strong>{display.title}</strong>
+          <strong>{referenceButton}{display.title}</strong>
         </div>
         {!browserAuthorization && <div className="passive-card-tools" />}
       </div>}
@@ -723,20 +722,20 @@ export function PassiveSecretRequestCard({
           <span className={`status-badge ${secret.configured ? "good" : "warn"}`}>
             {secret.configured ? tr(locale, "已就绪") : sourceTool ? tr(locale, "待准备宿主工具") : tr(locale, "项目需要配置资源")}
           </span>
-          {onAskForeman && (
-            <AskForemanButton
-              compact
-              reference={{
-                kind: "setting",
-                id: secret.id,
-                label: tr(locale, "项目资源 {0}", secret.key),
-                summary: secret.request?.purpose ?? secret.usage_scope,
-                projectId: secret.request?.project_id,
-              }}
-              onAsk={onAskForeman}
-            />
-          )}
           <strong>
+            {onAskForeman && (
+              <AskForemanButton
+                compact
+                reference={{
+                  kind: "setting",
+                  id: secret.id,
+                  label: tr(locale, "项目资源 {0}", secret.key),
+                  summary: secret.request?.purpose ?? secret.usage_scope,
+                  projectId: secret.request?.project_id,
+                }}
+                onAsk={onAskForeman}
+              />
+            )}
             {secret.request?.project_name ? `${secret.request.project_name} · ` : ""}
             {secret.key}
           </strong>

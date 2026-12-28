@@ -397,18 +397,20 @@ export function SettingsPage({
         <div>
           <span className="eyebrow">{tr(locale, "项目依赖与系统底座")}</span>
           <div className="inline-reference-title page-reference-title">
-            <AskForemanButton
-              compact
-              label={tr(locale, "让厂长诊断或修改设置")}
-              reference={{
-                kind: "setting",
-                id: "platform:settings",
-                label: tr(locale, "平台底层设置"),
-                summary: tr(locale, "运行环境 {0}（{1}） · 厂长{2}", runtimeLabel, statusLabel(runtime.state, locale), bootstrap.foreman.configured ? tr(locale, "已配置") : tr(locale, "未配置")),
-              }}
-              onAsk={onAskForeman}
-            />
-            <h1>{t(locale, "settings")}</h1>
+            <h1>
+              <AskForemanButton
+                compact
+                label={tr(locale, "让厂长诊断或修改设置")}
+                reference={{
+                  kind: "setting",
+                  id: "platform:settings",
+                  label: tr(locale, "平台底层设置"),
+                  summary: tr(locale, "运行环境 {0}（{1}） · 厂长{2}", runtimeLabel, statusLabel(runtime.state, locale), bootstrap.foreman.configured ? tr(locale, "已配置") : tr(locale, "未配置")),
+                }}
+                onAsk={onAskForeman}
+              />
+              {t(locale, "settings")}
+            </h1>
           </div>
         </div>
         <div className="compose-actions" />
@@ -490,13 +492,15 @@ export function SettingsPage({
       <section className="panel shared-settings-card runtime-settings" aria-labelledby="runtime-heading">
         <div className="panel-head">
           <div className="inline-reference-title">
-            <AskForemanButton
-              compact
-              title={tr(locale, "引用运行环境配置")}
-              reference={{ kind: "setting", id: "platform:runtime", label: tr(locale, "{0} 运行环境", runtimeLabel), summary: runtimeDetails || statusLabel(runtime.state, locale) }}
-              onAsk={onAskForeman}
-            />
-            <h2 id="runtime-heading">{t(locale, "runtimeTitle")}</h2>
+            <h2 id="runtime-heading">
+              <AskForemanButton
+                compact
+                title={tr(locale, "引用运行环境配置")}
+                reference={{ kind: "setting", id: "platform:runtime", label: tr(locale, "{0} 运行环境", runtimeLabel), summary: runtimeDetails || statusLabel(runtime.state, locale) }}
+                onAsk={onAskForeman}
+              />
+              {t(locale, "runtimeTitle")}
+            </h2>
           </div>
           <div className="runtime-state">
             <span>{t(locale, "runtimeCurrent").replace("{name}", runtimeLabel)}</span>
@@ -584,13 +588,15 @@ export function SettingsPage({
 
         <div className="panel-head">
           <div className="inline-reference-title">
-            <AskForemanButton
-              compact
-              title={tr(locale, "引用全部 Harness 状态")}
-              reference={{ kind: "harness", id: "harness:catalog", label: tr(locale, "Agent Harness 状态"), summary: tr(locale, "{0} 个 Harness", harnessStatuses.length) }}
-              onAsk={onAskForeman}
-            />
-            <h3 id="harness-heading">Harness</h3>
+            <h3 id="harness-heading">
+              <AskForemanButton
+                compact
+                title={tr(locale, "引用全部 Harness 状态")}
+                reference={{ kind: "harness", id: "harness:catalog", label: tr(locale, "Agent Harness 状态"), summary: tr(locale, "{0} 个 Harness", harnessStatuses.length) }}
+                onAsk={onAskForeman}
+              />
+              Harness
+            </h3>
           </div>
           <span className="harness-count">
             {tr(locale, "已启用")} {enabledHarnesses.length} / {harnessStatuses.length}
@@ -644,13 +650,15 @@ export function SettingsPage({
 
         <div className="panel-head">
           <div className="inline-reference-title">
-            <AskForemanButton
-              compact
-              title={tr(locale, "引用 Harness 与 Vault 运行参数")}
-              reference={{ kind: "setting", id: "platform:harness-vault", label: tr(locale, "Harness 与 Vault 运行参数"), summary: tr(locale, "厂长、Operator 和 Vault 凭据绑定") }}
-              onAsk={onAskForeman}
-            />
-            <h3>{t(locale, "runtimeProfiles")}</h3>
+            <h3>
+              <AskForemanButton
+                compact
+                title={tr(locale, "引用 Harness 与 Vault 运行参数")}
+                reference={{ kind: "setting", id: "platform:harness-vault", label: tr(locale, "Harness 与 Vault 运行参数"), summary: tr(locale, "厂长、Operator 和 Vault 凭据绑定") }}
+                onAsk={onAskForeman}
+              />
+              {t(locale, "runtimeProfiles")}
+            </h3>
           </div>
           <div className="compose-actions">
             <span className="count-badge">
@@ -758,13 +766,15 @@ export function SettingsPage({
         <section className="panel shared-settings-card">
           <div className="panel-head">
             <div className="inline-reference-title">
-              <AskForemanButton
-                compact
-                title={tr(locale, "引用存储与密钥状态")}
-                reference={{ kind: "setting", id: "platform:storage", label: tr(locale, "存储与密钥"), summary: tr(locale, "模式 {0}", storageMode) }}
-                onAsk={onAskForeman}
-              />
-              <h2>{tr(locale, "存储与密钥")}</h2>
+              <h2>
+                <AskForemanButton
+                  compact
+                  title={tr(locale, "引用存储与密钥状态")}
+                  reference={{ kind: "setting", id: "platform:storage", label: tr(locale, "存储与密钥"), summary: tr(locale, "模式 {0}", storageMode) }}
+                  onAsk={onAskForeman}
+                />
+                {tr(locale, "存储与密钥")}
+              </h2>
             </div>
             <div className="compose-actions">
               <span className="count-badge">{storageMode}</span>
@@ -785,18 +795,20 @@ export function SettingsPage({
           <div>
             <span className="eyebrow">{tr(locale, "工厂边界")}</span>
               <div className="inline-reference-title">
-                <AskForemanButton
-                  compact
-                  label={tr(locale, "@让厂长起草宪法修改")}
-                  reference={{
-                    kind: "constitution",
-                    id: "constitution:boundary",
-                    label: tr(locale, "工厂宪法自然语言草案"),
-                    summary: tr(locale, "让 Foreman 根据当前描述和引用提出可验证的边界变更"),
-                  }}
-                  onAsk={onAskForeman}
-                />
-                <h2>{tr(locale, "宪法自然语言")}</h2>
+                <h2>
+                  <AskForemanButton
+                    compact
+                    label={tr(locale, "@让厂长起草宪法修改")}
+                    reference={{
+                      kind: "constitution",
+                      id: "constitution:boundary",
+                      label: tr(locale, "工厂宪法自然语言草案"),
+                      summary: tr(locale, "让 Foreman 根据当前描述和引用提出可验证的边界变更"),
+                    }}
+                    onAsk={onAskForeman}
+                  />
+                  {tr(locale, "宪法自然语言")}
+                </h2>
               </div>
           </div>
           <div className="compose-actions">

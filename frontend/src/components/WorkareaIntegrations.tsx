@@ -182,21 +182,23 @@ export function WorkareaIntegrations({
         <div>
           <span className="eyebrow">{tr(locale, "外部集成")}</span>
           <div className="inline-reference-title">
-            {onAskForeman && (
-              <AskForemanButton
-                compact
-                label={tr(locale, "@让厂长配置集成")}
-                reference={{
-                  kind: "workarea",
-                  id: businessSystemId,
-                  label: tr(locale, "生产单元 {0} 外部集成", businessSystemId),
-                  summary: tr(locale, "入站路由 {0} 条，出站订阅 {1} 条", routes.length, webhooks.length),
-                  businessSystemId,
-                }}
-                onAsk={onAskForeman}
-              />
-            )}
-            <h3>{tr(locale, "入站与出站集成")}</h3>
+            <h3>
+              {onAskForeman && (
+                <AskForemanButton
+                  compact
+                  label={tr(locale, "@让厂长配置集成")}
+                  reference={{
+                    kind: "workarea",
+                    id: businessSystemId,
+                    label: tr(locale, "生产单元 {0} 外部集成", businessSystemId),
+                    summary: tr(locale, "入站路由 {0} 条，出站订阅 {1} 条", routes.length, webhooks.length),
+                    businessSystemId,
+                  }}
+                  onAsk={onAskForeman}
+                />
+              )}
+              {tr(locale, "入站与出站集成")}
+            </h3>
           </div>
         </div>
       </div>

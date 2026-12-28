@@ -899,13 +899,15 @@ function Dashboard({
             <div>
               <span className="eyebrow">{tr(locale, "生产单元")}</span>
               <div className="inline-reference-title">
-                <AskForemanButton
-                  compact
-                  title={tr(locale, "引用全部生产单元向厂长提问")}
-                  reference={{ kind: "workarea", id: "factory:workareas", label: tr(locale, "全部生产单元"), summary: tr(locale, "{0} 个生产单元", factory.nodes.length) }}
-                  onAsk={onAskForeman}
-                />
-                <h2>{tr(locale, "生产单元")}</h2>
+                <h2>
+                  <AskForemanButton
+                    compact
+                    title={tr(locale, "引用全部生产单元向厂长提问")}
+                    reference={{ kind: "workarea", id: "factory:workareas", label: tr(locale, "全部生产单元"), summary: tr(locale, "{0} 个生产单元", factory.nodes.length) }}
+                    onAsk={onAskForeman}
+                  />
+                  {tr(locale, "生产单元")}
+                </h2>
               </div>
             </div>
             <div className="compose-actions">
@@ -956,13 +958,15 @@ function Dashboard({
           <div>
             <span className="eyebrow">{tr(locale, "近期活动")}</span>
               <div className="inline-reference-title">
-                <AskForemanButton
-                  compact
-                  title={tr(locale, "引用最近活动向厂长提问")}
-                  reference={{ kind: "setting", id: "factory:recent-activity", label: tr(locale, "最近活动"), summary: tr(locale, "{0} 条日志，{1} 项资产", bootstrap.logs.length, bootstrap.assetTotal ?? bootstrap.assets.length) }}
-                  onAsk={onAskForeman}
-                />
-                <h2>{tr(locale, "最近运行")}</h2>
+                <h2>
+                  <AskForemanButton
+                    compact
+                    title={tr(locale, "引用最近活动向厂长提问")}
+                    reference={{ kind: "setting", id: "factory:recent-activity", label: tr(locale, "最近活动"), summary: tr(locale, "{0} 条日志，{1} 项资产", bootstrap.logs.length, bootstrap.assetTotal ?? bootstrap.assets.length) }}
+                    onAsk={onAskForeman}
+                  />
+                  {tr(locale, "最近运行")}
+                </h2>
               </div>
           </div>
           <div className="compose-actions">
@@ -1359,13 +1363,15 @@ function HarnessConfigPanel({
       </button>
       <span className="eyebrow">{tr(locale, "Harness 配置")}</span>
       <div className="config-panel-title">
-        <AskForemanButton
-          compact
-          title={tr(locale, "引用当前 Harness 配置向厂长提问")}
-          reference={{ kind: "harness", id: `harness:${role}:${form.runtime || "new"}`, label: tr(locale, "{0} Harness 配置", role === "foreman" ? tr(locale, "厂长") : "Operator"), summary: `${form.runtime || tr(locale, "未选择运行器")} · ${form.model || tr(locale, "未填写模型")}` }}
-          onAsk={onAskForeman}
-        />
-        <h2>{role === "foreman" ? tr(locale, "配置厂长 Harness") : tr(locale, "配置 Operator Harness")}</h2>
+        <h2>
+          <AskForemanButton
+            compact
+            title={tr(locale, "引用当前 Harness 配置向厂长提问")}
+            reference={{ kind: "harness", id: `harness:${role}:${form.runtime || "new"}`, label: tr(locale, "{0} Harness 配置", role === "foreman" ? tr(locale, "厂长") : "Operator"), summary: `${form.runtime || tr(locale, "未选择运行器")} · ${form.model || tr(locale, "未填写模型")}` }}
+            onAsk={onAskForeman}
+          />
+          {role === "foreman" ? tr(locale, "配置厂长 Harness") : tr(locale, "配置 Operator Harness")}
+        </h2>
       </div>
       <p className="config-intro">{tr(locale, "配置连接方式和访问凭据。运行上下文压缩与对话轮数由底层 Harness 管理。")}</p>
       {profiles.length > 0 && (
@@ -2798,19 +2804,21 @@ function NodeDetail({
       </button>
       <span className="eyebrow">{operator ? "OPERATOR" : machine ? "MACHINE" : tr(locale, "生产单元")}</span>
       <div className="inline-reference-title detail-title">
-        <AskForemanButton
-          compact
-          label={tr(locale, "@引用此 {0} 向厂长提意见", operator ? "Operator" : machine ? "Machine" : tr(locale, "生产单元"))}
-          reference={{
-            kind: node.type,
-            id: entityId,
-            label: node.label,
-            summary: `${node.type} (${statusLabel(node.status, locale)}) · ${node.production?.station.purpose ?? display(metadata.project, "")}`,
-            businessSystemId: referenceSystemId,
-          }}
-          onAsk={onAskForeman}
-        />
-        <h2>{node.label}</h2>
+        <h2>
+          <AskForemanButton
+            compact
+            label={tr(locale, "@引用此 {0} 向厂长提意见", operator ? "Operator" : machine ? "Machine" : tr(locale, "生产单元"))}
+            reference={{
+              kind: node.type,
+              id: entityId,
+              label: node.label,
+              summary: `${node.type} (${statusLabel(node.status, locale)}) · ${node.production?.station.purpose ?? display(metadata.project, "")}`,
+              businessSystemId: referenceSystemId,
+            }}
+            onAsk={onAskForeman}
+          />
+          {node.label}
+        </h2>
       </div>
       <div className="detail-status">
         <span className={`status-dot ${statusTone(node.status)}`} />
@@ -3173,17 +3181,19 @@ function ComposePage({
           )}
           {factory ? <h1>{tr(locale, "工厂")}</h1> : (
             <div className="inline-reference-title page-reference-title">
-              <AskForemanButton
-                compact
-                reference={{
-                  kind: "workarea",
-                  id: graph.id,
-                  label: graph.title,
-                  businessSystemId: isBusinessSystem ? graph.id : undefined,
-                }}
-                onAsk={onAskForeman}
-              />
-              <h1>{graph.title}</h1>
+              <h1>
+                <AskForemanButton
+                  compact
+                  reference={{
+                    kind: "workarea",
+                    id: graph.id,
+                    label: graph.title,
+                    businessSystemId: isBusinessSystem ? graph.id : undefined,
+                  }}
+                  onAsk={onAskForeman}
+                />
+                {graph.title}
+              </h1>
             </div>
           )}
           <div className="compose-head-context-row">
@@ -3769,17 +3779,19 @@ function LogContext({
         <div>
           <span className="eyebrow">{tr(locale, "事件上下文")}</span>
           <div className="inline-reference-title">
-            <AskForemanButton
-              compact
-              reference={{
-                kind: "event",
-                id: log.id,
-                label: tr(locale, "事件 {0}", log.kind),
-                summary: `${time} · ${display(data)}`,
-              }}
-              onAsk={onAskForeman}
-            />
-            <h2>{review?.title ?? log.kind}</h2>
+            <h2>
+              <AskForemanButton
+                compact
+                reference={{
+                  kind: "event",
+                  id: log.id,
+                  label: tr(locale, "事件 {0}", log.kind),
+                  summary: `${time} · ${display(data)}`,
+                }}
+                onAsk={onAskForeman}
+              />
+              {review?.title ?? log.kind}
+            </h2>
           </div>
         </div>
       </div>

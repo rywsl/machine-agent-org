@@ -250,13 +250,13 @@ body:has(.app-shell.sidebar-open.dock-right)::before {
 }
 .passive-card-title-group {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: 0.55em;
 }
 .passive-card-title-group > .ask-foreman-btn {
   gap: 0;
-  margin: -3px -4px 0 -4px;
+  margin: 0;
   padding: 0;
 }
 .passive-card-summary {
@@ -376,7 +376,7 @@ body:has(.app-shell.sidebar-open.dock-right)::before {
 .reference-hint[data-side="below"]::after { top: -4px; transform: translateX(-50%) rotate(225deg); }
 .ask-foreman-btn {
   display: inline-flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 4px;
   padding: 5px 9px;
   border: 1px solid var(--line);
@@ -412,6 +412,12 @@ body:has(.app-shell.sidebar-open.dock-right)::before {
   font-weight: 500;
   text-decoration: none;
 }
+.ask-foreman-btn .ask-foreman-at {
+  display: inline-block;
+  font-size: 0.65em;
+  line-height: 1;
+  vertical-align: text-top;
+}
 .ask-foreman-btn.is-compact:hover,
 .ask-foreman-btn:not(.is-compact):hover {
   border-color: transparent;
@@ -425,16 +431,46 @@ body:has(.app-shell.sidebar-open.dock-right)::before {
 .inline-reference-title {
   display: flex;
   align-items: flex-start;
-  gap: 2px;
+  gap: 0;
 }
 .inline-reference-title > .ask-foreman-btn {
   flex: 0 0 auto;
   align-self: flex-start;
   gap: 0;
-  margin-top: 2px;
+  margin-top: 0;
   margin-right: 0;
   padding: 0;
   transform: none;
+}
+.inline-reference-title > h1,
+.inline-reference-title > h2,
+.inline-reference-title > h3 {
+  min-width: 0;
+}
+.inline-reference-title > h1 > .ask-foreman-btn,
+.inline-reference-title > h2 > .ask-foreman-btn,
+.inline-reference-title > h3 > .ask-foreman-btn {
+  min-height: 0;
+  padding: 0;
+  font-size: inherit;
+  line-height: inherit;
+  margin-right: 0.1em;
+  vertical-align: text-top;
+}
+.config-panel-title > h2 > .ask-foreman-btn,
+.inline-reference-title > .ask-foreman-btn {
+  min-height: 0;
+  padding: 0;
+  font-size: 0.92em;
+  line-height: inherit;
+  vertical-align: text-top;
+}
+.passive-card-title-group > strong > .ask-foreman-btn {
+  min-height: 0;
+  padding: 0;
+  font-size: inherit;
+  line-height: inherit;
+  vertical-align: text-top;
 }
 .inline-reference-title h1,
 .inline-reference-title h2,
@@ -445,7 +481,7 @@ body:has(.app-shell.sidebar-open.dock-right)::before {
   align-items: flex-start;
 }
 .detail-title {
-  margin-top: 6px;
+  margin-top: 0;
 }
 .reference-chip-bar {
   display: flex;
@@ -683,9 +719,9 @@ body:has(.app-shell.sidebar-open.dock-right)::before {
 .asset-row-wrap {
   position: relative;
   display: flex;
-  align-items: center;
-  gap: 2px;
-  padding: 0 8px;
+  align-items: flex-start;
+  gap: 0.6em;
+  padding: 1em 8px 0;
   border-top: 1px solid var(--line-soft);
   border-radius: 10px;
   transition: background-color 0.15s ease;
@@ -693,16 +729,21 @@ body:has(.app-shell.sidebar-open.dock-right)::before {
 .workarea-row-wrap > .ask-foreman-btn,
 .asset-row-wrap > .ask-foreman-btn {
   position: static;
-  flex: 0 0 16px;
-  justify-content: center;
+  flex: 0 0 auto;
+  align-self: flex-start;
+  justify-content: flex-start;
   gap: 0;
-  margin-right: 0;
+  margin: 0.1em 0 0;
   padding: 0;
+  font-size: 0.92em;
+  line-height: 1.2;
 }
 .workarea-row-wrap > .workarea-row,
 .asset-row-wrap > .asset-row {
-  padding-top: 14px;
+  padding-top: 0;
 }
+.workarea-row-wrap > .workarea-row { padding-bottom: 1em; }
+.asset-row-wrap > .asset-row { padding-bottom: 1em; }
 .asset-row-wrap > .asset-row {
   min-width: 0;
 }
@@ -1326,13 +1367,13 @@ body:has(.app-shell.sidebar-open.dock-right)::before {
 .workarea-compose-page .compose-head {
   padding: 30px clamp(24px, 4.5vw, 68px) 22px;
 }
-.workarea-compose-page .page-reference-title > .ask-foreman-btn {
+.workarea-compose-page .page-reference-title h1 > .ask-foreman-btn {
   position: relative;
-  align-self: flex-start;
-  margin-top: 6px;
+  align-self: auto;
+  margin-top: 0;
 }
 /* Extend into the gutter and down, clear of the back button above. */
-.workarea-compose-page .page-reference-title > .ask-foreman-btn::after {
+.workarea-compose-page .page-reference-title h1 > .ask-foreman-btn::after {
   content: "";
   position: absolute;
   inset: -4px -2px -12px -18px;
@@ -4379,7 +4420,7 @@ html:has(.asset-preview-modal-backdrop[open]) { overflow: hidden; }
   margin: 0;
 }
 .runtime-engine .inline-reference-title {
-  align-items: center;
+  align-items: flex-start;
   color: var(--muted);
   font-size: 11px;
   font-weight: 600;
@@ -4861,6 +4902,16 @@ html:has(.asset-preview-modal-backdrop[open]) { overflow: hidden; }
   align-items: center;
   flex-wrap: wrap;
   gap: 10px;
+}
+.browser-titlebar > .ask-foreman-btn,
+.operator-titlebar > .ask-foreman-btn,
+.passive-card-actions > .ask-foreman-btn,
+.material-input-actions > .ask-foreman-btn,
+.business-run-actions > .ask-foreman-btn {
+  align-self: flex-start;
+  margin-top: 0.05em;
+  font-size: 0.92em;
+  line-height: 1.2;
 }
 .runtime-observation {
   margin-top: 10px;

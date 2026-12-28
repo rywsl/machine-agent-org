@@ -701,7 +701,7 @@ async function restoreRegistryBundle(stage: string, registry: RegistryBundle): P
     for (const [ref, next] of Object.entries(aliases)) {
       const path = join(git, ref);
       mkdirSync(dirname(path), { recursive: true });
-      writeFileSync(path, "ref: " + next + "\n", { flag: "wx", mode: 0o600 });
+      writeFileSync(path, "ref: " + next + "\n", { flag: "wx", mode: 0o600, encoding: "utf8" });
     }
     await repository.refs.setHead(registry.head === null
       ? { kind: "detached", oid: registry.head_oid }

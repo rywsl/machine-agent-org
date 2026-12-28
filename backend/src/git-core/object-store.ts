@@ -2,7 +2,8 @@ import { existsSync } from "node:fs";
 import { mkdir, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { inflateSync } from "node:zlib";
-import { createHash, randomUUID } from "node:crypto";
+import { createHash } from "node:crypto";
+import { randomUuid } from "../legacy/foundation";
 import { deflate, indexedGitPack, loose, objectDigest, readIndexedGitPack, unpackGit, type GitObject, type GitObjects } from "../machine-git-pack";
 import { assertObjectId, GitCoreError, SHA1_FORMAT, type GitObjectFormat, type GitObjectKind, type ObjectId } from "./types";
 
@@ -111,7 +112,7 @@ export class LooseObjectStore implements GitObjectStore {
     const path = this.path(id);
     if (!existsSync(path)) {
       await mkdir(dirname(path), { recursive: true });
-      const temporary = path + ".tmp-" + randomUUID();
+      const temporary = path + ".tmp-" + randomUuid();
       try {
         await writeFile(temporary, deflate(raw), { mode: 0o600, flag: "wx" });
         await rename(temporary, path);
@@ -129,7 +130,7 @@ export class LooseObjectStore implements GitObjectStore {
     const digest = pack.subarray(-this.format.packChecksumBytes).toString("hex");
     const directory = join(this.root, "objects", "pack");
     await mkdir(directory, { recursive: true });
-    const file = join(directory, "pack-" + digest), temporary = file + "." + randomUUID();
+    const file = join(directory, "pack-" + digest), temporary = file + "." + randomUuid();
     try {
       await writeFile(temporary + ".tmp-pack", pack, { mode: 0o600, flag: "wx" });
       await writeFile(temporary + ".tmp-idx", index, { mode: 0o600, flag: "wx" });

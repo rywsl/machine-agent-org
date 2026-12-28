@@ -36,20 +36,30 @@ export async function migrateGitObjectFormats(db:DB) {
     }
   }
   if(db.dialect!=="postgres"&&db.dialect!=="mysql")return;
-  const namespace=db.dialect==="postgres"?"current_schema()":"DATABASE()";
-  const narrow=await db.query<{table_name:string;column_name:string}>(
-    "SELECT table_name AS table_name,column_name AS column_name FROM information_schema.columns WHERE table_schema="+namespace+
-    " AND table_name IN ('management_git_deliveries','management_git_mappings') AND character_maximum_length < 64"
-  ).all();
-  for(const [table,column,nullable] of [
-    ["management_git_deliveries","expected_oid",true],
-    ["management_git_deliveries","target_oid",false],
-    ["management_git_mappings","git_oid",false],
-  ] as const) {
-    if(!narrow.some(row=>row.table_name===table&&row.column_name===column))continue;
-    await db.exec(db.dialect==="postgres"
-      ? `ALTER TABLE ${table} ALTER COLUMN ${column} TYPE VARCHAR(64)`
-      : `ALTER TABLE ${table} MODIFY COLUMN ${column} VARCHAR(64) ${nullable?"NULL":"NOT NULL"}`);
+  const narrowSql=db.dialect==="postgres"
+    ? "SELECT table_name AS table_name,column_name AS column_name FROM information_schema.columns WHERE table_schema=current_schema() AND table_name IN ('management_git_deliveries','management_git_mappings') AND character_maximum_length < 64"
+    : "SELECT table_name AS table_name,column_name AS column_name FROM information_schema.columns WHERE table_schema=DATABASE() AND table_name IN ('management_git_deliveries','management_git_mappings') AND character_maximum_length < 64";
+  const narrow=await db.query<{table_name:string;column_name:string}>(narrowSql).all();
+  const targets=[
+    {
+      table:"management_git_deliveries",column:"expected_oid",
+      postgres:"ALTER TABLE management_git_deliveries ALTER COLUMN expected_oid TYPE VARCHAR(64)",
+      mysql:"ALTER TABLE management_git_deliveries MODIFY COLUMN expected_oid VARCHAR(64) NULL",
+    },
+    {
+      table:"management_git_deliveries",column:"target_oid",
+      postgres:"ALTER TABLE management_git_deliveries ALTER COLUMN target_oid TYPE VARCHAR(64)",
+      mysql:"ALTER TABLE management_git_deliveries MODIFY COLUMN target_oid VARCHAR(64) NOT NULL",
+    },
+    {
+      table:"management_git_mappings",column:"git_oid",
+      postgres:"ALTER TABLE management_git_mappings ALTER COLUMN git_oid TYPE VARCHAR(64)",
+      mysql:"ALTER TABLE management_git_mappings MODIFY COLUMN git_oid VARCHAR(64) NOT NULL",
+    },
+  ] as const;
+  for(const target of targets) {
+    if(!narrow.some(row=>row.table_name===target.table&&row.column_name===target.column))continue;
+    await db.exec(db.dialect==="postgres" ? target.postgres : target.mysql);
   }
 }
 type Grant={id:string;digest:string;write:boolean;expiresAt:number};

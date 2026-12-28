@@ -6,10 +6,10 @@ import {
   diffieHellman,
   getDiffieHellman,
   generateKeyPairSync,
-  randomBytes,
   timingSafeEqual,
   verify,
 } from "node:crypto";
+import { randomBytesForTransport } from "../../legacy/foundation";
 import { connect, type Socket } from "node:net";
 import type { GitRemote, GitSshSigner, SshHostKeyPolicy } from "../../git-credentials";
 import { sshErrorCodes, SshTransportError } from "./errors";
@@ -898,7 +898,7 @@ function x25519Spki(raw: Buffer): Buffer {
 }
 
 function kexInit(): Buffer {
-  const cookie = randomBytes(16);
+  const cookie = Buffer.from(randomBytesForTransport(16));
   const names = [
     "curve25519-sha256,diffie-hellman-group14-sha256",
     "ssh-ed25519,rsa-sha2-512,rsa-sha2-256",

@@ -1,5 +1,5 @@
 import { existsSync, readFileSync } from "node:fs";
-import { randomUUID } from "node:crypto";
+import { randomUuid } from "../legacy/foundation";
 import { lstat, mkdir, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { restrictedPath } from "../git-content-policy";
@@ -214,7 +214,7 @@ export class GitRefStore {
       });
       return;
     }
-    const temporary = path + ".restore-" + randomUUID();
+    const temporary = path + ".restore-" + randomUuid();
     await writeFile(temporary, bytes, { mode: 0o600 });
     try { await rename(temporary, path); }
     catch {
@@ -268,7 +268,7 @@ export class GitRefStore {
       const removeFromPacked = new Set(changes.filter(change => change.next === null && packed.has(change.ref)).map(change => change.ref));
       let stagedPacked: string | null = null;
       if (removeFromPacked.size) {
-        stagedPacked = packedPath + ".transaction-" + randomUUID();
+        stagedPacked = packedPath + ".transaction-" + randomUuid();
         let dropped = false;
         const lines = packedBefore!.toString("utf8").split(/\r?\n/).filter((line: string) => {
           if (line.startsWith("^")) return !dropped;
@@ -284,7 +284,7 @@ export class GitRefStore {
         const path = this.refPath(change.ref);
         if (change.next === null) continue;
         await mkdir(dirname(path), { recursive: true });
-        const temporary = path + ".transaction-" + randomUUID() + ".lock";
+        const temporary = path + ".transaction-" + randomUuid() + ".lock";
         await writeFile(temporary, change.next + "\n", { encoding: "utf8", mode: 0o600 });
         staged.push(temporary);
         stagedByPath.set(path, temporary);

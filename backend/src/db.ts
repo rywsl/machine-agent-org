@@ -4055,6 +4055,12 @@ export class SqliteStore {
       }
       message.metadata = { ...message.metadata, inbox_id: envelope.id };
       this.db.query("UPDATE business_talk_messages SET metadata=? WHERE id=?").run(json(message.metadata), message.id);
+      createInteractionLogSync(this.db, {
+        kind: "foreman", conversationId: conversationId(message.metadata), turnId: envelope.id,
+        requestMessageId: message.id, requestText: message.body,
+        status: envelope.status === "done" ? "completed" : "queued", startedAt: message.createdAt,
+        ...(envelope.status === "done" ? { completedAt: message.createdAt } : {}),
+      });
       this.db.query("UPDATE operator_foreman_signals SET foreman_inbox_id=?,updated_at=? WHERE id=?").run(envelope.id, createdAt, signal.id);
       if (signal.requiresAction) this.ensureActionForSignal(signal, envelope.id, createdAt);
       if (faultSignalId) this.db.query("UPDATE action_requests SET foreman_inbox_id=? WHERE id=?").run(envelope.id, `action:${signal.id}`);
@@ -4717,6 +4723,10 @@ export class SqliteStore {
       const { text: _text, ...state } = envelope;
       const foremanTurn = { ...state, cancellable: false };
       const event = this.appendEvent("foreman.message.cancelled", foremanTurn);
+      const interaction = listInteractionLogsSync(this.db, { kind: "foreman", turnId: id, limit: 1 })[0];
+      if (interaction) updateInteractionLogSync(this.db, interaction.id, {
+        status: "cancelled", error: "cancelled", completedAt,
+      });
       return { foremanTurn, event };
     }).immediate();
   }
@@ -4736,6 +4746,10 @@ export class SqliteStore {
       const envelope = this.foremanEnvelopeFromRow(this.db.query("SELECT * FROM foreman_outbox WHERE id=?").get(id));
       const { text: _text, ...state } = envelope;
       const event = this.appendEvent("foreman.message.paused", { ...state, inboxId: id, cancellable: false });
+      const interaction = listInteractionLogsSync(this.db, { kind: "foreman", turnId: id, limit: 1 })[0];
+      if (interaction) updateInteractionLogSync(this.db, interaction.id, {
+        status: "partial", completedAt: undefined, error: reason,
+      });
       return { foremanTurn: { ...state, cancellable: false }, event };
     }).immediate();
   }
@@ -5159,6 +5173,10 @@ export class SqliteStore {
       for (const signal of linkedSignals) this.recordActionReceiptInTransaction(`action:${signal.id}`, "failed", {}, safeFailure.reason, completedAt);
       this.db.query("UPDATE operator_foreman_signals SET status='acknowledged',updated_at=? WHERE foreman_inbox_id=? AND status='queued'").run(completedAt, id);
       const envelope = this.foremanEnvelopeFromRow(this.db.query("SELECT * FROM foreman_outbox WHERE id=?").get(id));
+      const interaction = listInteractionLogsSync(this.db, { kind: "foreman", turnId: id, limit: 1 })[0];
+      if (interaction) updateInteractionLogSync(this.db, interaction.id, {
+        status: "failed", error: safeReason, sessionId: safeFailure.sessionId, completedAt,
+      });
       return this.appendEvent("foreman.session.failed", {
         ...safeFailure, ...envelope, inboxId: id, id, messageId: row.message_id, status: "failed", cancellable: false,
       });

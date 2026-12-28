@@ -198,13 +198,15 @@ export async function readInteractionLogPageAsync(db: AsyncStateDatabase, limit:
 export function readInteractionLogsSince(db: StateDatabase, limit: number, since = 0, category = "all") {
   const page = readInteractionLogPage(db, Math.max(limit, 100), undefined, category);
   if (!page) return undefined;
-  return page.items.filter(item => Number(item.lastSeq ?? item.seq ?? 0) > since).slice(-limit);
+  const items = page.items.filter(item => Number(item.lastSeq ?? item.seq ?? 0) > since).slice(-limit);
+  return items.length ? items : undefined;
 }
 
 export async function readInteractionLogsSinceAsync(db: AsyncStateDatabase, limit: number, since = 0, category = "all") {
   const page = await readInteractionLogPageAsync(db, Math.max(limit, 100), undefined, category);
   if (!page) return undefined;
-  return page.items.filter(item => Number(item.lastSeq ?? item.seq ?? 0) > since).slice(-limit);
+  const items = page.items.filter(item => Number(item.lastSeq ?? item.seq ?? 0) > since).slice(-limit);
+  return items.length ? items : undefined;
 }
 
 export function interactionToEvent(item: InteractionLogRecord) {

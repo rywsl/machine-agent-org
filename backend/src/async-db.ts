@@ -4759,6 +4759,10 @@ export class AsyncBusinessStore {
       const value = this.envelopeFromRow(await db.query("SELECT * FROM foreman_outbox WHERE id=?").get(id));
       const { text: _text, ...state } = value;
       await this.appendEventWith(db, "foreman.message.paused", { ...state, inboxId: id, cancellable: false });
+      const interaction = (await listInteractionLogsAsync(db, { kind: "foreman", turnId: id, limit: 1 }))[0];
+      if (interaction) await updateInteractionLogAsync(db, interaction.id, {
+        status: "partial", error: reason, completedAt: undefined,
+      });
       return value;
   }
 
@@ -4799,6 +4803,10 @@ export class AsyncBusinessStore {
       await db.query("UPDATE async_foreman_execution SET official_session_id=NULL WHERE inbox_id=?").run(id);
       const { text: _text, ...state } = this.envelopeFromRow(row);
       await this.appendEventWith(db, "foreman.message.cancelled", { ...state, inboxId: id, cancellable: false });
+      const interaction = (await listInteractionLogsAsync(db, { kind: "foreman", turnId: id, limit: 1 }))[0];
+      if (interaction) await updateInteractionLogAsync(db, interaction.id, {
+        status: "cancelled", error: "cancelled", completedAt: at,
+      });
     }
     return this.envelopeFromRow(row);
   }
@@ -5384,6 +5392,10 @@ export class AsyncBusinessStore {
       });
       const failedSignals = await transaction.query<{ id: string }>("SELECT id FROM operator_foreman_signals WHERE foreman_inbox_id=? AND requires_action=1 AND status IN ('queued','acknowledged')").all(id);
       for (const signal of failedSignals) await this.recordActionReceiptIn(transaction, `action:${signal.id}`, "failed", {}, safeReason, at);
+      const interaction = (await listInteractionLogsAsync(transaction, { kind: "foreman", turnId: id, limit: 1 }))[0];
+      if (interaction) await updateInteractionLogAsync(transaction, interaction.id, {
+        status: "failed", error: safeReason, completedAt: at,
+      });
       await this.appendEventWith(transaction, "foreman.message.failed", {
         ...failed, inboxId: id, reason: safeReason, error: safeReason,
         businessSystemId: metadata.business_system_id, projectId: metadata.project_id,

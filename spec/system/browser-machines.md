@@ -216,7 +216,11 @@ Operator 将 `browser.research.open` 返回的 `id` 作为后续操作的 `sessi
 
 人工接管先等待标签串行队列，确认后才签发租约。心跳每 8 秒续期，30 秒无续期即停写。导航、关闭、键鼠、中文输入、上传分块和弹窗答复都要持有效授权。失焦清理已按下的键鼠，隐藏、换页或断线撤回本连接的控制权并保留持久暂停。手势结束没有自动交还。重新接管后须明确交还，旧的 Agent 令牌始终失效。交还后重新取得标签控制权与业务效果核对是独立步骤，不能据此重放未知效果。
 
-本机 Windows 窗口的开关使用独立的管理员入口 `POST /api/v1/browser/desktop`，只接受布尔 enabled。要求有效来源并禁止邮箱请求。首次准备本机桌面时，服务端在隐藏的平台业务系统中幂等创建 Machine 和 `kind=desktop` 运行生命周期。`MAO_DESKTOP_MACHINE_ID` 可指定身份，缺少时使用稳定的 `desktop.local`。本机桌面默认懒启动，只有管理员点击开启或调用该入口时才准备发行配置、校验并启动 Host。服务启动时不访问制品源、生成本地开发发行清单、启动宿主或采集画面。`MAO_DESKTOP_AUTOSTART=1` 显式启用启动时恢复，`MAO_DESKTOP_AUTOSTART=0` 保持懒启动。Windows Host 绑定后进入 `selection_pending`。第一次调用 `POST /api/v1/browser/desktop/select` 只会准备本机 `Ctrl+Shift+F10` 热键，管理员切换到目标窗口后按下该热键，再次调用该入口完成选择。Host 在本机进程内复核前台窗口、进程、线程和创建时间，父端永远不提交 HWND 或窗口清单。宿主校验可信公钥对规范 JSON 清单的签名及系统、架构、协议、长度和摘要。并发开启合并，撤销使所有未完成的启动回调失效。启用后父子进程使用匿名管道，受控端能在 MAO Web 中确认单个窗口并能通过 Ctrl+Shift+F12 在本机独立停止共享。关闭、断开和进程重启会保留可恢复的 Machine 生命周期状态。启用请求会等待本机启用完成，失败时返回受限的稳定错误码、可执行的处理说明和当前桌面状态，网页端保留状态并提供重试。远端桌面启用失败不会掩盖本机失败，也不会阻断其他健康桌面。
+本机桌面能力使用独立的管理员入口 `POST /api/v1/browser/desktop`，只接受布尔 `enabled`，并由显示器排除配置决定哪些本机显示器可以作为 Machine surface 暴露。要求有效来源并禁止邮箱请求。首次准备本机桌面时，服务端在隐藏的平台业务系统中幂等创建 Machine 和 `kind=desktop` 运行生命周期。`MAO_DESKTOP_MACHINE_ID` 可指定身份，缺少时使用稳定的 `desktop.local`。本机桌面默认懒启动，只有管理员点击开启或调用该入口时才准备发行配置、校验并启动 Host。服务启动时不访问制品源、生成本地开发发行清单、启动宿主或采集画面。`MAO_DESKTOP_AUTOSTART=1` 显式启用启动时恢复，`MAO_DESKTOP_AUTOSTART=0` 保持懒启动。
+
+MAO 设置不替 Agent 划分应用窗口，也不使用快捷键选择窗口。首次发现显示器时默认排除所有物理显示器。管理员只能在 MAO Web 中取消某个显示器的排除。新出现的物理或虚拟显示器自动进入排除表，直到管理员显式取消。显示器排除表保存显示器 key 和清单 revision，拓扑变化会轮换 revision，旧 revision 的更新被拒绝。Host 只在本机进程内维护显示器身份和采集对象，父端只能提交 Host 生成的 opaque display key，不能提交 HWND、PID、窗口标题或窗口清单。每个未排除显示器都作为独立 desktop surface 提供给 `DesktopSharingHub` 和 MCU，不设产品层数量上限。显示器预览是只读能力，不等同于 MCU 输入授权。`Ctrl+Shift+F12` 仅保留为本机紧急停止，不参与选择或授权。
+
+宿主校验可信公钥对规范 JSON 清单的签名及系统、架构、协议、长度和摘要。并发开启合并，撤销使所有未完成的启动回调失效。启用后父子进程使用匿名管道，关闭、断开和进程重启会保留可恢复的 Machine 生命周期状态。启用请求会等待本机启用完成，失败时返回受限的稳定错误码、可执行的处理说明和当前桌面状态，网页端保留状态并提供重试。显示器发现、排除变更和单个 surface 恢复不会返回窗口选择冲突。远端桌面启用失败不会掩盖本机失败，也不会阻断其他健康桌面。
 
 使用 crossDeskMcu 时，授权回调绑定业务、工位、尝试、来源和权限代次。观察不申请输入。Windows 受控端按显式请求收集同进程可见子控件类型、相对位置和启用状态，最多 256 个。不查询控件名称、内容和系统句柄，不向 Agent 发布原始像素。密码输入框不进入控件列表，窗口图像仍可能包含敏感信息。仅同序号独立新鲜帧允许关联。交并比达到 0.8 且双向唯一的相容记录可补充视觉区域。歧义单列，保留模型下标，结构单独不能提供输入权。无标注视觉对象的空来源、零组号和否定的可选标记可以省略，保留权限和所有非默认事实。
 
@@ -224,7 +228,7 @@ Operator 将 `browser.research.open` 返回的 `id` 作为后续操作的 `sessi
 
 服务端启用路径要求签名覆盖 channel.sequence、channel.expiresAt 和可选 channel.fallbackDigest。本机持久化已验证的最高序号和最近通过自检的版本，不保存临时 URL、配对信息或控制租约。过期清单、序号倒退、同序号内容改变和签名失败均阻止加载。下载或体检失败时只允许回退到当前清单明确批准、已通过签名验证的上次版本。运行 --self-test 前后均复核二进制文件，要求明确返回无输入权的协议体检回执。升级和回退均需重新确认共享。单独使用 CrossDeskRelease 读取旧格式仅限从未使用过签名频道的兼容入口。
 
-工作台不要求同时开启 Chrome。管理员连接按当前代次订阅已授权窗口，私人浏览器连接不发布桌面。画面使用 BGRX32 到 BMP 的局部适配，当前仅用于本机兼容窗口。手动输入沿用显式接管。可选的受信 `desktopRuntime` 为已授权 MCU 会话提供 RGB 观察、输入前复核和授权失效通知。未配置时仅开放人工操作。接管先冻结旧代，新输入需等待原生进程确认释放。Agent 每次发送前要有未消费、未过期且与当前内容一致的观察。输入已分发不代表业务成功。
+工作台不要求同时开启 Chrome。管理员连接按当前代次订阅已授权显示器，私人浏览器连接不发布桌面。画面使用 BGRX32 到 BMP 的局部适配，当前用于本机显示器 surface。手动输入沿用显式接管。可选的受信 `desktopRuntime` 为已授权 MCU 会话提供 RGB 观察、输入前复核和授权失效通知。未配置时仅开放人工操作。接管先冻结旧代，新输入需等待原生进程确认释放。Agent 每次发送前要有未消费、未过期且与当前内容一致的观察。输入已分发不代表业务成功。
 
 工作台的桌面入口由 `DesktopControl` 统一表示。本机 `LocalDesktop` 与通过受信节点连接登记的 `RemoteDesktop` 都必须提供相同的观察、接管、输入、心跳和交还语义。`LocalDesktop.enable()` 必须等待平台创建或恢复的 Machine 生命周期监管器，禁止 legacy 桌面绕过统一生命周期。同步和异步服务都把 start、ready、degrade、stop 和 stopped 事件写入该监管器，任何初始化失败都必须保留稳定错误码和可恢复状态，不得静默丢弃事件。`DesktopSharingHub` 只路由已登记的桌面，不保存 CrossDesk 凭据。一个工作台可以显示多个已登记桌面，按 `accountId` 与 `tabId` 选择目标。观看不会取得写权，所有来源仍由目标桌面自己的代次和租约裁决。远端传输失效时只撤销该桌面，不把输入转到另一台机器。集群内的应用能力也按 Machine 统一解析。`DesktopSharingHub.applicationCatalogForMachine(machineId)` 只能从已登记且当前已启用的本机或远端桌面取得 `CrossDeskApplicationCatalog`，`applicationProviderForMachine` 复用相同目录返回 provider。调用方不提交 relay 地址、令牌或窗口句柄，目录和工具调用继续由 CrossDesk 的 application revision、desktop generation 与 connection epoch 共同裁决。未登记、未启用或没有应用目录的 Machine 直接失败关闭。远端 frame 和 application observation 必须复用 `normalizeControlGeometry`，role、坐标边界、enabled 和 checkbox checked 结构与本机路径一致。application observation 的返回 epoch 若存在必须等于请求 epoch，dispatch 不能把当前 epoch 回退。
 
@@ -245,7 +249,7 @@ Machine 监管器按固定周期巡检配置任务和统一运行生命周期的
 
 本机宿主接入注册回执时必须把 `deviceId`、`authToken` 和心跳 API 地址交给 `CrossDeskDeviceLease`。令牌只保存在宿主进程内存中。`LocalDesktop` 启动并完成首帧后先发送一次心跳，首个心跳失败会阻止桌面进入 `ready` 并进入 `degrade`。启用期间默认每 10 秒续租一次，后续心跳失败会立即通知 Machine 监管器并把运行生命周期降为 `degraded`，同时保留租约客户端在下一次脉冲重试，避免在未知设备状态下继续把运行时报告为 `ready`。恢复心跳不会自行把已降级生命周期提升回 `ready`，必须由监管器按当前配置和新代次重新启动并确认。设备被撤销时停止续租并关闭本机桌面。桌面停用、进程关闭或更换回执时清理计时器。未提供注册回执时不启动心跳客户端，保持本机兼容模式。
 
-管理员请求 `POST /api/v1/browser/desktop/select` 时，`DesktopSharingHub.select()` 只调用本机登记的窗口确认方法。缺少本机登记或该登记指向远端时拒绝请求。工作台观看桌面时使用 `selectTab(account, tab)` 路由画面和控制，切换标签不会触发窗口确认。确认本机窗口也不会切换正在观看的标签。
+管理员更新显示器排除表时，MAO 只接受本机 Host 已发布的 display key 和当前清单 revision。缺少本机登记、display key 不存在、显示器已移除、排除表 revision 过期或该登记指向远端时拒绝请求。工作台观看桌面时使用 `selectTab(account, tab)` 路由画面和控制，切换标签不会改变排除表。显示器预览不会取得输入权，MCU 只有在目标 surface 当前未排除且授权代次有效时才能附加。
 
 ### 5.3 本机浏览器
 

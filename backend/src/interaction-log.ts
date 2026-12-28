@@ -1,4 +1,4 @@
-import { randomUuid } from "./legacy/foundation";
+import { randomUuid, SystemClock, utcIso } from "./legacy/foundation";
 import type { AsyncStateDatabase, StateDatabase } from "./state-database";
 
 /**
@@ -83,7 +83,7 @@ export const interactionLogIndexes = [
  * history from records produced by the new writer. No sequence adjacency or
  * hash is used as a relationship key.
  */
-export function backfillForemanInteractionsSync(db: StateDatabase, now = new Date().toISOString()): number {
+export function backfillForemanInteractionsSync(db: StateDatabase, now = utcIso(fallbackClock.now())): number {
   const inboxes = db.query<{
     id: string; message_id: string; text: string; status: string; created_at: string;
     started_at: string | null; completed_at: string | null; business_status: string | null;
@@ -132,7 +132,7 @@ export function backfillForemanInteractionsSync(db: StateDatabase, now = new Dat
   return created;
 }
 
-export async function backfillForemanInteractionsAsync(db: AsyncStateDatabase, now = new Date().toISOString()): Promise<number> {
+export async function backfillForemanInteractionsAsync(db: AsyncStateDatabase, now = utcIso(fallbackClock.now())): Promise<number> {
   const inboxes = await db.query<{
     id: string; message_id: string; text: string; status: string; created_at: string;
     started_at: string | null; completed_at: string | null; business_status: string | null;
@@ -316,6 +316,7 @@ const decode = (value: unknown): Record<string, unknown> => {
   } catch { return {}; }
 };
 const optional = (value: unknown): string | undefined => typeof value === "string" && value.length ? value : undefined;
+const fallbackClock = new SystemClock();
 
 export function interactionLogFromRow(row: InteractionLogRow): InteractionLog {
   return {
@@ -350,7 +351,7 @@ export function interactionOperationFromRow(row: InteractionOperationRow): Inter
     createdAt: row.created_at, updatedAt: row.updated_at };
 }
 
-const at = (now?: string) => now ?? new Date().toISOString();
+const at = (now?: string) => now ?? utcIso(fallbackClock.now());
 
 export function createInteractionLogSync(db: StateDatabase, input: CreateInteractionLogInput): InteractionLog {
   const now = at(input.now); const id = input.id ?? randomUuid(); const startedAt = input.startedAt ?? now;

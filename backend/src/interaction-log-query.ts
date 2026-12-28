@@ -176,6 +176,7 @@ export function readInteractionLogPage(db: StateDatabase, limit: number, before?
   }
   const all = orderAndFilter(rows.map(row => record(row, childrenSync(db, row.id))), category);
   const page = all.slice(0, bounded);
+  if (!page.length) return undefined;
   return { items: page, olderCursor: all.length > bounded ? String(page.at(-1)?.lastSeq ?? 0) : null, newerCursor: null };
 }
 
@@ -192,6 +193,7 @@ export async function readInteractionLogPageAsync(db: AsyncStateDatabase, limit:
   }
   const all = orderAndFilter(await Promise.all(rows.map(async row => record(row, await childrenAsync(db, row.id)))), category);
   const page = all.slice(0, bounded);
+  if (!page.length) return undefined;
   return { items: page, olderCursor: all.length > bounded ? String(page.at(-1)?.lastSeq ?? 0) : null, newerCursor: null };
 }
 

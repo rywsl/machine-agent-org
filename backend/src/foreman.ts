@@ -39,6 +39,7 @@ import { foremanResultRun } from "./foreman-cancelled";
 import { foremanDecisionContext, foremanPlanScope } from "./foreman-plans";
 import { ForemanExperience } from "./foreman-experience";
 import type { MachineWebPlatform } from "./machine-web-platform";
+import { createInteractionLogSync, appendInteractionFragmentSync, updateInteractionLogSync, listInteractionLogsSync } from "./interaction-log";
 
 function redactForemanValue(value: unknown, credential?: string): unknown {
   if (typeof value === "string") return redactForemanText(value, credential);
@@ -319,6 +320,14 @@ export class ForemanCoordinator {
     const arbitration = conversation?.startsWith("arb-") ? arbitrationMailbox({ inboxId: id, claimToken, sessionId: conversation },
       this.options.arbitrationLedger, this.options.projectUploadBlob) : undefined;
     const cursor = conversationProfile(profile.id, conversation);
+    const interaction = listInteractionLogsSync(this.options.store.db, { kind: "foreman", turnId: id, limit: 1 })[0]
+      ?? createInteractionLogSync(this.options.store.db, {
+        kind: "foreman", conversationId: conversation, turnId: id, requestMessageId: claimed.messageId,
+        requestText: claimed.text, status: "streaming", harness: definition.id,
+        transport: useAcpProcess(this.options.spawn, this.options.acpSpawn) ? "acp" : "official-cli",
+        startedAt: claimed.startedAt ?? claimed.createdAt,
+      });
+    let interactionOrdinal = interaction.chunkCount;
     const sessionId = `${definition.id}:${claimed.messageId}`;
     let turn = new HarnessTurn();
     const owner: ActiveForemanTurn = { turn, claimToken };
@@ -680,6 +689,10 @@ export class ForemanCoordinator {
           const sessionType = `foreman.session.${event.type}`;
           // The committed resource disposition supplies the only user-facing reply.
           if (isReply && text && !handlingResourceRequest) {
+            appendInteractionFragmentSync(this.options.store.db, {
+              interactionId: interaction.id, streamId: idForEvent, ordinal: interactionOrdinal++, kind: "assistant_text", text,
+              payload: { inboxId: id, sessionId: idForEvent, transport: attemptUsesAcp ? "acp" : "official-cli" },
+            });
             const committed = this.options.store.db.transaction(() => [
               this.options.store.appendEvent(sessionType, payload),
               this.options.store.appendEvent("foreman.reply.delta", payload),
@@ -688,13 +701,23 @@ export class ForemanCoordinator {
             await plan.observeText(reply);
             for (const update of committed) this.options.events.notifyCommitted(update);
           } else {
-            if (isReply && text) reply += text;
+            if (isReply && text) {
+              reply += text;
+              if (handlingResourceRequest) appendInteractionFragmentSync(this.options.store.db, {
+                interactionId: interaction.id, streamId: idForEvent, ordinal: interactionOrdinal++, kind: "resource_text", text,
+                payload: { inboxId: id, sessionId: idForEvent, transport: attemptUsesAcp ? "acp" : "official-cli" },
+              });
+            }
             this.options.events.publish(sessionType, privateEvent ? { inboxId: id, sessionId: idForEvent } : payload);
           }
           if (failedEvent || event.type === "session.finished" && reply.trim() || event.type === "raw" && event.metadata?.terminal === true) break;
         }
         const finalDelta = redactor.finish();
         if (finalDelta && !handlingResourceRequest) {
+          appendInteractionFragmentSync(this.options.store.db, {
+            interactionId: interaction.id, streamId: attemptOfficialId ?? sessionId, ordinal: interactionOrdinal++, kind: "assistant_text", text: finalDelta,
+            payload: { inboxId: id, sessionId: attemptOfficialId ?? sessionId, transport: useAcp ? "acp" : "official-cli" },
+          });
           const event = this.options.store.appendEvent("foreman.reply.delta", {
             inboxId: id, sessionId: attemptOfficialId ?? sessionId, harness: definition.id, transport: useAcp ? "acp" : "official-cli", text: finalDelta,
           });
@@ -712,6 +735,9 @@ export class ForemanCoordinator {
       if (stopped()) return;
       officialId = result.officialId ?? resumeId;
       if (result.failure && !recoveryAccepted()) {
+        updateInteractionLogSync(this.options.store.db, interaction.id, {
+          status: "failed", error: result.failure, sessionId: result.officialId ?? resumeId, completedAt: this.options.store.clock.now().toISOString(),
+        });
         fail(result.failure);
         return;
       }
@@ -743,6 +769,12 @@ export class ForemanCoordinator {
       });
       if (!committed.length) return;
       for (const event of committed) this.options.events.notifyCommitted(event);
+      const replyEvent = committed.find(event => event.type === "talk.foreman.replied");
+      const replyData = replyEvent?.data && typeof replyEvent.data === "object" ? replyEvent.data as Record<string, unknown> : undefined;
+      updateInteractionLogSync(this.options.store.db, interaction.id, {
+        status: "completed", replyText: replyBody, replyMessageId: typeof replyData?.id === "string" ? replyData.id : undefined,
+        sessionId: officialId ?? resumeId, completedAt: this.options.store.clock.now().toISOString(),
+      });
       const signalRunId = typeof message.run_id === "string" ? message.run_id : undefined;
       const signalUnitRunId = typeof message.unit_run_id === "string" ? message.unit_run_id : undefined;
       const signalId = typeof message.signal_id === "string" ? message.signal_id : undefined;

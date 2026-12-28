@@ -2,7 +2,7 @@ import { tr } from "../translations";
 import { t } from "../i18n";
 import { documentLocale, useLocale } from "../locale";
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
-import { WorkbenchConnection, browserTabTitle, verificationLabel, type ControlOffer, type BrowserDialog, type Snapshot, type Tab, type Status } from "./workbench-connection";
+import { WorkbenchConnection, browserTabTitle, verificationLabel, type ControlOffer, type BrowserDialog, type Snapshot, type Tab, type Status, type DesktopDisplay } from "./workbench-connection";
 import { api, ApiError } from "../api";
 import { chromeFramePoint, displayChromeFrame, fitChromeFrame } from "./chrome-projection";
 import { AskForemanButton } from "./ReferenceChipBar";
@@ -17,7 +17,6 @@ export function desktopFailure(reason: unknown, locale: ReturnType<typeof useLoc
   const code = typeof payload?.code === "string" ? payload.code : undefined;
   if (code === "MACHINE_RUNTIME_LIFECYCLE_REQUIRED") return {code, message: tr(locale, "桌面 Machine 生命周期未就绪，请先登记并启用 desktop Machine 后重试")};
   if (code === "CROSSDESK_RELEASE_INVALID") return {code, message: tr(locale, "桌面组件发行清单或签名无效，请检查受信发行配置后重试")};
-  if (code === "CROSSDESK_WINDOW_SELECTION_REQUIRED") return {code, message: tr(locale, "选择未完成，请切到目标窗口并按 Ctrl+Shift+F10 后再点完成选择")};
   if (code === "CROSSDESK_DEVICE_INVALID" || code === "CROSSDESK_DEVICE_REGISTRATION_FAILED" || code === "CROSSDESK_DEVICE_NOT_FOUND"
     || code === "CROSSDESK_DEVICE_HEARTBEAT_FAILED" || code === "CROSSDESK_MACHINE_BINDING_CONFLICT") {
     return {code, message: tr(locale, "桌面设备登记或 Machine 绑定失败，请检查设备配置后重试")};
@@ -58,48 +57,92 @@ function DesktopSetting({connection}:{connection:ReturnType<typeof useWorkbench>
   const locale = useLocale();
   const [busy,setBusy] = useState(false);
   const [failure,setFailure] = useState<DesktopFailure>();
-  const [selectionStage,setSelectionStage] = useState<"start"|"armed">("start");
+  const [displays,setDisplays] = useState<DesktopDisplay[]>([]);
+  const [displayRevision,setDisplayRevision] = useState<number>();
+  const [selectedDisplay,setSelectedDisplay] = useState<string>();
   const state = connection.status?.desktop;
-  const enabled = state === "watch" || state === "paused" || state === "connecting" || state === "selecting";
+  const enabled = state === "watch" || state === "paused" || state === "connecting";
+  const loadDisplays = useCallback(async () => {
+    try {
+      const value = await api<{revision:number; displays:DesktopDisplay[]}>("/api/v1/browser/desktop/displays");
+      setDisplays(Array.isArray(value.displays) ? value.displays : []);
+      setDisplayRevision(Number.isSafeInteger(value.revision) ? value.revision : undefined);
+      setSelectedDisplay(current => current && value.displays.some(item => item.key === current) ? current : value.displays[0]?.key);
+    } catch (error) { setFailure(desktopFailure(error,locale)); }
+  }, [locale]);
   useEffect(() => {
-    if (state !== "selecting") setSelectionStage("start");
-  }, [state]);
+    if (state === "watch" || state === "paused") void loadDisplays();
+  }, [state,loadDisplays]);
   const toggle = async (next = !enabled) => {
     setBusy(true);
     setFailure(undefined);
     try {
       await api("/api/v1/browser/desktop",{method:"POST", headers:{"Content-Type":"application/json"},
         body: JSON.stringify({enabled:next})});
+      if (next) await loadDisplays(); else { setDisplays([]); setDisplayRevision(undefined); setSelectedDisplay(undefined); }
     } catch (error) { setFailure(desktopFailure(error,locale)); }
     finally { setBusy(false); }
   };
-  const selectWindow = async () => {
+  const updateExclusion = async (display:DesktopDisplay) => {
     setBusy(true);
     setFailure(undefined);
     try {
-      await api("/api/v1/browser/desktop/select",{method:"POST", headers:{"Content-Type":"application/json"},body:"{}"});
-      setSelectionStage("armed");
+      const value = await api<{revision:number; displays:DesktopDisplay[]}>("/api/v1/browser/desktop/exclusions",{
+        method:"POST", headers:{"Content-Type":"application/json"},
+        body:JSON.stringify({revision:displayRevision,key:display.key,excluded:!display.excluded}),
+      });
+      setDisplays(Array.isArray(value.displays) ? value.displays : displays.map(item => item.key === display.key ? {...item,excluded:!item.excluded} : item));
+      setDisplayRevision(Number.isSafeInteger(value.revision) ? value.revision : displayRevision);
+    } catch (error) { setFailure(desktopFailure(error,locale)); }
+    finally { setBusy(false); }
+  };
+  const retry = async () => {
+    setBusy(true);
+    setFailure(undefined);
+    try {
+      await api("/api/v1/browser/desktop",{method:"POST", headers:{"Content-Type":"application/json"},body:JSON.stringify({enabled:true})});
+      await loadDisplays();
     } catch (error) { setFailure(desktopFailure(error,locale)); }
     finally { setBusy(false); }
   };
   if (!state) return null;
   const currentFailure = failure || (state === "failed" ? {message:tr(locale,"桌面连接未完成，请检查本机授权和组件来源")} : undefined);
-  return <div className="browser-setting desktop-setting">
-    <span className="browser-setting-icon"><DesktopIcon/></span>
-    <div><strong>{tr(locale,"本机桌面控制")}</strong><small role="status">
-      {currentFailure ? currentFailure.message
-        : state === "connecting" ? tr(locale,"正在启动桌面 Host")
-        : state === "selecting" ? tr(locale, selectionStage === "start"
-          ? "点击开始选择，然后切到目标窗口并按 Ctrl+Shift+F10"
-          : "已准备选择，请切到目标窗口并按 Ctrl+Shift+F10，然后点击完成选择")
-        : enabled ? tr(locale,"正在共享本机窗口") : tr(locale,"开启后选择要共享的本机窗口")}
-    </small></div>
-    {currentFailure && <button className="secondary-button" type="button" disabled={busy} onClick={()=>void toggle(true)}>{t(locale,"recycleRetry")}</button>}
-    {state === "selecting" && <button className="secondary-button" type="button" disabled={busy} onClick={()=>void selectWindow()}>
-      {tr(locale, selectionStage === "start" ? "开始选择窗口" : "完成选择")}
-    </button>}
-    <button className="browser-switch" type="button" role="switch" disabled={busy} aria-checked={enabled}
-      aria-label={tr(locale,"开启桌面控制")} onClick={()=>void toggle()}><span/></button>
+  const selected = displays.find(item => item.key === selectedDisplay);
+  return <div className="desktop-setting">
+    <div className="browser-setting">
+      <span className="browser-setting-icon"><DesktopIcon/></span>
+      <div><strong>{tr(locale,"本机桌面控制")}</strong><small role="status">
+        {currentFailure ? currentFailure.message
+          : state === "connecting" ? tr(locale,"正在启动桌面 Host")
+          : enabled ? tr(locale,"显示器权限由 MAO 管理，Agent 可在未排除的显示器上配置 Machine")
+          : tr(locale,"开启后管理可提供给 Agent 的显示器权限")}
+      </small></div>
+      {currentFailure && <button className="secondary-button" type="button" disabled={busy} onClick={()=>void retry()}>{t(locale,"recycleRetry")}</button>}
+      <button className="browser-switch" type="button" role="switch" disabled={busy} aria-checked={enabled}
+        aria-label={tr(locale,"开启桌面控制")} onClick={()=>void toggle()}><span/></button>
+    </div>
+    {enabled && <section className="desktop-display-permissions" aria-label={tr(locale,"显示器权限") }>
+      <div className="desktop-display-heading"><div><strong>{tr(locale,"显示器权限")}</strong><small>{tr(locale,"默认排除所有物理显示器。取消排除后，MCU 才能附加该显示器能力。")}</small></div>
+        <span className="desktop-display-count">{displays.filter(item=>!item.excluded).length}/{displays.length}</span></div>
+      {!displays.length ? <div className="desktop-display-empty" role="status">{tr(locale,"正在发现显示器，或当前没有可用显示器")}</div> :
+        <div className="desktop-display-layout">
+          <div className="desktop-display-cards">
+            {displays.map(display => <button type="button" key={display.key} className="desktop-display-card" data-selected={selectedDisplay===display.key}
+              onClick={()=>setSelectedDisplay(display.key)} disabled={busy}>
+              <span className="desktop-display-thumb">{display.previewUrl ? <img src={display.previewUrl} alt="" /> : <DesktopIcon/>}</span>
+              <span className="desktop-display-card-copy"><b>{display.label}</b><small>{display.kind === "virtual" ? tr(locale,"虚拟显示器") : tr(locale,"物理显示器")}{display.width && display.height ? ` · ${display.width}×${display.height}` : ""}</small></span>
+              <span className="desktop-display-state">{display.excluded ? tr(locale,"已排除") : tr(locale,"可提供")}</span>
+            </button>)}
+          </div>
+          <div className="desktop-display-preview" aria-live="polite">
+            {selected ? <><div className="desktop-display-preview-frame">{selected.previewUrl ? <img src={selected.previewUrl} alt={selected.label}/> : <DesktopIcon/>}</div>
+              <strong>{selected.label}</strong><small>{selected.excluded ? tr(locale,"此显示器当前不会提供给 MCU") : tr(locale,"此显示器可作为独立 desktop surface 提供给 MCU")}</small>
+              <button type="button" className={selected.excluded ? "primary-button" : "secondary-button"} disabled={busy} onClick={()=>void updateExclusion(selected)}>
+                {selected.excluded ? tr(locale,"取消排除并提供能力") : tr(locale,"排除该显示器")}
+              </button></> : <div className="desktop-display-empty">{tr(locale,"选择一个显示器查看预览")}</div>}
+          </div>
+        </div>}
+    </section>}
   </div>;
 }
 function BrowserSettingControl({connection}:{connection:ReturnType<typeof useWorkbench>}) {

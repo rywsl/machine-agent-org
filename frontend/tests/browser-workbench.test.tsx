@@ -54,11 +54,13 @@ test("browser control buttons keep a stable control-bar height across takeover s
   expect(styles).toContain(".browser-page .browser-control button { flex:none; width:auto; height:38px; min-width:86px; max-width:65%; margin:0;");
 });
 
-test("desktop window selection explains the host-side hotkey flow", () => {
+test("desktop settings use display permissions instead of window hotkeys", () => {
   const source = readFileSync(join(import.meta.dir, "../src/components/BrowserWorkbench.tsx"), "utf8");
-  expect(source).toContain('"点击开始选择，然后切到目标窗口并按 Ctrl+Shift+F10"');
-  expect(source).toContain('"已准备选择，请切到目标窗口并按 Ctrl+Shift+F10，然后点击完成选择"');
-  expect(source).toContain('selectionStage === "start" ? "开始选择窗口" : "完成选择"');
+  expect(source).toContain("/api/v1/browser/desktop/displays");
+  expect(source).toContain("/api/v1/browser/desktop/exclusions");
+  expect(source).toContain("显示器权限");
+  expect(source).not.toContain("Ctrl+Shift+F10");
+  expect(source).not.toContain("开始选择窗口");
 });
 
 test("Operator workbench uses terminal tabs and page-level Foreman reference", () => {

@@ -778,6 +778,16 @@ export class LocalDesktopGroup implements DesktopControl {
   private activeKey?: string;
   private listener = () => {};
   private runtimeHook?: RuntimeLifecycleHook;
+  readonly applicationCatalog = new CrossDeskApplicationCatalog(async (op,args) => {
+    const catalog = this.target()?.applicationCatalog;
+    if (!catalog) throw unavailable();
+    if (op === "application.catalog") return await catalog.discover(String(args.applicationId));
+    if (op === "application.resource.read") return {result:await catalog.readResource(String(args.applicationId),String(args.uri),String(args.applicationRevision),String(args.applicationGeneration))};
+    if (op === "application.prompt.get") return {result:await catalog.getPrompt(String(args.applicationId),String(args.name),args.arguments as Obj,
+      String(args.applicationRevision),String(args.applicationGeneration))};
+    return {result:await catalog.callTool(String(args.applicationId),String(args.tool),args.input as Obj,String(args.applicationRevision),
+      String(args.applicationGeneration),typeof args.requestId === "string" ? args.requestId : undefined)};
+  });
 
   constructor(private readonly release: Pick<CrossDeskRelease,"enable"|"disable">,
     private readonly launch = startCrossDesk, private readonly clock: Clock = new SystemClock()) {
@@ -897,7 +907,7 @@ export class LocalDesktopGroup implements DesktopControl {
         const value = binding();
         return value ? value.operate(generation,epoch,action) : Promise.reject(unavailable());
       },
-      applicationCatalog:binding()?.applicationCatalog,
+      applicationCatalog:this.applicationCatalog,
       registerApplicationProvider:(applicationId,provider,revision,generation) => binding()?.registerApplicationProvider?.(applicationId,provider,revision,generation),
       clearApplicationProvider:(applicationId) => binding()?.clearApplicationProvider?.(applicationId),
     };

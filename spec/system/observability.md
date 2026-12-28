@@ -17,6 +17,10 @@
 - 实现：`backend/src/server.ts#webLogVisibility`
 - 实现：`backend/src/server.ts#scopedEventVisible`
 - 实现：`backend/src/interaction-log-query.ts#readInteractionLogPage`
+- 实现：`backend/src/interaction-log.ts#interactionLogSchema`
+- 实现：`backend/src/interaction-log.ts#createInteractionLogSync`
+- 实现：`backend/src/interaction-log.ts#appendInteractionFragmentSync`
+- 实现：`backend/src/interaction-log.ts#upsertInteractionOperationSync`
 
 ## 3. 接口
 
@@ -40,6 +44,29 @@
 
 SQLite 首次升级根据已有记录建立表达式和部分索引，重复启动复用索引。日志按序号向前翻页或按 `since` 增量读取，返回项保持时间正序。分页首次读取的窗口至少容纳一页加一条记录，用额外一条可见记录判定能否继续翻页。Web 端初始化时以首页的全局事件游标为下界，避免在可见事件稀疏时重复读取已经检查过的区间。
 
+### 5.1 交互主记录和碎片覆盖矩阵
+
+人类可读日志以 `interaction_logs` 的一行作为一次请求或一次完整操作的主记录。主记录保存完整请求、完整回复、状态、开始和结束时间，以及可直接跳转的 `interactionId`、`turnId`、`requestMessageId`、`replyMessageId`、`runId`、`unitRunId`、`attempt` 和 `sessionId`。流式文本写入 `interaction_log_fragments`，工具或外部操作写入 `interaction_log_operations`。详情页可以展开子项，日志列表不会把每个 stream chunk 显示成独立对话。
+
+主记录必须通过已有业务标识建立父子关系。`hash` 只用于幂等、去重或安全校验，事件 `seq` 只用于排序和游标，时间只用于展示和范围查询。它们都不能作为请求、回复或操作之间的关系键，也不能用相邻事件猜测父记录。
+
+| 事件链 | 当前覆盖 | 直接父标识 | 记录方式 |
+| --- | --- | --- | --- |
+| Foreman 请求、回复、`foreman.reply.delta`、`foreman.session.text.delta`、暂停、取消、失败 | 已实现 | `foreman_outbox.id`、请求消息 ID、回复消息 ID、`turnId` | 主记录加 fragments，状态更新写回主记录 |
+| Operator 文本流、工具和终端调用 | 已实现 | `unitRunId`、`attempt`、`sessionId`、`callId` 或已有操作 ID | 主记录加 fragments 和 operations |
+| `service.submit.started`、`service.submit`、`service.fetch` | 待接入 | `job_id`、operation key | 主记录加状态历史和 operations，不能按事件相邻关系合并 |
+| `sink.claimed`、`sink.published`、`sink.verified`、`sink.unverified` | 待接入 | `job`、`receipt` | 主记录加投递状态和回执 fragments |
+| `ingress.authenticated`、`ingress.validated`、`ingress.material.created`、`ingress.queued` | 待接入 | `request_id`、`run_id` | 主记录保存入站请求和排队结果，敏感字段继续脱敏 |
+| `human-action.created`、`human-action.updated` | 待接入 | 人工事项 `id` | 主记录保存事项生命周期，更新事件作为状态历史 |
+| `harness.profile.verification.requested`、`harness.profile.verification.completed` | 待接入 | profile `id` | 主记录保存验证请求、结果和错误 |
+| `delivery.completed`、`delivery.failed` | 待接入 | delivery ID、尝试 ID | 主记录保存投递请求、尝试和最终回执 |
+| `machine.run.claimed`、`machine.run.completed`、`machine.run.failed` | 待接入 | `runId`、`unitRunId`、`attempt` | 主记录保存运行输入、输出、错误和状态历史 |
+| `operator.script.*`、`operator.machine.*`、`operator.browser.*`、`operator.mcu.*` 的 started/progress/finished | 待接入 | `unitRunId`、`attempt`、`callId` 或 `effectId` | 主记录下的 operations，progress 作为 fragments |
+
+“已实现”只表示代码路径已经写入 canonical 表并有查询投影。其他链目前仍可通过原始 `business_events` 审计，但不能把已有原始事件描述成已完成的 canonical 聚合。新增链应先登记稳定父标识，再接入同一 writer 和验收测试。
+
+历史迁移只使用表中已经存在的稳定 ID。Foreman 旧记录通过 `foreman_outbox.id`、请求消息 ID、回复消息 ID 和 `inboxId` 回填，并以 `legacy_inferred` 区分迁移结果。无法唯一关联的历史事件不得用 hash、seq、时间窗口或相邻事件强行归并，应保留为原始事件并标记 `legacy_unresolved`，等待后续人工或专门迁移处理。实时新写入不得使用 `legacy_inferred`。
+
 ## 6. 错误
 
 当前错误级告警使状态命令返回 1。未知工位指标或倒置的时间窗口报 `QUERY_DENIED`。受限身份只能看授权范围的事件。
@@ -58,6 +85,7 @@ SQLite 首次升级根据已有记录建立表达式和部分索引，重复启�
 - 验收：`backend/tests/status.test.ts#station metrics use distinct scoped Run samples and persisted Gate history`
 - 验收：`backend/tests/api.test.ts#replays multiple event pages and streams writes from a separate SQLite connection`
 - 验收：`backend/tests/security-boundary.test.ts#scoped SSE filters foreign events and redacts event payloads`
+- 验收：`backend/tests/interaction-log-query.test.ts#canonical interaction projection keeps request and reply in one readable record`
 - 验收：`backend/tests/interaction-log-query.test.ts#web logs expose canonical interaction rows and keep raw events opt-in`
 
 ## 8. 错误示范与正确示范

@@ -115,7 +115,7 @@ test("desktop binds an opaque display inventory and attaches one display without
     send: async (op,args = {}) => {
       operations.push({op,args});
       if (op === "bind" || op === "list_displays") return {ok:true, epoch:1, mode:"display_inventory", targetScope:"display", displayRevision:inventory.revision, displays:inventory.displays};
-      if (op === "attach_display") return {ok:true, epoch:1, targetScope:"display", displayKey:args.displayKey, displayRevision:args.displayRevision};
+      if (op === "select_display") return {ok:true, epoch:1, targetScope:"display", displayKey:args.displayKey, displayRevision:args.displayRevision};
       if (op === "capture") return {ok:true, epoch:1, width:1, height:1, pixels:"AQIDBA==", frame:++frame, format:"bgrx32"};
       throw new Error(`unexpected ${op}`);
     },
@@ -132,7 +132,7 @@ test("desktop binds an opaque display inventory and attaches one display without
     await desktop.setDisplayExcluded("display-main",false,inventory.revision);
     expect(desktop.tab()).toMatchObject({title:"主显示器",desktop:true});
     await expect(desktop.frame()).resolves.toMatchObject({width:1,height:1});
-    expect(operations.map(item => item.op)).toEqual(["bind","list_displays","attach_display","capture"]);
+    expect(operations.map(item => item.op)).toEqual(["bind","list_displays","select_display","capture"]);
     expect(operations[2]!.args).toMatchObject({displayKey:"display-main",displayRevision:"display-rev-1"});
   } finally { await desktop.disable(); }
 });

@@ -651,7 +651,7 @@ export class LocalDesktop {
         }
         return inventory;
       }
-      const reply = await this.send("attach_display",{displayKey:key,displayRevision:revision});
+      const reply = await this.send("select_display",{displayKey:key,displayRevision:revision});
       if (reply.targetScope !== "display" || reply.displayKey !== key || reply.displayRevision !== revision)
         throw new FactoryError("CROSSDESK_DISPLAY_REVISION_STALE", "显示器列表已变化，请刷新显示器权限后重试");
       this.displayKey = key;

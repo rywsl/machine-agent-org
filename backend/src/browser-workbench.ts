@@ -1,4 +1,4 @@
-import type { DesktopControl } from "./crossdesk-local";
+import type { DesktopControl, DesktopDisplay, DesktopDisplayInventory } from "./crossdesk-local";
 import type { SqliteStore } from "./db";
 import type { AsyncBusinessStore } from "./async-db";
 import type { SecretProvider } from "./providers";
@@ -21,7 +21,8 @@ const workbenchHidden = () => json({code:"BROWSER_WORKBENCH_HIDDEN",error:"浏�
 const desktopEnableMessages: Record<string,string> = {
   MACHINE_RUNTIME_LIFECYCLE_REQUIRED: "本机桌面尚未绑定可用的 desktop Machine 运行生命周期，请先登记并启用该 Machine 后重试",
   CROSSDESK_RELEASE_INVALID: "桌面组件发行清单或签名校验失败，请检查受信发行配置后重试",
-  CROSSDESK_WINDOW_SELECTION_REQUIRED: "选择未完成，请切到目标窗口并按 Ctrl+Shift+F10 后再点完成选择",
+  CROSSDESK_DISPLAY_REVISION_STALE: "显示器列表已变化，请刷新显示器权限后重试",
+  CROSSDESK_DISPLAY_NOT_FOUND: "显示器已不可用，请刷新显示器权限后重试",
   CROSSDESK_DEVICE_INVALID: "桌面设备配置无效，请检查设备登记信息后重试",
   CROSSDESK_DEVICE_REGISTRATION_FAILED: "桌面设备登记失败，请检查引导地址和一次性凭据后重试",
   CROSSDESK_DEVICE_NOT_FOUND: "桌面设备已撤销或不存在，请重新登记设备后重试",
@@ -100,7 +101,8 @@ export class BrowserWorkbench {
     return { ...this.chrome.status(), showWorkbench: this.showWorkbench,
       ...(this.options.desktop && { desktop: this.options.desktop.status() }) };
   }
-  private saveSettings(patch: {enabled?: boolean; showWorkbench?: boolean; desktopEnabled?: boolean}, origin: string) {
+  private saveSettings(patch: {enabled?: boolean; showWorkbench?: boolean; desktopEnabled?: boolean;
+    desktopExcludedDisplays?: string[]; desktopDisplayKnownDisplays?: string[]; desktopDisplayRevision?: string; desktopDisplayHostRevision?: string}, origin: string) {
     const update = this.settingsWrites.then(async () => {
       if (this.stopped) throw Error("工作台正在关闭");
       const saved = await this.store.getPlatformRecord("browser.workbench");
@@ -108,6 +110,10 @@ export class BrowserWorkbench {
         enabled: saved?.value.enabled === true,
         showWorkbench: saved?.value.showWorkbench === true,
         desktopEnabled: saved?.value.desktopEnabled === true,
+        ...(Array.isArray(saved?.value.desktopExcludedDisplays) ? {desktopExcludedDisplays: saved!.value.desktopExcludedDisplays.filter((key): key is string => typeof key === "string")} : {}),
+        ...(Array.isArray(saved?.value.desktopDisplayKnownDisplays) ? {desktopDisplayKnownDisplays: saved!.value.desktopDisplayKnownDisplays.filter((key): key is string => typeof key === "string")} : {}),
+        ...(typeof saved?.value.desktopDisplayRevision === "string" ? {desktopDisplayRevision: saved.value.desktopDisplayRevision} : {}),
+        ...(typeof saved?.value.desktopDisplayHostRevision === "string" ? {desktopDisplayHostRevision: saved.value.desktopDisplayHostRevision} : {}),
         origin: patch.enabled === undefined && typeof saved?.value.origin === "string" ? saved.value.origin : origin,
         ...patch,
       });
@@ -126,6 +132,38 @@ export class BrowserWorkbench {
     });
     this.settingsWrites = update.then(() => undefined, () => undefined);
     return update;
+  }
+  private async displayPolicy(origin: string): Promise<{revision:string; displays:Array<DesktopDisplay & {excluded:boolean}>}> {
+    const provider = this.options.desktop?.displays;
+    if (!provider) throw new FactoryError("CROSSDESK_DISPLAY_UNAVAILABLE", "本机桌面未提供显示器能力");
+    const inventory = await provider.call(this.options.desktop!);
+    if (!inventory || typeof inventory.revision !== "string" || !inventory.revision.trim() || inventory.revision.length > 256 || !Array.isArray(inventory.displays)) {
+      throw new FactoryError("CROSSDESK_DISPLAY_INVALID", "本机显示器清单无效");
+    }
+    const displays = inventory.displays.filter(item => item && typeof item.key === "string" && item.key.length > 0 && item.key.length <= 192);
+    const saved = await this.store.getPlatformRecord("browser.workbench");
+    const priorExcluded = Array.isArray(saved?.value.desktopExcludedDisplays)
+      ? saved!.value.desktopExcludedDisplays.filter((key): key is string => typeof key === "string") : [];
+    const priorKnown = Array.isArray(saved?.value.desktopDisplayKnownDisplays)
+      ? saved!.value.desktopDisplayKnownDisplays.filter((key): key is string => typeof key === "string") : [];
+    const excluded = new Set(priorExcluded);
+    const known = new Set(priorKnown);
+    const revision = inventory.revision;
+    let changed = false;
+    for (const item of displays) {
+      if (!known.has(item.key)) {
+        known.add(item.key);
+        excluded.add(item.key);
+        changed = true;
+      }
+    }
+    const oldHostRevision = typeof saved?.value.desktopDisplayHostRevision === "string" ? saved.value.desktopDisplayHostRevision : undefined;
+    if (oldHostRevision !== inventory.revision) changed = true;
+    if (changed || !Array.isArray(saved?.value.desktopExcludedDisplays) || typeof saved?.value.desktopDisplayRevision !== "string") {
+      await this.saveSettings({desktopExcludedDisplays:[...excluded].sort(), desktopDisplayKnownDisplays:[...known].sort(),
+        desktopDisplayRevision:revision, desktopDisplayHostRevision:inventory.revision}, origin);
+    }
+    return {revision, displays:displays.map(item => ({...item, excluded:excluded.has(item.key)}))};
   }
   async callback(request: Request) {
     try {
@@ -417,15 +455,32 @@ export class BrowserWorkbench {
           return json({ ...desktopEnableError(error), desktop:this.options.desktop.status() }, 409);
         }
       }
-      if (op === "desktop" && id === "select" && method === "POST") {
-        if (!this.options.desktop?.select || !browserOrigin || this.stopped) return denied();
-        await body();
-        try {
-          await this.options.desktop.select();
-          return json({ desktop:this.options.desktop.status() });
-        } catch (error) {
-          return json({ ...desktopEnableError(error), desktop:this.options.desktop.status() }, 409);
+      if (op === "desktop" && id === "displays" && method === "GET") {
+        if (!access.admin || access.mailbox || !browserOrigin || this.stopped) return denied();
+        try { return json(await this.displayPolicy(url.origin)); }
+        catch (error) { return json({ ...desktopEnableError(error), desktop:this.options.desktop?.status() ?? "off" }, 409); }
+      }
+      if (op === "desktop" && id === "exclusions" && method === "POST") {
+        if (!access.admin || access.mailbox || !browserOrigin || this.stopped) return denied();
+        const payload = await body();
+        if (typeof payload.revision !== "string" || !payload.revision.trim() || payload.revision.length > 256 ||
+            typeof payload.key !== "string" || !/^[A-Za-z0-9_.:-]{1,192}$/.test(payload.key) ||
+            typeof payload.excluded !== "boolean" || Object.keys(payload).some(key => !["revision","key","excluded"].includes(key))) {
+          return json({error:"显示器排除参数无效"},400);
         }
+        try {
+          const current = await this.displayPolicy(url.origin);
+          if (payload.revision !== current.revision) return json({code:"CROSSDESK_DISPLAY_REVISION_STALE",error:desktopEnableMessages.CROSSDESK_DISPLAY_REVISION_STALE,revision:current.revision,displays:current.displays},409);
+          const display = current.displays.find(item => item.key === payload.key);
+          if (!display) return json({code:"CROSSDESK_DISPLAY_NOT_FOUND",error:desktopEnableMessages.CROSSDESK_DISPLAY_NOT_FOUND,revision:current.revision,displays:current.displays},409);
+          const saved = await this.store.getPlatformRecord("browser.workbench");
+          const excluded = new Set<string>(Array.isArray(saved?.value.desktopExcludedDisplays)
+            ? saved!.value.desktopExcludedDisplays.filter((key): key is string => typeof key === "string") : []);
+          if (payload.excluded) excluded.add(payload.key); else excluded.delete(payload.key);
+          const updated = await this.saveSettings({desktopExcludedDisplays:[...excluded].sort()}, url.origin);
+          if (this.options.desktop?.setDisplayExcluded) await this.options.desktop.setDisplayExcluded(payload.key, payload.excluded, current.revision);
+          return json({...current, displays:current.displays.map(item => item.key === payload.key ? {...item,excluded:payload.excluded} : item), ...updated});
+        } catch (error) { return json({ ...desktopEnableError(error), desktop:this.options.desktop?.status() ?? "off" }, 409); }
       }
       if (op === "status" && method === "GET") return json(this.status());
       if (op === "settings" && method === "POST") {

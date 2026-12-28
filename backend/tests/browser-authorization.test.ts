@@ -145,114 +145,49 @@ function fixture(send?: typeof fetch) {
   return { store, vault, tabs, dialogs, create, applied, base, native, chrome, closedTabs };
 }
 
-test("desktop select route confirms the host-owned window selection", async () => {
-  const f = fixture();
-  let selected = 0;
-  const desktop = {
-    onChange() {},
-    status: () => "watch",
-    tab: () => undefined,
-    tabs: () => [],
-    matches: () => false,
-    controlStatus: () => "free",
-    frame: async () => { throw new Error("unavailable"); },
-    checkHumanControl() {},
-    claim: async () => ({ token: "unused" }),
-    renew() {},
-    finishControl: async () => {},
-    input: async () => undefined,
-    select: async () => { selected++; },
-    enable: async () => {},
-    disable: async () => {},
+function displayDesktop(inventory: {revision:string; displays:Array<{key:string;label:string;kind:"physical"|"virtual";width:number;height:number}>}) {
+  return {
+    onChange() {}, status: () => "watch", tab: () => undefined, tabs: () => [], matches: () => false,
+    controlStatus: () => "free", frame: async () => { throw new Error("unavailable"); },
+    checkHumanControl() {}, claim: async () => ({ token: "unused" }), renew() {}, finishControl: async () => {},
+    input: async () => undefined, enable: async () => {}, disable: async () => {},
+    displays: async () => inventory,
+    setDisplayExcluded: async (key:string, excluded:boolean, revision:string) => {
+      if (revision !== inventory.revision) throw new FactoryError("CROSSDESK_DISPLAY_REVISION_STALE", "stale");
+      return {...inventory, displays: inventory.displays.map(item => item.key === key ? {...item, excluded} : item)} as never;
+    },
   } satisfies DesktopControl;
-  const hub = new DesktopSharingHub();
-  hub.add({ id: "local", desktop });
-  const workbench = new BrowserWorkbench(f.chrome, f.store, f.vault, () => {}, { localTest: true, desktop: hub });
-  const access: Parameters<BrowserWorkbench["handle"]>[1] = { admin: true, mailbox: false, canProject: () => true };
+}
+
+test("desktop displays default to excluded and can be listed from the workbench", async () => {
+  const f = fixture();
+  const desktop = displayDesktop({revision:"display-rev-1",displays:[{key:"display-main",label:"主显示器",kind:"physical",width:1920,height:1080}]});
+  const hub = new DesktopSharingHub(); hub.add({id:"local",desktop});
+  const workbench = new BrowserWorkbench(f.chrome,f.store,f.vault,()=>{}, {localTest:true,desktop:hub});
+  const access: Parameters<BrowserWorkbench["handle"]>[1] = {admin:true,mailbox:false,canProject:()=>true};
   try {
-    const response = await workbench.handle(new Request(origin + "/api/v1/browser/desktop/select", {
-      method: "POST", headers: { origin, "content-type": "application/json" }, body: "{}",
-    }), access);
+    const response = await workbench.handle(new Request(origin+"/api/v1/browser/desktop/displays",{headers:{origin}}),access);
     expect(response.status).toBe(200);
-    expect(await response.json()).toEqual({ desktop: "watch" });
-    expect(selected).toBe(1);
-  } finally {
-    await workbench.close();
-    f.store.close();
-  }
+    expect(await response.json()).toMatchObject({revision:"display-rev-1",displays:[{key:"display-main",excluded:true}]});
+  } finally { await workbench.close(); f.store.close(); }
 });
 
-test("desktop select route keeps the workbench in selecting while the host hotkey is armed", async () => {
+test("desktop display exclusion updates require the current revision", async () => {
   const f = fixture();
-  let selected = 0;
-  const desktop = {
-    onChange() {},
-    status: () => "selecting",
-    tab: () => undefined,
-    tabs: () => [],
-    matches: () => false,
-    controlStatus: () => "free",
-    frame: async () => { throw new Error("unavailable"); },
-    checkHumanControl() {},
-    claim: async () => ({ token: "unused" }),
-    renew() {},
-    finishControl: async () => {},
-    input: async () => undefined,
-    select: async () => { selected++; },
-    enable: async () => {},
-    disable: async () => {},
-  } satisfies DesktopControl;
-  const workbench = new BrowserWorkbench(f.chrome, f.store, f.vault, () => {}, { localTest: true, desktop });
-  const access: Parameters<BrowserWorkbench["handle"]>[1] = { admin: true, mailbox: false, canProject: () => true };
+  const desktop = displayDesktop({revision:"display-rev-1",displays:[{key:"display-main",label:"主显示器",kind:"physical",width:1920,height:1080}]});
+  const hub = new DesktopSharingHub(); hub.add({id:"local",desktop});
+  const workbench = new BrowserWorkbench(f.chrome,f.store,f.vault,()=>{}, {localTest:true,desktop:hub});
+  const access: Parameters<BrowserWorkbench["handle"]>[1] = {admin:true,mailbox:false,canProject:()=>true};
   try {
-    const response = await workbench.handle(new Request(origin + "/api/v1/browser/desktop/select", {
-      method: "POST", headers: { origin, "content-type": "application/json" }, body: "{}",
-    }), access);
-    expect(response.status).toBe(200);
-    expect(await response.json()).toEqual({ desktop: "selecting" });
-    expect(selected).toBe(1);
-  } finally {
-    await workbench.close();
-    f.store.close();
-  }
-});
-
-test("desktop select route maps a pending host selection to a retryable conflict", async () => {
-  const f = fixture();
-  const desktop = {
-    onChange() {},
-    status: () => "selecting",
-    tab: () => undefined,
-    matches: () => false,
-    controlStatus: () => "free",
-    frame: async () => { throw new Error("unavailable"); },
-    checkHumanControl() {},
-    claim: async () => ({ token: "unused" }),
-    renew() {},
-    finishControl: async () => {},
-    input: async () => undefined,
-    select: async () => { throw new FactoryError("CROSSDESK_WINDOW_SELECTION_REQUIRED", "pending"); },
-    enable: async () => {},
-    disable: async () => {},
-  } satisfies DesktopControl;
-  const workbench = new BrowserWorkbench(f.chrome, f.store, f.vault, () => {}, { localTest: true, desktop });
-  const access: Parameters<BrowserWorkbench["handle"]>[1] = { admin: true, mailbox: false, canProject: () => true };
-  try {
-    const response = await workbench.handle(new Request(origin + "/api/v1/browser/desktop/select", {
-      method: "POST", headers: { origin, "content-type": "application/json" }, body: "{}",
-    }), access);
-    expect(response.status).toBe(409);
-    expect(await response.json()).toEqual({
-      code: "CROSSDESK_WINDOW_SELECTION_REQUIRED",
-      error: "选择未完成，请切到目标窗口并按 Ctrl+Shift+F10 后再点完成选择",
-      desktop: "selecting",
-    });
-  } finally {
-    await workbench.close();
-    f.store.close();
-  }
-});
-test("desktop enable returns a safe setup code and current failed status", async () => {
+    const listed = await workbench.handle(new Request(origin+"/api/v1/browser/desktop/displays",{headers:{origin}}),access);
+    const revision = (await listed.json()).revision;
+    const stale = await workbench.handle(new Request(origin+"/api/v1/browser/desktop/exclusions",{method:"POST",headers:{origin,"content-type":"application/json"},body:JSON.stringify({revision:"display-rev-stale",key:"display-main",excluded:false})}),access);
+    expect(stale.status).toBe(409);
+    const updated = await workbench.handle(new Request(origin+"/api/v1/browser/desktop/exclusions",{method:"POST",headers:{origin,"content-type":"application/json"},body:JSON.stringify({revision,key:"display-main",excluded:false})}),access);
+    expect(updated.status).toBe(200);
+    expect(await updated.json()).toMatchObject({displays:[{key:"display-main",excluded:false}]});
+  } finally { await workbench.close(); f.store.close(); }
+});test("desktop enable returns a safe setup code and current failed status", async () => {
   const f = fixture();
   const desktop = {
     onChange() {},
@@ -1318,3 +1253,4 @@ if (acceptanceChrome) {
     }
   });
 }
+

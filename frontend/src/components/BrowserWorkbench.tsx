@@ -58,15 +58,15 @@ function DesktopSetting({connection}:{connection:ReturnType<typeof useWorkbench>
   const [busy,setBusy] = useState(false);
   const [failure,setFailure] = useState<DesktopFailure>();
   const [displays,setDisplays] = useState<DesktopDisplay[]>([]);
-  const [displayRevision,setDisplayRevision] = useState<number>();
+  const [displayRevision,setDisplayRevision] = useState<string>();
   const [selectedDisplay,setSelectedDisplay] = useState<string>();
   const state = connection.status?.desktop;
   const enabled = state === "watch" || state === "paused" || state === "connecting";
   const loadDisplays = useCallback(async () => {
     try {
-      const value = await api<{revision:number; displays:DesktopDisplay[]}>("/api/v1/browser/desktop/displays");
+      const value = await api<{revision:string; displays:DesktopDisplay[]}>("/api/v1/browser/desktop/displays");
       setDisplays(Array.isArray(value.displays) ? value.displays : []);
-      setDisplayRevision(Number.isSafeInteger(value.revision) ? value.revision : undefined);
+      setDisplayRevision(typeof value.revision === "string" && value.revision.length > 0 ? value.revision : undefined);
       setSelectedDisplay(current => current && value.displays.some(item => item.key === current) ? current : value.displays[0]?.key);
     } catch (error) { setFailure(desktopFailure(error,locale)); }
   }, [locale]);
@@ -87,12 +87,12 @@ function DesktopSetting({connection}:{connection:ReturnType<typeof useWorkbench>
     setBusy(true);
     setFailure(undefined);
     try {
-      const value = await api<{revision:number; displays:DesktopDisplay[]}>("/api/v1/browser/desktop/exclusions",{
+      const value = await api<{revision:string; displays:DesktopDisplay[]}>("/api/v1/browser/desktop/exclusions",{
         method:"POST", headers:{"Content-Type":"application/json"},
         body:JSON.stringify({revision:displayRevision,key:display.key,excluded:!display.excluded}),
       });
       setDisplays(Array.isArray(value.displays) ? value.displays : displays.map(item => item.key === display.key ? {...item,excluded:!item.excluded} : item));
-      setDisplayRevision(Number.isSafeInteger(value.revision) ? value.revision : displayRevision);
+      setDisplayRevision(typeof value.revision === "string" && value.revision.length > 0 ? value.revision : displayRevision);
     } catch (error) { setFailure(desktopFailure(error,locale)); }
     finally { setBusy(false); }
   };

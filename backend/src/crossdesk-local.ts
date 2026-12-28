@@ -35,6 +35,12 @@ type Reply = { status?:string; selectionPending?:boolean; selectionArmed?:boolea
 export type DesktopFrame = { elements?:ControlGeometry[]; width:number; height:number; frame:number; pixels:Uint8Array; generation:string };
 export type DesktopCommand = (op:string, args:Record<string,unknown>) => Promise<Reply>;
 export type DesktopTab = {accountId:string; id:string; title:string; url:string; desktop:true};
+export type DesktopDisplay = {
+  key:string; label:string; kind:"physical"|"virtual"|string; primary?:boolean;
+  left?:number; top?:number; width?:number; height?:number;
+};
+/** Host-owned topology revision. It is intentionally opaque and may be a hash. */
+export type DesktopDisplayInventory = {revision:string; displays:DesktopDisplay[]};
 /** Workbench-facing contract shared by local and clustered CrossDesk desktops. */
 export type DesktopControl = {
   onChange(callback:()=>void):void;
@@ -53,6 +59,10 @@ export type DesktopControl = {
   applicationCatalog?: CrossDeskApplicationCatalog;
   applicationBinding?: () => DesktopApplicationBinding;
   relay?(request:Record<string,unknown>):Promise<Record<string,unknown>>;
+  /** Return the host-owned display inventory for MAO's exclusion policy. */
+  displays?():Promise<DesktopDisplayInventory>;
+  /** Apply one exclusion change to the host-owned display policy. */
+  setDisplayExcluded?(key:string, excluded:boolean, revision:string):Promise<DesktopDisplayInventory>;
   select?():Promise<void>;
   enable():Promise<void>;
   disable(failed?:boolean):Promise<void>;

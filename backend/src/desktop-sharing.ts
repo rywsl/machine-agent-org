@@ -1,5 +1,5 @@
 import type { BrowserInput } from "./managed-browser";
-import { desktopPlatformTitle, normalizeControlGeometry, type ControlGeometry, type DesktopApplicationBinding, type DesktopBinding, type DesktopControl, type DesktopFrame, type DesktopObservation, type DesktopTab } from "./crossdesk-local";
+import { desktopPlatformTitle, normalizeControlGeometry, type ControlGeometry, type DesktopApplicationBinding, type DesktopBinding, type DesktopControl, type DesktopDisplayInventory, type DesktopFrame, type DesktopObservation, type DesktopTab } from "./crossdesk-local";
 import { CrossDeskApplicationCatalog } from "./crossdesk-application-catalog";
 import type { CrossDeskDeviceRegistry } from "./crossdesk-device-registry";
 
@@ -392,6 +392,18 @@ export class DesktopSharingHub implements DesktopControl {
     const local = this.entries.get("local");
     if (!local || local.endpoint !== undefined || !local.desktop.select) throw new Error("本机桌面不可用");
     await local.desktop.select();
+  }
+
+  async displays(): Promise<DesktopDisplayInventory> {
+    const local = this.entries.get("local");
+    if (!local || !local.desktop.displays) throw new Error("本机显示器能力不可用");
+    return local.desktop.displays();
+  }
+
+  async setDisplayExcluded(key:string, excluded:boolean, revision:string): Promise<DesktopDisplayInventory> {
+    const local = this.entries.get("local");
+    if (!local || !local.desktop.setDisplayExcluded) throw new Error("本机显示器能力不可用");
+    return local.desktop.setDisplayExcluded(key, excluded, revision);
   }
 
   selectTab(account:string,tab:string) {

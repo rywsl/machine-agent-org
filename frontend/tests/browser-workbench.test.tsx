@@ -99,11 +99,11 @@ test("desktop display cards render read-only preview URLs with an icon fallback"
   expect(source).toContain("<DesktopIcon/>");
 });
 
-test("Machine browse keeps desktop display management visible without a desktop tab", () => {
+test("Machine browse keeps display management out of the desktop preview", () => {
   const source = readFileSync(join(import.meta.dir, "../src/components/BrowserWorkbench.tsx"), "utf8");
-  expect(source).toContain('const showDesktopManager = !authorizationId && !!status?.desktop;');
-  expect(source).toContain('className="panel browser-desktop-manager"');
-  expect(source).toContain('<DesktopSetting connection={connection}/>');
+  expect(source).not.toContain('const showDesktopManager = !authorizationId && !!status?.desktop;');
+  expect(source).not.toContain('className="panel browser-desktop-manager"');
+  expect(source).toContain('<BrowserSettingControl connection={connection}/><DesktopSetting connection={connection}/>');
 });
 
 test("Operator workbench uses terminal tabs and page-level Foreman reference", () => {

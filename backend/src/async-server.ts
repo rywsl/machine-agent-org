@@ -149,6 +149,7 @@ import { buildWebMentionTree } from "./web-mentions";
 import { handleRecycleRequest, isRecycled, purgeExpiredAsyncBusinessSystems, recoverRecycleStops } from "./business-recycle";
 import { readForemanTimeline, readForemanTimelineQuery } from "./foreman-timeline";
 import { publicForemanEventData } from "./foreman-tool-diagnostics";
+import { hasInteractionLogsAsync, readInteractionLogPageAsync, readInteractionLogsSinceAsync } from "./interaction-log-query";
 import { discoverModelCatalog, harnessInterfaceForRuntime, modelHarnessCandidates, normalizeHarnessInterface, type HarnessInterfaceType } from "./harness-interfaces";
 import { apiMessageHeader, apiMessageKey } from "../../shared/api-messages";
 import { ClusterNodeIdentity, publicClusterNodeRecord, readClusterNodeConfig, withClusterNodeDefaults } from "./cluster-node";
@@ -2138,6 +2139,11 @@ export function createAsyncApp(options: AsyncBusinessAppOptions = {}): AsyncBusi
         const limit = listLimit(url.searchParams.get("limit"), 50);
         const cursor = Number(since ?? 0);
         if (!Number.isSafeInteger(cursor) || cursor < 0) return response({ error: "invalid event cursor" }, 400);
+        if (url.searchParams.get("include_raw") !== "1" && await hasInteractionLogsAsync(business.db)
+          && !webSystemFilter && !webProjectFilter && (!principal?.scoped || principal.role === "admin")) {
+          const canonical = await readInteractionLogsSinceAsync(business.db, limit, cursor);
+          if (canonical) return response(canonical);
+        }
         const events = await eventPage(limit, since === null ? undefined : cursor);
         return response(events.map((event) => ({ id: event.id, seq: event.seq, kind: event.type, at: event.createdAt, data: event.data })));
       }
@@ -2149,6 +2155,11 @@ export function createAsyncApp(options: AsyncBusinessAppOptions = {}): AsyncBusi
         const cursor = token === null ? undefined : /^\d+$/.test(token) ? Number(token) : undefined;
         if ((token !== null && cursor === undefined) || direction !== "older" || !isWebLogCategory(category)) {
           return response({ code: "INVALID_CURSOR", message: "日志分页参数无效" }, 400);
+        }
+        if (url.searchParams.get("include_raw") !== "1" && await hasInteractionLogsAsync(business.db)
+          && !webSystemFilter && !webProjectFilter && (!principal?.scoped || principal.role === "admin")) {
+          const canonical = await readInteractionLogPageAsync(business.db, limit, cursor, category);
+          if (canonical) return response(canonical);
         }
         const items: Event[] = [];
         const batchSize = Math.max(limit + 1, 100);

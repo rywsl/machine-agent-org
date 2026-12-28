@@ -141,6 +141,7 @@ import { buildWebMentionTree } from "./web-mentions";
 import { handleRecycleRequest, isRecycled, purgeExpiredBusinessSystems } from "./business-recycle";
 import { readForemanTimeline, readForemanTimelineQuery } from "./foreman-timeline";
 import { publicForemanEventData } from "./foreman-tool-diagnostics";
+import { hasInteractionLogs, readInteractionLogPage, readInteractionLogsSince } from "./interaction-log-query";
 import { defaultTrustedForemanImage, HarnessImageWaits, isManagedHarnessImageProfile, isManagedHarnessImageReference, ManagedHarnessImageResolver, needsManagedImageUpgrade, trustedForemanImageProjection } from "./trusted-foreman-image";
 import { createHarnessUpgrade, harnessUpgradePath, upgradedImage, upgradedImageKey, type HarnessImageBuilder } from "./harness-upgrade";
 import { discoverModelCatalog, harnessInterfaceForRuntime, modelHarnessCandidates, normalizeHarnessInterface, type HarnessInterfaceType } from "./harness-interfaces";
@@ -3775,6 +3776,11 @@ export function createApp(options: BackendAppOptions = {}): BackendApp {
       if (since !== null && (!/^\d+$/.test(since) || Number(since) > Number.MAX_SAFE_INTEGER)) return response({ code: "INVALID_CURSOR", message: "日志游标无效" }, 400);
       const filter = webReadScope(url, principal, store);
       if (filter instanceof Response) return filter;
+      if (url.searchParams.get("include_raw") !== "1" && hasInteractionLogs(store.db)
+        && !filter.systemId && !filter.projectId && (!principal?.scoped || principal.role === "admin")) {
+        const canonical = readInteractionLogsSince(store.db, limit, since === null ? 0 : Number(since));
+        if (canonical) return response(canonical);
+      }
       return response(webLogs(store, limit, since === null ? undefined : Number(since), webLogVisibility(store, principal, filter)));
     }
     if (url.pathname === "/api/web/graph" && request.method === "GET") {
@@ -4318,6 +4324,11 @@ export function createApp(options: BackendAppOptions = {}): BackendApp {
       }
       const filter = webReadScope(url, principal, store);
       if (filter instanceof Response) return filter;
+      if (url.searchParams.get("include_raw") !== "1" && hasInteractionLogs(store.db)
+        && !filter.systemId && !filter.projectId && (!principal?.scoped || principal.role === "admin")) {
+        const canonical = readInteractionLogPage(store.db, limit, cursor, category);
+        if (canonical) return response(canonical);
+      }
       return response(webLogPage(store, limit, cursor, webLogVisibility(store, principal, filter), category as WebLogCategory));
     }
     if (url.pathname === "/api/web/secrets" && request.method === "GET") {

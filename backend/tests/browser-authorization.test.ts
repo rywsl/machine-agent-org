@@ -24,7 +24,7 @@ import { openOperatorMailbox } from "../src/platform-contract";
 import { browserMailboxInbox, openForemanMailbox } from "../src/foreman-mailbox";
 import { request as mailboxRequest } from "../src/legacy/factoryctl";
 import { FactoryError } from "../src/legacy/errors";
-import type { DesktopControl } from "../src/crossdesk-local";
+import type { DesktopControl, DesktopDisplayInventory } from "../src/crossdesk-local";
 import { DesktopSharingHub } from "../src/desktop-sharing";
 
 const origin = "http://127.0.0.1:36170";
@@ -210,7 +210,7 @@ test("desktop display previews are bounded and read-only", async () => {
 
 test("desktop virtual display creation refreshes inventory and keeps the new display excluded", async () => {
   const f = fixture();
-  let currentInventory = {revision:"display-rev-virtual-1",displays:[{key:"display-main",label:"主显示器",kind:"physical" as const,width:1920,height:1080}]};
+  let currentInventory: DesktopDisplayInventory = {revision:"display-rev-virtual-1",displays:[{key:"display-main",label:"主显示器",kind:"physical",width:1920,height:1080}]};
   let created = 0;
   const desktop = Object.assign(displayDesktop(currentInventory, false, true), {
     displays: async () => currentInventory,

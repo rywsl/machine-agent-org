@@ -532,8 +532,11 @@ export class BrowserWorkbench {
           const excluded = new Set<string>(Array.isArray(saved?.value.desktopExcludedDisplays)
             ? saved!.value.desktopExcludedDisplays.filter((key): key is string => typeof key === "string") : []);
           if (payload.excluded) excluded.add(payload.key); else excluded.delete(payload.key);
-          const updated = await this.saveSettings({desktopExcludedDisplays:[...excluded].sort()}, url.origin);
           if (this.options.desktop?.setDisplayExcluded) await this.options.desktop.setDisplayExcluded(payload.key, payload.excluded, current.revision);
+          // Apply the Host-side surface change before committing MAO policy.
+          // If a per-display surface cannot start, keep the display excluded so
+          // a failed retry never advertises an unavailable MCU capability.
+          const updated = await this.saveSettings({desktopExcludedDisplays:[...excluded].sort()}, url.origin);
           return json({...current, displays:current.displays.map(item => item.key === payload.key ? {...item,excluded:payload.excluded} : item), ...updated});
         } catch (error) { return json({ ...desktopEnableError(error), desktop:this.options.desktop?.status() ?? "off" }, 409); }
       }

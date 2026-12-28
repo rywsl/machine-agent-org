@@ -191,6 +191,26 @@ test("desktop display exclusion updates require the current revision", async () 
   } finally { await workbench.close(); f.store.close(); }
 });
 
+test("desktop display policy stays excluded when the Host surface cannot start", async () => {
+  const f = fixture();
+  const desktop = Object.assign(displayDesktop({revision:"display-rev-host-failure",displays:[{key:"display-main",label:"主显示器",kind:"physical",width:1920,height:1080}]}), {
+    setDisplayExcluded: async () => { throw new FactoryError("CROSSDESK_UNAVAILABLE", "surface failed"); },
+  });
+  const hub = new DesktopSharingHub(); hub.add({id:"local",desktop});
+  const workbench = new BrowserWorkbench(f.chrome,f.store,f.vault,()=>{}, {localTest:true,desktop:hub});
+  const access: Parameters<BrowserWorkbench["handle"]>[1] = {admin:true,mailbox:false,canProject:()=>true};
+  try {
+    const listed = await workbench.handle(new Request(origin+"/api/v1/browser/desktop/displays",{headers:{origin}}),access);
+    const revision = (await listed.json()).revision;
+    const failed = await workbench.handle(new Request(origin+"/api/v1/browser/desktop/exclusions",{
+      method:"POST",headers:{origin,"content-type":"application/json"},body:JSON.stringify({revision,key:"display-main",excluded:false}),
+    }),access);
+    expect(failed.status).toBe(409);
+    const after = await workbench.handle(new Request(origin+"/api/v1/browser/desktop/displays",{headers:{origin}}),access);
+    expect(await after.json()).toMatchObject({displays:[{key:"display-main",excluded:true}]});
+  } finally { await workbench.close(); f.store.close(); }
+});
+
 test("desktop display previews are bounded and read-only", async () => {
   const f = fixture();
   const desktop = displayDesktop({revision:"display-rev-preview",displays:[{key:"display-main",label:"主显示器",kind:"physical",width:1920,height:1080}]}, true);

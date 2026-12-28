@@ -4662,10 +4662,32 @@ export class SqliteStore {
         const message = this.addTalkMessage({ role: "foreman", body: settlement ? resourceTurnReply(settlement.reply, result.promptLocale) : result.reply!.body, metadata: {
           ...result.reply?.metadata, business_system_id, project_id, inbox_id: id, foreman_session_id: sourceMetadata.foreman_session_id,
         } });
-        if (settlement) events.push(this.appendEvent("foreman.reply.delta", {
-          inboxId: id, text: message.body, businessSystemId: business_system_id, projectId: project_id,
-        }));
+        if (settlement) {
+          const settlementEvent = this.appendEvent("foreman.reply.delta", {
+            inboxId: id, text: message.body, businessSystemId: business_system_id, projectId: project_id,
+          });
+          events.push(settlementEvent);
+          const interaction = listInteractionLogsSync(this.db, { kind: "foreman", turnId: id, limit: 1 })[0];
+          const settlementSessionId = typeof sourceMetadata.foreman_session_id === "string" ? sourceMetadata.foreman_session_id : id;
+          if (interaction) appendInteractionFragmentSync(this.db, {
+            interactionId: interaction.id, streamId: settlementSessionId,
+            ordinal: interaction.chunkCount, kind: "resource_text", text: message.body,
+            rawEventCount: 1, sourceEventId: settlementEvent.id,
+            payload: { inboxId: id, sessionId: settlementSessionId, businessSystemId: business_system_id, projectId: project_id },
+          });
+        }
         events.push(this.appendEvent("talk.foreman.replied", { ...message, inboxId: id }));
+        const interaction = listInteractionLogsSync(this.db, { kind: "foreman", turnId: id, limit: 1 })[0];
+        if (interaction) updateInteractionLogSync(this.db, interaction.id, {
+          status: appended ? "queued" : "completed", replyMessageId: appended ? undefined : message.id,
+          replyText: appended ? undefined : message.body, completedAt: appended ? undefined : completedAt,
+          sessionId: result.session?.sessionId,
+        });
+      } else if (!appended) {
+        const interaction = listInteractionLogsSync(this.db, { kind: "foreman", turnId: id, limit: 1 })[0];
+        if (interaction) updateInteractionLogSync(this.db, interaction.id, {
+          status: "completed", completedAt, sessionId: result.session?.sessionId,
+        });
       }
       const updated = this.getForemanMessage(id)!;
       events.push(this.appendEvent(appended ? "foreman.message.requeued" : "foreman.message.done", {

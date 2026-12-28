@@ -4700,13 +4700,28 @@ export class AsyncBusinessStore {
       }
       await this.releaseForemanExecution(transaction, id, claimToken ? nativeSessionId : undefined);
       const envelopeRow = await transaction.query("SELECT * FROM foreman_outbox WHERE id=?").get(id) as any;
-      if (settlement) await this.appendEventWith(transaction, "foreman.reply.delta", {
-        inboxId: id, text: message.body, businessSystemId: scope.business_system_id, projectId: scope.project_id,
-      });
+      if (settlement) {
+        const settlementEvent = await this.appendEventWith(transaction, "foreman.reply.delta", {
+          inboxId: id, text: message.body, businessSystemId: scope.business_system_id, projectId: scope.project_id,
+        });
+        const interaction = (await listInteractionLogsAsync(transaction, { kind: "foreman", turnId: id, limit: 1 }))[0];
+        const settlementSessionId = typeof scope.foreman_session_id === "string" ? scope.foreman_session_id : id;
+        if (interaction) await appendInteractionFragmentAsync(transaction, {
+          interactionId: interaction.id, streamId: settlementSessionId, ordinal: interaction.chunkCount,
+          kind: "resource_text", text: message.body, rawEventCount: 1, sourceEventId: settlementEvent.id,
+          payload: { inboxId: id, sessionId: settlementSessionId, businessSystemId: scope.business_system_id, projectId: scope.project_id },
+        });
+      }
       await this.appendEventWith(transaction, "talk.message.created", message);
       const envelope = this.envelopeFromRow(envelopeRow);
       await this.appendEventWith(transaction, appended ? "foreman.message.requeued" : "foreman.message.completed", {
         ...envelope, inboxId: id, ...(appended ? { reason: "appended" } : {}), businessSystemId: scope.business_system_id, projectId: scope.project_id,
+      });
+      const interaction = (await listInteractionLogsAsync(transaction, { kind: "foreman", turnId: id, limit: 1 }))[0];
+      if (interaction) await updateInteractionLogAsync(transaction, interaction.id, {
+        status: appended ? "queued" : "completed", replyMessageId: appended ? undefined : message.id,
+        replyText: appended ? undefined : message.body, completedAt: appended ? undefined : at,
+        sessionId: nativeSessionId,
       });
       return { message, envelope };
     });

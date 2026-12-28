@@ -259,6 +259,43 @@ test("desktop virtual display creation refreshes inventory and keeps the new dis
   } finally { await workbench.close(); f.store.close(); }
 });
 
+test("desktop topology changes auto-exclude new displays and remove missing displays", async () => {
+  const f = fixture();
+  let inventory: DesktopDisplayInventory = {revision:"display-rev-topology-1",displays:[{key:"display-main",label:"主显示器",kind:"physical",width:1920,height:1080}]};
+  const desktop = Object.assign(displayDesktop(inventory), {
+    displays: async () => inventory,
+    setDisplayExcluded: async (key:string, excluded:boolean, revision:string) => {
+      if (revision !== inventory.revision || !inventory.displays.some(item => item.key === key)) throw new FactoryError("CROSSDESK_DISPLAY_REVISION_STALE", "stale");
+      return inventory;
+    },
+  });
+  const hub = new DesktopSharingHub(); hub.add({id:"local",desktop});
+  const workbench = new BrowserWorkbench(f.chrome,f.store,f.vault,()=>{}, {localTest:true,desktop:hub});
+  const access: Parameters<BrowserWorkbench["handle"]>[1] = {admin:true,mailbox:false,canProject:()=>true};
+  try {
+    const first = await workbench.handle(new Request(origin+"/api/v1/browser/desktop/displays",{headers:{origin}}),access);
+    const firstBody = await first.json() as {revision:string;displays:Array<{key:string;excluded:boolean}>};
+    expect(firstBody.displays).toMatchObject([{key:"display-main",excluded:true,label:"主显示器",kind:"physical",width:1920,height:1080}]);
+    const allowed = await workbench.handle(new Request(origin+"/api/v1/browser/desktop/exclusions",{
+      method:"POST",headers:{origin,"content-type":"application/json"},body:JSON.stringify({revision:firstBody.revision,key:"display-main",excluded:false}),
+    }),access);
+    expect(allowed.status).toBe(200);
+
+    inventory = {revision:"display-rev-topology-2",displays:[
+      {key:"display-main",label:"主显示器",kind:"physical",width:1920,height:1080},
+      {key:"display-virtual",label:"CrossDesk Virtual",kind:"virtual",width:1280,height:720},
+    ]};
+    const second = await workbench.handle(new Request(origin+"/api/v1/browser/desktop/displays",{headers:{origin}}),access);
+    expect(await second.json()).toMatchObject({revision:"display-rev-topology-2",displays:[
+      {key:"display-main",excluded:false}, {key:"display-virtual",excluded:true},
+    ]});
+
+    inventory = {revision:"display-rev-topology-3",displays:[{key:"display-virtual",label:"CrossDesk Virtual",kind:"virtual",width:1280,height:720}]};
+    const third = await workbench.handle(new Request(origin+"/api/v1/browser/desktop/displays",{headers:{origin}}),access);
+    expect(await third.json()).toMatchObject({revision:"display-rev-topology-3",displays:[{key:"display-virtual",excluded:true}]});
+  } finally { await workbench.close(); f.store.close(); }
+});
+
 test("desktop virtual display failures preserve the Host diagnostic without stopping desktop control", async () => {
   const f = fixture();
   const desktop = Object.assign(displayDesktop({revision:"display-rev-failure",displays:[{key:"display-main",label:"主显示器",kind:"physical",width:1920,height:1080}]}, false, true), {

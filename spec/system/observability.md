@@ -16,6 +16,7 @@
 - 实现：`backend/src/log-owners.ts#LogOwners`
 - 实现：`backend/src/server.ts#webLogVisibility`
 - 实现：`backend/src/server.ts#scopedEventVisible`
+- 实现：`backend/src/interaction-log-query.ts#readInteractionLogPage`
 
 ## 3. 接口
 
@@ -31,7 +32,7 @@
 
 本地状态查询只读配置的工厂与业务库，未初始化时不创建备用文件。远程聚合通过共享查询读取状态。指标标签排序并转义，工位统计依据有效版本、独立运行样本和已保留的 Gate 历史。
 
-事件流先发送连接注释，按 `Last-Event-ID` 或 `cursor` 后的序号分页回放，每页最多 128 条。逐条按权限判断可见性，对输出做投影。空闲连接通过本地通知和周期查询接续跨进程写入，并发送心跳。取消后解除订阅。
+事件流先发送连接注释，按 `Last-Event-ID` 或 `cursor` 后的序号分页回放，每页最多 128 条。默认日志 API 返回交互主记录，一次请求和完整回复只占一行，主记录直接带请求消息、回复消息、状态和子项计数。原始业务事件仍保留在审计流中，使用 `include_raw=1` 显式读取。逐条按权限判断可见性，对输出做投影。空闲连接通过本地通知和周期查询接续跨进程写入，并发送心跳。取消后解除订阅。
 
 同步和异步 SQLite 的工区首页、日志和分类分页先按序号读取一个有界窗口，批量解析当前会话、项目、运行和故障复查的实际归属。可见项不足时，用归属索引从已检查的序号接续查找。多种来源命中同一事件时按序号去重。分类与权限检查在输出前仍须执行，双端连接、全局计划模式、历史字段别名和复查工位保留各自的可见规则。不能因无关历史太长而漏掉可见事件。归属缓存只用于单次分页请求，长连接不复用。
 
@@ -57,6 +58,7 @@ SQLite 首次升级根据已有记录建立表达式和部分索引，重复启�
 - 验收：`backend/tests/status.test.ts#station metrics use distinct scoped Run samples and persisted Gate history`
 - 验收：`backend/tests/api.test.ts#replays multiple event pages and streams writes from a separate SQLite connection`
 - 验收：`backend/tests/security-boundary.test.ts#scoped SSE filters foreign events and redacts event payloads`
+- 验收：`backend/tests/interaction-log-query.test.ts#web logs expose canonical interaction rows and keep raw events opt-in`
 
 ## 8. 错误示范与正确示范
 

@@ -258,6 +258,7 @@
 | `backend/tests/machine-proof.test.ts` | 对照默认脚本边界的生产求值、调度表和 Lean 证明。设置 `LEAN_EXE` 后另验内核证明及未知效果重试反例 |
 | `backend/tests/release-signing-cli.test.ts` | factory release keygen、sign、verify 命令使用临时自签名密钥的 CI 级离线验收和错误密钥拒绝 |
 | `backend/tests/release-signing.test.ts` | 离线 Ed25519 release manifest canonical digest、签名验证、自签名 CI fixture、篡改/路径/重复文件/错误密钥拒绝 |
+| `backend/tests/interaction-log-query.test.ts` | 交互主记录将完整请求和完整回复合并为一条可读日志，并验证原始流事件只有在 `include_raw=1` 时返回 |
 | `backend/tests/lean-runtime.test.ts` | Lean/Elan 工具链默认不下载，显式启用时使用固定版本、平台资产和 SHA-256 清单，未验证的本地副本保持 blocked |
 | `backend/tests/operator-program.test.ts` | 托管脚本接管、自动化声明、断点、限流、失联恢复、连续故障升级与领取权 |
 | `backend/tests/inside-capabilities.test.ts` | Inside 三协议发现、原生 MCP 单次调用、MCP/OpenAPI/GraphQL revision 与 source generation 传递、分配、动态撤权、审批和未决效果 |

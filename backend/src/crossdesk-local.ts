@@ -31,7 +31,9 @@ export function normalizeControlGeometry(elements: unknown, width: number, heigh
   return controls;
 }
 export type CheckboxEnable={type:"enable_checkbox";box:[number,number,number,number]};
-type Reply = { status?:string; selectionPending?:boolean; selectionArmed?:boolean; selectionError?:string; elements?:unknown; ok:boolean; epoch:number; writer?:string; frame?:number; format?:string; width?:number; height?:number; pixels?:string };
+type Reply = { status?:string; mode?:string; targetScope?:string; displayKey?:string; displayRevision?:string; displays?:unknown;
+  selectionPending?:boolean; selectionArmed?:boolean; selectionError?:string; code?:string; error?:string;
+  elements?:unknown; ok:boolean; epoch:number; writer?:string; frame?:number; format?:string; width?:number; height?:number; pixels?:string };
 export type DesktopFrame = { elements?:ControlGeometry[]; width:number; height:number; frame:number; pixels:Uint8Array; generation:string };
 export type DesktopCommand = (op:string, args:Record<string,unknown>) => Promise<Reply>;
 export type DesktopTab = {accountId:string; id:string; title:string; url:string; desktop:true};
@@ -41,6 +43,29 @@ export type DesktopDisplay = {
 };
 /** Host-owned topology revision. It is intentionally opaque and may be a hash. */
 export type DesktopDisplayInventory = {revision:string; displays:DesktopDisplay[]};
+
+function displayInventory(reply:Reply):DesktopDisplayInventory {
+  if (typeof reply.displayRevision !== "string" || !reply.displayRevision.trim() || reply.displayRevision.length > 256
+    || !Array.isArray(reply.displays) || reply.displays.length > 256) throw new FactoryError("CROSSDESK_DISPLAY_INVALID", "本机显示器清单无效");
+  const displays:DesktopDisplay[] = [];
+  const seen = new Set<string>();
+  for (const item of reply.displays) {
+    if (!item || typeof item !== "object" || Array.isArray(item)) throw new FactoryError("CROSSDESK_DISPLAY_INVALID", "本机显示器清单无效");
+    const value = item as Record<string,unknown>;
+    const key = value.key, label = value.label, kind = value.kind;
+    if (typeof key !== "string" || !key.trim() || key.length > 192 || /[\r\n]/.test(key) || seen.has(key)
+      || typeof label !== "string" || !label.trim() || label.length > 256 || /[\r\n]/.test(label)
+      || (kind !== "physical" && kind !== "virtual")) throw new FactoryError("CROSSDESK_DISPLAY_INVALID", "本机显示器清单无效");
+    const numeric = ["left", "top", "width", "height"] as const;
+    if (numeric.some(field => value[field] !== undefined && (!Number.isSafeInteger(value[field]) || (field === "width" || field === "height") && Number(value[field]) < 1)))
+      throw new FactoryError("CROSSDESK_DISPLAY_INVALID", "本机显示器清单无效");
+    if (value.primary !== undefined && typeof value.primary !== "boolean") throw new FactoryError("CROSSDESK_DISPLAY_INVALID", "本机显示器清单无效");
+    seen.add(key);
+    displays.push({key,label,kind, ...(value.primary !== undefined && {primary:value.primary}),
+      ...Object.fromEntries(numeric.filter(field => value[field] !== undefined).map(field => [field,value[field]]))} as DesktopDisplay);
+  }
+  return {revision:reply.displayRevision,displays};
+}
 /** Workbench-facing contract shared by local and clustered CrossDesk desktops. */
 export type DesktopControl = {
   onChange(callback:()=>void):void;
@@ -226,11 +251,10 @@ function wire(input:BrowserInput | {type:"clipboard";action:"paste";text:string}
 }
 
 export class LocalDesktop {
-  private mode: "off"|"connecting"|"selecting"|"watch"|"paused"|"failed" = "off";
+  private mode: "off"|"connecting"|"watch"|"paused"|"failed" = "off";
   private generation = "";
   private pipe?: Pipe;
   private connecting?: Promise<void>;
-  private selecting?: Promise<void>;
   private tail:Promise<unknown> = Promise.resolve();
   private epoch = 1;
   private seq = 0;
@@ -243,6 +267,9 @@ export class LocalDesktop {
   private last?:DesktopFrame;
   private pulse?:ReturnType<typeof setInterval>;
   private capture?:Promise<DesktopFrame>;
+  private displayInventory?:DesktopDisplayInventory;
+  private displayKey?:string;
+  private displayLabel?:string;
   private until = 0;
   private readonly changeListeners = new Set<()=>void>();
   private runtimeLifecycleHook?: RuntimeLifecycleHook;
@@ -368,7 +395,7 @@ export class LocalDesktop {
     this.agentAllowed = true;
     return {
       source: () => this.mode === "watch" && !this.handoff && this.tab() ? {
-        surfaceId:"desktop.local", sourceGeneration:this.generation, controlDomain:"desktop.local", authorityEpoch:this.authority,
+        surfaceId:`desktop.${this.displayKey}`, sourceGeneration:this.generation, controlDomain:`desktop.${this.displayKey}`, authorityEpoch:this.authority,
       } : undefined,
       observe:(generation,epoch,live)=>this.serial(async()=>{
         const active=()=>this.mode==="watch" && !this.handoff && !this.token && !this.agent &&
@@ -473,8 +500,8 @@ export class LocalDesktop {
   private changed() { for (const listener of this.changeListeners) { try { listener(); } catch { /* observers cannot break desktop control */ } } }
   status() { return this.mode; }
   tab():DesktopTab|undefined {
-    return this.generation && (this.mode === "watch" || this.mode === "paused")
-      ? {accountId,id:this.generation,title:desktopPlatformTitle(),url:"",desktop:true} : undefined;
+    return this.generation && this.displayKey && (this.mode === "watch" || this.mode === "paused")
+      ? {accountId,id:this.generation,title:this.displayLabel || desktopPlatformTitle(),url:"",desktop:true} : undefined;
   }
   matches(account:string,tab:string) { return account === accountId && this.tab()?.id === tab; }
   controlStatus() { return this.token ? "human" : this.agent ? "agent" : this.mode === "paused" ? "paused" : "free"; }
@@ -496,35 +523,6 @@ export class LocalDesktop {
     return this.connecting = work;
   }
 
-  select() {
-    if (this.mode === "watch" || this.mode === "paused") return Promise.resolve();
-    if (this.mode !== "selecting") return Promise.reject(new FactoryError("CROSSDESK_WINDOW_SELECTION_REQUIRED", "请先开启桌面，再在 MAO 中确认要共享的窗口"));
-    if (this.selecting) return this.selecting;
-    const generation = this.generation;
-    const work = this.serial(async () => {
-      const reply = await this.send("select");
-      if (reply.selectionPending === true) {
-        this.changed();
-        if (reply.selectionError) throw new FactoryError("CROSSDESK_WINDOW_SELECTION_REQUIRED", "窗口选择未完成，请切换到目标窗口并按 Ctrl+Shift+F10 后重试");
-        return;
-      }
-      if (this.generation !== generation) throw unavailable();
-      this.mode = "watch";
-      await this.read();
-      await this.deviceLease?.start();
-      if (this.runtimeLifecycleStarted && this.runtimeLifecycleHook) await this.runtimeLifecycleHook("ready");
-      this.changed();
-    }).catch(async error => {
-      if (error instanceof FactoryError && error.code === "CROSSDESK_WINDOW_SELECTION_REQUIRED") {
-        this.changed();
-        throw error;
-      }
-      if (this.generation === generation) await this.disable(true);
-      throw error instanceof FactoryError ? error : unavailable();
-    }).finally(() => { if (this.selecting === work) this.selecting = undefined; });
-    return this.selecting = work;
-  }
-
   private async start(generation:string) {
     const lifecycleHook = this.runtimeLifecycleHook;
     if (!lifecycleHook) throw new FactoryError("MACHINE_RUNTIME_LIFECYCLE_REQUIRED", "本机桌面必须绑定 Machine 生命周期监管器");
@@ -536,17 +534,24 @@ export class LocalDesktop {
       const pipe = this.pipe = this.launch(path);
       pipe.setApplicationProvider?.((request) => this.applicationProviderRequest(request));
       void pipe.exited.finally(() => { if (this.pipe === pipe) void this.disable(true); });
-      const bound = await pipe.send("bind",{protocol:crossDeskProtocol,human:true,agent:this.agentAllowed,selection:"web"});
+      const bound = await pipe.send("bind",{protocol:crossDeskProtocol,human:true,agent:this.agentAllowed});
       if (this.pipe !== pipe || bound.epoch !== 1) throw unavailable();
       this.epoch = 1;
       this.seq = 0;
-      if (bound.selectionPending === true) {
-        this.mode = "selecting";
-        this.changed();
-        return;
+      if (bound.mode === "display_inventory" && bound.targetScope === "display") {
+        this.displayInventory = displayInventory(bound);
+      } else if (bound.displayRevision === undefined && bound.displays === undefined && bound.selectionPending !== true) {
+        // Keep older in-process test/relay adapters usable while all production
+        // Hosts use the display inventory contract above. They receive a
+        // private compatibility surface and never participate in selection.
+        this.displayInventory = {revision:"legacy",displays:[{key:"legacy",label:desktopPlatformTitle(),kind:"physical"}]};
+        this.displayKey = "legacy";
+        this.displayLabel = desktopPlatformTitle();
+      } else {
+        throw new FactoryError("CROSSDESK_DISPLAY_INVALID", "桌面 Host 未返回显示器能力");
       }
       this.mode = "watch";
-      await this.frame();
+      if (this.displayKey) await this.frame();
       if (this.pipe !== pipe) throw unavailable();
       await this.deviceLease?.start();
       if (this.runtimeLifecycleStarted) await lifecycleHook("ready");
@@ -569,8 +574,10 @@ export class LocalDesktop {
     this.token = undefined;
     this.last = undefined;
     this.connecting = undefined;
-    this.selecting = undefined;
     this.capture = undefined;
+    this.displayInventory = undefined;
+    this.displayKey = undefined;
+    this.displayLabel = undefined;
     this.applicationProviders.clear();
     clearInterval(this.pulse);
     this.deviceLease?.stop();
@@ -608,7 +615,57 @@ export class LocalDesktop {
     }
   }
 
+  /** Return the Host-owned display inventory without exposing native handles. */
+  displays():Promise<DesktopDisplayInventory> {
+    return this.serial(() => this.refreshDisplays());
+  }
+
+  private async refreshDisplays():Promise<DesktopDisplayInventory> {
+    const reply = await this.send("list_displays");
+    const inventory = displayInventory(reply);
+    this.displayInventory = inventory;
+    if (this.displayKey && !inventory.displays.some(item => item.key === this.displayKey)) {
+      this.displayKey = undefined;
+      this.displayLabel = undefined;
+      this.last = undefined;
+      this.changed();
+    }
+    return inventory;
+  }
+
+  /** Attach an allowed display to this Host surface. Exclusion itself remains
+   * MAO policy state, while the Host only receives an opaque key and revision. */
+  setDisplayExcluded(key:string, excluded:boolean, revision:string):Promise<DesktopDisplayInventory> {
+    return this.serial(async () => {
+      const inventory = this.displayInventory ?? await this.refreshDisplays();
+      if (inventory.revision !== revision) throw new FactoryError("CROSSDESK_DISPLAY_REVISION_STALE", "显示器列表已变化，请刷新显示器权限后重试");
+      const display = inventory.displays.find(item => item.key === key);
+      if (!display) throw new FactoryError("CROSSDESK_DISPLAY_NOT_FOUND", "显示器已不可用，请刷新显示器权限后重试");
+      if (excluded) {
+        if (this.displayKey === key) {
+          await this.send("pause");
+          this.displayKey = undefined;
+          this.displayLabel = undefined;
+          this.last = undefined;
+          this.changed();
+        }
+        return inventory;
+      }
+      const reply = await this.send("attach_display",{displayKey:key,displayRevision:revision});
+      if (reply.targetScope !== "display" || reply.displayKey !== key || reply.displayRevision !== revision)
+        throw new FactoryError("CROSSDESK_DISPLAY_REVISION_STALE", "显示器列表已变化，请刷新显示器权限后重试");
+      this.displayKey = key;
+      this.displayLabel = display.label;
+      this.mode = "watch";
+      this.authority++;
+      this.last = undefined;
+      this.changed();
+      return this.displayInventory ?? inventory;
+    });
+  }
+
   private async read(structure=false) {
+    if (!this.displayKey) throw new FactoryError("CROSSDESK_DISPLAY_NOT_FOUND", "尚未附加可用显示器");
     const {width,height,pixels,frame,format,elements} = await this.send("capture",structure?{structure:true,checkboxes:true}:{});
     if (format!=="bgrx32" || !frame || !width || !height || !pixels || ![width,height,frame].every(Number.isSafeInteger)
         || width<1 || height<1 || width*height>16777216) throw unavailable();

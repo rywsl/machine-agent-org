@@ -106,15 +106,17 @@ test("desktop lifecycle hook follows CrossDesk enable and disable", async () => 
   } finally { await desktop.disable(); }
 });
 
-test("desktop selection stays pending until the parent confirms the foreground window", async () => {
+test("desktop binds an opaque display inventory and attaches one display without window selection", async () => {
   const events: string[] = [];
-  let selections = 0;
+  const operations: Array<{op:string;args:Record<string,unknown>}> = [];
+  let frame = 0;
+  const inventory = {revision:"display-rev-1",displays:[{key:"display-main",label:"主显示器",kind:"physical",primary:true,left:0,top:0,width:1920,height:1080}]};
   const desktop = new LocalDesktop({enable: async () => "signed", disable() {}}, () => ({
-    send: async (op) => {
-      if (op === "bind") return {ok:true, epoch:1, selectionPending:true};
-      if (op === "select" && selections++ === 0) return {ok:true, epoch:1, selectionPending:true, selectionArmed:true};
-      if (op === "select") return {ok:true, epoch:1, selectionPending:false};
-      if (op === "capture") return {ok:true, epoch:1, width:1, height:1, pixels:"AQIDBA==", frame:1, format:"bgrx32"};
+    send: async (op,args = {}) => {
+      operations.push({op,args});
+      if (op === "bind" || op === "list_displays") return {ok:true, epoch:1, mode:"display_inventory", targetScope:"display", displayRevision:inventory.revision, displays:inventory.displays};
+      if (op === "attach_display") return {ok:true, epoch:1, targetScope:"display", displayKey:args.displayKey, displayRevision:args.displayRevision};
+      if (op === "capture") return {ok:true, epoch:1, width:1, height:1, pixels:"AQIDBA==", frame:++frame, format:"bgrx32"};
       throw new Error(`unexpected ${op}`);
     },
     exited: new Promise(() => {}),
@@ -123,14 +125,15 @@ test("desktop selection stays pending until the parent confirms the foreground w
   desktop.setRuntimeLifecycleHook(async type => { events.push(type); });
   try {
     await desktop.enable();
-    expect(desktop.status()).toBe("selecting");
-    expect(events).toEqual(["start"]);
-    await desktop.select();
-    expect(desktop.status()).toBe("selecting");
-    expect(events).toEqual(["start"]);
-    await desktop.select();
     expect(desktop.status()).toBe("watch");
+    expect(desktop.tab()).toBeUndefined();
     expect(events).toEqual(["start", "ready"]);
+    await expect(desktop.displays()).resolves.toEqual(inventory);
+    await desktop.setDisplayExcluded("display-main",false,inventory.revision);
+    expect(desktop.tab()).toMatchObject({title:"主显示器",desktop:true});
+    await expect(desktop.frame()).resolves.toMatchObject({width:1,height:1});
+    expect(operations.map(item => item.op)).toEqual(["bind","list_displays","attach_display","capture"]);
+    expect(operations[2]!.args).toMatchObject({displayKey:"display-main",displayRevision:"display-rev-1"});
   } finally { await desktop.disable(); }
 });
 

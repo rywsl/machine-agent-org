@@ -74,6 +74,110 @@ export const interactionLogIndexes = [
   "CREATE INDEX IF NOT EXISTS interaction_log_operations_parent ON interaction_log_operations(interaction_id,created_at,id);",
 ];
 
+/**
+ * One-time local migration for databases created before canonical interaction
+ * logs existed. It only uses the durable Foreman inbox/message relationship.
+ * Rows are marked legacy_inferred so the UI can distinguish reconstructed
+ * history from records produced by the new writer. No sequence adjacency or
+ * hash is used as a relationship key.
+ */
+export function backfillForemanInteractionsSync(db: StateDatabase, now = new Date().toISOString()): number {
+  const inboxes = db.query<{
+    id: string; message_id: string; text: string; status: string; created_at: string;
+    started_at: string | null; completed_at: string | null; business_status: string | null;
+    business_reason: string | null; conversation_id: string | null;
+  }>(`SELECT id,message_id,text,status,created_at,started_at,completed_at,business_status,business_reason,conversation_id
+      FROM foreman_outbox ORDER BY created_at,id`).all();
+  let created = 0;
+  for (const inbox of inboxes) {
+    if (db.query("SELECT 1 FROM interaction_logs WHERE turn_id=? LIMIT 1").get(inbox.id)) continue;
+    const request = db.query<{ body: string; metadata: string }>(
+      "SELECT body,metadata FROM business_talk_messages WHERE id=?").get(inbox.message_id);
+    if (!request) continue;
+    const metadata = decode(request.metadata);
+    const reply = db.query<{ id: string; body: string; created_at: string }>(`SELECT id,body,created_at
+      FROM business_talk_messages WHERE role='foreman'
+        AND (json_extract(metadata,'$.inbox_id')=? OR json_extract(metadata,'$.turn_id')=?)
+      ORDER BY created_at DESC,id DESC LIMIT 1`).get(inbox.id, inbox.id);
+    const status = inbox.status === "done" ? "completed" : inbox.status === "failed" ? "failed"
+      : inbox.status === "cancelled" ? "cancelled" : "diagnostic";
+    const interactionId = `legacy:foreman:${inbox.id}`;
+    db.query(`INSERT OR IGNORE INTO interaction_logs
+      (id,kind,conversation_id,turn_id,request_message_id,reply_message_id,status,request_text,reply_text,error,started_at,completed_at,chunk_count,raw_event_count,legacy_inferred,created_at,updated_at)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(
+      interactionId, "foreman", inbox.conversation_id ?? (typeof metadata.foreman_session_id === "string" ? metadata.foreman_session_id : null),
+      inbox.id, inbox.message_id, reply?.id ?? null, status, request.body, reply?.body ?? null,
+      inbox.business_reason ?? null, inbox.started_at ?? inbox.created_at, inbox.completed_at ?? reply?.created_at ?? null,
+      0, 0, 1, now, now);
+    const events = db.query<{ id: string; type: string; data: string; created_at: string }>(`SELECT id,type,data,created_at
+      FROM business_events WHERE type IN ('foreman.reply.delta','foreman.session.text.delta')
+        AND (json_extract(data,'$.inboxId')=? OR json_extract(data,'$.inbox_id')=?) ORDER BY seq,id`).all(inbox.id, inbox.id);
+    const ordinals = new Map<string, number>();
+    for (const event of events) {
+      const payload = decode(event.data);
+      const streamId = typeof payload.sessionId === "string" ? payload.sessionId : event.type;
+      const ordinal = ordinals.get(streamId) ?? 0;
+      ordinals.set(streamId, ordinal + 1);
+      const text = typeof payload.text === "string" ? payload.text : undefined;
+      db.query(`INSERT OR IGNORE INTO interaction_log_fragments
+        (id,interaction_id,stream_id,ordinal,kind,text,payload,source_event_id,created_at) VALUES (?,?,?,?,?,?,?,?,?)`).run(
+        `legacy:fragment:${event.id}`, interactionId, streamId, ordinal, event.type, text, event.data, event.id, event.created_at);
+    }
+    if (events.length) db.query("UPDATE interaction_logs SET chunk_count=?,raw_event_count=?,updated_at=? WHERE id=?")
+      .run(events.length, events.length, now, interactionId);
+    created++;
+  }
+  return created;
+}
+
+export async function backfillForemanInteractionsAsync(db: AsyncStateDatabase, now = new Date().toISOString()): Promise<number> {
+  const inboxes = await db.query<{
+    id: string; message_id: string; text: string; status: string; created_at: string;
+    started_at: string | null; completed_at: string | null; business_status: string | null;
+    business_reason: string | null; conversation_id: string | null;
+  }>(`SELECT id,message_id,text,status,created_at,started_at,completed_at,business_status,business_reason,conversation_id
+      FROM foreman_outbox ORDER BY created_at,id`).all();
+  let created = 0;
+  for (const inbox of inboxes) {
+    if (await db.query("SELECT 1 FROM interaction_logs WHERE turn_id=? LIMIT 1").get(inbox.id)) continue;
+    const request = await db.query<{ body: string; metadata: string }>("SELECT body,metadata FROM business_talk_messages WHERE id=?").get(inbox.message_id);
+    if (!request) continue;
+    const metadata = decode(request.metadata);
+    const reply = await db.query<{ id: string; body: string; created_at: string }>(`SELECT id,body,created_at
+      FROM business_talk_messages WHERE role='foreman'
+        AND (JSON_EXTRACT(metadata,'$.inbox_id')=? OR JSON_EXTRACT(metadata,'$.turn_id')=?)
+      ORDER BY created_at DESC,id DESC LIMIT 1`).get(inbox.id, inbox.id);
+    const status = inbox.status === "done" ? "completed" : inbox.status === "failed" ? "failed"
+      : inbox.status === "cancelled" ? "cancelled" : "diagnostic";
+    const interactionId = `legacy:foreman:${inbox.id}`;
+    await db.query(`INSERT INTO interaction_logs
+      (id,kind,conversation_id,turn_id,request_message_id,reply_message_id,status,request_text,reply_text,error,started_at,completed_at,chunk_count,raw_event_count,legacy_inferred,created_at,updated_at)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(
+      interactionId, "foreman", inbox.conversation_id ?? (typeof metadata.foreman_session_id === "string" ? metadata.foreman_session_id : null),
+      inbox.id, inbox.message_id, reply?.id ?? null, status, request.body, reply?.body ?? null,
+      inbox.business_reason ?? null, inbox.started_at ?? inbox.created_at, inbox.completed_at ?? reply?.created_at ?? null,
+      0, 0, 1, now, now);
+    const events = await db.query<{ id: string; type: string; data: string; created_at: string }>(`SELECT id,type,data,created_at
+      FROM business_events WHERE type IN ('foreman.reply.delta','foreman.session.text.delta')
+        AND (JSON_EXTRACT(data,'$.inboxId')=? OR JSON_EXTRACT(data,'$.inbox_id')=?) ORDER BY seq,id`).all(inbox.id, inbox.id);
+    const ordinals = new Map<string, number>();
+    for (const event of events) {
+      const payload = decode(event.data);
+      const streamId = typeof payload.sessionId === "string" ? payload.sessionId : event.type;
+      const ordinal = ordinals.get(streamId) ?? 0;
+      ordinals.set(streamId, ordinal + 1);
+      await db.query(`INSERT INTO interaction_log_fragments
+        (id,interaction_id,stream_id,ordinal,kind,text,payload,source_event_id,created_at) VALUES (?,?,?,?,?,?,?,?,?)`).run(
+        `legacy:fragment:${event.id}`, interactionId, streamId, ordinal, event.type,
+        typeof payload.text === "string" ? payload.text : null, event.data, event.id, event.created_at);
+    }
+    if (events.length) await db.query("UPDATE interaction_logs SET chunk_count=?,raw_event_count=?,updated_at=? WHERE id=?")
+      .run(events.length, events.length, now, interactionId);
+    created++;
+  }
+  return created;
+}
+
 export type InteractionLogStatus = "streaming" | "completed" | "failed" | "cancelled" | "partial" | "diagnostic" | string;
 export type InteractionLogKind = "foreman" | "operator" | "service" | "sink" | "ingress" | "machine" | "human_action" | string;
 

@@ -123,7 +123,7 @@ import { businessConversionIdentity as conversionIdentity, conversionRowsById, p
 import { ensureRegistryRunIndexes, latestForemanReply, sqliteBusinessIndexes, sqliteForemanHistoryIndexes } from "./sqlite-business-indexes";
 import { interactiveInterfaceSchema, createInteractiveInterfaceSync, createInteractiveInterfaceReleaseSync, bindInteractiveInterfaceSync, setInteractiveInterfaceRuntimeSync, getInteractiveInterfaceProjectionSync, listInteractiveInterfaceRowsSync, parseInteractiveInterfaceRow, type CreateInteractiveInterfaceInput, type CreateInteractiveInterfaceReleaseInput, type BindInteractiveInterfaceInput, type SetInteractiveInterfaceRuntimeInput, type InteractiveInterface, type InteractiveInterfaceRelease, type InteractiveInterfaceBinding, type InteractiveInterfaceRuntime, type InteractiveInterfaceProjection } from "./interactive-interface";
 import { validateArtifactFileGrant } from "./artifact-file-grants";
-import { interactionLogIndexes, interactionLogSchema } from "./interaction-log";
+import { backfillForemanInteractionsSync, createInteractionLogSync, interactionLogIndexes, interactionLogSchema, listInteractionLogsSync, updateInteractionLogSync } from "./interaction-log";
 
 export const BUSINESS_RECORD_SCHEMA = "mao.business-record/1";
 
@@ -626,6 +626,7 @@ export class SqliteStore {
       ensureRegistryRunIndexes(this.db);
     }
     this.backfillForemanQueueSequence();
+    backfillForemanInteractionsSync(this.db);
     const queueMax = Number(this.db.query<{ value: number }>("SELECT COALESCE(MAX(queue_seq),0) AS value FROM foreman_outbox").get()?.value ?? 0);
     this.db.query("UPDATE business_sequences SET value=? WHERE name=? AND value<?").run(queueMax, "foreman_outbox", queueMax);
     this.db.query("UPDATE foreman_outbox SET queued_at=created_at WHERE queued_at IS NULL").run();
@@ -4164,6 +4165,10 @@ export class SqliteStore {
         this.db.query("UPDATE foreman_outbox SET text=?,last_event_at=? WHERE id=?").run(text, message.createdAt, id);
       }
       const envelope = this.foremanEnvelopeFromRow(this.db.query("SELECT * FROM foreman_outbox WHERE id=?").get(id));
+      const interaction = listInteractionLogsSync(this.db, { kind: "foreman", turnId: id, limit: 1 })[0];
+      if (interaction) updateInteractionLogSync(this.db, interaction.id, {
+        requestText: [interaction.requestText, body].filter(Boolean).join("\n\n"), status: "queued", now: message.createdAt,
+      });
       if (envelope.status === "queued") events.push(this.appendEvent("foreman.message.requeued", { ...envelope, inboxId: id, reason: "appended" }));
       return { message, envelope, events };
     }).immediate();
@@ -4341,6 +4346,13 @@ export class SqliteStore {
     this.db.query("INSERT INTO foreman_outbox (id,message_id,text,status,created_at,queued_at,business_status,queue_seq,completed_at,last_event_at,elapsed_ms,conversation_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)")
       .run(value.id, value.messageId, value.text, value.status, value.createdAt, value.queuedAt, value.businessStatus, queueSeq,
         value.completedAt ?? null, value.lastEventAt ?? null, value.elapsedMs ?? null, conversation ?? null);
+    // Create the parent at enqueue time so signal-driven and direct inbox
+    // writes are visible before a worker claims the turn.
+    createInteractionLogSync(this.db, {
+      kind: "foreman", conversationId: conversation, turnId: value.id, requestMessageId: value.messageId,
+      requestText: value.text, status: status === "done" ? "completed" : "queued", startedAt: value.createdAt,
+      ...(status === "done" ? { completedAt: value.createdAt } : {}),
+    });
     return value;
   }
 

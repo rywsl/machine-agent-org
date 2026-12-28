@@ -38,6 +38,10 @@ export function BrowserActionIcon({kind}: {kind: "open" | "confirm"}) {
     <path d={kind === "confirm" ? "M4 12l5 5L20 6" : "M14 3h7v7M21 3L11 13M10 4H5a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h13a2 2 0 0 0 2-2v-5"} />
   </svg>;
 }
+function DisplayPreview({display, large, broken, onError}:{display:DesktopDisplay; large?:boolean; broken:boolean; onError:()=>void}) {
+  if (!display.previewUrl || broken) return <DesktopIcon/>;
+  return <img src={display.previewUrl} alt={large ? display.label : ""} loading={large ? "eager" : "lazy"} onError={onError}/>;
+}
 
 function useWorkbench(workspace:boolean, authorization?:string, onFinished?:()=>void) {
   const [link] = useState(() => new WorkbenchConnection());
@@ -60,6 +64,7 @@ function DesktopSetting({connection}:{connection:ReturnType<typeof useWorkbench>
   const [displays,setDisplays] = useState<DesktopDisplay[]>([]);
   const [displayRevision,setDisplayRevision] = useState<string>();
   const [selectedDisplay,setSelectedDisplay] = useState<string>();
+  const [failedPreviews,setFailedPreviews] = useState<Set<string>>(() => new Set());
   const state = connection.status?.desktop;
   const enabled = state === "watch" || state === "paused" || state === "connecting";
   const loadDisplays = useCallback(async () => {
@@ -108,6 +113,7 @@ function DesktopSetting({connection}:{connection:ReturnType<typeof useWorkbench>
   if (!state) return null;
   const currentFailure = failure || (state === "failed" ? {message:tr(locale,"桌面连接未完成，请检查本机授权和组件来源")} : undefined);
   const selected = displays.find(item => item.key === selectedDisplay);
+  const markPreviewFailed = (key:string) => setFailedPreviews(current => current.has(key) ? current : new Set(current).add(key));
   return <div className="desktop-setting">
     <div className="browser-setting">
       <span className="browser-setting-icon"><DesktopIcon/></span>
@@ -129,13 +135,13 @@ function DesktopSetting({connection}:{connection:ReturnType<typeof useWorkbench>
           <div className="desktop-display-cards">
             {displays.map(display => <button type="button" key={display.key} className="desktop-display-card" data-selected={selectedDisplay===display.key}
               onClick={()=>setSelectedDisplay(display.key)} disabled={busy}>
-              <span className="desktop-display-thumb">{display.previewUrl ? <img src={display.previewUrl} alt="" /> : <DesktopIcon/>}</span>
+              <span className="desktop-display-thumb"><DisplayPreview display={display} broken={failedPreviews.has(display.key)} onError={()=>markPreviewFailed(display.key)}/></span>
               <span className="desktop-display-card-copy"><b>{display.label}</b><small>{display.kind === "virtual" ? tr(locale,"虚拟显示器") : tr(locale,"物理显示器")}{display.width && display.height ? ` · ${display.width}×${display.height}` : ""}</small></span>
               <span className="desktop-display-state">{display.excluded ? tr(locale,"已排除") : tr(locale,"可提供")}</span>
             </button>)}
           </div>
           <div className="desktop-display-preview" aria-live="polite">
-            {selected ? <><div className="desktop-display-preview-frame">{selected.previewUrl ? <img src={selected.previewUrl} alt={selected.label}/> : <DesktopIcon/>}</div>
+            {selected ? <><div className="desktop-display-preview-frame"><DisplayPreview display={selected} large broken={failedPreviews.has(selected.key)} onError={()=>markPreviewFailed(selected.key)}/></div>
               <strong>{selected.label}</strong><small>{selected.excluded ? tr(locale,"此显示器当前不会提供给 MCU") : tr(locale,"此显示器可作为独立 desktop surface 提供给 MCU")}</small>
               <button type="button" className={selected.excluded ? "primary-button" : "secondary-button"} disabled={busy} onClick={()=>void updateExclusion(selected)}>
                 {selected.excluded ? tr(locale,"取消排除并提供能力") : tr(locale,"排除该显示器")}

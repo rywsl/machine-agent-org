@@ -63,6 +63,15 @@ test("desktop settings use display permissions instead of window hotkeys", () =>
   expect(source).not.toContain("开始选择窗口");
 });
 
+test("desktop display cards render read-only preview URLs with an icon fallback", () => {
+  const source = readFileSync(join(import.meta.dir, "../src/components/BrowserWorkbench.tsx"), "utf8");
+  expect(source).toContain("function DisplayPreview");
+  expect(source).toContain("loading={large ? \"eager\" : \"lazy\"}");
+  expect(source).toContain("onError={onError}");
+  expect(source).toContain("failedPreviews");
+  expect(source).toContain("<DesktopIcon/>");
+});
+
 test("Operator workbench uses terminal tabs and page-level Foreman reference", () => {
   const source = readFileSync(join(import.meta.dir, "../src/components/OperatorWorkbench.tsx"), "utf8");
   expect(source).toContain("operator-terminal-shell");

@@ -60,6 +60,7 @@ test("desktop settings use display permissions instead of window hotkeys", () =>
   expect(source).toContain("/api/v1/browser/desktop/exclusions");
   expect(source).toContain("显示器权限");
   expect(source).not.toContain("Ctrl+Shift+F10");
+  expect(source).not.toContain("Ctrl+Shift+F12");
   expect(source).not.toContain("开始选择窗口");
 });
 

@@ -456,6 +456,7 @@ export function ChromeWorkbench({authorizationId,onClose,onAskForeman}:{authoriz
   const {act, change, phase, controlled, returnToAgent, offer} = useTabInput(controlPath, setError, link);
   const busy = phase === "taking" || phase === "returning";
   const url=active?.url==="about:blank" ? "" : active?.url || "";
+  const showDesktopManager = !authorizationId && !!status?.desktop;
   useEffect(()=>setAddress(url),[url,activePath]);
 
   useEffect(()=>{ if (snapshot?.workspace) setWorkspace(snapshot.workspace); },[snapshot]);
@@ -534,6 +535,9 @@ export function ChromeWorkbench({authorizationId,onClose,onAskForeman}:{authoriz
         </button>}
       </div>
     </div>}
+    {showDesktopManager && <section className="panel browser-desktop-manager" aria-label={tr(locale, "本机桌面控制")}>
+      <DesktopSetting connection={connection}/>
+    </section>}
     {(error || network) && <p role="status" className={status?.state==="ready" ? "browser-connection-notice" : "browser-error"}>{network || error}</p>}
     {(status?.state==="ready" || desktopReady) && <div className="browser-control">
       <span role="status">{phase==="taking" ? tr(locale,"正在接管…") : phase==="returning" ? tr(locale,"正在交还…")

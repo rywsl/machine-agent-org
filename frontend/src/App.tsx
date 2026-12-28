@@ -5861,7 +5861,7 @@ export function App(): ReactElement {
       )}
       <TopActions
         openBrowser={showBrowserWorkbench ? () => { if (page === "browser") navigate(priorPage.current); else openBrowser(); } : undefined} browserActive={page === "browser"}
-        desktopActive={browserPreferences.status?.desktop === "watch" || browserPreferences.status?.desktop === "paused"}
+        desktopActive={browserPreferences.status?.desktop !== undefined && browserPreferences.status?.desktop !== "off"}
         theme={theme}
         pendingCount={pendingActionCount}
         foremanOpen={foremanOpen}

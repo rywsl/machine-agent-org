@@ -689,37 +689,47 @@ export class ForemanCoordinator {
           const sessionType = `foreman.session.${event.type}`;
           // The committed resource disposition supplies the only user-facing reply.
           if (isReply && text && !handlingResourceRequest) {
-            appendInteractionFragmentSync(this.options.store.db, {
-              interactionId: interaction.id, streamId: idForEvent, ordinal: interactionOrdinal++, kind: "assistant_text", text,
-              payload: { inboxId: id, sessionId: idForEvent, transport: attemptUsesAcp ? "acp" : "official-cli" },
-            });
             const committed = this.options.store.db.transaction(() => [
               this.options.store.appendEvent(sessionType, payload),
               this.options.store.appendEvent("foreman.reply.delta", payload),
             ])();
+            appendInteractionFragmentSync(this.options.store.db, {
+              interactionId: interaction.id, streamId: idForEvent, ordinal: interactionOrdinal++, kind: "assistant_text", text,
+              rawEventCount: committed.length, sourceEventId: committed[1]!.id,
+              payload: { inboxId: id, sessionId: idForEvent, transport: attemptUsesAcp ? "acp" : "official-cli" },
+            });
             appendReply(text);
             await plan.observeText(reply);
             for (const update of committed) this.options.events.notifyCommitted(update);
           } else {
             if (isReply && text) {
               reply += text;
-              if (handlingResourceRequest) appendInteractionFragmentSync(this.options.store.db, {
-                interactionId: interaction.id, streamId: idForEvent, ordinal: interactionOrdinal++, kind: "resource_text", text,
-                payload: { inboxId: id, sessionId: idForEvent, transport: attemptUsesAcp ? "acp" : "official-cli" },
-              });
+              if (handlingResourceRequest) {
+                const recorded = this.options.store.appendEvent(sessionType, payload);
+                appendInteractionFragmentSync(this.options.store.db, {
+                  interactionId: interaction.id, streamId: idForEvent, ordinal: interactionOrdinal++, kind: "resource_text", text,
+                  rawEventCount: 1, sourceEventId: recorded.id,
+                  payload: { inboxId: id, sessionId: idForEvent, transport: attemptUsesAcp ? "acp" : "official-cli" },
+                });
+                this.options.events.notifyCommitted(recorded);
+              } else {
+                this.options.events.publish(sessionType, privateEvent ? { inboxId: id, sessionId: idForEvent } : payload);
+              }
+            } else {
+              this.options.events.publish(sessionType, privateEvent ? { inboxId: id, sessionId: idForEvent } : payload);
             }
-            this.options.events.publish(sessionType, privateEvent ? { inboxId: id, sessionId: idForEvent } : payload);
           }
           if (failedEvent || event.type === "session.finished" && reply.trim() || event.type === "raw" && event.metadata?.terminal === true) break;
         }
         const finalDelta = redactor.finish();
         if (finalDelta && !handlingResourceRequest) {
-          appendInteractionFragmentSync(this.options.store.db, {
-            interactionId: interaction.id, streamId: attemptOfficialId ?? sessionId, ordinal: interactionOrdinal++, kind: "assistant_text", text: finalDelta,
-            payload: { inboxId: id, sessionId: attemptOfficialId ?? sessionId, transport: useAcp ? "acp" : "official-cli" },
-          });
           const event = this.options.store.appendEvent("foreman.reply.delta", {
             inboxId: id, sessionId: attemptOfficialId ?? sessionId, harness: definition.id, transport: useAcp ? "acp" : "official-cli", text: finalDelta,
+          });
+          appendInteractionFragmentSync(this.options.store.db, {
+            interactionId: interaction.id, streamId: attemptOfficialId ?? sessionId, ordinal: interactionOrdinal++, kind: "assistant_text", text: finalDelta,
+            rawEventCount: 1, sourceEventId: event.id,
+            payload: { inboxId: id, sessionId: attemptOfficialId ?? sessionId, transport: useAcp ? "acp" : "official-cli" },
           });
           appendReply(finalDelta);
           this.options.events.notifyCommitted(event);

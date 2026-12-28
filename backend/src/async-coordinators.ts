@@ -776,14 +776,15 @@ export class AsyncForemanCoordinator {
             if (delta) {
               text += delta;
               await plan.observeText(text);
+              // Persist Harness prose for diagnostics. Only settlement can publish a resource outcome.
+              const recorded = await store.appendEvent(handlingResourceRequest ? "foreman.session.text.delta" : "foreman.reply.delta",
+                { inboxId: id, sessionId: session.id, businessSystemId: systemId, projectId, text: delta });
               await appendInteractionFragmentAsync(store.db, {
                 interactionId: interaction.id, streamId: session.id, ordinal: interactionOrdinal++,
                 kind: handlingResourceRequest ? "resource_text" : "assistant_text", text: delta,
+                rawEventCount: 1, sourceEventId: recorded.id,
                 payload: { inboxId: id, sessionId: session.id, systemId, projectId },
               });
-              // Persist Harness prose for diagnostics. Only settlement can publish a resource outcome.
-              await store.appendEvent(handlingResourceRequest ? "foreman.session.text.delta" : "foreman.reply.delta",
-                { inboxId: id, sessionId: session.id, businessSystemId: systemId, projectId, text: delta });
             }
           }
           if (event.type === "session.failed" || harnessEventOfficialFailure(event) || harnessEventTransportFailure(event)) {

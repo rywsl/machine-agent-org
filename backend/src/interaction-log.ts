@@ -35,7 +35,7 @@ export const interactionLogSchema = `
   );
   CREATE TABLE IF NOT EXISTS interaction_log_fragments (
     id TEXT PRIMARY KEY,
-    interaction_id TEXT NOT NULL,
+    interaction_id TEXT NOT NULL REFERENCES interaction_logs(id) ON DELETE CASCADE,
     stream_id TEXT,
     ordinal INTEGER NOT NULL,
     kind TEXT NOT NULL,
@@ -43,7 +43,8 @@ export const interactionLogSchema = `
     payload TEXT NOT NULL DEFAULT '{}',
     source_event_id TEXT,
     created_at TEXT NOT NULL,
-    UNIQUE(interaction_id, stream_id, ordinal)
+    UNIQUE(interaction_id, stream_id, ordinal),
+    UNIQUE(interaction_id, source_event_id)
   );
   CREATE TABLE IF NOT EXISTS interaction_log_operations (
     id TEXT PRIMARY KEY,
@@ -71,6 +72,7 @@ export const interactionLogIndexes = [
   "CREATE INDEX IF NOT EXISTS interaction_logs_run ON interaction_logs(run_id,unit_run_id,attempt,created_at,id);",
   "CREATE INDEX IF NOT EXISTS interaction_logs_status ON interaction_logs(status,updated_at,id);",
   "CREATE INDEX IF NOT EXISTS interaction_log_fragments_parent ON interaction_log_fragments(interaction_id,stream_id,ordinal);",
+  "CREATE UNIQUE INDEX IF NOT EXISTS interaction_log_fragments_source ON interaction_log_fragments(interaction_id,source_event_id) WHERE source_event_id IS NOT NULL;",
   "CREATE INDEX IF NOT EXISTS interaction_log_operations_parent ON interaction_log_operations(interaction_id,created_at,id);",
 ];
 
@@ -274,6 +276,8 @@ export type AppendInteractionFragmentInput = {
   text?: string;
   payload?: Record<string, unknown>;
   sourceEventId?: string;
+  /** Number of raw business events represented by this canonical fragment. */
+  rawEventCount?: number;
   now?: string;
 };
 
@@ -430,14 +434,18 @@ export function appendInteractionFragmentSync(db: StateDatabase, input: AppendIn
   const now = at(input.now); const id = input.id ?? randomUuid();
   db.query(`INSERT INTO interaction_log_fragments(id,interaction_id,stream_id,ordinal,kind,text,payload,source_event_id,created_at) VALUES (?,?,?,?,?,?,?,?,?)`)
     .run(id, input.interactionId, input.streamId ?? null, input.ordinal, input.kind, input.text ?? null, encode(input.payload), input.sourceEventId ?? null, now);
-  db.query("UPDATE interaction_logs SET chunk_count=chunk_count+1,updated_at=? WHERE id=?").run(now, input.interactionId);
+  const rawEventCount = Math.max(0, Math.trunc(input.rawEventCount ?? 1));
+  db.query("UPDATE interaction_logs SET chunk_count=chunk_count+1,raw_event_count=raw_event_count+?,updated_at=? WHERE id=?")
+    .run(rawEventCount, now, input.interactionId);
   return interactionFragmentFromRow(db.query<InteractionFragmentRow>("SELECT * FROM interaction_log_fragments WHERE id=?").get(id)!);
 }
 export async function appendInteractionFragmentAsync(db: AsyncStateDatabase, input: AppendInteractionFragmentInput): Promise<InteractionLogFragment> {
   const now = at(input.now); const id = input.id ?? randomUuid();
   await db.query(`INSERT INTO interaction_log_fragments(id,interaction_id,stream_id,ordinal,kind,text,payload,source_event_id,created_at) VALUES (?,?,?,?,?,?,?,?,?)`)
     .run(id, input.interactionId, input.streamId ?? null, input.ordinal, input.kind, input.text ?? null, encode(input.payload), input.sourceEventId ?? null, now);
-  await db.query("UPDATE interaction_logs SET chunk_count=chunk_count+1,updated_at=? WHERE id=?").run(now, input.interactionId);
+  const rawEventCount = Math.max(0, Math.trunc(input.rawEventCount ?? 1));
+  await db.query("UPDATE interaction_logs SET chunk_count=chunk_count+1,raw_event_count=raw_event_count+?,updated_at=? WHERE id=?")
+    .run(rawEventCount, now, input.interactionId);
   return interactionFragmentFromRow((await db.query<InteractionFragmentRow>("SELECT * FROM interaction_log_fragments WHERE id=?").get(id))!);
 }
 
@@ -462,13 +470,13 @@ export async function upsertInteractionOperationAsync(db: AsyncStateDatabase, in
 
 export function listInteractionChildrenSync(db: StateDatabase, interactionId: string) {
   return {
-    fragments: db.query<InteractionFragmentRow>("SELECT * FROM interaction_log_fragments WHERE interaction_id=? ORDER BY stream_id,ordinal,id").all(interactionId).map(interactionFragmentFromRow),
+    fragments: db.query<InteractionFragmentRow>("SELECT * FROM interaction_log_fragments WHERE interaction_id=? ORDER BY created_at,id").all(interactionId).map(interactionFragmentFromRow),
     operations: db.query<InteractionOperationRow>("SELECT * FROM interaction_log_operations WHERE interaction_id=? ORDER BY created_at,id").all(interactionId).map(interactionOperationFromRow),
   };
 }
 export async function listInteractionChildrenAsync(db: AsyncStateDatabase, interactionId: string) {
   const [fragments, operations] = await Promise.all([
-    db.query<InteractionFragmentRow>("SELECT * FROM interaction_log_fragments WHERE interaction_id=? ORDER BY stream_id,ordinal,id").all(interactionId),
+    db.query<InteractionFragmentRow>("SELECT * FROM interaction_log_fragments WHERE interaction_id=? ORDER BY created_at,id").all(interactionId),
     db.query<InteractionOperationRow>("SELECT * FROM interaction_log_operations WHERE interaction_id=? ORDER BY created_at,id").all(interactionId),
   ]);
   return { fragments: fragments.map(interactionFragmentFromRow), operations: operations.map(interactionOperationFromRow) };

@@ -103,7 +103,52 @@ export interface EventRecord {
   at?: string;
   run_id?: string;
   job_id?: string;
+  /** Canonical interaction fields. Raw event rows may omit these fields. */
+  recordType?: string;
+  interactionId?: string;
+  turnId?: string;
+  conversationId?: string;
+  requestMessageId?: string;
+  replyMessageId?: string;
+  requestText?: string;
+  replyText?: string;
+  status?: string;
+  startedAt?: string;
+  completedAt?: string;
+  failureReason?: string;
+  fragmentCount?: number;
+  operationCount?: number;
+  fragments?: InteractionFragment[];
+  operations?: InteractionOperation[];
   data?: Record<string, unknown>;
+  [key: string]: unknown;
+}
+
+/** A transport fragment kept for diagnostics under a canonical interaction. */
+export interface InteractionFragment {
+  id?: string;
+  kind?: string;
+  text?: string;
+  at?: string;
+  ordinal?: number;
+  streamId?: string;
+  sourceEventId?: string;
+  data?: Record<string, unknown>;
+  [key: string]: unknown;
+}
+
+/** A tool or mailbox operation associated with a canonical interaction. */
+export interface InteractionOperation {
+  id?: string;
+  kind?: string;
+  name?: string;
+  status?: string;
+  summary?: string;
+  startedAt?: string;
+  completedAt?: string;
+  input?: unknown;
+  output?: unknown;
+  error?: string;
   [key: string]: unknown;
 }
 

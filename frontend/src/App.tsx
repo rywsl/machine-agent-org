@@ -201,6 +201,76 @@ function semanticEntries(value: Record<string, unknown> | undefined): Array<[str
     .map(([key, item]) => [key.replaceAll("_", " "), display(item)]);
 }
 
+type CanonicalInteractionView = {
+  interactionId: string;
+  turnId?: string;
+  conversationId?: string;
+  requestMessageId?: string;
+  replyMessageId?: string;
+  requestText?: string;
+  replyText?: string;
+  status?: string;
+  startedAt?: string;
+  completedAt?: string;
+  failureReason?: string;
+  fragmentCount?: number;
+  operationCount?: number;
+  fragments: Array<Record<string, unknown>>;
+  operations: Array<Record<string, unknown>>;
+};
+
+function canonicalInteraction(log: EventRecord): CanonicalInteractionView | undefined {
+  const source = log.data && typeof log.data === "object" && !Array.isArray(log.data) ? log.data : {};
+  const value = (key: string, snake = key.replace(/[A-Z]/g, match => `_${match.toLowerCase()}`)) => {
+    const direct = log[key];
+    if (direct !== undefined && direct !== null) return direct;
+    return source[key] ?? source[snake];
+  };
+  const interactionId = value("interactionId", "interaction_id");
+  const recordType = value("recordType", "record_type");
+  const kind = String(log.kind ?? "");
+  const sourceKind = String(source.kind ?? "");
+  if (typeof interactionId !== "string" || !interactionId || recordType !== "interaction" && kind !== "interaction"
+    && !kind.startsWith("interaction.") && !kind.includes("interaction") && !sourceKind.includes("interaction")) return undefined;
+  const arrayValue = (key: string) => {
+    const item = value(key);
+    return Array.isArray(item) ? item.filter((entry): entry is Record<string, unknown> => Boolean(entry && typeof entry === "object" && !Array.isArray(entry))) : [];
+  };
+  const numberValue = (key: string) => {
+    const item = value(key);
+    return typeof item === "number" && Number.isFinite(item) ? item : undefined;
+  };
+  const stringValue = (key: string) => {
+    const item = value(key);
+    return typeof item === "string" && item ? item : undefined;
+  };
+  return {
+    interactionId,
+    turnId: stringValue("turnId"),
+    conversationId: stringValue("conversationId"),
+    requestMessageId: stringValue("requestMessageId"),
+    replyMessageId: stringValue("replyMessageId"),
+    requestText: stringValue("requestText") ?? stringValue("request"),
+    replyText: stringValue("replyText") ?? stringValue("reply") ?? stringValue("fullText"),
+    status: stringValue("status"),
+    startedAt: stringValue("startedAt"),
+    completedAt: stringValue("completedAt"),
+    failureReason: stringValue("failureReason") ?? stringValue("error"),
+    fragmentCount: numberValue("fragmentCount") ?? numberValue("chunkCount"),
+    operationCount: numberValue("operationCount"),
+    fragments: arrayValue("fragments"),
+    operations: arrayValue("operations"),
+  };
+}
+
+function canonicalInteractionStatus(status: string | undefined): "good" | "warn" | "bad" | "quiet" {
+  if (!status) return "quiet";
+  if (["completed", "succeeded", "done", "returned", "applied"].includes(status.toLowerCase())) return "good";
+  if (["streaming", "queued", "running", "pending", "unknown", "partial"].includes(status.toLowerCase())) return "warn";
+  if (["failed", "cancelled", "blocked", "error"].includes(status.toLowerCase())) return "bad";
+  return statusTone(status);
+}
+
 function workareaActivity(metadata: GraphNode["metadata"], locale = documentLocale()): string {
   const active = tr(locale, "{0} 个运行中工位", display(metadata?.active, "—"));
   return typeof metadata?.project_count === "number" ? tr(locale, "{0} · {1} 个关联项目", active, metadata.project_count) : active;
@@ -3716,16 +3786,25 @@ function LogsPage({
           {pageLogs.length ? (
             pageLogs
               .map((item, index) => {
+                const interaction = canonicalInteraction(item);
                 const issue = item.exception ? exceptionDescription(item, locale) : undefined;
                 const review = reviewLogDescription(item, locale);
                 const summary = review?.reason || issue?.reason;
                 const reference = review ? faultReviewLocation(item).runId : undefined;
+                const interactionSummary = interaction
+                  ? interaction.replyText || interaction.requestText || interaction.failureReason || interaction.interactionId
+                  : undefined;
+                const interactionTitle = interaction
+                  ? `对话交互 · ${interaction.status ?? "进行中"}`
+                  : undefined;
                 return <button className="log-row" key={item.id ?? index} onClick={() => onOpen(item)}>
-                  <time>{formatLogTime(item.at, locale, { timeStyle: "medium" })}</time>
-                  <span className={`signal ${issue ? "bad" : statusTone(item.kind)}`} />
+                  <time>{formatLogTime(interaction?.startedAt ?? item.at, locale, { timeStyle: "medium" })}</time>
+                  <span className={`signal ${interaction ? canonicalInteractionStatus(interaction.status) : issue ? "bad" : statusTone(item.kind)}`} />
                   <span>
-                    <strong>{review?.title ?? issue?.title ?? item.kind}</strong>
-                    <small className={summary ? "log-reason" : undefined}>{summary || reference || item.id}</small>
+                    <strong>{interactionTitle ?? review?.title ?? issue?.title ?? item.kind}</strong>
+                    <small className={interactionSummary || summary ? "log-reason" : undefined}>
+                      {interactionSummary || summary || reference || item.id}
+                    </small>
                   </span>
                   <b>›</b>
                 </button>;
@@ -3764,6 +3843,7 @@ function LogContext({
   onAskForeman: (ref: ContextReference) => void;
   onBack?: () => void;
 }): ReactElement {
+  const interaction = canonicalInteraction(log);
   const mismatch = log.data?.reason === operatorHarnessMismatch || log.data?.error === operatorHarnessMismatch;
   const runId = log.run_id ?? log.data?.runId ?? log.data?.run_id ?? log.job_id;
   const review = reviewLogDescription(log, locale);
@@ -3785,7 +3865,7 @@ function LogContext({
       )}
       <div className="panel-head">
         <div>
-          <span className="eyebrow">{tr(locale, "事件上下文")}</span>
+          <span className="eyebrow">{interaction ? "交互记录" : tr(locale, "事件上下文")}</span>
           <div className="inline-reference-title">
             <h2>
               <AskForemanButton
@@ -3798,11 +3878,67 @@ function LogContext({
                 }}
                 onAsk={onAskForeman}
               />
-              {review?.title ?? log.kind}
+              {interaction ? `请求与回复 · ${interaction.status ?? "进行中"}` : review?.title ?? log.kind}
             </h2>
           </div>
         </div>
       </div>
+      {interaction ? (
+        <div className="canonical-interaction">
+          <p className="interaction-help">这是一条完整的请求记录。流式片段和工具操作保留在下方，默认按同一交互展开，不需要通过时间或事件序号反查。</p>
+          <div className="context-line"><span>状态</span><strong>{display(interaction.status, "进行中")}</strong></div>
+          <div className="context-line"><span>交互编号</span><strong>{interaction.interactionId}</strong></div>
+          {interaction.turnId && <div className="context-line"><span>轮次</span><strong>{interaction.turnId}</strong></div>}
+          {interaction.conversationId && <div className="context-line"><span>会话</span><strong>{interaction.conversationId}</strong></div>}
+          {interaction.requestMessageId && <div className="context-line"><span>请求消息</span><strong>{interaction.requestMessageId}</strong></div>}
+          {interaction.replyMessageId && <div className="context-line"><span>回复消息</span><strong>{interaction.replyMessageId}</strong></div>}
+          {interaction.startedAt && <div className="context-line"><span>开始</span><strong>{formatLogTime(interaction.startedAt, locale)}</strong></div>}
+          {interaction.completedAt && <div className="context-line"><span>完成</span><strong>{formatLogTime(interaction.completedAt, locale)}</strong></div>}
+          {interaction.failureReason && <p className="log-reason">{interaction.failureReason}</p>}
+          {interaction.requestText && (
+            <section className="interaction-message">
+              <h3>完整请求</h3>
+              <pre>{interaction.requestText}</pre>
+            </section>
+          )}
+          {interaction.replyText && (
+            <section className="interaction-message">
+              <h3>完整回复</h3>
+              <pre>{interaction.replyText}</pre>
+            </section>
+          )}
+          <div className="interaction-counts">
+            <span>流片段 {interaction.fragmentCount ?? interaction.fragments.length}</span>
+            <span>操作 {interaction.operationCount ?? interaction.operations.length}</span>
+          </div>
+          {interaction.operations.length > 0 && (
+            <details open>
+              <summary>关联操作</summary>
+              <div className="interaction-children">
+                {interaction.operations.map((operation, index) => (
+                  <div className="interaction-child" key={String(operation.id ?? index)}>
+                    <strong>{display(operation.name ?? operation.kind, "操作")}</strong>
+                    <small>{display(operation.status, "未知状态")}{operation.summary ? ` · ${display(operation.summary)}` : ""}</small>
+                  </div>
+                ))}
+              </div>
+            </details>
+          )}
+          {interaction.fragments.length > 0 && (
+            <details>
+              <summary>原始流片段（诊断）</summary>
+              <div className="interaction-children">
+                {interaction.fragments.map((fragment, index) => (
+                  <div className="interaction-child" key={String(fragment.id ?? fragment.sourceEventId ?? index)}>
+                    <small>{display(fragment.kind, "fragment")} · {display(fragment.ordinal, String(index + 1))} · {formatLogTime(typeof fragment.at === "string" ? fragment.at : undefined, locale)}</small>
+                    {typeof fragment.text === "string" && <pre>{fragment.text}</pre>}
+                  </div>
+                ))}
+              </div>
+            </details>
+          )}
+        </div>
+      ) : null}
       {reason && <p className="log-reason">{reason}</p>}
       <p>{log.id}</p>
       <div className="context-line">

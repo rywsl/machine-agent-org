@@ -3786,6 +3786,73 @@ details[open] > .foreman-trace-summary::before { transform: rotate(45deg); }
   overflow: auto;
 }
 .log-detail-back { display: none; }
+.canonical-interaction {
+  display: grid;
+  gap: 10px;
+  margin: 14px 0;
+}
+.interaction-help {
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--line-soft);
+  border-radius: 8px;
+  color: var(--muted);
+  background: var(--bg-surface-subtle);
+  font-size: 11px;
+  line-height: 1.55;
+}
+.interaction-message {
+  padding: 12px;
+  border: 1px solid var(--line-soft);
+  border-radius: 8px;
+  background: var(--bg-surface-subtle);
+}
+.interaction-message h3 {
+  margin: 0 0 8px;
+  font-size: 11px;
+}
+.interaction-message pre,
+.interaction-child pre {
+  max-height: 340px;
+  margin: 0;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--ink);
+  font: 11px/1.55 var(--mono);
+}
+.interaction-counts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  color: var(--faint);
+  font: 10px var(--mono);
+}
+.interaction-counts span {
+  padding: 4px 7px;
+  border: 1px solid var(--line-soft);
+  border-radius: 999px;
+}
+.interaction-children {
+  display: grid;
+  gap: 7px;
+  margin-top: 9px;
+}
+.interaction-child {
+  padding: 9px 10px;
+  border-left: 2px solid var(--line-soft);
+  background: var(--bg-surface-subtle);
+}
+.interaction-child strong,
+.interaction-child small {
+  display: block;
+}
+.interaction-child strong { font-size: 11px; }
+.interaction-child small {
+  margin-bottom: 5px;
+  color: var(--faint);
+  font: 9px/1.45 var(--mono);
+}
 
 /* Lineage & Drawers */
 .asset-lineage {

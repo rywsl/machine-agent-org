@@ -123,6 +123,7 @@ import { businessConversionIdentity as conversionIdentity, conversionRowsById, p
 import { ensureRegistryRunIndexes, latestForemanReply, sqliteBusinessIndexes, sqliteForemanHistoryIndexes } from "./sqlite-business-indexes";
 import { interactiveInterfaceSchema, createInteractiveInterfaceSync, createInteractiveInterfaceReleaseSync, bindInteractiveInterfaceSync, setInteractiveInterfaceRuntimeSync, getInteractiveInterfaceProjectionSync, listInteractiveInterfaceRowsSync, parseInteractiveInterfaceRow, type CreateInteractiveInterfaceInput, type CreateInteractiveInterfaceReleaseInput, type BindInteractiveInterfaceInput, type SetInteractiveInterfaceRuntimeInput, type InteractiveInterface, type InteractiveInterfaceRelease, type InteractiveInterfaceBinding, type InteractiveInterfaceRuntime, type InteractiveInterfaceProjection } from "./interactive-interface";
 import { validateArtifactFileGrant } from "./artifact-file-grants";
+import { interactionLogIndexes, interactionLogSchema } from "./interaction-log";
 
 export const BUSINESS_RECORD_SCHEMA = "mao.business-record/1";
 
@@ -298,6 +299,7 @@ export class SqliteStore {
       ${productionHistorySchema}
       ${browserAuthorizationSchema}
       ${businessResourceGrantSchema}
+      ${interactionLogSchema};
       CREATE TABLE IF NOT EXISTS business_graph_releases (
         id TEXT PRIMARY KEY, business_system_id TEXT NOT NULL, graph TEXT NOT NULL,
         base_graph TEXT NOT NULL, base_release_id TEXT, created_at TEXT NOT NULL, published_at TEXT
@@ -518,6 +520,7 @@ export class SqliteStore {
       CREATE INDEX IF NOT EXISTS unit_runs_activity ON unit_runs(status, run_id, unit_id);
       CREATE INDEX IF NOT EXISTS business_conversions_system ON business_conversions(business_system_id, created_at, id);
       CREATE INDEX IF NOT EXISTS ingress_routes_system ON ingress_routes(business_system_id, route, id);
+      ${interactionLogIndexes.join("\n      ")}
     `);
     this.db.exec(factoryRunInputSchema);
     this.db.exec(interactiveInterfaceSchema);

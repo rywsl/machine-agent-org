@@ -101,6 +101,7 @@ import type { DeepSeekCheckpointReceipt, DeepSeekCheckpointSource, DeepSeekCheck
 import { humanActionCardTtlSeconds, humanActionClaimTimeoutSeconds, redactHumanActionText, type HumanActionCard, type HumanActionCardKind } from "./human-action-cards";
 import { businessConversionIdentity, conversionRowsById, planConversionUpgrade, sqliteConversionsNeedUpgrade, uniqueConversionIndex, type ConversionIdentityRow } from "./business-conversions";
 import { sqliteBusinessIndexes } from "./sqlite-business-indexes";
+import { interactionLogIndexes, interactionLogSchema } from "./interaction-log";
 
 export const operatorHarnessWaitReasons: readonly string[] = operatorBindingFaultReasons;
 const operatorHarnessWaitClause = buildInClause(operatorHarnessWaitReasons);
@@ -363,6 +364,7 @@ export class AsyncBusinessStore {
       ${foremanPlansSchema}
       ${foremanSessionsSchema}
       ${productionHistorySchema}
+      ${interactionLogSchema};
       CREATE TABLE IF NOT EXISTS projects (
         id TEXT PRIMARY KEY, business_system_id TEXT, name TEXT NOT NULL,
         metadata TEXT NOT NULL DEFAULT '{}', created_at TEXT NOT NULL, updated_at TEXT NOT NULL
@@ -603,6 +605,7 @@ export class AsyncBusinessStore {
       CREATE INDEX IF NOT EXISTS action_requests_unit ON action_requests(unit_run_id,updated_at,id);
       CREATE INDEX IF NOT EXISTS async_delivery_webhook_system ON delivery_webhooks(business_system_id,created_at,id);
       CREATE INDEX IF NOT EXISTS async_delivery_subscription ON deliveries(subscription_id,created_at,id);
+      ${interactionLogIndexes.join("\n      ")}
     `;
     const schemaSql = this.dbDialect === "mysql"
       ? schema

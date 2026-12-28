@@ -43,6 +43,7 @@ import { businessResourceSignal, isBusinessCredentialName, listBusinessResourceG
 import type { ResearchBrowserRuntime } from "./research-browser";
 import type { A2AClient } from "./a2a-client";
 import type { ClusterCapabilityProjectionResolver } from "./capabilities/cluster";
+import { appendInteractionFragmentSync, createInteractionLogSync, updateInteractionLogSync } from "./interaction-log";
 
 import { hasTable } from "./legacy/schema";
 import { operatorRoute, runRemoteOperator } from "./remote-operator";
@@ -631,6 +632,14 @@ export class OperatorCoordinator {
       if (this.closed || this.cancelledRuns.has(runId)) return null;
       claimed = this.options.store.claimUnitRun(runId, unit.id, sessionId, owner, unitRun.attempt);
       if (!claimed) return;
+      const interaction = createInteractionLogSync(this.options.store.db, {
+        kind: "operator", turnId: claimed.id, runId, unitRunId: claimed.id, attempt: claimed.attempt,
+        requestText: `Operator ${unit.name}`, status: "streaming", sessionId,
+        harness: definition.id, transport: remote ? "remote" : useAcp ? "acp" : "official-cli",
+        startedAt: this.options.store.clock.now().toISOString(),
+      });
+      let interactionOrdinal = 0;
+      let interactionText = "";
       secretRestartTimer = setInterval(() => {
         if (secretRestartPending() || !this.options.store.ownsRunningUnitRun(unitRun.id, owner.token)) {
           this.programs.get(unitRun.id)?.abort();
@@ -916,7 +925,15 @@ export class OperatorCoordinator {
           if (event.type === "text.delta") {
             const visible = operatorVisibleText(emitted);
             const text = visible && redactors.reduce((value, redactor) => redactor.write(value), visible);
-            if (text) this.options.events.publish("operator.session.text.delta", { ...identity, text });
+            if (text) {
+              interactionText += text;
+              appendInteractionFragmentSync(this.options.store.db, {
+                interactionId: interaction.id, streamId: identity.sessionId, ordinal: interactionOrdinal++, kind: "assistant_text", text,
+                payload: identity,
+              });
+              updateInteractionLogSync(this.options.store.db, interaction.id, { replyText: interactionText, sessionId: identity.sessionId });
+              this.options.events.publish("operator.session.text.delta", { ...identity, text });
+            }
           } else {
             const payload = privateTool(event) ? identity :
               { ...identity, text: event.text, metadata: event.metadata, ...(source ? { source } : {}), ...(event.raw ? { raw: event.raw } : {}) };
@@ -930,8 +947,16 @@ export class OperatorCoordinator {
         }
         if (session.reportedCost) traceCost?.(session.reportedCost);
         const tail = redactors.reduce((value, redactor) => redactor.write(value) + redactor.finish(), "");
-        if (tail) this.options.events.publish("operator.session.text.delta",
-          { runId, unitRunId, unitId: unit.id, attempt: claimed!.attempt, sessionId: recordedSessionId ?? session.id, harness: definition.id, text: tail });
+        if (tail) {
+          interactionText += tail;
+          const tailIdentity = { runId, unitRunId, unitId: unit.id, attempt: claimed!.attempt, sessionId: recordedSessionId ?? session.id, harness: definition.id };
+          appendInteractionFragmentSync(this.options.store.db, {
+            interactionId: interaction.id, streamId: tailIdentity.sessionId, ordinal: interactionOrdinal++, kind: "assistant_text", text: tail,
+            payload: tailIdentity,
+          });
+          updateInteractionLogSync(this.options.store.db, interaction.id, { replyText: interactionText, sessionId: tailIdentity.sessionId });
+          this.options.events.publish("operator.session.text.delta", { ...tailIdentity, text: tail });
+        }
         if (this.closed || this.cancelledRuns.has(runId)) return;
         if (foremanActionRequested || program?.yielding) return;
         if (requested.size) {
@@ -998,6 +1023,10 @@ export class OperatorCoordinator {
       if (!terminal) return;
       const error = failed ? failureReason ?? "official-harness-failed" : undefined;
       const completed = this.options.store.completeUnitRun(unitRun.id, failed ? "failed" : "completed", [...outputIds], error, owner.token);
+      updateInteractionLogSync(this.options.store.db, interaction.id, {
+        status: failed ? "failed" : "completed", replyText: interactionText, error,
+        completedAt: this.options.store.clock.now().toISOString(), sessionId: recordedSessionId,
+      });
       if (completed) {
         this.options.events.publish(completed.status === "completed" ? "operator.run.completed" : "operator.run.failed", completed);
         this.signal(unit, unitRun, completed.status === "completed" ? "completed" : "failed",
@@ -1056,6 +1085,10 @@ export class OperatorCoordinator {
       }
       const message = redactCredentialValues(error instanceof Error ? error.message : "official-harness-failed", Object.values(credentials)) as string;
       const completed = this.options.store.completeUnitRun(unitRun.id, "failed", [...outputIds], message, owner.token);
+      if (claimed) updateInteractionLogSync(this.options.store.db, interaction.id, {
+        status: "failed", replyText: interactionText, error: message,
+        completedAt: this.options.store.clock.now().toISOString(), sessionId: recordedSessionId,
+      });
       if (completed) {
         this.options.events.publish("operator.run.failed", completed);
         this.signal(unit, unitRun, "failed", "error", "Operator 执行失败", { detail: message, requiresAction: true });

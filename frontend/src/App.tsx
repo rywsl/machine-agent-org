@@ -86,7 +86,7 @@ import { ForemanResizeHandle } from "./components/ForemanResizeHandle";
 import { ActionCardModal } from "./components/ActionCardModal";
 import { PassiveActionCard, PassiveSecretRequestCard } from "./components/PassiveActionCard";
 import { AskForemanButton } from "./components/ReferenceChipBar";
-import { BrowserNavigation, BrowserPreferences, ChromeWorkbench, MonitorIcon, useBrowserPreferences } from "./components/BrowserWorkbench";
+import { BrowserNavigation, BrowserPreferences, ChromeWorkbench, DesktopIcon, MonitorIcon, useBrowserPreferences } from "./components/BrowserWorkbench";
 import { OperatorWorkbench } from "./components/OperatorWorkbench";
 import { SettingsPage } from "./components/SettingsPage";
 import { A2AProvider } from "./components/A2AConnections";
@@ -540,7 +540,7 @@ function Sidebar({
   );
 }
 
-function TopActions({ theme, openBrowser, browserActive, pendingCount, foremanOpen, onToggleTheme, onToggleForeman }: { openBrowser?:()=>void; browserActive:boolean; theme: ThemeMode; pendingCount: number; foremanOpen: boolean; onToggleTheme: () => void; onToggleForeman: () => void }): ReactElement {
+function TopActions({ theme, openBrowser, browserActive, desktopActive, pendingCount, foremanOpen, onToggleTheme, onToggleForeman }: { openBrowser?:()=>void; browserActive:boolean; desktopActive:boolean; theme: ThemeMode; pendingCount: number; foremanOpen: boolean; onToggleTheme: () => void; onToggleForeman: () => void }): ReactElement {
   const locale = useLocale();
   const [scrolled, setScrolled] = useState(() => window.scrollY > 0);
   useEffect(() => {
@@ -557,7 +557,7 @@ function TopActions({ theme, openBrowser, browserActive, pendingCount, foremanOp
       {openBrowser && (
         <button type="button" className={`top-action-icon top-action-browser ${browserActive ? "active" : ""}`}
           aria-label={tr(locale, "打开 Machine浏览")} title={tr(locale, "Machine浏览")} onClick={openBrowser}>
-          <MonitorIcon />
+          {desktopActive ? <DesktopIcon/> : <MonitorIcon />}
         </button>
       )}
       <button type="button" className={`top-action-icon ${foremanOpen ? "active" : ""}`} onClick={onToggleForeman} aria-label={tr(locale, "打开厂长副驾")} title={tr(locale, "打开厂长副驾（Ctrl+J）")}>
@@ -5861,6 +5861,7 @@ export function App(): ReactElement {
       )}
       <TopActions
         openBrowser={showBrowserWorkbench ? () => { if (page === "browser") navigate(priorPage.current); else openBrowser(); } : undefined} browserActive={page === "browser"}
+        desktopActive={browserPreferences.status?.desktop === "watch" || browserPreferences.status?.desktop === "paused"}
         theme={theme}
         pendingCount={pendingActionCount}
         foremanOpen={foremanOpen}

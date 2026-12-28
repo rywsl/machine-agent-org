@@ -35,12 +35,14 @@ type Reply = { status?:string; mode?:string; targetScope?:string; displayKey?:st
   selectionPending?:boolean; selectionArmed?:boolean; selectionError?:string; code?:string; error?:string;
   elements?:unknown; ok:boolean; epoch:number; writer?:string; frame?:number; format?:string; width?:number; height?:number; pixels?:string };
 export type DesktopFrame = { elements?:ControlGeometry[]; width:number; height:number; frame:number; pixels:Uint8Array; generation:string };
+export type DesktopPreview = { width:number; height:number; pixels:Uint8Array; generation:string; displayKey:string; displayRevision:string };
 export type DesktopCommand = (op:string, args:Record<string,unknown>) => Promise<Reply>;
 export type DesktopTab = {accountId:string; id:string; title:string; url:string; desktop:true};
 export type DesktopDisplay = {
   key:string; label:string; kind:"physical"|"virtual"|string; primary?:boolean;
-  left?:number; top?:number; width?:number; height?:number;
+  left?:number; top?:number; width?:number; height?:number; previewUrl?:string;
 };
+export type DesktopPreview = {width:number; height:number; pixels:Uint8Array};
 /** Host-owned topology revision. It is intentionally opaque and may be a hash. */
 export type DesktopDisplayInventory = {revision:string; displays:DesktopDisplay[]};
 
@@ -86,8 +88,14 @@ export type DesktopControl = {
   relay?(request:Record<string,unknown>):Promise<Record<string,unknown>>;
   /** Return the host-owned display inventory for MAO's exclusion policy. */
   displays?():Promise<DesktopDisplayInventory>;
+  /** Read a bounded, input-disabled preview for one display. */
+  previewDisplay?(key:string, revision:string):Promise<DesktopPreview>;
   /** Apply one exclusion change to the host-owned display policy. */
   setDisplayExcluded?(key:string, excluded:boolean, revision:string):Promise<DesktopDisplayInventory>;
+  /** Reconcile all independent local surfaces with the persisted exclusion set. */
+  syncDisplayExclusions?(excludedKeys:ReadonlySet<string>, revision:string):Promise<void>;
+  /** Capture a bounded, read-only preview without granting input authority. */
+  previewDisplay?(key:string, revision:string):Promise<DesktopPreview>;
   select?():Promise<void>;
   enable():Promise<void>;
   disable(failed?:boolean):Promise<void>;
@@ -216,8 +224,8 @@ export function startCrossDesk(executable:string): Pipe {
   }};
 }
 
-export function desktopBitmap(image:DesktopFrame) {
-  const scale = Math.min(1, 1280 / image.width, 900 / image.height);
+export function desktopBitmap(image:DesktopFrame, maxWidth=1280, maxHeight=900) {
+  const scale = Math.min(1, maxWidth / image.width, maxHeight / image.height);
   const width = Math.max(1, Math.floor(image.width*scale)), height = Math.max(1, Math.floor(image.height*scale));
   const bytes = new Uint8Array(54+width*height*4);
   const info = new DataView(bytes.buffer);
@@ -627,6 +635,22 @@ export class LocalDesktop {
     return this.serial(() => this.refreshDisplays());
   }
 
+  previewDisplay(key:string, revision:string):Promise<DesktopPreview> {
+    return this.serial(async () => {
+      const inventory = this.displayInventory ?? await this.refreshDisplays();
+      if (inventory.revision !== revision) throw new FactoryError("CROSSDESK_DISPLAY_REVISION_STALE", "显示器列表已变化，请刷新显示器权限后重试");
+      if (!inventory.displays.some(item => item.key === key)) throw new FactoryError("CROSSDESK_DISPLAY_NOT_FOUND", "显示器已不可用，请刷新显示器权限后重试");
+      const reply = await this.send("preview_display",{displayKey:key,displayRevision:revision});
+      if (reply.mode !== "display_preview" || reply.targetScope !== "display" || reply.displayKey !== key
+        || reply.displayRevision !== revision || reply.format !== "bgrx32" || !Number.isSafeInteger(reply.width)
+        || !Number.isSafeInteger(reply.height) || reply.width < 1 || reply.height < 1 || reply.width * reply.height > 16_777_216
+        || typeof reply.pixels !== "string") throw new FactoryError("CROSSDESK_DISPLAY_INVALID", "本机显示器预览无效");
+      const pixels = Buffer.from(reply.pixels,"base64");
+      if (pixels.length !== reply.width * reply.height * 4) throw new FactoryError("CROSSDESK_DISPLAY_INVALID", "本机显示器预览无效");
+      return {width:reply.width,height:reply.height,pixels,generation:this.generation,displayKey:key,displayRevision:revision};
+    });
+  }
+
   private async refreshDisplays():Promise<DesktopDisplayInventory> {
     const reply = await this.send("list_displays");
     const inventory = displayInventory(reply);
@@ -854,6 +878,7 @@ export class LocalDesktopGroup implements DesktopControl {
   }
 
   displays() { return this.inventoryOwner.displays(); }
+  previewDisplay(key:string, revision:string) { return this.inventoryOwner.previewDisplay(key,revision); }
 
   async setDisplayExcluded(key:string, excluded:boolean, revision:string):Promise<DesktopDisplayInventory> {
     const inventory = await this.inventoryOwner.displays();

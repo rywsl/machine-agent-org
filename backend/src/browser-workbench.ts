@@ -1,4 +1,4 @@
-import type { DesktopControl, DesktopDisplay, DesktopDisplayInventory } from "./crossdesk-local";
+import { desktopBitmap, type DesktopControl, type DesktopDisplay, type DesktopDisplayInventory } from "./crossdesk-local";
 import type { SqliteStore } from "./db";
 import type { AsyncBusinessStore } from "./async-db";
 import type { SecretProvider } from "./providers";
@@ -166,7 +166,15 @@ export class BrowserWorkbench {
       await this.saveSettings({desktopExcludedDisplays:[...excluded].sort(), desktopDisplayKnownDisplays:[...known].sort(),
         desktopDisplayRevision:revision, desktopDisplayHostRevision:inventory.revision}, origin);
     }
-    return {revision, displays:displays.map(item => ({...item, excluded:excluded.has(item.key)}))};
+    const enriched = await Promise.all(displays.map(async item => {
+      if (!this.options.desktop?.previewDisplay) return item;
+      try {
+        const preview = await this.options.desktop.previewDisplay(item.key, inventory.revision);
+        const bitmap = desktopBitmap({ ...preview, frame:1, generation:"display-preview", pixels:preview.pixels });
+        return {...item, previewUrl:`data:image/bmp;base64,${Buffer.from(bitmap).toString("base64")}`};
+      } catch { return item; }
+    }));
+    return {revision, displays:enriched.map(item => ({...item, excluded:excluded.has(item.key)}))};
   }
   async callback(request: Request) {
     try {

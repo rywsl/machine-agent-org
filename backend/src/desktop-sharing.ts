@@ -1,5 +1,5 @@
 import type { BrowserInput } from "./managed-browser";
-import { desktopPlatformTitle, normalizeControlGeometry, type ControlGeometry, type DesktopApplicationBinding, type DesktopBinding, type DesktopControl, type DesktopDisplayInventory, type DesktopFrame, type DesktopObservation, type DesktopTab } from "./crossdesk-local";
+import { desktopPlatformTitle, normalizeControlGeometry, type ControlGeometry, type DesktopApplicationBinding, type DesktopBinding, type DesktopControl, type DesktopDisplayInventory, type DesktopFrame, type DesktopObservation, type DesktopPreview, type DesktopTab } from "./crossdesk-local";
 import { CrossDeskApplicationCatalog } from "./crossdesk-application-catalog";
 import type { CrossDeskDeviceRegistry } from "./crossdesk-device-registry";
 
@@ -398,6 +398,12 @@ export class DesktopSharingHub implements DesktopControl {
     const local = this.entries.get("local");
     if (!local || !local.desktop.displays) throw new Error("本机显示器能力不可用");
     return local.desktop.displays();
+  }
+
+  async previewDisplay(key:string, revision:string): Promise<DesktopPreview> {
+    const local = this.entries.get("local");
+    if (!local || !local.desktop.previewDisplay) throw new Error("本机显示器预览不可用");
+    return local.desktop.previewDisplay(key,revision);
   }
 
   async setDisplayExcluded(key:string, excluded:boolean, revision:string): Promise<DesktopDisplayInventory> {

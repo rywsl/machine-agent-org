@@ -25,6 +25,15 @@ const settingsCommand = /^\/(settings|retry|authorizations\/[\w.:%-]+\/code)$/;
 type Command = (path: string, data: unknown, current?: () => Promise<boolean>, owner?: string) => Promise<Response>;
 type ReadAuthorization = () => Promise<BrowserAuthorizationStatus | undefined>;
 type Viewport = {width:number;height:number;scale:number};
+/** Projection cadence follows the same control boundary as desktop input.
+ * Watching stays cheap, while a human desktop takeover is delivered at the
+ * interactive 60 FPS ceiling. */
+export function workbenchProjectionFrameRate(desktop: DesktopControl | undefined,
+  view: {account:string;tab:string} | undefined, now: number, interactingUntil: number) {
+  if (view && desktop?.matches(view.account, view.tab) &&
+      desktop.controlStatus(view.account, view.tab) === "human") return 60;
+  return now < interactingUntil ? 30 : 15;
+}
 export type AuthorizationWorkbench = {
   id: string;
   accountId: string;
@@ -408,7 +417,7 @@ export class WorkbenchViewer {
     const ws=this.socket;
     if (!ws || !this.latest || this.inFlight || this.frameTimer || this.frameChecking || this.awaitingScope || this.viewDialog || !this.visible()) return;
     const now=this.clock.monotonic();
-    const rate=now<this.interactingUntil ? 30 : 15;
+    const rate=workbenchProjectionFrameRate(this.desktop,this.view,now,this.interactingUntil);
     const delay=(this.sentAt + 1/rate - now)*1000;
     if (delay>0.5) {
       this.frameTimer=setTimeout(()=>{this.frameTimer=undefined;this.flush();},Math.ceil(delay));
@@ -434,7 +443,10 @@ export class WorkbenchViewer {
     packet.set(image,4);
     this.sentAt=this.clock.monotonic();
     this.inFlight=this.sentAt || Number.EPSILON;
-    if (!ws.send(packet,false)) ws.close(1011,"frame delivery failed");
+    // Let the negotiated WebSocket compression reduce desktop frame payloads.
+    // The viewer still keeps only one pending frame, so a slow decoder cannot
+    // accumulate an unbounded queue.
+    if (!ws.send(packet,true)) ws.close(1011,"frame delivery failed");
   }
   private async project(account: string, tab: string, viewport: Viewport, generation: number, controller: AbortController) {
     this.generation=generation;
@@ -444,10 +456,13 @@ export class WorkbenchViewer {
         if (!this.inFlight && !this.latest && (this.socket?.getBufferedAmount() ?? Infinity) < 512*1024) {
           const image = await this.desktop.frame();
           if (controller.signal.aborted || image.generation !== tab) return;
-          this.latest = desktopBitmap(image);
+          const maxWidth = Math.min(2560, Math.max(1280, Math.ceil(viewport.width * viewport.scale)));
+          const maxHeight = Math.min(1600, Math.max(720, Math.ceil(viewport.height * viewport.scale)));
+          this.latest = desktopBitmap(image, maxWidth, maxHeight);
           this.flush();
         }
-        await new Promise(resolve=>setTimeout(resolve,150));
+        const rate=workbenchProjectionFrameRate(this.desktop,{account,tab},this.clock.monotonic(),this.interactingUntil);
+        await new Promise(resolve=>setTimeout(resolve,Math.ceil(1000/rate)));
       }
       return;
     }

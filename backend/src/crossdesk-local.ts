@@ -230,7 +230,7 @@ export function startCrossDesk(executable:string, sessionKey = randomUuid()): Pi
   }};
 }
 
-export function desktopBitmap(image:DesktopFrame, maxWidth=1280, maxHeight=900) {
+export function desktopBitmap(image:DesktopFrame, maxWidth=1920, maxHeight=1200) {
   const scale = Math.min(1, maxWidth / image.width, maxHeight / image.height);
   const width = Math.max(1, Math.floor(image.width*scale)), height = Math.max(1, Math.floor(image.height*scale));
   const bytes = new Uint8Array(54+width*height*4);

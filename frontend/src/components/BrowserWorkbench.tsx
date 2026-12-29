@@ -241,10 +241,10 @@ type Workspace = { tabs: Tab[]; defaultAccountId: string };
 const tabsPath = (account: string) => "/accounts/" + encodeURIComponent(account) + "/tabs";
 const tabPath = (tab: Pick<Tab, "id" | "accountId">) => tabsPath(tab.accountId) + "/" + encodeURIComponent(tab.id);
 function desktopTabTitle(tab: Tab, locale: ReturnType<typeof useLocale>) {
-  if (tab.title === "Windows") return "CrossDesk · Windows";
-  if (tab.title === "macOS") return "CrossDesk · macOS";
-  if (tab.title === "Linux") return "CrossDesk · Linux";
-  return tab.title ? `CrossDesk · ${tab.title}` : "CrossDesk";
+  if (tab.title === "Windows") return "Windows";
+  if (tab.title === "macOS") return "macOS";
+  if (tab.title === "Linux") return "Linux";
+  return tab.title || tr(locale, "桌面");
 }
 
 function useTabInput(path: string, onError: (message: string) => void, link:WorkbenchConnection) {
@@ -371,7 +371,7 @@ function BrowserViewport({path,act,onError,link,tab,controlled}:{path:string;act
   const pointer = (event:PointerEvent<HTMLCanvasElement>,action:"down"|"move"|"up") => {
     if (!controlled) return;
     if (action!=="down" && !event.currentTarget.hasPointerCapture(event.pointerId)) return;
-    if (action==="move" && (!event.buttons || performance.now()-lastMove.current<45)) return;
+    if (action==="move" && (!event.buttons || performance.now()-lastMove.current<16)) return;
     const point=chromeFramePoint(event.currentTarget,event.clientX,event.clientY);
     if (!point) return;
     event.preventDefault();
@@ -466,9 +466,8 @@ export function ChromeWorkbench({authorizationId,onClose,onAskForeman}:{authoriz
   const fileInput=useRef<HTMLInputElement>(null);
   const active=workspace.tabs.find(t=>tabPath(t)===selected) || workspace.tabs[0];
   const activePath=active ? tabPath(active) : "";
-  const crossDeskActive = active?.desktop === true;
   const pageReference: ContextReference | undefined = active ? {
-    kind: active.desktop ? "crossdesk" : "browser_page",
+    kind: "machine",
     id: active.id,
     label: active.desktop ? desktopTabTitle(active, locale) : browserTabTitle(active, Boolean(authorizationId), locale),
     summary: active.url || tr(locale, "Machine页面"),
@@ -533,8 +532,8 @@ export function ChromeWorkbench({authorizationId,onClose,onAskForeman}:{authoriz
     if (typeof fileHandle !== "string") throw Error(tr(locale, "浏览器文件暂存未返回文件句柄"));
     await act(activePath,"file-upload",{fileHandle});
   };
-  return <section className="page browser-page" aria-label={crossDeskActive ? "CrossDesk" : tr(locale, "Machine浏览")}>
-    <header className="browser-titlebar"><button className="browser-back" aria-label={tr(locale, "返回上一工作区")} title={tr(locale, "返回上一工作区")} onClick={onClose}>‹</button>{pageReference && onAskForeman && <AskForemanButton compact reference={pageReference} onAsk={onAskForeman} label={tr(locale, "@向厂长提要求")} />}{crossDeskActive ? <DesktopIcon/> : <MonitorIcon/>}<h1>{crossDeskActive ? "CrossDesk" : authorizationId ? tr(locale, "MAO Machine浏览 · 授权页面") : tr(locale, "Machine浏览")}</h1></header>
+  return <section className="page browser-page" aria-label={tr(locale, "Machine浏览")}>
+    <header className="browser-titlebar"><button className="browser-back" aria-label={tr(locale, "返回上一工作区")} title={tr(locale, "返回上一工作区")} onClick={onClose}>‹</button>{pageReference && onAskForeman && <AskForemanButton compact reference={pageReference} onAsk={onAskForeman} label={tr(locale, "@向厂长提要求")} />}{active?.desktop ? <DesktopIcon/> : <MonitorIcon/>}<h1>{authorizationId ? tr(locale, "MAO Machine浏览 · 授权页面") : tr(locale, "Machine浏览")}</h1></header>
     {!authorizationId && status && !desktopReady && status.state!=="ready" && <section className="panel"><BrowserSettingControl connection={connection}/></section>}
     {authorizationId && !status && !network && <div className="browser-empty" role="status">{tr(locale, "正在连接 MAO Machine浏览…")}</div>}
     {authorizationId && <div className="browser-auth-strip">

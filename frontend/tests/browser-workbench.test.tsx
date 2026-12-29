@@ -54,7 +54,8 @@ test("Machine browse exposes a page-level Foreman reference before the page icon
   const source = readFileSync(join(import.meta.dir, "../src/components/BrowserWorkbench.tsx"), "utf8");
   const reference = source.indexOf("<AskForemanButton compact reference={pageReference}");
   const icon = source.indexOf("<MonitorIcon/>", reference);
-  expect(source).toContain('kind: active.desktop ? "crossdesk" : "browser_page"');
+  expect(source).toContain('kind: "machine"');
+  expect(source).not.toContain('kind: active.desktop ? "crossdesk" : "browser_page"');
   expect(source).toContain("<DesktopIcon/>");
   expect(reference).toBeGreaterThan(-1);
   expect(icon).toBeGreaterThan(reference);

@@ -140,6 +140,7 @@
 | `backend/tests/async-db.test.ts` | Promise-only AsyncBusinessStore 的业务系统、项目、业务单元、物料、Run、密钥申请、对话、Foreman 队列和事件事务。覆盖厂长开单的可信来源、终态事件绑定和两个连接恢复同一封结果 |
 | `backend/tests/secret-validator.test.ts` | 两个入口按领取与失败代次重试厂长消息，项目密钥首次提交的多入口竞争、撤销、回滚、Vault 回读、验证摘要、失败重开与成功后请求可用 |
 | `backend/tests/crossdesk-local.test.ts` | 桌面组件按需获取、签名和缓存、工作台交接、旧代次拒绝、显示器 surface 的代次与输入租约、显示器排除后的能力边界。Windows 可选 MAO_CROSSDESK_TEST_HOST 和 MAO_CROSSDESK_TEST_WINDOW 运行 fork 实际 IPC 验收。再指定 MAO_MCU_TEST_MODULE、MAO_MCU_TEST_LIBRARY 和 MAO_MCU_TEST_ORT 验证模型、控件和单次获准输入。MAO_CROSSDESK_PREFLIGHT_HOST 指向发行构建，验证离线体检。设置 MAO_CROSSDESK_CANDIDATE_MANIFEST 后用临时测试签名验证本地候选的完整安装 |
+| `backend/tests/browser-socket-rate.test.ts` | Machine浏览桌面投影在观看、Agent 操作和人工接管之间的帧率选择，人工接管目标 60 FPS，交还后回到低采样率 |
 | `backend/tests/capability-registry.test.ts` | reviewed cluster projection 的 Machine capability registry 校验，拒绝把 relay、应用或生命周期令牌混入 source manifest |
 | `backend/tests/cluster-capability.test.ts` | 集群能力投影的本地 AsyncStateDatabase 注册、心跳、租约 fencing、撤销事件与受保护目录 API |
 | `backend/tests/cluster-capability-resolver.test.ts` | registry-backed resolver 的本地双节点 relay、工具/资源/提示词目录、写租约、Machine metadata mismatch、撤销和生命周期 guard |
@@ -453,7 +454,7 @@
 
 `frontend/tests/api-network.test.ts` 检查 API 和事件流的网络异常本地化为本地服务提示、取消请求保持原语义，并报告离线状态。`frontend/tests/connection-status.test.ts` 检查看板使用实时连接状态，以及首屏和事件流失败时的离线映射。
 
-该测试还检查 Machine浏览页面的页面级 `@` 位于页面图标左侧、CrossDesk 页面引用类型、Operator 终端页面结构和 Agent 创建页面的用户关闭按钮禁用语义。`backend/tests/async-server.test.ts#async web active Operator pages expose only running Operators` 检查只投影当前运行中的 Operator。
+该测试还检查 Machine浏览页面的页面级 `@` 位于页面图标左侧、浏览器和桌面页签共用 `machine` 页面引用、Operator 终端页面结构和 Agent 创建页面的用户关闭按钮禁用语义。`backend/tests/browser-socket-rate.test.ts` 检查桌面观看与人工接管分别使用低采样率和 60 FPS。`backend/tests/async-server.test.ts#async web active Operator pages expose only running Operators` 检查只投影当前运行中的 Operator。
 
 `backend/tests/foreman-plan-turn.test.ts` 检查网页日志投影会移除 Operator 原始 metadata、凭据和思考内容。Operator 页面读取 `/api/v1/.../work-log` 的安全投影，不在 Machine浏览页下方附加全局轨迹面板。
 

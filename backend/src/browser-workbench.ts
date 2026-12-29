@@ -569,7 +569,7 @@ export class BrowserWorkbench {
             throw new FactoryError("CROSSDESK_DISPLAY_REVISION_STALE", desktopEnableMessages.CROSSDESK_DISPLAY_REVISION_STALE);
           });
           } catch (error) {
-            return json({ ...desktopEnableError(error), displayKey:payload.key, displayRevision:payload.revision,
+            return json({ ...desktopEnableError(error, "set_display_excluded"), displayKey:payload.key, displayRevision:payload.revision,
               desiredExcluded:payload.excluded, desktop:this.options.desktop?.status() ?? "off" }, 409);
           }
       }

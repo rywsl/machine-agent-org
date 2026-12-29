@@ -194,7 +194,7 @@ test("desktop display exclusion updates require the current revision", async () 
 test("desktop display policy stays excluded when the Host surface cannot start", async () => {
   const f = fixture();
   const desktop = Object.assign(displayDesktop({revision:"display-rev-host-failure",displays:[{key:"display-main",label:"主显示器",kind:"physical",width:1920,height:1080}]}), {
-    setDisplayExcluded: async () => { throw new FactoryError("CROSSDESK_UNAVAILABLE", "surface failed"); },
+    setDisplayExcluded: async () => { throw new FactoryError("CROSSDESK_UNAVAILABLE", "surface failed", {hostError:"display_unavailable"}); },
   });
   const hub = new DesktopSharingHub(); hub.add({id:"local",desktop});
   const workbench = new BrowserWorkbench(f.chrome,f.store,f.vault,()=>{}, {localTest:true,desktop:hub});
@@ -206,7 +206,8 @@ test("desktop display policy stays excluded when the Host surface cannot start",
       method:"POST",headers:{origin,"content-type":"application/json"},body:JSON.stringify({revision,key:"display-main",excluded:false}),
     }),access);
     expect(failed.status).toBe(409);
-    expect(await failed.json()).toMatchObject({displayKey:"display-main",displayRevision:revision,desiredExcluded:false});
+    expect(await failed.json()).toMatchObject({displayKey:"display-main",displayRevision:revision,desiredExcluded:false,
+      diagnostic:{operation:"set_display_excluded",hostError:"display_unavailable"}});
     const after = await workbench.handle(new Request(origin+"/api/v1/browser/desktop/displays",{headers:{origin}}),access);
     expect(await after.json()).toMatchObject({displays:[{key:"display-main",excluded:true}]});
   } finally { await workbench.close(); f.store.close(); }

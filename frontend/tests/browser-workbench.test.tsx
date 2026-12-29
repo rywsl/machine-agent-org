@@ -193,3 +193,17 @@ test("Operator workbench uses terminal tabs and page-level Foreman reference", (
   expect(source).toContain("<AskForemanButton compact reference={selectedReference}");
   expect(source).toContain("operator.status");
 });
+
+
+test("Machine browse keeps the new-tab action available with a desktop tab active", () => {
+  const source = readFileSync(join(import.meta.dir, "../src/components/BrowserWorkbench.tsx"), "utf8");
+  expect(source).not.toContain('{!active?.desktop && !authorizationId && <button className="browser-tab-add"');
+  expect(source).toContain('{!authorizationId && <button className="browser-tab-add"');
+});
+
+test("desktop and browser tabs use the same viewport surface", () => {
+  const source = readFileSync(join(import.meta.dir, "../src/components/BrowserWorkbench.tsx"), "utf8");
+  expect(source).toContain("{active && activePath ? <BrowserViewport");
+  expect(source).toContain("tab={active}");
+});
+

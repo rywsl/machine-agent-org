@@ -214,6 +214,35 @@ test("desktop group exposes independent tabs for every unexcluded display", asyn
   } finally { await group.disable(); }
 });
 
+test("desktop group attaches a surface with its own refreshed Host revision", async () => {
+  const inventory = {revision:"display-rev-owner",displays:[
+    {key:"display-virtual",label:"Virtual",kind:"virtual" as const,width:1920,height:1080},
+  ]};
+  let launches = 0;
+  const group = new LocalDesktopGroup({enable:async()=>"signed",disable(){}}, (_path, _sessionKey) => {
+    const revision = launches++ === 0 ? "display-rev-owner" : "display-rev-surface";
+    let epoch = 1;
+    return {
+      send: async (op,args = {}) => {
+        if (op === "bind" || op === "list_displays") return {ok:true,epoch,mode:"display_inventory",targetScope:"display",displayRevision:revision,displays:inventory.displays};
+        if (op === "select_display") {
+          if (args.displayRevision !== revision) throw new FactoryError("CROSSDESK_DISPLAY_REVISION_STALE", "surface revision required");
+          return {ok:true,epoch,targetScope:"display",displayKey:args.displayKey,displayRevision:revision};
+        }
+        if (op === "capture") return {ok:true,epoch,width:1,height:1,pixels:"AQIDBA==",frame:1,format:"bgrx32"};
+        throw new Error(`unexpected ${op}`);
+      },
+      exited:new Promise(()=>{}), close:async()=>{},
+    };
+  });
+  group.setRuntimeLifecycleHook(async()=>{});
+  try {
+    await group.enable();
+    await group.setDisplayExcluded("display-virtual",false,inventory.revision);
+    expect(group.tabs()).toHaveLength(1);
+  } finally { await group.disable(); }
+});
+
 test("desktop group and hub retire tabs when the host removes a display", async () => {
   let inventory = {revision:"display-rev-topology-1",displays:[
     {key:"display-main",label:"主显示器",kind:"physical" as const,width:1920,height:1080},

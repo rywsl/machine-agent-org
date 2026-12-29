@@ -100,6 +100,24 @@ test("desktop display cards render read-only preview URLs with an icon fallback"
   expect(source).toContain("<DesktopIcon/>");
 });
 
+test("desktop display permissions hide physical displays until explicitly revealed", () => {
+  const source = readFileSync(join(import.meta.dir, "../src/components/BrowserWorkbench.tsx"), "utf8");
+  const styles = readFileSync(join(import.meta.dir, "../src/components/browser-workbench.css"), "utf8");
+  expect(source).toContain("const [showPhysicalDisplays,setShowPhysicalDisplays] = useState(false);");
+  expect(source).toContain('displays.filter(item => item.kind !== "physical")');
+  expect(source).toContain('tr(locale,showPhysicalDisplays ? "隐藏物理显示器" : "显示物理显示器")');
+  expect(source).toContain('aria-pressed={showPhysicalDisplays}');
+  expect(source).toContain('tr(locale,"物理显示器默认隐藏，点击显示物理显示器后查看")');
+  expect(styles).toContain(".desktop-display-physical-toggle");
+});
+
+test("desktop display authorization refreshes once after a stale revision", () => {
+  const source = readFileSync(join(import.meta.dir, "../src/components/BrowserWorkbench.tsx"), "utf8");
+  expect(source).toContain('payload?.code !== "CROSSDESK_DISPLAY_REVISION_STALE"');
+  expect(source).toContain("const nextRevision = typeof payload?.revision === \"string\"");
+  expect(source).toContain("for (let attempt = 0; attempt < 2; attempt++)");
+});
+
 test("Machine browse keeps display management out of the desktop preview", () => {
   const source = readFileSync(join(import.meta.dir, "../src/components/BrowserWorkbench.tsx"), "utf8");
   expect(source).not.toContain('const showDesktopManager = !authorizationId && !!status?.desktop;');

@@ -76,10 +76,12 @@ function DesktopSetting({connection}:{connection:ReturnType<typeof useWorkbench>
   const [displayRevision,setDisplayRevision] = useState<string>();
   const [selectedDisplay,setSelectedDisplay] = useState<string>();
   const [canCreateVirtualDisplay,setCanCreateVirtualDisplay] = useState(false);
+  const [showPhysicalDisplays,setShowPhysicalDisplays] = useState(false);
   const [previewTick,setPreviewTick] = useState(0);
   const [failedPreviews,setFailedPreviews] = useState<Set<string>>(() => new Set());
   const state = connection.status?.desktop;
   const enabled = state === "watch" || state === "paused" || state === "connecting";
+  const visibleDisplays = showPhysicalDisplays ? displays : displays.filter(item => item.kind !== "physical");
   const loadDisplays = useCallback(async () => {
     try {
       const value = await api<{revision:string; displays:DesktopDisplay[]; canCreateVirtualDisplay?:boolean}>("/api/v1/browser/desktop/displays");
@@ -93,6 +95,10 @@ function DesktopSetting({connection}:{connection:ReturnType<typeof useWorkbench>
     if (state === "watch" || state === "paused") void loadDisplays();
   }, [state,loadDisplays]);
   useEffect(() => {
+    if (selectedDisplay && visibleDisplays.some(item => item.key === selectedDisplay)) return;
+    setSelectedDisplay(visibleDisplays[0]?.key);
+  }, [displays,showPhysicalDisplays,selectedDisplay]);
+  useEffect(() => {
     if (!enabled || !selectedDisplay) return;
     const timer = window.setInterval(() => setPreviewTick(Date.now()), 500);
     return () => window.clearInterval(timer);
@@ -103,7 +109,9 @@ function DesktopSetting({connection}:{connection:ReturnType<typeof useWorkbench>
     try {
       await api("/api/v1/browser/desktop",{method:"POST", headers:{"Content-Type":"application/json"},
         body: JSON.stringify({enabled:next})});
-      if (next) await loadDisplays(); else { setDisplays([]); setDisplayRevision(undefined); setSelectedDisplay(undefined); }
+      if (next) await loadDisplays(); else {
+        setDisplays([]); setDisplayRevision(undefined); setSelectedDisplay(undefined); setShowPhysicalDisplays(false);
+      }
     } catch (error) { setFailure(desktopFailure(error,locale)); }
     finally { setBusy(false); }
   };
@@ -111,12 +119,29 @@ function DesktopSetting({connection}:{connection:ReturnType<typeof useWorkbench>
     setBusy(true);
     setFailure(undefined);
     try {
-      const value = await api<{revision:string; displays:DesktopDisplay[]}>("/api/v1/browser/desktop/exclusions",{
-        method:"POST", headers:{"Content-Type":"application/json"},
-        body:JSON.stringify({revision:displayRevision,key:display.key,excluded:!display.excluded}),
-      });
-      setDisplays(Array.isArray(value.displays) ? value.displays : displays.map(item => item.key === display.key ? {...item,excluded:!item.excluded} : item));
-      setDisplayRevision(typeof value.revision === "string" && value.revision.length > 0 ? value.revision : displayRevision);
+      const desiredExcluded = !display.excluded;
+      let revision = displayRevision;
+      for (let attempt = 0; attempt < 2; attempt++) {
+        try {
+          const value = await api<{revision:string; displays:DesktopDisplay[]}>("/api/v1/browser/desktop/exclusions",{
+            method:"POST", headers:{"Content-Type":"application/json"},
+            body:JSON.stringify({revision,key:display.key,excluded:desiredExcluded}),
+          });
+          setDisplays(Array.isArray(value.displays) ? value.displays : []);
+          setDisplayRevision(typeof value.revision === "string" && value.revision.length > 0 ? value.revision : revision);
+          return;
+        } catch (error) {
+          const payload = error instanceof ApiError && error.payload && typeof error.payload === "object" && !Array.isArray(error.payload)
+            ? error.payload as Record<string, unknown> : undefined;
+          const nextRevision = typeof payload?.revision === "string" && payload.revision.length > 0 ? payload.revision : undefined;
+          const nextDisplays = Array.isArray(payload?.displays) ? payload.displays as DesktopDisplay[] : undefined;
+          if (attempt !== 0 || payload?.code !== "CROSSDESK_DISPLAY_REVISION_STALE" || !nextRevision
+            || !nextDisplays?.some(item => item && item.key === display.key)) throw error;
+          setDisplays(nextDisplays);
+          setDisplayRevision(nextRevision);
+          revision = nextRevision;
+        }
+      }
     } catch (error) { setFailure(desktopFailure(error,locale)); }
     finally { setBusy(false); }
   };
@@ -159,12 +184,13 @@ function DesktopSetting({connection}:{connection:ReturnType<typeof useWorkbench>
   };
   if (!state) return null;
   const currentFailure = failure || (state === "failed" ? {message:tr(locale,"桌面连接未完成，请检查本机授权和组件来源")} : undefined);
-  const selected = displays.find(item => item.key === selectedDisplay);
+  const selected = visibleDisplays.find(item => item.key === selectedDisplay);
   const liveSelected = selected && selected.previewUrl ? {
     ...selected,
     previewUrl: `${selected.previewUrl}${selected.previewUrl.includes("?") ? "&" : "?"}frame=${previewTick}`,
   } : selected;
   const markPreviewFailed = (key:string) => setFailedPreviews(current => current.has(key) ? current : new Set(current).add(key));
+  const physicalDisplayCount = displays.filter(item => item.kind === "physical").length;
   return <div className="desktop-setting">
     <div className="browser-setting">
       <span className="browser-setting-icon"><DesktopIcon/></span>
@@ -182,12 +208,16 @@ function DesktopSetting({connection}:{connection:ReturnType<typeof useWorkbench>
     </div>
     {enabled && <section className="desktop-display-permissions" aria-label={tr(locale,"MCU 可用显示器") }>
       <div className="desktop-display-heading"><div><strong>{tr(locale,"MCU 可用显示器")}</strong><small>{tr(locale,"MAO Web 仍可预览所有显示器。只有允许 MCU 使用的显示器，才会作为独立 desktop surface 提供给 Agent。")}</small></div>
-        {canCreateVirtualDisplay && <button type="button" className="secondary-button desktop-display-create" disabled={busy} onClick={()=>void createVirtualDisplay()}>{tr(locale,"创建虚拟显示器")}</button>}
-        <span className="desktop-display-count">{tr(locale,"MCU 可用 {0}/{1}", displays.filter(item=>!item.excluded).length, displays.length)}</span></div>
-      {!displays.length ? <div className="desktop-display-empty" role="status">{tr(locale,"正在发现显示器，或当前没有可用显示器")}</div> :
+        <div className="desktop-display-heading-actions">
+          {canCreateVirtualDisplay && <button type="button" className="secondary-button desktop-display-create" disabled={busy} onClick={()=>void createVirtualDisplay()}>{tr(locale,"创建虚拟显示器")}</button>}
+          {physicalDisplayCount > 0 && <button type="button" className="desktop-display-physical-toggle" disabled={busy}
+            aria-pressed={showPhysicalDisplays} onClick={()=>setShowPhysicalDisplays(value => !value)}>{tr(locale,showPhysicalDisplays ? "隐藏物理显示器" : "显示物理显示器")}</button>}
+          <span className="desktop-display-count">{tr(locale,"MCU 可用 {0}/{1}", displays.filter(item=>!item.excluded).length, displays.length)}</span>
+        </div></div>
+      {!displays.length ? <div className="desktop-display-empty" role="status">{tr(locale,"正在发现显示器，或当前没有可用显示器")}</div> : !visibleDisplays.length ? <div className="desktop-display-empty" role="status">{tr(locale,"物理显示器默认隐藏，点击显示物理显示器后查看")}</div> :
         <div className="desktop-display-layout">
           <div className="desktop-display-cards">
-            {displays.map(display => <button type="button" key={display.key} className="desktop-display-card" data-selected={selectedDisplay===display.key}
+            {visibleDisplays.map(display => <button type="button" key={display.key} className="desktop-display-card" data-selected={selectedDisplay===display.key}
               onClick={()=>setSelectedDisplay(display.key)} disabled={busy}>
               <span className="desktop-display-thumb"><DisplayPreview display={display} broken={failedPreviews.has(display.key)} onError={()=>markPreviewFailed(display.key)}/></span>
               <span className="desktop-display-card-copy"><b>{display.label}</b><small>{display.kind === "virtual" ? tr(locale,"虚拟显示器") : tr(locale,"物理显示器")}{display.width && display.height ? ` · ${display.width}×${display.height}` : ""}</small></span>

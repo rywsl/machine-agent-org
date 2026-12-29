@@ -193,7 +193,10 @@ button.browser-switch:hover:enabled { box-shadow: var(--control-ring); }
 .desktop-display-heading { display:flex; align-items:flex-start; justify-content:space-between; gap:12px; margin-bottom:12px; }
 .desktop-display-heading strong,.desktop-display-heading small { display:block; }
 .desktop-display-heading small { margin-top:4px; color:var(--text-secondary); line-height:1.45; }
+.desktop-display-heading-actions { display:flex; align-items:center; justify-content:flex-end; flex-wrap:wrap; gap:8px; flex:none; }
 .desktop-display-create { flex:none; min-height:32px; white-space:nowrap; }
+.desktop-display-physical-toggle { flex:none; border:0; padding:4px 2px; background:transparent; color:var(--text-secondary); font-size:11px; opacity:.72; white-space:nowrap; }
+.desktop-display-physical-toggle:hover:enabled,.desktop-display-physical-toggle[aria-pressed=true] { color:var(--text-primary); opacity:1; text-decoration:underline; }
 .desktop-display-count { flex:none; padding:4px 9px; border-radius:999px; background:var(--bg-active); color:var(--text-secondary); font-size:12px; white-space:nowrap; }
 .desktop-display-layout { display:grid; grid-template-columns:minmax(0,1fr) minmax(220px,.85fr); gap:12px; }
 .desktop-display-cards { display:grid; gap:8px; min-width:0; }

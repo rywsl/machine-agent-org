@@ -94,6 +94,8 @@ export type DesktopControl = {
   setDisplayExcluded?(key:string, excluded:boolean, revision:string):Promise<DesktopDisplayInventory>;
   /** Create a Host-owned virtual display and return the refreshed inventory. */
   createVirtualDisplay?(width:number, height:number):Promise<DesktopDisplayInventory>;
+  /** Destroy one Host-owned virtual display and return the refreshed inventory. */
+  destroyVirtualDisplay?(key:string, revision:string):Promise<DesktopDisplayInventory>;
   /** Report whether this local Host can create a virtual display. */
   supportsVirtualDisplay?():boolean;
   /** Reconcile all independent local surfaces with the persisted exclusion set. */
@@ -719,6 +721,26 @@ export class LocalDesktop {
     });
   }
 
+  destroyVirtualDisplay(key:string, revision:string):Promise<DesktopDisplayInventory> {
+    return this.serial(async () => {
+      const inventory = this.displayInventory ?? await this.refreshDisplays();
+      if (inventory.revision !== revision) throw new FactoryError("CROSSDESK_DISPLAY_REVISION_STALE", "显示器列表已变化，请刷新显示器权限后重试");
+      const display = inventory.displays.find(item => item.key === key);
+      if (!display) throw new FactoryError("CROSSDESK_DISPLAY_NOT_FOUND", "显示器已不可用，请刷新显示器权限后重试");
+      if (display.kind !== "virtual") throw new FactoryError("CROSSDESK_VIRTUAL_DISPLAY_REQUIRED", "只能关闭虚拟显示器");
+      const reply = await this.send("destroy_virtual_display", {displayKey:key,displayRevision:revision});
+      const refreshed = displayInventory(reply);
+      this.displayInventory = refreshed;
+      if (this.displayKey === key && !refreshed.displays.some(item => item.key === key)) {
+        this.displayKey = undefined;
+        this.displayLabel = undefined;
+        this.last = undefined;
+        this.changed();
+      }
+      return refreshed;
+    });
+  }
+
   private async read(structure=false) {
     if (!this.displayKey) throw new FactoryError("CROSSDESK_DISPLAY_NOT_FOUND", "尚未附加可用显示器");
     const {width,height,pixels,frame,format,elements} = await this.send("capture",structure?{structure:true,checkboxes:true}:{});
@@ -920,6 +942,19 @@ export class LocalDesktopGroup implements DesktopControl {
 
   createVirtualDisplay(width:number, height:number) { return this.inventoryOwner.createVirtualDisplay(width,height); }
 
+  async destroyVirtualDisplay(key:string, revision:string):Promise<DesktopDisplayInventory> {
+    return this.serial(async () => {
+      const inventory = await this.inventoryOwner.displays();
+      if (inventory.revision !== revision) throw new FactoryError("CROSSDESK_DISPLAY_REVISION_STALE", "显示器列表已变化，请刷新显示器权限后重试");
+      const display = inventory.displays.find(item => item.key === key);
+      if (!display) throw new FactoryError("CROSSDESK_DISPLAY_NOT_FOUND", "显示器已不可用，请刷新显示器权限后重试");
+      if (display.kind !== "virtual") throw new FactoryError("CROSSDESK_VIRTUAL_DISPLAY_REQUIRED", "只能关闭虚拟显示器");
+      await this.removeSurface(key, true);
+      if (!this.inventoryOwner.destroyVirtualDisplay) throw new Error("本机不支持关闭虚拟显示器");
+      return this.inventoryOwner.destroyVirtualDisplay(key, revision);
+    });
+  }
+
   private async removeSurface(key:string, failed = false) {
     const surface = this.surfaces.get(key);
     if (!surface) return false;
@@ -956,7 +991,14 @@ export class LocalDesktopGroup implements DesktopControl {
     surface.onChange(() => this.changed());
     await surface.enable();
     try {
-      await surface.setDisplayExcluded(key,false,revision);
+      // The independent Host may observe a fresh topology revision while it
+      // starts. Resolve the same opaque key in that Host and use its revision
+      // for the attach, instead of replaying the inventory owner's revision
+      // into a separate process.
+      const surfaceInventory = await surface.displays();
+      if (!surfaceInventory.displays.some(item => item.key === key))
+        throw new FactoryError("CROSSDESK_DISPLAY_NOT_FOUND", "显示器已不可用，请刷新显示器权限后重试");
+      await surface.setDisplayExcluded(key,false,surfaceInventory.revision);
     } catch (error) {
       await surface.disable(true).catch(() => undefined);
       throw error;

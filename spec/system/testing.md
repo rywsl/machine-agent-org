@@ -139,7 +139,7 @@
 | `backend/tests/storage-bun-sql.test.ts` | Bun 原生 SQLite/PostgreSQL/MySQL 连接池、Promise-only 异步数据库边界、异步事务、占位符转换、MySQL 保留标识符转义、迁移、provider fail-closed，以及异步工厂不构造同步 CLI SQL provider 的静态门禁 |
 | `backend/tests/async-db.test.ts` | Promise-only AsyncBusinessStore 的业务系统、项目、业务单元、物料、Run、密钥申请、对话、Foreman 队列和事件事务。覆盖厂长开单的可信来源、终态事件绑定和两个连接恢复同一封结果 |
 | `backend/tests/secret-validator.test.ts` | 两个入口按领取与失败代次重试厂长消息，项目密钥首次提交的多入口竞争、撤销、回滚、Vault 回读、验证摘要、失败重开与成功后请求可用 |
-| `backend/tests/crossdesk-local.test.ts` | 桌面组件按需获取、签名和缓存、工作台交接、旧代次拒绝、显示器 surface 的代次与输入租约、显示器排除后的能力边界。Windows 可选 MAO_CROSSDESK_TEST_HOST 和 MAO_CROSSDESK_TEST_WINDOW 运行 fork 实际 IPC 验收。再指定 MAO_MCU_TEST_MODULE、MAO_MCU_TEST_LIBRARY 和 MAO_MCU_TEST_ORT 验证模型、控件和单次获准输入。MAO_CROSSDESK_PREFLIGHT_HOST 指向发行构建，验证离线体检。设置 MAO_CROSSDESK_CANDIDATE_MANIFEST 后用临时测试签名验证本地候选的完整安装 |
+| `backend/tests/crossdesk-local.test.ts` | 桌面组件按需获取、签名和缓存、工作台交接、旧代次拒绝、显示器 surface 的代次与输入租约、显示器排除后的能力边界、虚拟显示器关闭。Windows 可选 MAO_CROSSDESK_TEST_HOST 和 MAO_CROSSDESK_TEST_WINDOW 运行 fork 实际 IPC 验收。再指定 MAO_MCU_TEST_MODULE、MAO_MCU_TEST_LIBRARY 和 MAO_MCU_TEST_ORT 验证模型、控件和单次获准输入。MAO_CROSSDESK_PREFLIGHT_HOST 指向发行构建，验证离线体检。设置 MAO_CROSSDESK_CANDIDATE_MANIFEST 后用临时测试签名验证本地候选的完整安装 |
 | `backend/tests/browser-socket-rate.test.ts` | Machine浏览桌面投影在观看、Agent 操作和人工接管之间的帧率选择，人工接管目标 60 FPS，交还后回到低采样率 |
 | `backend/tests/server-startup-latency.test.ts` | Machine 网关恢复较慢时，静态页面、Web bootstrap 和浏览器 socket ticket 仍可先响应，不把 MAO 外壳阻塞在网关恢复之后 |
 | `backend/tests/machine-gateway-routing.test.ts` | 同步和异步服务器对 Machine 发布路径、管理路径、readyz 与 Web/浏览器路径采用正确的网关等待边界 |
@@ -351,7 +351,7 @@
 | `backend/tests/machine-web-runtime.test.ts` | 同步和异步管理入口、申请所属业务隔离。设置 `MAO_TEST_WEB_RUNTIME=1` 后以真实 OCI Containerfile 验证健康切换、失败保留旧服务、进程重启与 Git 版本回滚。 |
 | `backend/tests/machine-watchdog-fallback.test.ts` | 监管器配置/运行生命周期的 failure、timeout 安全兜底、证据记录以及 epoch/generation 过期调用的幂等围栏。 |
 | `backend/tests/browser-captcha.test.ts` | 验证码模式与轮播排除、推荐策略、扫描脱敏、截图坐标空间与局部 CAPTCHA 附件绑定 |
-| `backend/tests/browser-authorization.test.ts` | 浏览器验证页与可见登录标识、登录弹窗和后台恢复、OAuth PKCE 状态和授权码幂等、设备码退避及 Vault 凭据边界；桌面启用失败返回受限错误码和当前状态；无头验收自动用真实 Chrome 验证整页登录跳转后延迟账号标记仍自动确认授权 |
+| `backend/tests/browser-authorization.test.ts` | 浏览器验证页与可见登录标识、登录弹窗和后台恢复、OAuth PKCE 状态和授权码幂等、设备码退避及 Vault 凭据边界；桌面启用失败返回受限错误码和当前状态；显示器默认排除、虚拟显示器创建/授权/关闭及物理显示器关闭拒绝；无头验收自动用真实 Chrome 验证整页登录跳转后延迟账号标记仍自动确认授权 |
 | `backend/tests/portable-sanitizer.test.ts` | CLI 分享包及其他继续调用通用脱敏规则的路径，覆盖提示词、嵌套配置、本地路径、URL 凭据和跨读取边界密钥 |
 | `backend/tests/changesets.test.ts` | ChangeSet 受理、Git 候选、MRL 风险、合同验证和影子运行 |
 | `backend/tests/foreman-sources.test.ts` | 厂长接入项目时加载已授权来源，遮蔽凭据并在取消后释放挂载 |

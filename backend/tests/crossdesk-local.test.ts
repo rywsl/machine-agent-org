@@ -148,6 +148,28 @@ test("desktop binds an opaque display inventory and attaches one display without
   } finally { await desktop.disable(); }
 });
 
+test("desktop destroys a virtual display through the opaque Host command", async () => {
+  const inventory = {revision:"display-rev-virtual",displays:[
+    {key:"display-virtual",label:"Virtual",kind:"virtual" as const,width:1920,height:1080},
+  ]};
+  const operations: string[] = [];
+  const desktop = new LocalDesktop({enable:async()=>"signed",disable(){}}, () => ({
+    send: async (op,args = {}) => {
+      operations.push(op);
+      if (op === "bind" || op === "list_displays") return {ok:true,epoch:1,mode:"display_inventory",targetScope:"display",displayRevision:inventory.revision,displays:inventory.displays};
+      if (op === "destroy_virtual_display") return {ok:true,epoch:1,mode:"display_inventory",targetScope:"display",displayRevision:"display-rev-empty",displays:[],displayKey:args.displayKey};
+      throw new Error(`unexpected ${op}`);
+    },
+    exited:new Promise(()=>{}), close:async()=>{},
+  }));
+  desktop.setRuntimeLifecycleHook(async()=>{});
+  try {
+    await desktop.enable();
+    await expect(desktop.destroyVirtualDisplay("display-virtual",inventory.revision)).resolves.toEqual({revision:"display-rev-empty",displays:[]});
+    expect(operations).toEqual(["bind","destroy_virtual_display"]);
+  } finally { await desktop.disable(); }
+});
+
 test("desktop group exposes independent tabs for every unexcluded display", async () => {
   const inventory = {revision:"display-rev-2",displays:[
     {key:"display-main",label:"主显示器",kind:"physical" as const,width:1920,height:1080},

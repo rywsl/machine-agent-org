@@ -100,6 +100,14 @@ test("desktop display cards render read-only preview URLs with an icon fallback"
   expect(source).toContain("<DesktopIcon/>");
 });
 
+test("virtual display cards expose a Web close action", () => {
+  const source = readFileSync(join(import.meta.dir, "../src/components/BrowserWorkbench.tsx"), "utf8");
+  expect(source).toContain("destroyVirtualDisplay");
+  expect(source).toContain("method:\"DELETE\"");
+  expect(source).toContain("关闭虚拟显示器");
+  expect(source).toContain("selected?.kind === \"virtual\"");
+});
+
 test("desktop display discovery reuses a shared inventory request and paints cached displays first", () => {
   const source = readFileSync(join(import.meta.dir, "../src/components/BrowserWorkbench.tsx"), "utf8");
   expect(source).toContain("type DisplayInventoryCache");

@@ -56,12 +56,18 @@ test("desktop sharing hub forwards local display capability operations", async (
     syncDisplayExclusions: async (excludedKeys:ReadonlySet<string>, revision:string) => { calls.push(`${revision}:${[...excludedKeys].join(",")}`); },
     supportsVirtualDisplay: () => true,
     createVirtualDisplay: async () => ({revision:"display-rev-virtual",displays:[...inventory.displays,{key:"display-virtual",label:"Virtual",kind:"virtual" as const,width:1920,height:1080}]}),
+    destroyVirtualDisplay: async (key:string, revision:string) => {
+      expect(key).toBe("display-virtual");
+      expect(revision).toBe("display-rev-virtual");
+      return {revision:"display-rev-empty",displays:[]} as const;
+    },
   });
   hub.add({id:"local",desktop:local});
   await expect(hub.displays()).resolves.toMatchObject({revision:"display-rev"});
   await expect(hub.previewDisplay("display-main","display-rev")).resolves.toMatchObject({displayKey:"display-main"});
   const created = await hub.createVirtualDisplay(1920,1080);
   expect(created.displays.some(item => item.key === "display-virtual" && item.kind === "virtual")).toBe(true);
+  await expect(hub.destroyVirtualDisplay("display-virtual","display-rev-virtual")).resolves.toEqual({revision:"display-rev-empty",displays:[]});
   await hub.syncDisplayExclusions(new Set(["display-main"]),"display-rev");
   expect(calls).toEqual(["display-rev:display-main"]);
   await hub.disable();

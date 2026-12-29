@@ -630,6 +630,41 @@ export class BrowserWorkbench {
           return json(await this.displayPolicy(url.origin, true));
         } catch (error) { return json({ ...desktopEnableError(error, "create_virtual_display"), desktop:this.options.desktop?.status() ?? "off" }, 409); }
       }
+      if (op === "desktop" && id === "virtual-displays" && sub && method === "DELETE") {
+        if (!access.admin || access.mailbox || !browserOrigin || this.stopped || !this.options.desktop?.destroyVirtualDisplay) return denied();
+        let displayKey: string;
+        try { displayKey = decodeURIComponent(sub); } catch { return json({error:"虚拟显示器参数无效"},400); }
+        const displayRevision = url.searchParams.get("revision");
+        if (!displayKey || displayKey.length > 192 || /[\r\n]/.test(displayKey) ||
+            !displayRevision || displayRevision.length > 256 || /[\r\n]/.test(displayRevision))
+          return json({error:"虚拟显示器参数无效"},400);
+        try {
+          return await this.serializeDisplayMutation(async () => {
+            let current = await this.displayPolicy(url.origin, true);
+            for (let attempt = 0; attempt < 2; attempt++) {
+              const display = current.displays.find(item => item.key === displayKey);
+              if (!display) return json({code:"CROSSDESK_DISPLAY_NOT_FOUND",error:desktopEnableMessages.CROSSDESK_DISPLAY_NOT_FOUND,
+                revision:current.revision,displays:current.displays},409);
+              if (display.kind !== "virtual") return json({code:"CROSSDESK_VIRTUAL_DISPLAY_REQUIRED",error:"只能关闭虚拟显示器",
+                revision:current.revision,displays:current.displays},400);
+              if (displayRevision !== current.revision) return json({code:"CROSSDESK_DISPLAY_REVISION_STALE",error:desktopEnableMessages.CROSSDESK_DISPLAY_REVISION_STALE,
+                revision:current.revision,displays:current.displays},409);
+              try {
+                await this.options.desktop.destroyVirtualDisplay(displayKey,current.revision);
+                this.invalidateDisplayInventoryCache();
+                return json(await this.displayPolicy(url.origin, true));
+              } catch (error) {
+                if (attempt !== 0 || !(error instanceof FactoryError) || error.code !== "CROSSDESK_DISPLAY_REVISION_STALE") throw error;
+                current = await this.displayPolicy(url.origin, true);
+              }
+            }
+            throw new FactoryError("CROSSDESK_DISPLAY_REVISION_STALE", desktopEnableMessages.CROSSDESK_DISPLAY_REVISION_STALE);
+          });
+        } catch (error) {
+          return json({ ...desktopEnableError(error, "destroy_virtual_display"), displayKey, displayRevision,
+            desktop:this.options.desktop?.status() ?? "off" }, 409);
+        }
+      }
       if (op === "status" && method === "GET") return json(this.status());
       if (op === "settings" && method === "POST") {
         const {enabled,showWorkbench} = await body();

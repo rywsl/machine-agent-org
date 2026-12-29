@@ -248,6 +248,21 @@ function DesktopSetting({connection}:{connection:ReturnType<typeof useWorkbench>
     } catch (error) { setFailure(desktopFailure(error,locale)); }
     finally { setBusy(false); }
   };
+  const destroyVirtualDisplay = async (display:DesktopDisplay) => {
+    if (display.kind !== "virtual" || !displayRevision) return;
+    setBusy(true);
+    setFailure(undefined);
+    try {
+      const value = await api<{revision:string; displays:DesktopDisplay[]}>(
+        `/api/v1/browser/desktop/virtual-displays/${encodeURIComponent(display.key)}?revision=${encodeURIComponent(displayRevision)}`,
+        {method:"DELETE"},
+      );
+      applyDisplayInventory(value);
+      setSelectedDisplay(current => current && value.displays.some(item => item.key === current)
+        ? current : value.displays.find(item => item.kind === "virtual")?.key ?? value.displays[0]?.key);
+    } catch (error) { setFailure(desktopFailure(error,locale)); }
+    finally { setBusy(false); }
+  };
   if (!state) return null;
   const currentFailure = failure || (state === "failed" ? {message:tr(locale,"桌面连接未完成，请检查本机授权和组件来源")} : undefined);
   const selected = visibleDisplays.find(item => item.key === selectedDisplay);
@@ -296,6 +311,8 @@ function DesktopSetting({connection}:{connection:ReturnType<typeof useWorkbench>
               <button type="button" className={selected.excluded ? "primary-button" : "secondary-button"} disabled={busy} onClick={()=>void updateExclusion(selected)}>
                 {selected.excluded ? tr(locale,"允许 MCU 使用") : tr(locale,"停止 MCU 使用")}
               </button></> : <div className="desktop-display-empty">{tr(locale,"选择一个显示器查看预览")}</div>}
+            {selected?.kind === "virtual" && <button type="button" className="secondary-button desktop-display-destroy" disabled={busy}
+              onClick={()=>void destroyVirtualDisplay(selected)}>{tr(locale,"关闭虚拟显示器")}</button>}
           </div>
         </div>}
     </section>}

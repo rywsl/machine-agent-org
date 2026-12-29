@@ -339,6 +339,39 @@ test("a newly created virtual display can be allowed for MCU", async () => {
   } finally { await workbench.close(); f.store.close(); }
 });
 
+test("a virtual display can be closed from the workbench and physical displays are rejected", async () => {
+  const f = fixture();
+  let inventory: DesktopDisplayInventory = {revision:"display-rev-close-1",displays:[
+    {key:"display-virtual",label:"CrossDesk Virtual",kind:"virtual",width:1920,height:1080},
+    {key:"display-main",label:"主显示器",kind:"physical",width:1920,height:1080},
+  ]};
+  let destroyed = 0;
+  const desktop = Object.assign(displayDesktop(inventory, false, true), {
+    displays: async () => inventory,
+    destroyVirtualDisplay: async (key:string, revision:string) => {
+      expect(key).toBe("display-virtual");
+      expect(revision).toBe(inventory.revision);
+      destroyed++;
+      inventory = {revision:"display-rev-close-2",displays:[inventory.displays[1]!]};
+      return inventory;
+    },
+  });
+  const hub = new DesktopSharingHub(); hub.add({id:"local",desktop});
+  const workbench = new BrowserWorkbench(f.chrome,f.store,f.vault,()=>{}, {localTest:true,desktop:hub});
+  const access: Parameters<BrowserWorkbench["handle"]>[1] = {admin:true,mailbox:false,canProject:()=>true};
+  try {
+    const listed = await workbench.handle(new Request(origin+"/api/v1/browser/desktop/displays",{headers:{origin}}),access);
+    const listedBody = await listed.json() as {revision:string;displays:Array<{key:string}>};
+    const closed = await workbench.handle(new Request(origin+"/api/v1/browser/desktop/virtual-displays/display-virtual?revision="+encodeURIComponent(listedBody.revision),{method:"DELETE",headers:{origin}}),access);
+    expect(closed.status).toBe(200);
+    expect(destroyed).toBe(1);
+    expect(await closed.json()).toMatchObject({revision:"display-rev-close-2",displays:[{key:"display-main",kind:"physical",excluded:true}]});
+    const physical = await workbench.handle(new Request(origin+"/api/v1/browser/desktop/virtual-displays/display-main?revision=display-rev-close-2",{method:"DELETE",headers:{origin}}),access);
+    expect(physical.status).toBe(400);
+    expect(destroyed).toBe(1);
+  } finally { await workbench.close(); f.store.close(); }
+});
+
 test("desktop display authorization retries once after a Host revision refresh", async () => {
   const f = fixture();
   let inventory: DesktopDisplayInventory = {revision:"display-rev-retry-1",displays:[

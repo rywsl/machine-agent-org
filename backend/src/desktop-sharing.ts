@@ -415,6 +415,12 @@ export class DesktopSharingHub implements DesktopControl {
     return local.desktop.createVirtualDisplay(width,height);
   }
 
+  async destroyVirtualDisplay(key:string, revision:string): Promise<DesktopDisplayInventory> {
+    const local = this.entries.get("local");
+    if (!local || !local.desktop.destroyVirtualDisplay) throw new Error("本机不支持关闭虚拟显示器");
+    return local.desktop.destroyVirtualDisplay(key,revision);
+  }
+
   supportsVirtualDisplay() {
     const local = this.entries.get("local");
     return local?.desktop.supportsVirtualDisplay?.() === true;

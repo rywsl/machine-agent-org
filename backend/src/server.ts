@@ -5723,15 +5723,24 @@ export function startServer(options: BackendAppOptions & { port?: number; hostna
       websocket: viewerWebSocket,
       async fetch(request, server) {
         if (draining) return new Response(null, {status:503, headers:{connection:"close"}});
-        if (clusterNodeApiPath.test(new URL(request.url).pathname)) return handleClusterNodeApi(request, clusterNodeRegistry, process.env, {
+        const path = new URL(request.url).pathname;
+        if (clusterNodeApiPath.test(path)) return handleClusterNodeApi(request, clusterNodeRegistry, process.env, {
           onNodeRevoked: (nodeId, reason) => syncClusterNodeFailure(nodeId, true, reason),
         });
-        if (new URL(request.url).pathname === "/api/v1/cluster/node" && request.method === "GET") return Response.json(publicClusterNodeRecord(nodeIdentity.record), { headers: { "cache-control": "no-store" } });
-        await gatewayReady;
-        if(new URL(request.url).pathname==="/readyz") await app.management.start();
+        if (path === "/api/v1/cluster/node" && request.method === "GET") return Response.json(publicClusterNodeRecord(nodeIdentity.record), { headers: { "cache-control": "no-store" } });
+        // Machine route recovery can scan many persisted Machines and may take
+        // seconds. It must not hold the application shell, bootstrap, or the
+        // browser workbench socket behind that recovery pass. Published Machine
+        // traffic and management endpoints still wait for the gateway to be
+        // ready so they cannot race route installation.
+        const waitsForGateway = path === "/readyz" || path.startsWith(nodePath)
+          || machineWebApiPath.test(path)
+          || !(path === "/" || path.startsWith("/assets/") || path.startsWith("/api/")
+            || path === "/favicon.svg" || path === "/favicon.ico");
+        if (waitsForGateway) await gatewayReady;
+        if (path === "/readyz") await app.management.start();
         const proxied = await app.machineWeb.gateway.handleManagement(request,server);
         if (proxied.matched) return proxied.response;
-        const path = new URL(request.url).pathname;
         if (path === nodePath+"socket") return app.management.upgrade(request,server);
         if (path.startsWith(nodePath)) return app.management.node(request,()=>server.timeout(request,0));
         if (a2aPublicRoute(path) || a2aAdminRoute(path)) server.timeout(request,45);

@@ -77,6 +77,7 @@ export class BrowserWorkbench {
   private showWorkbench = true;
   private workbenchProjection = new AbortController();
   private settingsWrites = Promise.resolve();
+  private displayMutationWrites = Promise.resolve();
   constructor(private chrome: ManagedBrowser, private store: Store, private secret: SecretProvider, dispatch: (id:string)=>void,
     private options: {localTest?:boolean; publicOrigin?:string; desktop?:DesktopControl; desktopReady?:()=>Promise<unknown>; desktopAutoStart?:boolean} = {}) {
     this.auth = new BrowserAuthorizations(store,chrome,secret, async (spec,secretRequestId) => {
@@ -156,6 +157,11 @@ export class BrowserWorkbench {
     this.settingsWrites = update.then(() => undefined, () => undefined);
     return update;
   }
+  private serializeDisplayMutation<T>(work: () => Promise<T>): Promise<T> {
+    const next = this.displayMutationWrites.catch(() => undefined).then(work);
+    this.displayMutationWrites = next.then(() => undefined, () => undefined);
+    return next;
+  }
   private async displayPolicy(origin: string): Promise<{revision:string; displays:Array<DesktopDisplay & {excluded:boolean}>; canCreateVirtualDisplay:boolean}> {
     const provider = this.options.desktop?.displays;
     if (!provider) throw new FactoryError("CROSSDESK_DISPLAY_UNAVAILABLE", "本机桌面未提供显示器能力");
@@ -189,7 +195,10 @@ export class BrowserWorkbench {
       await this.saveSettings({desktopExcludedDisplays:[...excluded].sort(), desktopDisplayKnownDisplays:[...known].sort(),
         desktopDisplayRevision:revision, desktopDisplayHostRevision:inventory.revision}, origin);
     }
-    if (this.options.desktop?.syncDisplayExclusions) {
+    const allowedCount = displays.filter(item => !excluded.has(item.key)).length;
+    const currentTabs = this.options.desktop?.tabs?.();
+    const surfaceStateNeedsSync = Array.isArray(currentTabs) && currentTabs.length !== allowedCount;
+    if (this.options.desktop?.syncDisplayExclusions && (changed || surfaceStateNeedsSync)) {
       await this.options.desktop.syncDisplayExclusions(new Set(excluded), revision);
     }
     const previewBase = this.options.desktop?.previewDisplay
@@ -524,20 +533,41 @@ export class BrowserWorkbench {
           return json({error:"显示器排除参数无效"},400);
         }
         try {
-          const current = await this.displayPolicy(url.origin);
-          if (payload.revision !== current.revision) return json({code:"CROSSDESK_DISPLAY_REVISION_STALE",error:desktopEnableMessages.CROSSDESK_DISPLAY_REVISION_STALE,revision:current.revision,displays:current.displays},409);
-          const display = current.displays.find(item => item.key === payload.key);
-          if (!display) return json({code:"CROSSDESK_DISPLAY_NOT_FOUND",error:desktopEnableMessages.CROSSDESK_DISPLAY_NOT_FOUND,revision:current.revision,displays:current.displays},409);
-          const saved = await this.store.getPlatformRecord("browser.workbench");
-          const excluded = new Set<string>(Array.isArray(saved?.value.desktopExcludedDisplays)
-            ? saved!.value.desktopExcludedDisplays.filter((key): key is string => typeof key === "string") : []);
-          if (payload.excluded) excluded.add(payload.key); else excluded.delete(payload.key);
-          if (this.options.desktop?.setDisplayExcluded) await this.options.desktop.setDisplayExcluded(payload.key, payload.excluded, current.revision);
-          // Apply the Host-side surface change before committing MAO policy.
-          // If a per-display surface cannot start, keep the display excluded so
-          // a failed retry never advertises an unavailable MCU capability.
-          const updated = await this.saveSettings({desktopExcludedDisplays:[...excluded].sort()}, url.origin);
-          return json({...current, displays:current.displays.map(item => item.key === payload.key ? {...item,excluded:payload.excluded} : item), ...updated});
+          return await this.serializeDisplayMutation(async () => {
+            let current = await this.displayPolicy(url.origin);
+            if (payload.revision !== current.revision) return json({code:"CROSSDESK_DISPLAY_REVISION_STALE",error:desktopEnableMessages.CROSSDESK_DISPLAY_REVISION_STALE,revision:current.revision,displays:current.displays},409);
+            let display = current.displays.find(item => item.key === payload.key);
+            if (!display) return json({code:"CROSSDESK_DISPLAY_NOT_FOUND",error:desktopEnableMessages.CROSSDESK_DISPLAY_NOT_FOUND,revision:current.revision,displays:current.displays},409);
+            for (let attempt = 0; attempt < 2; attempt++) {
+              try {
+                // Apply the Host-side surface change before committing MAO policy.
+                // If a per-display surface cannot start, keep the display excluded so
+                // a failed retry never advertises an unavailable MCU capability.
+                const applied = this.options.desktop?.setDisplayExcluded
+                  ? await this.options.desktop.setDisplayExcluded(payload.key, payload.excluded, current.revision)
+                  : undefined;
+                if (applied && applied.revision !== current.revision) {
+                  current = await this.displayPolicy(url.origin);
+                  display = current.displays.find(item => item.key === payload.key);
+                  if (!display) return json({code:"CROSSDESK_DISPLAY_NOT_FOUND",error:desktopEnableMessages.CROSSDESK_DISPLAY_NOT_FOUND,revision:current.revision,displays:current.displays},409);
+                }
+                const saved = await this.store.getPlatformRecord("browser.workbench");
+                const excluded = new Set<string>(Array.isArray(saved?.value.desktopExcludedDisplays)
+                  ? saved!.value.desktopExcludedDisplays.filter((key): key is string => typeof key === "string") : []);
+                if (payload.excluded) excluded.add(payload.key); else excluded.delete(payload.key);
+                const updated = await this.saveSettings({desktopExcludedDisplays:[...excluded].sort()}, url.origin);
+                return json({...current, displays:current.displays.map(item => item.key === payload.key ? {...item,excluded:payload.excluded} : item), ...updated});
+              } catch (error) {
+                if (attempt !== 0 || !(error instanceof FactoryError) || error.code !== "CROSSDESK_DISPLAY_REVISION_STALE") throw error;
+                // A virtual-display topology refresh can race the Host attach.
+                // Refresh once and retry against the new Host-owned revision.
+                current = await this.displayPolicy(url.origin);
+                display = current.displays.find(item => item.key === payload.key);
+                if (!display) return json({code:"CROSSDESK_DISPLAY_NOT_FOUND",error:desktopEnableMessages.CROSSDESK_DISPLAY_NOT_FOUND,revision:current.revision,displays:current.displays},409);
+              }
+            }
+            throw new FactoryError("CROSSDESK_DISPLAY_REVISION_STALE", desktopEnableMessages.CROSSDESK_DISPLAY_REVISION_STALE);
+          });
           } catch (error) {
             return json({ ...desktopEnableError(error), displayKey:payload.key, displayRevision:payload.revision,
               desiredExcluded:payload.excluded, desktop:this.options.desktop?.status() ?? "off" }, 409);

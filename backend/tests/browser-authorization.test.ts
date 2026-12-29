@@ -260,6 +260,78 @@ test("desktop virtual display creation refreshes inventory and keeps the new dis
   } finally { await workbench.close(); f.store.close(); }
 });
 
+test("a newly created virtual display can be allowed for MCU", async () => {
+  const f = fixture();
+  let inventory: DesktopDisplayInventory = {revision:"display-rev-virtual-allow-1",displays:[
+    {key:"display-main",label:"主显示器",kind:"physical",width:1920,height:1080},
+  ]};
+  const desktop = Object.assign(displayDesktop(inventory, false, true), {
+    displays: async () => inventory,
+    createVirtualDisplay: async (width:number,height:number) => {
+      inventory = {revision:"display-rev-virtual-allow-2",displays:[...inventory.displays,
+        {key:"display-virtual",label:"CrossDesk Virtual",kind:"virtual",width,height}]};
+      return inventory;
+    },
+    setDisplayExcluded: async (key:string, excluded:boolean, revision:string) => {
+      if (revision !== inventory.revision) throw new FactoryError("CROSSDESK_DISPLAY_REVISION_STALE", "stale");
+      if (!inventory.displays.some(item => item.key === key)) throw new FactoryError("CROSSDESK_DISPLAY_NOT_FOUND", "missing");
+      return inventory;
+    },
+  });
+  const hub = new DesktopSharingHub(); hub.add({id:"local",desktop});
+  const workbench = new BrowserWorkbench(f.chrome,f.store,f.vault,()=>{}, {localTest:true,desktop:hub});
+  const access: Parameters<BrowserWorkbench["handle"]>[1] = {admin:true,mailbox:false,canProject:()=>true};
+  try {
+    const created = await workbench.handle(new Request(origin+"/api/v1/browser/desktop/virtual-displays",{
+      method:"POST",headers:{origin,"content-type":"application/json"},body:JSON.stringify({width:1920,height:1080}),
+    }),access);
+    const createdBody = await created.json() as {revision:string;displays:Array<{key:string;excluded:boolean}>};
+    const virtual = createdBody.displays.find(item => item.key === "display-virtual");
+    expect(virtual?.excluded).toBe(true);
+    const allowed = await workbench.handle(new Request(origin+"/api/v1/browser/desktop/exclusions",{
+      method:"POST",headers:{origin,"content-type":"application/json"},body:JSON.stringify({revision:createdBody.revision,key:"display-virtual",excluded:false}),
+    }),access);
+    expect(allowed.status).toBe(200);
+    const allowedBody = await allowed.json() as {revision:string;displays:Array<{key:string;kind:string;excluded:boolean}>};
+    expect(allowedBody.revision).toBe("display-rev-virtual-allow-2");
+    expect(allowedBody.displays.find(item => item.key === "display-virtual")).toMatchObject({kind:"virtual",excluded:false});
+  } finally { await workbench.close(); f.store.close(); }
+});
+
+test("desktop display authorization retries once after a Host revision refresh", async () => {
+  const f = fixture();
+  let inventory: DesktopDisplayInventory = {revision:"display-rev-retry-1",displays:[
+    {key:"display-virtual",label:"CrossDesk Virtual",kind:"virtual",width:1920,height:1080},
+  ]};
+  let firstAttempt = true;
+  const desktop = Object.assign(displayDesktop(inventory), {
+    displays: async () => inventory,
+    setDisplayExcluded: async (key:string, excluded:boolean, revision:string) => {
+      if (firstAttempt) {
+        firstAttempt = false;
+        inventory = {...inventory,revision:"display-rev-retry-2"};
+        throw new FactoryError("CROSSDESK_DISPLAY_REVISION_STALE", "stale");
+      }
+      if (revision !== inventory.revision || !inventory.displays.some(item => item.key === key))
+        throw new FactoryError("CROSSDESK_DISPLAY_REVISION_STALE", "stale");
+      return inventory;
+    },
+  });
+  const hub = new DesktopSharingHub(); hub.add({id:"local",desktop});
+  const workbench = new BrowserWorkbench(f.chrome,f.store,f.vault,()=>{}, {localTest:true,desktop:hub});
+  const access: Parameters<BrowserWorkbench["handle"]>[1] = {admin:true,mailbox:false,canProject:()=>true};
+  try {
+    const listed = await workbench.handle(new Request(origin+"/api/v1/browser/desktop/displays"),access);
+    const revision = (await listed.json()).revision;
+    const allowed = await workbench.handle(new Request(origin+"/api/v1/browser/desktop/exclusions",{
+      method:"POST",headers:{origin,"content-type":"application/json"},body:JSON.stringify({revision,key:"display-virtual",excluded:false}),
+    }),access);
+    expect(allowed.status).toBe(200);
+    expect(await allowed.json()).toMatchObject({revision:"display-rev-retry-2",displays:[{key:"display-virtual",excluded:false}]});
+    expect(firstAttempt).toBe(false);
+  } finally { await workbench.close(); f.store.close(); }
+});
+
 test("desktop topology changes auto-exclude new displays and remove missing displays", async () => {
   const f = fixture();
   let inventory: DesktopDisplayInventory = {revision:"display-rev-topology-1",displays:[{key:"display-main",label:"主显示器",kind:"physical",width:1920,height:1080}]};

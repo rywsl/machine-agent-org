@@ -7,7 +7,7 @@ import { ManagedDatabase } from "./sqlite";
 
 export const crossDeskProtocol = "mao.crossdesk.local/1";
 export type HostRuntimeArtifact = {name:string; url:string; digest:string; size:number};
-export type McuBundle = {version:string; ortSha256:string; modelSha256:string; providers:string[]};
+export type McuBundle = {version:string; ortSha256:string; modelSha256:string; providers:readonly string[]};
 export type HostRelease = {
   component: "host" | "library"; platform: string; arch: string; version: string; source: string;
   protocol: string; digest: string; size: number;

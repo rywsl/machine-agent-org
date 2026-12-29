@@ -293,6 +293,38 @@ test("desktop group keeps a virtual display when its MCU surface exits", async (
   } finally { await group.disable(); }
 });
 
+test("desktop group detaches MCU use without destroying a virtual display", async () => {
+  let inventory = {revision:"display-rev-detach",displays:[
+    {key:"display-virtual",label:"Virtual",kind:"virtual" as const,width:1280,height:720},
+  ]};
+  const operations: string[] = [];
+  let launches = 0;
+  const group = new LocalDesktopGroup({enable:async()=>"signed",disable(){}}, () => {
+    const owner = launches++ === 0;
+    return {
+      send: async (op,args = {}) => {
+        operations.push(`${owner ? "owner" : "surface"}:${op}`);
+        if (op === "bind" || op === "list_displays") return {ok:true,epoch:1,mode:"display_inventory",targetScope:"display",displayRevision:inventory.revision,displays:inventory.displays};
+        if (op === "select_display") return {ok:true,epoch:1,targetScope:"display",displayKey:args.displayKey,displayRevision:args.displayRevision};
+        if (op === "pause") return {ok:true,epoch:1};
+        if (owner && op === "destroy_virtual_display") throw new Error("destroy should be explicit");
+        throw new Error(`unexpected ${op}`);
+      },
+      exited:new Promise(()=>{}), close:async()=>{},
+    };
+  });
+  group.setRuntimeLifecycleHook(async()=>{});
+  try {
+    await group.enable();
+    await group.setDisplayExcluded("display-virtual",false,inventory.revision);
+    expect(group.tabs()).toHaveLength(1);
+    await group.setDisplayExcluded("display-virtual",true,inventory.revision);
+    expect(group.tabs()).toEqual([]);
+    expect(operations).not.toContain("owner:destroy_virtual_display");
+    await expect(group.displays()).resolves.toEqual(inventory);
+  } finally { await group.disable(); }
+});
+
 test("desktop group attaches a surface with its own refreshed Host revision", async () => {
   const inventory = {revision:"display-rev-owner",displays:[
     {key:"display-virtual",label:"Virtual",kind:"virtual" as const,width:1920,height:1080},

@@ -127,6 +127,19 @@ test("desktop display authorization refreshes once after a stale revision", () =
   expect(source).toContain("for (let attempt = 0; attempt < 2; attempt++)");
 });
 
+test("desktop display authorization paints an inventory returned with a failed request", () => {
+  const source = readFileSync(join(import.meta.dir, "../src/components/BrowserWorkbench.tsx"), "utf8");
+  expect(source).toContain("if (nextRevision && nextDisplays)");
+  expect(source).toContain("applyDisplayInventory({revision:nextRevision,displays:nextDisplays})");
+  expect(source).toContain("let revision = failed.displayRevision");
+});
+
+test("desktop display authorization keeps retry scoped to the clicked display", () => {
+  const source = readFileSync(join(import.meta.dir, "../src/components/BrowserWorkbench.tsx"), "utf8");
+  expect(source).toContain("displayKey: failure.displayKey ?? display.key");
+  expect(source).toContain("desiredExcluded: failure.desiredExcluded ?? desiredExcluded");
+});
+
 test("Machine browse keeps display management out of the desktop preview", () => {
   const source = readFileSync(join(import.meta.dir, "../src/components/BrowserWorkbench.tsx"), "utf8");
   expect(source).not.toContain('const showDesktopManager = !authorizationId && !!status?.desktop;');

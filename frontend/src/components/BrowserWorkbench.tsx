@@ -153,9 +153,9 @@ function DesktopSetting({connection}:{connection:ReturnType<typeof useWorkbench>
   const updateExclusion = async (display:DesktopDisplay) => {
     setBusy(true);
     setFailure(undefined);
+    const desiredExcluded = !display.excluded;
+    let revision = displayRevision;
     try {
-      const desiredExcluded = !display.excluded;
-      let revision = displayRevision;
       for (let attempt = 0; attempt < 2; attempt++) {
         try {
           const value = await api<{revision:string; displays:DesktopDisplay[]}>("/api/v1/browser/desktop/exclusions",{
@@ -170,14 +170,30 @@ function DesktopSetting({connection}:{connection:ReturnType<typeof useWorkbench>
             ? error.payload as Record<string, unknown> : undefined;
           const nextRevision = typeof payload?.revision === "string" && payload.revision.length > 0 ? payload.revision : undefined;
           const nextDisplays = Array.isArray(payload?.displays) ? payload.displays as DesktopDisplay[] : undefined;
+          // A failed authorization may still carry the Host's newest inventory.
+          // Paint it immediately so the card does not stay on a dead revision
+          // while the error banner is waiting for the user to retry.
+          if (nextRevision && nextDisplays) {
+            applyDisplayInventory({revision:nextRevision,displays:nextDisplays});
+            revision = nextRevision;
+          }
           if (attempt !== 0 || payload?.code !== "CROSSDESK_DISPLAY_REVISION_STALE" || !nextRevision
             || !nextDisplays?.some(item => item && item.key === display.key)) throw error;
-          setDisplays(nextDisplays);
-          setDisplayRevision(nextRevision);
-          revision = nextRevision;
         }
       }
-    } catch (error) { setFailure(desktopFailure(error,locale)); }
+    } catch (error) {
+      const failure = desktopFailure(error,locale);
+      // Keep the failed display attached to the error even when the server's
+      // stale-revision response omits displayKey and desiredExcluded. This
+      // keeps Retry scoped to the clicked display instead of restarting the
+      // whole desktop host.
+      setFailure({
+        ...failure,
+        displayKey: failure.displayKey ?? display.key,
+        ...(failure.displayRevision || revision ? {displayRevision: failure.displayRevision ?? revision} : {}),
+        desiredExcluded: failure.desiredExcluded ?? desiredExcluded,
+      });
+    }
     finally { setBusy(false); }
   };
   const retry = async () => {
@@ -193,13 +209,30 @@ function DesktopSetting({connection}:{connection:ReturnType<typeof useWorkbench>
     if (!failed.displayKey || !failed.displayRevision || failed.desiredExcluded === undefined) return retry();
     setBusy(true);
     setFailure(undefined);
+    let revision = failed.displayRevision;
     try {
-      const value = await api<{revision:string; displays:DesktopDisplay[]}>("/api/v1/browser/desktop/exclusions",{
-        method:"POST", headers:{"Content-Type":"application/json"},
-        body:JSON.stringify({revision:failed.displayRevision,key:failed.displayKey,excluded:failed.desiredExcluded}),
-      });
-      applyDisplayInventory(value);
-      setDisplayRevision(typeof value.revision === "string" && value.revision.length > 0 ? value.revision : failed.displayRevision);
+      for (let attempt = 0; attempt < 2; attempt++) {
+        try {
+          const value = await api<{revision:string; displays:DesktopDisplay[]}>("/api/v1/browser/desktop/exclusions",{
+            method:"POST", headers:{"Content-Type":"application/json"},
+            body:JSON.stringify({revision,key:failed.displayKey,excluded:failed.desiredExcluded}),
+          });
+          applyDisplayInventory(value);
+          setDisplayRevision(typeof value.revision === "string" && value.revision.length > 0 ? value.revision : revision);
+          return;
+        } catch (error) {
+          const payload = error instanceof ApiError && error.payload && typeof error.payload === "object" && !Array.isArray(error.payload)
+            ? error.payload as Record<string, unknown> : undefined;
+          const nextRevision = typeof payload?.revision === "string" && payload.revision.length > 0 ? payload.revision : undefined;
+          const nextDisplays = Array.isArray(payload?.displays) ? payload.displays as DesktopDisplay[] : undefined;
+          if (nextRevision && nextDisplays) {
+            applyDisplayInventory({revision:nextRevision,displays:nextDisplays});
+            revision = nextRevision;
+          }
+          if (attempt !== 0 || payload?.code !== "CROSSDESK_DISPLAY_REVISION_STALE" || !nextRevision
+            || !nextDisplays?.some(item => item && item.key === failed.displayKey)) throw error;
+        }
+      }
     } catch (error) { setFailure(desktopFailure(error,locale)); }
     finally { setBusy(false); }
   };

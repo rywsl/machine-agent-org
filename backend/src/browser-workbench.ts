@@ -18,6 +18,10 @@ type Access = { transaction?: AsyncBusinessStore; afterCommit?: (wake: () => voi
 const json = (data: unknown, status = 200) => Response.json(data,{status, headers:{"cache-control":"no-store","x-content-type-options":"nosniff"}});
 const denied = () => json({error:"没有此浏览器资源的操作权限"},403);
 const workbenchHidden = () => json({code:"BROWSER_WORKBENCH_HIDDEN",error:"浏览器工作台已关闭"},403);
+// Display previews poll the inventory while they are visible. Keep the Host
+// query short-lived so topology changes are picked up promptly, while
+// avoiding a list_displays round trip for every 500ms preview refresh.
+const DISPLAY_INVENTORY_CACHE_TTL_MS = 750;
 const desktopEnableMessages: Record<string,string> = {
   MACHINE_RUNTIME_LIFECYCLE_REQUIRED: "本机桌面尚未绑定可用的 desktop Machine 运行生命周期，请先登记并启用该 Machine 后重试",
   CROSSDESK_RELEASE_INVALID: "桌面组件发行清单或签名校验失败，请检查受信发行配置后重试",
@@ -78,6 +82,9 @@ export class BrowserWorkbench {
   private workbenchProjection = new AbortController();
   private settingsWrites = Promise.resolve();
   private displayMutationWrites = Promise.resolve();
+  private displayInventoryCache?: {inventory: DesktopDisplayInventory; expiresAt: number};
+  private displayInventoryEpoch = 0;
+  private displayInventoryInFlight?: {epoch:number; promise:Promise<DesktopDisplayInventory>};
   constructor(private chrome: ManagedBrowser, private store: Store, private secret: SecretProvider, dispatch: (id:string)=>void,
     private options: {localTest?:boolean; publicOrigin?:string; desktop?:DesktopControl; desktopReady?:()=>Promise<unknown>; desktopAutoStart?:boolean} = {}) {
     this.auth = new BrowserAuthorizations(store,chrome,secret, async (spec,secretRequestId) => {
@@ -105,6 +112,7 @@ export class BrowserWorkbench {
   }
   async close() {
     this.stopped = true;
+    this.invalidateDisplayInventoryCache();
     this.workbenchProjection.abort();
     this.sockets.close();
     await this.options.desktop?.disable();
@@ -162,17 +170,41 @@ export class BrowserWorkbench {
     this.displayMutationWrites = next.then(() => undefined, () => undefined);
     return next;
   }
-  private async displayPolicy(origin: string): Promise<{revision:string; displays:Array<DesktopDisplay & {excluded:boolean}>; canCreateVirtualDisplay:boolean}> {
+  private invalidateDisplayInventoryCache() {
+    this.displayInventoryEpoch++;
+    this.displayInventoryCache = undefined;
+  }
+  private async loadDisplayInventory(force = false): Promise<DesktopDisplayInventory> {
     const provider = this.options.desktop?.displays;
     if (!provider) throw new FactoryError("CROSSDESK_DISPLAY_UNAVAILABLE", "本机桌面未提供显示器能力");
-    const inventory = await provider.call(this.options.desktop!);
-    if (!inventory || typeof inventory.revision !== "string" || !inventory.revision.trim() || inventory.revision.length > 256 || !Array.isArray(inventory.displays)) {
-      throw new FactoryError("CROSSDESK_DISPLAY_INVALID", "本机显示器清单无效");
-    }
-    const displays = inventory.displays.filter(item => item && typeof item.key === "string" && item.key.trim().length > 0 && item.key.length <= 192 && !/[\r\n]/.test(item.key));
-    if (displays.length !== inventory.displays.length || new Set(displays.map(item => item.key)).size !== displays.length) {
-      throw new FactoryError("CROSSDESK_DISPLAY_INVALID", "本机显示器清单无效");
-    }
+    const now = Date.now();
+    const cached = this.displayInventoryCache;
+    if (!force && cached && cached.expiresAt > now) return cached.inventory;
+    const inFlight = this.displayInventoryInFlight;
+    if (inFlight && inFlight.epoch === this.displayInventoryEpoch) return inFlight.promise;
+    const epoch = this.displayInventoryEpoch;
+    const request = Promise.resolve(provider.call(this.options.desktop!)).then(inventory => {
+      if (!inventory || typeof inventory.revision !== "string" || !inventory.revision.trim() || inventory.revision.length > 256 || !Array.isArray(inventory.displays)) {
+        throw new FactoryError("CROSSDESK_DISPLAY_INVALID", "本机显示器清单无效");
+      }
+      const displays = inventory.displays.filter(item => item && typeof item.key === "string" && item.key.trim().length > 0 && item.key.length <= 192 && !/[\r\n]/.test(item.key));
+      if (displays.length !== inventory.displays.length || new Set(displays.map(item => item.key)).size !== displays.length) {
+        throw new FactoryError("CROSSDESK_DISPLAY_INVALID", "本机显示器清单无效");
+      }
+      const normalized = {revision:inventory.revision,displays:[...displays]};
+      if (epoch === this.displayInventoryEpoch) {
+        this.displayInventoryCache = {inventory:normalized, expiresAt:Date.now() + DISPLAY_INVENTORY_CACHE_TTL_MS};
+      }
+      return normalized;
+    }).finally(() => {
+      if (this.displayInventoryInFlight?.epoch === epoch) this.displayInventoryInFlight = undefined;
+    });
+    this.displayInventoryInFlight = {epoch,promise:request};
+    return request;
+  }
+  private async displayPolicy(origin: string, forceInventoryRefresh = false): Promise<{revision:string; displays:Array<DesktopDisplay & {excluded:boolean}>; canCreateVirtualDisplay:boolean}> {
+    const inventory = await this.loadDisplayInventory(forceInventoryRefresh);
+    const displays = inventory.displays;
     const saved = await this.store.getPlatformRecord("browser.workbench");
     const priorExcluded = Array.isArray(saved?.value.desktopExcludedDisplays)
       ? saved!.value.desktopExcludedDisplays.filter((key): key is string => typeof key === "string") : [];
@@ -537,7 +569,7 @@ export class BrowserWorkbench {
         const desiredExcluded = payload.excluded as boolean;
         try {
           return await this.serializeDisplayMutation(async () => {
-            let current = await this.displayPolicy(url.origin);
+            let current = await this.displayPolicy(url.origin, true);
             if (displayRevision !== current.revision) return json({code:"CROSSDESK_DISPLAY_REVISION_STALE",error:desktopEnableMessages.CROSSDESK_DISPLAY_REVISION_STALE,revision:current.revision,displays:current.displays},409);
             let display = current.displays.find(item => item.key === displayKey);
             if (!display) return json({code:"CROSSDESK_DISPLAY_NOT_FOUND",error:desktopEnableMessages.CROSSDESK_DISPLAY_NOT_FOUND,revision:current.revision,displays:current.displays},409);
@@ -546,11 +578,16 @@ export class BrowserWorkbench {
                 // Apply the Host-side surface change before committing MAO policy.
                 // If a per-display surface cannot start, keep the display excluded so
                 // a failed retry never advertises an unavailable MCU capability.
+                this.invalidateDisplayInventoryCache();
                 const applied = this.options.desktop?.setDisplayExcluded
                   ? await this.options.desktop.setDisplayExcluded(displayKey, desiredExcluded, current.revision)
                   : undefined;
+                // The Host may have refreshed its topology while applying the
+                // surface change. Force the next policy/preview request to
+                // observe the Host-owned revision instead of the old cache.
+                this.invalidateDisplayInventoryCache();
                 if (applied && applied.revision !== current.revision) {
-                  current = await this.displayPolicy(url.origin);
+                  current = await this.displayPolicy(url.origin, true);
                   display = current.displays.find(item => item.key === displayKey);
                   if (!display) return json({code:"CROSSDESK_DISPLAY_NOT_FOUND",error:desktopEnableMessages.CROSSDESK_DISPLAY_NOT_FOUND,revision:current.revision,displays:current.displays},409);
                 }
@@ -564,7 +601,7 @@ export class BrowserWorkbench {
                 if (attempt !== 0 || !(error instanceof FactoryError) || error.code !== "CROSSDESK_DISPLAY_REVISION_STALE") throw error;
                 // A virtual-display topology refresh can race the Host attach.
                 // Refresh once and retry against the new Host-owned revision.
-                current = await this.displayPolicy(url.origin);
+                current = await this.displayPolicy(url.origin, true);
                 display = current.displays.find(item => item.key === displayKey);
                 if (!display) return json({code:"CROSSDESK_DISPLAY_NOT_FOUND",error:desktopEnableMessages.CROSSDESK_DISPLAY_NOT_FOUND,revision:current.revision,displays:current.displays},409);
               }
@@ -589,7 +626,8 @@ export class BrowserWorkbench {
           || Object.keys(payload).some(key => !["width","height"].includes(key))) return json({error:"虚拟显示器尺寸无效"},400);
         try {
           await this.options.desktop.createVirtualDisplay(width as number,height as number);
-          return json(await this.displayPolicy(url.origin));
+          this.invalidateDisplayInventoryCache();
+          return json(await this.displayPolicy(url.origin, true));
         } catch (error) { return json({ ...desktopEnableError(error, "create_virtual_display"), desktop:this.options.desktop?.status() ?? "off" }, 409); }
       }
       if (op === "status" && method === "GET") return json(this.status());

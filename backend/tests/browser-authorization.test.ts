@@ -230,6 +230,46 @@ test("desktop display previews are bounded and read-only", async () => {
   } finally { await workbench.close(); f.store.close(); }
 });
 
+test("desktop display inventory queries are short-lived, deduplicated and invalidated by mutations", async () => {
+  const f = fixture();
+  const inventory: DesktopDisplayInventory = {revision:"display-rev-cache",displays:[{key:"display-main",label:"主显示器",kind:"physical",width:1920,height:1080}]};
+  let calls = 0;
+  const desktop = Object.assign(displayDesktop(inventory, true), {
+    displays: async () => {
+      calls++;
+      await new Promise(resolve => setTimeout(resolve, 20));
+      return inventory;
+    },
+  });
+  const hub = new DesktopSharingHub(); hub.add({id:"local",desktop});
+  const workbench = new BrowserWorkbench(f.chrome,f.store,f.vault,()=>{}, {localTest:true,desktop:hub});
+  const access: Parameters<BrowserWorkbench["handle"]>[1] = {admin:true,mailbox:false,canProject:()=>true};
+  try {
+    const request = () => workbench.handle(new Request(origin+"/api/v1/browser/desktop/displays",{headers:{origin}}),access);
+    const listed = await request();
+    expect(listed.status).toBe(200);
+    const listedBody = await listed.json() as {revision:string; displays:Array<{previewUrl?:string}>};
+    const previewUrl = listedBody.displays[0]?.previewUrl;
+    expect(previewUrl).toBeString();
+    const previewRequest = () => workbench.handle(new Request(previewUrl!),access);
+    const [first, second] = await Promise.all([previewRequest(),previewRequest()]);
+    expect(first.status).toBe(200);
+    expect(second.status).toBe(200);
+    expect(calls).toBe(1);
+    const cached = await previewRequest();
+    expect(cached.status).toBe(200);
+    expect(calls).toBe(1);
+
+    const excluded = await workbench.handle(new Request(origin+"/api/v1/browser/desktop/exclusions",{
+      method:"POST",headers:{origin,"content-type":"application/json"},body:JSON.stringify({revision:listedBody.revision,key:"display-main",excluded:false}),
+    }),access);
+    expect(excluded.status).toBe(200);
+    const refreshed = await request();
+    expect(refreshed.status).toBe(200);
+    expect(calls).toBe(3);
+  } finally { await workbench.close(); f.store.close(); }
+});
+
 test("desktop virtual display creation refreshes inventory and keeps the new display excluded", async () => {
   const f = fixture();
   let currentInventory: DesktopDisplayInventory = {revision:"display-rev-virtual-1",displays:[{key:"display-main",label:"主显示器",kind:"physical",width:1920,height:1080}]};
@@ -365,6 +405,7 @@ test("desktop topology changes auto-exclude new displays and remove missing disp
     ]});
 
     inventory = {revision:"display-rev-topology-3",displays:[{key:"display-virtual",label:"CrossDesk Virtual",kind:"virtual",width:1280,height:720}]};
+    await new Promise<void>(resolve => setTimeout(resolve, 800));
     const third = await workbench.handle(new Request(origin+"/api/v1/browser/desktop/displays",{headers:{origin}}),access);
     expect(await third.json()).toMatchObject({revision:"display-rev-topology-3",displays:[{key:"display-virtual",excluded:true}]});
   } finally { await workbench.close(); f.store.close(); }

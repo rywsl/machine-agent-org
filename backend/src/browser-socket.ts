@@ -261,12 +261,26 @@ export class WorkbenchViewer {
           }
           this.viewDialog = dialog;
         } else {
-          workspace = status.showWorkbench && status.state === "ready" && watch.workspace ? await this.chrome.workspaceTabs() : undefined;
           const desktops = this.desktop?.tabs?.() ?? (this.desktop?.tab() ? [this.desktop.tab()!] : []);
-          if (desktops.length && watch.workspace) {
-            workspace = {tabs:[...(workspace?.tabs ?? []),...desktops],defaultAccountId:workspace?.defaultAccountId ?? ""};
-          }
+          // Publish the local status and any already-available desktop surfaces
+          // before asking the browser driver for its workspace. The browser
+          // query may involve a slow or recovering CDP connection, and it must
+          // not hold the first state frame hostage.
+          const browserWorkspace = status.showWorkbench && status.state === "ready" && watch.workspace
+            ? this.chrome.workspaceTabs() : undefined;
+          if (desktops.length && watch.workspace) workspace = {tabs:desktops,defaultAccountId:""};
           this.emptyAccount = workspace && !workspace.tabs.length ? workspace.defaultAccountId : undefined;
+          const initialSnapshot = JSON.stringify({type:"state", status, workspace, location, dialog,
+            capabilities: browserWorkbenchCapabilities});
+          if (this.watch === watch && (status.showWorkbench || !!this.desktop?.tab()) === this.visible() && initialSnapshot !== this.last) {
+            this.last = initialSnapshot;
+            this.socket?.send(initialSnapshot);
+          }
+          if (browserWorkspace) {
+            const browser = await browserWorkspace;
+            workspace = {tabs:[...browser.tabs,...desktops],defaultAccountId:browser.defaultAccountId};
+            this.emptyAccount = workspace.tabs.length ? undefined : workspace.defaultAccountId;
+          }
           const view = this.view;
           if (view && !workspace?.tabs.some(tab => tab.accountId === view.account && tab.id === view.tab)) this.resetPreview();
           if (view && view === this.view && !this.desktop?.matches(view.account,view.tab)) dialog = await this.chrome.currentDialog?.(view.account, view.tab);

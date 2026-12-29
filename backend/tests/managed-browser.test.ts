@@ -471,6 +471,34 @@ test("a WebSocket cannot start a full projection while hidden or continue one af
   }
 });
 
+test("workbench socket publishes its initial status before a slow workspace query", async () => {
+  let release!: (workspace: {tabs: Array<{id:string; accountId:string}>; defaultAccountId:string}) => void;
+  const workspace = new Promise<{tabs: Array<{id:string; accountId:string}>; defaultAccountId:string}>(resolve => { release = resolve; });
+  const chrome = {
+    status: () => ({enabled:true,state:"ready"}),
+    workspaceTabs: () => workspace,
+  } as unknown as ManagedBrowser;
+  const messages: Array<string | Uint8Array> = [];
+  const viewer = new WorkbenchViewer(chrome,{} as BrowserAuthorizations,async()=>Response.json({}),()=>{},new FakeClock(),()=>true);
+  viewer.open({
+    data:{viewer},send(message){messages.push(message);return 1;},close(){},getBufferedAmount:()=>0,
+  });
+  viewer.receive(JSON.stringify({type:"watch",workspace:true}));
+  try {
+    await pause(5);
+    const states = () => messages.filter((message): message is string => typeof message === "string")
+      .map(message => JSON.parse(message)).filter(message => message.type === "state");
+    expect(states()).toHaveLength(1);
+    expect(states()[0]).toMatchObject({status:{state:"ready",showWorkbench:true}});
+    expect(states()[0].workspace).toBeUndefined();
+    release({tabs:[{id:"tab-one",accountId:"account-one"}],defaultAccountId:"account-one"});
+    await pause(5);
+    expect(states().at(-1)).toMatchObject({workspace:{tabs:[{id:"tab-one",accountId:"account-one"}],defaultAccountId:"account-one"}});
+  } finally {
+    viewer.close();
+  }
+});
+
 test("scoped authorization preview survives an unbounded web deadline and fences input and revocation", async () => {
   let active = true;
   const clock = new FakeClock();

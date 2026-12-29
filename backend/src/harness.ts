@@ -359,7 +359,7 @@ export const perceptionContextTailMarker = "MAO_PERCEPTION_CONTEXT_V1";
 
 /** Append dynamic perception data once after the stable Markdown sections. */
 export function harnessContextTail(contextTail?: string): string {
-  return contextTail?.trim() ? `\n\n[${perceptionContextTailMarker}]\n## Runtime context\n\n${contextTail}\n[/${perceptionContextTailMarker}]` : "";
+  return contextTail?.trim() ? `\n\n[${perceptionContextTailMarker}]\n${contextTail}\n[/${perceptionContextTailMarker}]` : "";
 }
 
 export function harnessPrompt(contract: string, task: string, locale = getActivePlatformSettings().promptLocale,

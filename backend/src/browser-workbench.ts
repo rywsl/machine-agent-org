@@ -32,6 +32,7 @@ const desktopEnableMessages: Record<string,string> = {
   CROSSDESK_VIRTUAL_DISPLAY_BACKEND_REFRESH_FAILED: "虚拟显示器已请求创建，但 Windows 显示器拓扑刷新失败，请稍后重试并检查 CrossDesk 日志",
   CROSSDESK_VIRTUAL_DISPLAY_SIZE_INVALID: "虚拟显示器尺寸无效，请使用支持的显示器尺寸",
   CROSSDESK_VIRTUAL_DISPLAY_RELEASE_FAILED: "虚拟显示器关闭失败，请稍后重试",
+  CROSSDESK_VIRTUAL_DISPLAY_NOT_REMOVED: "虚拟显示器关闭请求已完成，但 Windows 尚未移除该显示器，请稍后刷新或重试",
   CROSSDESK_VIRTUAL_DISPLAY_NOT_VISIBLE: "虚拟显示器已创建，但 Windows 尚未发现它，请稍后刷新显示器清单",
   CROSSDESK_VDD_PACKAGE_MISSING: "缺少 CrossDesk VDD 驱动包，请重新安装或重新准备桌面组件",
   CROSSDESK_VDD_UNSUPPORTED_ARCHITECTURE: "当前 Windows 架构没有可用的 CrossDesk VDD 驱动包",

@@ -372,6 +372,39 @@ test("a virtual display can be closed from the workbench and physical displays a
   } finally { await workbench.close(); f.store.close(); }
 });
 
+test("virtual display removal failures expose an actionable Host diagnostic", async () => {
+  const f = fixture();
+  const inventory: DesktopDisplayInventory = {revision:"display-rev-remove-failure",displays:[
+    {key:"display-virtual",label:"CrossDesk Virtual",kind:"virtual",width:1920,height:1080},
+  ]};
+  const desktop = Object.assign(displayDesktop(inventory, false, true), {
+    displays: async () => inventory,
+    destroyVirtualDisplay: async () => {
+      throw new FactoryError("CROSSDESK_VIRTUAL_DISPLAY_NOT_REMOVED", "virtual_display_not_removed", {
+        hostError:"virtual_display_not_removed",
+      });
+    },
+  });
+  const hub = new DesktopSharingHub(); hub.add({id:"local",desktop});
+  const workbench = new BrowserWorkbench(f.chrome,f.store,f.vault,()=>{}, {localTest:true,desktop:hub});
+  const access: Parameters<BrowserWorkbench["handle"]>[1] = {admin:true,mailbox:false,canProject:()=>true};
+  try {
+    const listed = await workbench.handle(new Request(origin+"/api/v1/browser/desktop/displays",{headers:{origin}}),access);
+    const listedBody = await listed.json() as {revision:string};
+    const response = await workbench.handle(new Request(origin+"/api/v1/browser/desktop/virtual-displays/display-virtual?revision="+encodeURIComponent(listedBody.revision),{
+      method:"DELETE",headers:{origin},
+    }),access);
+    expect(response.status).toBe(409);
+    expect(await response.json()).toMatchObject({
+      code:"CROSSDESK_VIRTUAL_DISPLAY_NOT_REMOVED",
+      error:"虚拟显示器关闭请求已完成，但 Windows 尚未移除该显示器，请稍后刷新或重试",
+      diagnostic:{operation:"destroy_virtual_display",hostError:"virtual_display_not_removed"},
+      displayKey:"display-virtual",
+      desktop:"watch",
+    });
+  } finally { await workbench.close(); f.store.close(); }
+});
+
 test("desktop display authorization retries once after a Host revision refresh", async () => {
   const f = fixture();
   let inventory: DesktopDisplayInventory = {revision:"display-rev-retry-1",displays:[

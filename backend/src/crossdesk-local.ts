@@ -933,7 +933,23 @@ export class LocalDesktopGroup implements DesktopControl {
   }
 
   displays() { return this.inventoryOwner.displays(); }
-  previewDisplay(key:string, revision:string) { return this.inventoryOwner.previewDisplay(key,revision); }
+  async previewDisplay(key:string, revision:string):Promise<DesktopPreview> {
+    // An allowed display has its own Host surface. Reuse that surface for the
+    // read-only preview so the inventory Host never opens a second DXGI
+    // duplication for an output already owned by the MCU surface.
+    const inventory = await this.inventoryOwner.displays();
+    if (inventory.revision !== revision)
+      throw new FactoryError("CROSSDESK_DISPLAY_REVISION_STALE", "显示器列表已变化，请刷新显示器权限后重试");
+    if (!inventory.displays.some(item => item.key === key))
+      throw new FactoryError("CROSSDESK_DISPLAY_NOT_FOUND", "显示器已不可用，请刷新显示器权限后重试");
+    const surface = this.surfaces.get(key);
+    if (surface && surface.status() !== "failed" && surface.status() !== "off") {
+      const frame = await surface.frame();
+      return {width:frame.width, height:frame.height, pixels:frame.pixels,
+        generation:frame.generation, displayKey:key, displayRevision:revision};
+    }
+    return this.inventoryOwner.previewDisplay(key,revision);
+  }
   supportsVirtualDisplay() { return this.inventoryOwner.supportsVirtualDisplay(); }
 
   async setDisplayExcluded(key:string, excluded:boolean, revision:string):Promise<DesktopDisplayInventory> {

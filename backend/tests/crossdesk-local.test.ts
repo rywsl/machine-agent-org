@@ -214,6 +214,44 @@ test("desktop group exposes independent tabs for every unexcluded display", asyn
   } finally { await group.disable(); }
 });
 
+test("desktop group previews an allowed display through its dedicated surface", async () => {
+  const inventory = {revision:"display-rev-preview",displays:[
+    {key:"display-main",label:"主显示器",kind:"physical" as const,width:1920,height:1080},
+    {key:"display-aux",label:"辅助显示器",kind:"virtual" as const,width:1280,height:720},
+  ]};
+  let ownerPreviews = 0;
+  let surfacePreviews = 0;
+  let launches = 0;
+  const group = new LocalDesktopGroup({enable:async()=>"signed",disable(){}}, () => {
+    const isOwner = launches++ === 0;
+    let frame = 0;
+    return {
+      send: async (op,args = {}) => {
+        if (op === "bind" || op === "list_displays") return {ok:true,epoch:1,mode:"display_inventory",targetScope:"display",displayRevision:inventory.revision,displays:inventory.displays};
+        if (op === "select_display") return {ok:true,epoch:1,targetScope:"display",displayKey:args.displayKey,displayRevision:args.displayRevision};
+        if (op === "preview_display") {
+          if (isOwner) ownerPreviews++; else surfacePreviews++;
+          return {ok:true,epoch:1,mode:"display_preview",targetScope:"display",displayKey:args.displayKey,displayRevision:args.displayRevision,
+            readonly:true,format:"bgrx32",width:1,height:1,pixels:"AQIDBA=="};
+        }
+        if (op === "capture") return {ok:true,epoch:1,width:1,height:1,pixels:"AQIDBA==",frame:++frame,format:"bgrx32"};
+        throw new Error(`unexpected ${op}`);
+      },
+      exited:new Promise(()=>{}), close:async()=>{},
+    };
+  });
+  group.setRuntimeLifecycleHook(async()=>{});
+  try {
+    await group.enable();
+    await group.setDisplayExcluded("display-main",false,inventory.revision);
+    await expect(group.previewDisplay("display-main",inventory.revision)).resolves.toMatchObject({displayKey:"display-main"});
+    expect(surfacePreviews).toBe(0);
+    expect(ownerPreviews).toBe(0);
+    await expect(group.previewDisplay("display-aux",inventory.revision)).resolves.toMatchObject({displayKey:"display-aux"});
+    expect(ownerPreviews).toBe(1);
+  } finally { await group.disable(); }
+});
+
 test("desktop group attaches a surface with its own refreshed Host revision", async () => {
   const inventory = {revision:"display-rev-owner",displays:[
     {key:"display-virtual",label:"Virtual",kind:"virtual" as const,width:1920,height:1080},

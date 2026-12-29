@@ -125,6 +125,12 @@ test("Machine browse keeps display management out of the desktop preview", () =>
   expect(source).toContain('<BrowserSettingControl connection={connection}/><DesktopSetting connection={connection}/>');
 });
 
+test("Machine browse shows a local loading state while its socket is connecting", () => {
+  const source = readFileSync(join(import.meta.dir, "../src/components/BrowserWorkbench.tsx"), "utf8");
+  expect(source).toContain('{!status && !network && !error && <div className="browser-empty" role="status"><LoadingIndicator');
+  expect(source).toContain('tr(locale, "正在连接 MAO Machine浏览…")');
+});
+
 test("Operator workbench uses terminal tabs and page-level Foreman reference", () => {
   const source = readFileSync(join(import.meta.dir, "../src/components/OperatorWorkbench.tsx"), "utf8");
   expect(source).toContain("operator-terminal-shell");

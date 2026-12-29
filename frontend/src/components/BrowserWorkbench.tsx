@@ -567,7 +567,7 @@ export function ChromeWorkbench({authorizationId,onClose,onAskForeman}:{authoriz
   return <section className="page browser-page" aria-label={tr(locale, "Machine浏览")}>
     <header className="browser-titlebar"><button className="browser-back" aria-label={tr(locale, "返回上一工作区")} title={tr(locale, "返回上一工作区")} onClick={onClose}>‹</button>{pageReference && onAskForeman && <AskForemanButton compact reference={pageReference} onAsk={onAskForeman} label={tr(locale, "@向厂长提要求")} />}{active?.desktop ? <DesktopIcon/> : <MonitorIcon/>}<h1>{authorizationId ? tr(locale, "MAO Machine浏览 · 授权页面") : tr(locale, "Machine浏览")}</h1></header>
     {!authorizationId && status && !desktopReady && status.state!=="ready" && <section className="panel"><BrowserSettingControl connection={connection}/></section>}
-    {authorizationId && !status && !network && <div className="browser-empty" role="status">{tr(locale, "正在连接 MAO Machine浏览…")}</div>}
+    {!status && !network && !error && <div className="browser-empty" role="status"><LoadingIndicator label={tr(locale, "正在连接 MAO Machine浏览…")} /></div>}
     {authorizationId && <div className="browser-auth-strip">
       <div className="browser-auth-summary">
         <strong>{tr(locale, "浏览器授权")}</strong>

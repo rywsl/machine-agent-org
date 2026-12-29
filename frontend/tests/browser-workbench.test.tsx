@@ -77,6 +77,14 @@ test("browser control buttons keep a stable control-bar height across takeover s
   expect(styles).toContain(".browser-page .browser-control button { flex:none; width:auto; height:38px; min-width:86px; max-width:65%; margin:0;");
 });
 
+test("Machine browse Foreman reference aligns with the title row", () => {
+  const styles = readFileSync(join(import.meta.dir, "../src/styles.css"), "utf8");
+  const rule = styles.slice(styles.indexOf(".browser-titlebar > .ask-foreman-btn"), styles.indexOf(".runtime-observation"));
+  expect(rule).toContain("align-self: center;");
+  expect(rule).toContain("margin-top: 0;");
+  expect(rule).not.toContain("align-self: flex-start;");
+});
+
 test("desktop settings use display permissions instead of window hotkeys", () => {
   const source = readFileSync(join(import.meta.dir, "../src/components/BrowserWorkbench.tsx"), "utf8");
   expect(source).toContain("/api/v1/browser/desktop/displays");

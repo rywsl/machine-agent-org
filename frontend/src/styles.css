@@ -4985,8 +4985,8 @@ html:has(.asset-preview-modal-backdrop[open]) { overflow: hidden; }
 .passive-card-actions > .ask-foreman-btn,
 .material-input-actions > .ask-foreman-btn,
 .business-run-actions > .ask-foreman-btn {
-  align-self: flex-start;
-  margin-top: 0.05em;
+  align-self: center;
+  margin-top: 0;
   font-size: 0.92em;
   line-height: 1.2;
 }

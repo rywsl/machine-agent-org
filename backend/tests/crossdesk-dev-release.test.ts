@@ -30,6 +30,12 @@ test("local development release is signed from the detected host and remains sta
     const second = prepareLocalCrossDeskRelease(join(root, "state"), env);
     const repeat = JSON.parse(readFileSync(fileURLToPath(second!.manifest), "utf8")) as { signature: string };
     expect(repeat.signature).toBe(envelope.signature);
+    const cache = JSON.parse(readFileSync(join(root, "state", "crossdesk", "dev-release", "artifact-digests.json"), "utf8")) as { path: string; sha1: string; sha256: string };
+    expect(cache).toMatchObject({ path: host, sha256: envelope.manifest.digest });
+    writeFileSync(host, Buffer.from("changed host build with a new size"));
+    const third = prepareLocalCrossDeskRelease(join(root, "state"), env);
+    const changed = JSON.parse(readFileSync(fileURLToPath(third!.manifest), "utf8")) as { manifest: HostRelease };
+    expect(changed.manifest.digest).toBe(digestBytes(Buffer.from("changed host build with a new size")));
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

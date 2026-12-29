@@ -1,5 +1,5 @@
 import { createHash, createPrivateKey, createPublicKey, generateKeyPairSync, sign, verify } from "node:crypto";
-import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { canonicalBytes, digestFileSync, SystemClock, type Clock } from "./legacy/foundation";
@@ -111,6 +111,26 @@ function previousEnvelope(path: string, publicKey: string) {
   } catch { return undefined; }
 }
 
+type ArtifactDigestCache = { path: string; size: number; mtimeMs: number; sha1: string; sha256: string };
+
+function artifactDigests(path: string, cachePath: string): { sha1: string; sha256: string } {
+  const stat = statSync(path);
+  try {
+    const cached = JSON.parse(readFileSync(cachePath, "utf8")) as Partial<ArtifactDigestCache>;
+    if (cached.path === path && cached.size === stat.size && cached.mtimeMs === stat.mtimeMs
+      && typeof cached.sha1 === "string" && typeof cached.sha256 === "string") {
+      return { sha1: cached.sha1, sha256: cached.sha256 };
+    }
+  } catch { /* The cache is only an optimization. Re-hash when it is absent or invalid. */ }
+  const bytes = readFileSync(path);
+  const sha1 = createHash("sha1").update(bytes).digest("hex");
+  const sha256 = `sha256:${createHash("sha256").update(bytes).digest("hex")}`;
+  try {
+    writeFileSync(cachePath, JSON.stringify({ path, size: stat.size, mtimeMs: stat.mtimeMs, sha1, sha256 }), { mode: 0o600, encoding: "utf8" });
+  } catch { /* A read-only state root must still be able to prepare the release. */ }
+  return { sha1, sha256 };
+}
+
 /**
  * Prepare a signed, local-only development release from a real CrossDesk Host
  * build. This is deliberately outside createApp so unit tests and production
@@ -126,6 +146,9 @@ export function prepareLocalCrossDeskRelease(storageRoot: string, env: NodeJS.Pr
     env.MAO_CROSSDESK_DEV_HOST?.trim() ? "host" : "library";
   const host = findArtifact(workspaceRoot, env, kind);
   if (!host) return undefined;
+  const directory = join(resolve(storageRoot), "crossdesk", "dev-release");
+  mkdirSync(directory, { recursive: true, mode: 0o700 });
+  const artifact = artifactDigests(host, join(directory, "artifact-digests.json"));
   const configuredSource = env.MAO_CROSSDESK_DEV_SOURCE?.trim();
   // Development release metadata must remain usable in a source checkout that
   // has no Git executable. An explicitly supplied commit remains authoritative.
@@ -133,13 +156,11 @@ export function prepareLocalCrossDeskRelease(storageRoot: string, env: NodeJS.Pr
   // host artifact instead of probing a process-wide Git installation.
   const source = configuredSource && /^[0-9a-f]{40}$/.test(configuredSource)
     ? configuredSource
-    : createHash("sha1").update(readFileSync(host)).digest("hex");
+    : artifact.sha1;
   if (!source) return undefined;
-  const directory = join(resolve(storageRoot), "crossdesk", "dev-release");
-  mkdirSync(directory, { recursive: true, mode: 0o700 });
   const { privateKey, publicKey } = loadKeyPair(directory);
   const envelopePath = join(directory, "manifest-envelope.json");
-  const digest = digestFileSync(host);
+  const digest = artifact.sha256;
   const runtime = kind === "library" ? findRuntimeSidecars(host,env,workspaceRoot) : [];
   const prior = previousEnvelope(envelopePath, publicKey);
   const hostUrl = pathToFileURL(host).href;

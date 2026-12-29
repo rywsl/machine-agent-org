@@ -8,6 +8,18 @@ const reply = (body: unknown, status = 200) => Response.json(body, {status,heade
 
 export const machineWebApiPath = /^\/api\/(?:v1|async)\/(?:machine-web\/settings|business-systems\/([^/]+)\/machine-development)$/;
 
+/** Return whether a request must wait for persisted Machine route recovery.
+ * The application shell, Web bootstrap and browser workbench can be served
+ * while that recovery runs. Published Machine paths and management requests
+ * still wait so they cannot race route installation.
+ */
+export function waitsForMachineGateway(path: string, nodePath: string): boolean {
+  return path === "/readyz" || path.startsWith(nodePath)
+    || machineWebApiPath.test(path)
+    || !(path === "/" || path.startsWith("/assets/") || path.startsWith("/api/")
+      || path === "/favicon.svg" || path === "/favicon.ico");
+}
+
 export function managementActor(request: Request, role: string) {
   const credential = request.headers.get("authorization");
   return credential ? role + "-" + createHash("sha256").update(credential).digest("hex").slice(0,24) : "local-" + role;

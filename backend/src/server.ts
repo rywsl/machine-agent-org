@@ -39,7 +39,7 @@ import { browserMailboxInbox } from "./foreman-mailbox";
 import { webStaticResponse } from "./web-static";
 import { allowsManagementWrite } from "./management-origin";
 import { MachineWebPlatform } from "./machine-web-platform";
-import { handleMachineWebApi, machineWebApiPath, managementActor } from "./machine-web-http";
+import { handleMachineWebApi, machineWebApiPath, managementActor, waitsForMachineGateway } from "./machine-web-http";
 import { readOperatorEvidence, readRunWorkLog, workLogBefore } from "./run-work-log";
 import { EventBus } from "./event-bus";
 import { eventStreamResponse } from "./event-stream";
@@ -5733,11 +5733,7 @@ export function startServer(options: BackendAppOptions & { port?: number; hostna
         // browser workbench socket behind that recovery pass. Published Machine
         // traffic and management endpoints still wait for the gateway to be
         // ready so they cannot race route installation.
-        const waitsForGateway = path === "/readyz" || path.startsWith(nodePath)
-          || machineWebApiPath.test(path)
-          || !(path === "/" || path.startsWith("/assets/") || path.startsWith("/api/")
-            || path === "/favicon.svg" || path === "/favicon.ico");
-        if (waitsForGateway) await gatewayReady;
+        if (waitsForMachineGateway(path, nodePath)) await gatewayReady;
         if (path === "/readyz") await app.management.start();
         const proxied = await app.machineWeb.gateway.handleManagement(request,server);
         if (proxied.matched) return proxied.response;

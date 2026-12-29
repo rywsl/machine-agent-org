@@ -42,7 +42,7 @@ import { webStaticResponse } from "./web-static";
 import { allowsManagementWrite } from "./management-origin";
 import { MachineWebPlatform } from "./machine-web-platform";
 import { InteractiveInterfaceSupervisor } from "./interactive-interface-supervisor";
-import { handleMachineWebApi, machineWebApiPath, managementActor } from "./machine-web-http";
+import { handleMachineWebApi, machineWebApiPath, managementActor, waitsForMachineGateway } from "./machine-web-http";
 import { existsSync, lstatSync } from "node:fs";
 import { readGovernedRegistry } from "./legacy/registry-config";
 import { join, resolve } from "node:path";
@@ -4605,14 +4605,17 @@ export async function startAsyncServer(options: AsyncBusinessAppOptions & { port
     websocket: viewerWebSocket,
     async fetch(request, server) {
       if (draining) return new Response(null, {status:503, headers:{connection:"close"}});
-        if (clusterNodeApiPath.test(new URL(request.url).pathname)) return handleClusterNodeApi(request, clusterNodeRegistry, configured.env ?? process.env, {
-          onNodeRevoked: (nodeId, reason) => syncClusterNodeFailure(nodeId, true, reason),
-        });
-        if (new URL(request.url).pathname === "/api/v1/cluster/node" && request.method === "GET") return Response.json(publicClusterNodeRecord(nodeIdentity.record), { headers: { "cache-control": "no-store" } });
-      await gatewayReady;
+      const path = new URL(request.url).pathname;
+      if (clusterNodeApiPath.test(path)) return handleClusterNodeApi(request, clusterNodeRegistry, configured.env ?? process.env, {
+        onNodeRevoked: (nodeId, reason) => syncClusterNodeFailure(nodeId, true, reason),
+      });
+      if (path === "/api/v1/cluster/node" && request.method === "GET") return Response.json(publicClusterNodeRecord(nodeIdentity.record), { headers: { "cache-control": "no-store" } });
+      // Keep the application shell, bootstrap and browser workbench responsive
+      // while persisted Machine routes are being recovered. Published Machine
+      // paths and management endpoints still wait for route installation.
+      if (waitsForMachineGateway(path, nodePath)) await gatewayReady;
       const proxied = await web.gateway.handleManagement(request,server);
       if (proxied.matched) return proxied.response;
-      const path = new URL(request.url).pathname;
       if (path === nodePath+"socket") return app.management.upgrade(request,server);
       if (path.startsWith(nodePath)) return app.management.node(request,()=>server.timeout(request,0));
       if (a2aPublicRoute(path) || a2aAdminRoute(path)) server.timeout(request,45);

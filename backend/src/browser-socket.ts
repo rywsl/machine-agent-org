@@ -211,7 +211,11 @@ export class WorkbenchViewer {
   }
   refreshAuthorization() { if (this.scope) this.refresh(); }
   private send(data: unknown) { this.socket?.send(JSON.stringify(data)); }
-  private visible() { return this.scope ? this.scope.expiresAt > this.clock.now().getTime() : this.showWorkbench() || !!this.desktop?.tab(); }
+  private desktopVisible() {
+    const tabs = this.desktop?.tabs?.();
+    return tabs ? tabs.length > 0 : !!this.desktop?.tab();
+  }
+  private visible() { return this.scope ? this.scope.expiresAt > this.clock.now().getTime() : this.showWorkbench() || this.desktopVisible(); }
   refresh() {
     if (!this.visible()) {
       if (this.scope) return this.close(true);
@@ -272,7 +276,7 @@ export class WorkbenchViewer {
           this.emptyAccount = workspace && !workspace.tabs.length ? workspace.defaultAccountId : undefined;
           const initialSnapshot = JSON.stringify({type:"state", status, workspace, location, dialog,
             ...(browserWorkspace && {workspacePending:true}), capabilities: browserWorkbenchCapabilities});
-          if (this.watch === watch && (status.showWorkbench || !!this.desktop?.tab()) === this.visible() && initialSnapshot !== this.last) {
+          if (this.watch === watch && (status.showWorkbench || this.desktopVisible()) === this.visible() && initialSnapshot !== this.last) {
             this.last = initialSnapshot;
             this.socket?.send(initialSnapshot);
           }
@@ -295,7 +299,7 @@ export class WorkbenchViewer {
         }
         const snapshot = JSON.stringify({type:"state", status, workspace, location, dialog,
           capabilities: browserWorkbenchCapabilities, ...(scope && {viewRevision:this.viewRevision})});
-        if (this.watch === watch && (status.showWorkbench || !!this.desktop?.tab()) === this.visible() && snapshot !== this.last) { this.last = snapshot; this.socket?.send(snapshot); }
+        if (this.watch === watch && (status.showWorkbench || this.desktopVisible()) === this.visible() && snapshot !== this.last) { this.last = snapshot; this.socket?.send(snapshot); }
         if (this.view && (this.acknowledged || dialog)) this.control.offer(this.view, this.generation, dialog?.id);
         else if (!scope && this.emptyAccount && this.visible()) this.control.offer({ account: this.emptyAccount }, this.generation);
         if (!this.viewDialog) this.resumeFrames();
@@ -363,9 +367,15 @@ export class WorkbenchViewer {
       const path = controlPath({account, tab});
       if (m.path !== path + "/" + operation || (scope && (account !== scope.accountId || !tab ||
           ["navigate","close","create","target","file-download"].includes(operation)))) return this.rejectCommand(m.id);
+      // A human who has taken over a desktop surface must still be able to
+      // open a normal browser tab. The lease belongs to the desktop surface,
+      // while the create command is routed to the browser account path.
+      const desktopCreate = !scope && operation === "create" && !tab && !!this.view &&
+        !!this.desktop?.matches(this.view.account, this.view.tab);
+      const leasePath = desktopCreate && this.view ? controlPath(this.view) : path;
       const current = async () => {
         if (!this.socket || !this.visible() || !this.watch?.workspace || m.generation !== generation || this.generation !== generation) return false;
-        if (!tab) return !scope && !this.view && this.emptyAccount === account;
+        if (!tab) return desktopCreate || (!scope && !this.view && this.emptyAccount === account);
         if (!projection || projection.signal.aborted || this.view?.account !== account || this.view.tab !== tab) return false;
         if (!["clear","heartbeat","handback"].includes(operation)) {
           if (this.viewDialog ? !["takeover","dialog"].includes(operation) || this.viewDialog.id !== m.body?.dialogId
@@ -379,11 +389,11 @@ export class WorkbenchViewer {
         const lease = await this.control.take(path, generation, m.body?.challenge, current);
         return lease ? done(lease) : this.rejectCommand(m.id);
       }
-      if (!this.control.owns(path, generation, m.body?.token)) return this.rejectCommand(m.id);
+      if (!this.control.owns(leasePath, generation, m.body?.token)) return this.rejectCommand(m.id);
       if (operation === "heartbeat" || operation === "clear" || operation === "handback") {
         return await this.control.change(operation, current) ? done({ok:true}) : this.rejectCommand(m.id);
       }
-      const guarded = async () => await current() && this.control.owns(path, generation, m.body?.token);
+      const guarded = async () => await current() && this.control.owns(leasePath, generation, m.body?.token);
       if (tab && this.desktop?.matches(account,tab)) {
         if (operation !== "input") return this.rejectCommand(m.id);
         await this.desktop.input(account,tab,m.body.token,m.body.input,guarded);

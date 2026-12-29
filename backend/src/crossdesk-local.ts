@@ -845,7 +845,6 @@ export class LocalDesktop {
 export class LocalDesktopGroup implements DesktopControl {
   private readonly inventoryOwner: LocalDesktop;
   private readonly surfaces = new Map<string,LocalDesktop>();
-  private readonly attachedVirtualDisplays = new Set<string>();
   private activeKey?: string;
   private listener = () => {};
   private runtimeHook?: RuntimeLifecycleHook;
@@ -927,7 +926,6 @@ export class LocalDesktopGroup implements DesktopControl {
     await this.serial(async () => {
       await Promise.allSettled([...this.surfaces.values()].map(surface => surface.disable(failed)));
       this.surfaces.clear();
-      this.attachedVirtualDisplays.clear();
       this.activeKey = undefined;
       await this.inventoryOwner.disable(failed);
       this.changed();
@@ -979,7 +977,6 @@ export class LocalDesktopGroup implements DesktopControl {
       await this.removeSurface(key, true);
       if (!this.inventoryOwner.destroyVirtualDisplay) throw new Error("本机不支持关闭虚拟显示器");
       const result = await this.inventoryOwner.destroyVirtualDisplay(key, revision);
-      this.attachedVirtualDisplays.delete(key);
       return result;
     });
   }
@@ -1006,7 +1003,6 @@ export class LocalDesktopGroup implements DesktopControl {
     if (excluded) {
       if (existing) {
         await this.removeSurface(key);
-        if (display.kind === "virtual") await this.releaseOwnedVirtualDisplay(key);
         this.changed();
       }
       return inventory;
@@ -1023,15 +1019,12 @@ export class LocalDesktopGroup implements DesktopControl {
         this.changed();
         return;
       }
-      // A child Host can exit independently of MAO. Remove its tab and
-      // release the session-owned VDD immediately instead of retaining the
-      // dead process/display until MAO itself shuts down.
+      // A child Host can exit independently of MAO. Remove its tab, while
+      // retaining the session-owned VDD until the explicit close operation.
       void this.serial(async () => {
         if (this.surfaces.get(key) !== surface) return;
         const removed = await this.removeSurface(key, true);
         if (!removed) return;
-        try { await this.releaseOwnedVirtualDisplay(key); }
-        catch { /* The next topology or policy refresh can retry cleanup. */ }
         this.changed();
       });
     });
@@ -1049,25 +1042,10 @@ export class LocalDesktopGroup implements DesktopControl {
       await surface.disable(true).catch(() => undefined);
       throw error;
     }
-    if (display.kind === "virtual") this.attachedVirtualDisplays.add(key);
     this.surfaces.set(key,surface);
     this.activeKey ??= key;
     this.changed();
     return inventory;
-  }
-
-  private async releaseOwnedVirtualDisplay(key:string) {
-    if (!this.attachedVirtualDisplays.has(key)) return;
-    const inventory = await this.inventoryOwner.displays();
-    const display = inventory.displays.find(item => item.key === key);
-    if (!display || display.kind !== "virtual") {
-      this.attachedVirtualDisplays.delete(key);
-      return;
-    }
-    if (!this.inventoryOwner.destroyVirtualDisplay)
-      throw new Error("本机不支持关闭虚拟显示器");
-    await this.inventoryOwner.destroyVirtualDisplay(key, inventory.revision);
-    this.attachedVirtualDisplays.delete(key);
   }
 
   async syncDisplayExclusions(excludedKeys:ReadonlySet<string>, revision:string):Promise<void> {
@@ -1079,12 +1057,7 @@ export class LocalDesktopGroup implements DesktopControl {
       for (const key of [...this.surfaces.keys()]) {
         const missing = !inventory.displays.some(item => item.key === key);
         if (excluded.has(key) || missing) {
-          const display = inventory.displays.find(item => item.key === key);
           removed = await this.removeSurface(key, missing) || removed;
-          if (excluded.has(key) && display?.kind === "virtual") {
-            try { await this.releaseOwnedVirtualDisplay(key); }
-            catch { this.changed(); }
-          }
         }
       }
       for (const display of inventory.displays) {

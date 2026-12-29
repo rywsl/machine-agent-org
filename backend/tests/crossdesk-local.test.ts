@@ -253,7 +253,7 @@ test("desktop group previews an allowed display through its dedicated surface", 
   } finally { await group.disable(); }
 });
 
-test("desktop group releases a virtual display when its child Host exits", async () => {
+test("desktop group keeps a virtual display when its MCU surface exits", async () => {
   let inventory = {revision:"display-rev-virtual-live",displays:[
     {key:"display-virtual",label:"Virtual",kind:"virtual" as const,width:1280,height:720},
   ]};
@@ -288,8 +288,8 @@ test("desktop group releases a virtual display when its child Host exits", async
     exitSurface!();
     await wait(30);
     expect(group.tabs()).toEqual([]);
-    expect(operations).toContain("owner:destroy_virtual_display");
-    await expect(group.displays()).resolves.toEqual({revision:"display-rev-empty",displays:[]});
+    expect(operations).not.toContain("owner:destroy_virtual_display");
+    await expect(group.displays()).resolves.toEqual(inventory);
   } finally { await group.disable(); }
 });
 

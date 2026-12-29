@@ -253,6 +253,46 @@ test("desktop group previews an allowed display through its dedicated surface", 
   } finally { await group.disable(); }
 });
 
+test("desktop group releases a virtual display when its child Host exits", async () => {
+  let inventory = {revision:"display-rev-virtual-live",displays:[
+    {key:"display-virtual",label:"Virtual",kind:"virtual" as const,width:1280,height:720},
+  ]};
+  let launches = 0;
+  let exitSurface: (() => void) | undefined;
+  const operations: string[] = [];
+  const group = new LocalDesktopGroup({enable:async()=>"signed",disable(){}}, () => {
+    const owner = launches++ === 0;
+    let frame = 0;
+    return {
+      send: async (op,args = {}) => {
+        operations.push(`${owner ? "owner" : "surface"}:${op}`);
+        if (op === "bind" || op === "list_displays") return {ok:true,epoch:1,mode:"display_inventory",targetScope:"display",displayRevision:inventory.revision,displays:inventory.displays};
+        if (op === "select_display") return {ok:true,epoch:1,targetScope:"display",displayKey:args.displayKey,displayRevision:args.displayRevision};
+        if (op === "capture") return {ok:true,epoch:1,width:1,height:1,pixels:"AQIDBA==",frame:++frame,format:"bgrx32"};
+        if (owner && op === "destroy_virtual_display") {
+          inventory = {revision:"display-rev-empty",displays:[]};
+          return {ok:true,epoch:1,mode:"display_inventory",targetScope:"display",displayRevision:inventory.revision,displays:inventory.displays};
+        }
+        if (op === "pause") return {ok:true,epoch:2};
+        throw new Error(`unexpected ${op}`);
+      },
+      exited: new Promise<void>(resolve => { if (!owner) exitSurface = resolve; }),
+      close: async () => {},
+    };
+  });
+  group.setRuntimeLifecycleHook(async()=>{});
+  try {
+    await group.enable();
+    await group.setDisplayExcluded("display-virtual",false,"display-rev-virtual-live");
+    expect(group.tabs()).toHaveLength(1);
+    exitSurface!();
+    await wait(30);
+    expect(group.tabs()).toEqual([]);
+    expect(operations).toContain("owner:destroy_virtual_display");
+    await expect(group.displays()).resolves.toEqual({revision:"display-rev-empty",displays:[]});
+  } finally { await group.disable(); }
+});
+
 test("desktop group attaches a surface with its own refreshed Host revision", async () => {
   const inventory = {revision:"display-rev-owner",displays:[
     {key:"display-virtual",label:"Virtual",kind:"virtual" as const,width:1920,height:1080},

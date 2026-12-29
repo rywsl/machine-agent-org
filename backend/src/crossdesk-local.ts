@@ -525,7 +525,11 @@ export class LocalDesktop {
   status() { return this.mode; }
   tab():DesktopTab|undefined {
     return this.generation && this.displayKey && (this.mode === "watch" || this.mode === "paused")
-      ? {accountId,id:this.generation,title:this.displayLabel || desktopPlatformTitle(),url:"",desktop:true} : undefined;
+      ? {accountId,id:this.generation,title:this.displayLabel || desktopPlatformTitle(),
+        // This is a MAO-local address used only to keep desktop surfaces
+        // visually consistent with ordinary browser tabs. It is never sent
+        // to a browser or treated as a navigable external URL.
+        url:`mao://desktop/${encodeURIComponent(this.displayKey)}`,desktop:true} : undefined;
   }
   matches(account:string,tab:string) { return account === accountId && this.tab()?.id === tab; }
   controlStatus(_account?:string,_tab?:string) { return this.token ? "human" : this.agent ? "agent" : this.mode === "paused" ? "paused" : "free"; }

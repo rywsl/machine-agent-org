@@ -500,6 +500,63 @@ test("workbench socket publishes its initial status before a slow workspace quer
   }
 });
 
+test("desktop takeover keeps its lease while creating a normal browser tab", async () => {
+  const clock = new FakeClock();
+  const calls: string[] = [];
+  const wire: Array<string | Uint8Array> = [];
+  const desktopTab = { accountId: "::mao-desktop", id: "surface-one", title: "Virtual display", url: "mao://desktop/surface-one", desktop: true } as const;
+  const desktop = {
+    onChange() {},
+    status: () => "watch",
+    tab: () => desktopTab,
+    tabs: () => [desktopTab],
+    matches: (account: string, tab: string) => account === desktopTab.accountId && tab === desktopTab.id,
+    controlStatus: () => "free",
+    frame: async () => ({ width: 2, height: 2, frame: 1, pixels: new Uint8Array(16), generation: desktopTab.id }),
+    checkHumanControl() {},
+    claim: async () => ({ token: "desktop-lease" }),
+    renew() {},
+    finishControl: async () => {},
+    input: async () => {},
+  } as any;
+  const chrome = {
+    status: () => ({ enabled: true, state: "ready" }),
+    workspaceTabs: async () => ({ tabs: [{ id: "browser-one", accountId: "account-one", url: "about:blank" }], defaultAccountId: "account-one" }),
+  } as unknown as ManagedBrowser;
+  const viewer = new WorkbenchViewer(chrome, {} as BrowserAuthorizations, async (path, _body, guard) => {
+    if (guard && !await guard()) return Response.json({ ok: false }, { status: 403 });
+    calls.push(path);
+    return Response.json({ id: "browser-two", accountId: "account-one", url: "about:blank" });
+  }, () => {}, clock, () => true, undefined, desktop);
+  const send = (value: unknown) => viewer.receive(JSON.stringify(value));
+  viewer.open({ data: { viewer }, send(value) { wire.push(value); return 1; }, close() {}, getBufferedAmount: () => 0 });
+  try {
+    send({ type: "watch", workspace: true });
+    await pause(12);
+    send({ type: "view", account: desktopTab.accountId, tab: desktopTab.id, generation: 1, width: 640, height: 480, scale: 1 });
+    await pause(120);
+    send({ type: "ack", generation: 1 });
+    await pause(20);
+    const offer = wire.map(value => typeof value === "string" ? JSON.parse(value) : undefined)
+      .find(value => value?.type === "control" && value.path === "/accounts/%3A%3Amao-desktop/tabs/surface-one");
+    expect(offer).toBeDefined();
+    send({ type: "command", id: 1, generation: 1, path: "/accounts/%3A%3Amao-desktop/tabs/surface-one/takeover", body: { challenge: offer.challenge } });
+    await pause(8);
+    send({ type: "command", id: 2, generation: 1, path: "/accounts/account-one/tabs/create", body: { token: "desktop-lease", url: "about:blank" } });
+    await pause(8);
+    expect(calls).toEqual(["/accounts/account-one/tabs"]);
+    const result = wire.map(value => typeof value === "string" ? JSON.parse(value) : undefined)
+      .find(value => value?.type === "result" && value.id === 2);
+    expect(result).toMatchObject({ ok: true });
+    send({ type: "command", id: 3, generation: 1, path: "/accounts/%3A%3Amao-desktop/tabs/surface-one/heartbeat", body: { token: "desktop-lease" } });
+    await pause(4);
+    expect(wire.map(value => typeof value === "string" ? JSON.parse(value) : undefined)
+      .find(value => value?.type === "result" && value.id === 3)).toMatchObject({ ok: true });
+  } finally {
+    viewer.close();
+  }
+});
+
 test("scoped authorization preview survives an unbounded web deadline and fences input and revocation", async () => {
   let active = true;
   const clock = new FakeClock();

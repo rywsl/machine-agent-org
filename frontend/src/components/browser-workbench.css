@@ -61,6 +61,8 @@ button.browser-switch:hover:enabled { box-shadow: var(--control-ring); }
 .browser-page .browser-toolbar { display: flex; flex: none; align-items: center; margin: 0; padding: 6px 9px; border-bottom: 1px solid var(--border-subtle); }
 .browser-omnibox { display: flex; align-items: center; gap: 10px; width: 100%; padding: 2px 3px 2px 12px; border-radius: 22px; background: var(--bg-canvas); border: 1px solid transparent; }
 .browser-omnibox:focus-within { background: var(--bg-input); border-color: var(--border-focus); }
+.browser-omnibox > bdi { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.browser-omnibox.desktop-origin { cursor: default; }
 .browser-page .browser-omnibox input { flex: 1; min-width: 0; width: 100%; border: 0; background: transparent; box-shadow: none; outline: none; border-radius: 0; padding: 4px 0; font: inherit; font-size: 14px; color: var(--text-primary); }
 .browser-omnibox button { font-size: 18px; color: var(--accent-primary); }
 .browser-omnibox button:disabled { opacity: .42; }

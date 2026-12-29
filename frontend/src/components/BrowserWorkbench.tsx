@@ -372,6 +372,10 @@ function desktopTabTitle(tab: Tab, locale: ReturnType<typeof useLocale>) {
   return tab.title || tr(locale, "本机桌面");
 }
 
+function desktopTabUrl(tab: Pick<Tab, "id" | "url">) {
+  return tab.url || `mao://desktop/${encodeURIComponent(tab.id)}`;
+}
+
 function useTabInput(path: string, onError: (message: string) => void, link:WorkbenchConnection) {
   const locale = useLocale();
   const [offer, setOffer] = useState<ControlOffer>();
@@ -394,7 +398,8 @@ function useTabInput(path: string, onError: (message: string) => void, link:Work
   }, [link, invalidate]);
   const act = useCallback(async (target:string, action:string, payload:Record<string, unknown>) => {
     const held = lease.current;
-    if (changing.current || !held || held.path !== target || held.epoch !== link.epoch) {
+    const createFromDesktop = action === "create" && !!held?.path && held.path.includes("/tabs/") && held.path !== target;
+    if (changing.current || !held || (!createFromDesktop && held.path !== target) || held.epoch !== link.epoch) {
       throw Error(tr(locale, "等待当前页面连接后再操作"));
     }
     return link.command(target + "/" + action, { ...payload, token: held.token }, held.generation);
@@ -591,6 +596,8 @@ export function ChromeWorkbench({authorizationId,onClose,onAskForeman}:{authoriz
   const input=useRef<HTMLInputElement>(null);
   const fileInput=useRef<HTMLInputElement>(null);
   const active=workspace.tabs.find(t=>tabPath(t)===selected) || workspace.tabs[0];
+  const hasDesktopTab = workspace.tabs.some(tab => tab.desktop);
+  const workbenchReady = status?.state === "ready" || desktopReady || hasDesktopTab;
   const activePath=active ? tabPath(active) : "";
   const pageReference: ContextReference | undefined = active ? {
     kind: "machine",
@@ -600,16 +607,31 @@ export function ChromeWorkbench({authorizationId,onClose,onAskForeman}:{authoriz
     details: { accountId: active.accountId, tabId: active.id, url: active.url, desktop: active.desktop === true },
   } : undefined;
   const account=active?.accountId || location?.accountId || workspace.defaultAccountId;
+  const browserAccount = workspace.defaultAccountId || workspace.tabs.find(tab => !tab.desktop)?.accountId || account || "workspace-default";
   const controlPath = activePath || tabsPath(account);
   const {act, change, phase, controlled, returnToAgent, offer} = useTabInput(controlPath, setError, link);
   const busy = phase === "taking" || phase === "returning";
-  const url=active?.url==="about:blank" ? "" : active?.url || "";
+  const url=active?.desktop ? desktopTabUrl(active) : active?.url==="about:blank" ? "" : active?.url || "";
   useEffect(()=>setAddress(url),[url,activePath]);
 
-  useEffect(()=>{ if (snapshot?.workspace) setWorkspace(snapshot.workspace); },[snapshot]);
+  useEffect(()=>{
+    if (!snapshot?.workspace) return;
+    setWorkspace(previous => {
+      const incoming = snapshot.workspace!;
+      // The socket publishes a fast partial snapshot while the browser
+      // workspace is still loading. Keep every already visible tab during
+      // that transient frame so switching away and back never drops a
+      // desktop surface or a normal page. The subsequent settled snapshot is
+      // authoritative and replaces this temporary merge.
+      const retainedTabs = snapshot.workspacePending === true
+        ? previous.tabs.filter(tab => !incoming.tabs.some(next => tabPath(next) === tabPath(tab)))
+        : [];
+      return { ...incoming, tabs: [...incoming.tabs, ...retainedTabs] };
+    });
+  },[snapshot]);
   useEffect(()=>{ if (location?.tabId) setSelected(tabPath({id:location.tabId,accountId:location.accountId})); },[location?.tabId,location?.accountId]);
   const create=async (url="about:blank")=>{
-    const tab={...await act(controlPath, "create", {url}) as Tab,accountId:account};
+    const tab={...await act(tabsPath(browserAccount), "create", {url}) as Tab,accountId:browserAccount};
     setWorkspace(w=>({...w,tabs:[...w.tabs.filter(t=>tabPath(t)!==tabPath(tab)),tab]}));
     setSelected(tabPath(tab));
     if (url==="about:blank") input.current?.focus();
@@ -683,7 +705,7 @@ export function ChromeWorkbench({authorizationId,onClose,onAskForeman}:{authoriz
       </div>
     </div>}
     {(error || network) && <p role="status" className={status?.state==="ready" ? "browser-connection-notice" : "browser-error"}>{network || error}</p>}
-    {(status?.state==="ready" || desktopReady) && <div className="browser-control">
+    {workbenchReady && <div className="browser-control">
       <span role="status">{phase==="taking" ? tr(locale,"正在接管…") : phase==="returning" ? tr(locale,"正在交还…")
         : controlled ? tr(locale,"你正在操作") : offer?.owner==="paused" ? tr(locale,"已暂停")
         : offer?.owner==="human" ? tr(locale,"他人正在操作") : offer?.owner==="agent" || offer?.owner==="script"
@@ -693,7 +715,7 @@ export function ChromeWorkbench({authorizationId,onClose,onAskForeman}:{authoriz
         {controlled ? returnToAgent ? tr(locale,"交还 Agent") : tr(locale,"结束控制") : activePath ? tr(locale,"接管") : tr(locale,"接管设备")}
       </button>
     </div>}
-    {(status?.state==="ready" || desktopReady) && <section className="browser-window">
+    {workbenchReady && <section className="browser-window">
       <div className="browser-tabs" role="tablist" aria-label={tr(locale, "Machine页面")}>
         {workspace.tabs.map(t=>{
           const path=tabPath(t), title=t.desktop ? desktopTabTitle(t, locale) : browserTabTitle(t, Boolean(authorizationId), locale);
@@ -705,9 +727,10 @@ export function ChromeWorkbench({authorizationId,onClose,onAskForeman}:{authoriz
               title={tr(locale, t.createdBy === "agent" ? "Agent 正在使用，用户不能关闭" : "关闭标签页")} onClick={()=>guarded(()=>close(t))}>×</button>}
           </div>;
         })}
-        {!active?.desktop && !authorizationId && <button className="browser-tab-add" disabled={!controlled} aria-label={tr(locale, "新建标签页")} title={tr(locale, "新建标签页")} onClick={()=>guarded(()=>create())}>＋</button>}
+        {!authorizationId && <button className="browser-tab-add" disabled={!controlled} aria-label={tr(locale, "新建标签页")} title={tr(locale, "新建标签页")} onClick={()=>guarded(()=>create())}>＋</button>}
       </div>
-      {active?.desktop ? null : authorizationId ? <div className="browser-toolbar"><div className="browser-omnibox auth-origin"><span aria-hidden="true" className="browser-globe"/><bdi>{url}</bdi></div></div> :
+      {authorizationId ? <div className="browser-toolbar"><div className="browser-omnibox auth-origin"><span aria-hidden="true" className="browser-globe"/><bdi>{url}</bdi></div></div> : active?.desktop ?
+      <div className="browser-toolbar"><div className="browser-omnibox desktop-origin" role="textbox" aria-readonly="true" aria-label={tr(locale, "本机桌面控制")}><span aria-hidden="true" className="browser-desktop-icon"/><bdi>{url}</bdi></div></div> :
       <form className="browser-toolbar" onSubmit={e=>{e.preventDefault();if (!controlled) return;guarded(async()=>{
         const raw=address.trim(); if (!raw) return;
         const next=/^[a-z][a-z0-9+.-]*:\/\//i.test(raw) || raw==="about:blank" ? raw : "https://"+raw;

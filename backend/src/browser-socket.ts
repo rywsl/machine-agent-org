@@ -370,12 +370,12 @@ export class WorkbenchViewer {
       // A human who has taken over a desktop surface must still be able to
       // open a normal browser tab. The lease belongs to the desktop surface,
       // while the create command is routed to the browser account path.
-      const desktopCreate = !scope && operation === "create" && !tab && !!this.view &&
-        !!this.desktop?.matches(this.view.account, this.view.tab);
-      const leasePath = desktopCreate && this.view ? controlPath(this.view) : path;
+      const createFromView = !scope && operation === "create" && !tab && !!this.view;
+      const desktopCreate = createFromView && !!this.desktop?.matches(this.view!.account, this.view!.tab);
+      const leasePath = createFromView && this.view ? controlPath(this.view) : path;
       const current = async () => {
         if (!this.socket || !this.visible() || !this.watch?.workspace || m.generation !== generation || this.generation !== generation) return false;
-        if (!tab) return desktopCreate || (!scope && !this.view && this.emptyAccount === account);
+        if (!tab) return createFromView || (!scope && !this.view && this.emptyAccount === account);
         if (!projection || projection.signal.aborted || this.view?.account !== account || this.view.tab !== tab) return false;
         if (!["clear","heartbeat","handback"].includes(operation)) {
           if (this.viewDialog ? !["takeover","dialog"].includes(operation) || this.viewDialog.id !== m.body?.dialogId
@@ -402,7 +402,10 @@ export class WorkbenchViewer {
       if (operation === "create") {
         if (scope) return this.rejectCommand(m.id);
         const response = await this.command(controlPath({account}), m.body, guarded);
-        if (response.ok) this.control.reset();
+        // Creating a browser tab while the desktop surface is active reuses
+        // the desktop lease. Keep that lease so the user can continue
+        // controlling the desktop after the new tab is created.
+        if (response.ok && !desktopCreate) this.control.reset();
         return this.send({type:"result", id:m.id, ok:response.ok, result:await response.json()});
       }
       if (!tab) return this.rejectCommand(m.id);

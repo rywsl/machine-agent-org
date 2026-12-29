@@ -205,5 +205,7 @@ test("desktop and browser tabs use the same viewport surface", () => {
   const source = readFileSync(join(import.meta.dir, "../src/components/BrowserWorkbench.tsx"), "utf8");
   expect(source).toContain("{active && activePath ? <BrowserViewport");
   expect(source).toContain("tab={active}");
+  expect(source).toContain("active?.desktop ? desktopTabUrl(active)");
+  expect(source).toContain('className="browser-omnibox desktop-origin"');
 });
 

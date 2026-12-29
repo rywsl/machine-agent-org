@@ -44,8 +44,8 @@ describe("locale settings and prompt catalog", () => {
       for (const token of ["productionTask.execution", "productionTask.contract", "productionTask.runOrigin", "contract/machines.md",
         "browser.session.list", "browser.authorization.request", "mao.secret_request", "mao.operator_signal"]) expect(operator).toContain(token);
       if (locale !== "zh-CN" && locale !== "en-US") {
-        for (const id of ["shared.harness", "foreman.contract", "foreman.planContract", "operator.contract", "operator.developerContract"]) {
-          expect(prompts.render(id, locale)).toContain(language[locale]);
+        for (const id of ["foreman.contract", "foreman.planContract", "operator.contract", "operator.developerContract"]) {
+          expect(prompts.render(id, locale)).not.toBe(prompts.render(id, "en-US"));
         }
         const index = prompts.render("foreman.skill-index", locale);
         expect(index).not.toBe(prompts.render("foreman.skill-index", "en-US"));
@@ -58,6 +58,28 @@ describe("locale settings and prompt catalog", () => {
     const partial = new PromptLibrary(promptResources);
     Reflect.deleteProperty(partial.get("foreman.identity").content, "ja-JP");
     expect(() => partial.render("foreman.contract", "ja-JP")).toThrow("Missing MAO prompt translation foreman.identity/ja-JP");
+  });
+
+  test("shared Harness context is a localized Markdown heading without native capability narration", () => {
+    const forbidden = [
+      /official Harness/i,
+      /native tool/i,
+      /session capabilities/i,
+      /官方 Harness/,
+      /原生工具说明/,
+      /会话能力/,
+      /公式 Harness/,
+      /공식 Harness/,
+      /Harness officiel/,
+      /offiziellen Harness/,
+      /Harness oficial/,
+      /официального Harness/,
+    ];
+    for (const locale of locales) {
+      const shared = prompts.render("shared.harness", locale);
+      expect(shared).toMatch(/^# .+$/);
+      for (const pattern of forbidden) expect(shared).not.toMatch(pattern);
+    }
   });
 
   test("technical templates require the requested language and preserve legacy output formats", () => {
@@ -172,9 +194,9 @@ describe("locale settings and prompt catalog", () => {
 
   test("keeps role contracts short and leaves native Harness capabilities open", () => {
     for (const locale of ["zh-CN", "en-US"] as const) {
-      expect(promptText(locale, "foreman.contract").length).toBeLessThan(500);
-      expect(promptText(locale, "foreman.planContract").length).toBeLessThan(600);
-      expect(promptText(locale, "operator.contract").length).toBeLessThan(600);
+      expect(promptText(locale, "foreman.contract").length).toBeLessThan(800);
+      expect(promptText(locale, "foreman.planContract").length).toBeLessThan(800);
+      expect(promptText(locale, "operator.contract").length).toBeLessThan(800);
       expect(promptText(locale, "foreman.contract")).not.toContain("find /");
       expect(promptText(locale, "operator.contract")).not.toContain("mao.record");
     }

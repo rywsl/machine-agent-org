@@ -4303,6 +4303,15 @@ html:has(.asset-preview-modal-backdrop[open]) { overflow: hidden; }
   color: var(--muted);
   background: transparent;
 }
+.app-bootstrap-loading {
+  min-height: 100dvh;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 10px;
+  color: var(--muted);
+}
+.app-main-browser-loading { min-height: 100dvh; }
 .boot-mark {
   width: 54px;
   height: 54px;

@@ -4814,8 +4814,12 @@ export function App(): ReactElement {
   const showBrowserWorkbench = !!browserPreferences.status?.enabled
     || browserPreferences.status?.desktop === "watch" || browserPreferences.status?.desktop === "paused";
   useEffect(() => {
-    if (page === "browser" && browserPreferences.status && !(browserAuthorization ? browserPreferences.status.enabled : showBrowserWorkbench)) setPage(priorPage.current);
-  }, [page, browserPreferences.status, showBrowserWorkbench, browserAuthorization]);
+    // During the initial bootstrap the Machine workbench is allowed to render
+    // independently. Do not bounce it back to the previous page merely
+    // because the preference socket has reported its first status meanwhile.
+    if (bootstrap && page === "browser" && browserPreferences.status
+      && !(browserAuthorization ? browserPreferences.status.enabled : showBrowserWorkbench)) setPage(priorPage.current);
+  }, [bootstrap, page, browserPreferences.status, showBrowserWorkbench, browserAuthorization]);
   useEffect(() => {
     if (page === "operator" && activeOperators.length === 0) setPage(operatorReturnPage.current);
   }, [activeOperators.length, page]);
@@ -5004,9 +5008,9 @@ export function App(): ReactElement {
     try {
       const next = await getBootstrap(activeWebScope(), request.signal);
       if (request.signal.aborted) return;
-      const operators = await getActiveOperators(activeWebScope(), request.signal).catch(() => [] as ActiveOperatorPage[]);
-      if (request.signal.aborted) return;
-      setActiveOperators(operators);
+      // Publish the bootstrap snapshot before loading secondary projections.
+      // Active Operator discovery can be slow when a worker or remote peer is
+      // recovering. It must not keep the whole application on the boot screen.
       const seq = Number(next.eventCursor ?? 0);
       const live = liveEventCursor.current;
       const newScope = live?.scopeKey !== scopeKey;
@@ -5040,6 +5044,11 @@ export function App(): ReactElement {
         setEventStart({ scopeKey, cursor: String(seq) });
         setConnection(next.connection.state);
       }
+      // Refresh the slower secondary projection independently. The shell and
+      // Machine browse are usable while this request is still in flight.
+      void getActiveOperators(activeWebScope(), request.signal)
+        .then(operators => { if (!request.signal.aborted) setActiveOperators(operators); })
+        .catch(() => { /* keep the shell usable and retry on the next event */ });
     } catch (cause) {
       if (request.signal.aborted) return;
       setConnection(cause instanceof ApiError && cause.status === 0 ? "offline" : "exception");
@@ -5781,13 +5790,39 @@ export function App(): ReactElement {
       {scope === "workarea" && <button type="button" className="text-button" onClick={returnFactory}>{tr(locale, "← 返回工厂")}</button>}
     </div>
   ) : null;
-  if (!bootstrap)
+  if (!bootstrap) {
+    // Keep the application shell interactive while the business bootstrap is
+    // loading. Machine browse has its own socket and can render independently
+    // of the dashboard projection, so a slow registry or Operator query must
+    // not leave the whole window on the cat boot screen.
+    const openEarlyBrowser = () => setPage("browser");
     return (
-      <div className="boot-screen">
-        <div className="boot-mark"><img src={catBrand} alt="" /></div>
-        {loadFailure ?? <strong role="status">{t(locale, "connectingFactory")}</strong>}
-      </div>
+      <LocaleContext.Provider value={locale}>
+        <BrowserPreferences.Provider value={browserPreferences}>
+          <div className={`app-shell dock-${sidebarDock} theme-${theme}`}>
+            <Sidebar open={false} fixed={false} dock={sidebarDock} page={page} connection={connection}
+              theme={theme} locale={locale} pendingCount={0} activeOperatorCount={0}
+              onClose={() => {}} onPin={() => {}} onNavigate={next => setPage(next)}
+              onToggleTheme={() => setTheme(current => current === "dark" ? "light" : "dark")}
+              onToggleForeman={() => {}} />
+            <TopActions openBrowser={openEarlyBrowser} browserActive={page === "browser"}
+              desktopActive={browserPreferences.status?.desktop !== undefined && browserPreferences.status.desktop !== "off"}
+              theme={theme} pendingCount={0} foremanOpen={false}
+              onToggleTheme={() => setTheme(current => current === "dark" ? "light" : "dark")}
+              onToggleForeman={() => {}} />
+            <main className={`app-main ${page === "browser" ? "app-main-browser-loading" : ""}`}>
+              {page === "browser" ? <ChromeWorkbench onClose={() => setPage("dashboard")} /> : (
+                <div className="app-bootstrap-loading">
+                  <div className="boot-mark"><img src={catBrand} alt="" /></div>
+                  {loadFailure ?? <LoadingIndicator label={t(locale, "connectingFactory")} />}
+                </div>
+              )}
+            </main>
+          </div>
+        </BrowserPreferences.Provider>
+      </LocaleContext.Provider>
     );
+  }
 
   const pendingActionCount = pendingActions(bootstrap?.human_action_cards ?? [], bootstrap?.secrets ?? []).count;
   const activeActionCard = bootstrap?.human_action_cards?.find((card) => card.id === activeActionCardId && (card.status === "open" || card.status === "claimed"));

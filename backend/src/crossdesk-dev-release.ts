@@ -7,6 +7,21 @@ import { crossDeskProtocol, type CrossDeskReleaseConfig, type HostRelease, type 
 
 type Envelope = { manifest: HostRelease; signature: string; url: string };
 
+export type CrossDeskDevArtifactKind = "host" | "library";
+
+/**
+ * Select the local development artifact without allowing the executable
+ * adapter to become an implicit fallback. The combined runtime library is
+ * the default and remains authoritative when both variables are present.
+ */
+export function crossDeskDevArtifactKind(env: NodeJS.ProcessEnv = process.env): CrossDeskDevArtifactKind {
+  return env.MAO_CROSSDESK_DEV_LIBRARY?.trim()
+    ? "library"
+    : env.MAO_CROSSDESK_DEV_HOST?.trim()
+      ? "host"
+      : "library";
+}
+
 function platformName() {
   if (process.platform === "win32") return "win32";
   if (process.platform === "darwin") return "darwin";
@@ -142,8 +157,7 @@ export function prepareLocalCrossDeskRelease(storageRoot: string, env: NodeJS.Pr
     || env.MAO_CROSSDESK_MANIFEST || env.MAO_CROSSDESK_PUBLIC_KEY) return undefined;
   const workspaceRoot = resolve(dirname(import.meta.dir), "..");
   // Prefer the dynamic library. The executable remains an explicit adapter.
-  const kind = env.MAO_CROSSDESK_DEV_LIBRARY?.trim() ? "library" :
-    env.MAO_CROSSDESK_DEV_HOST?.trim() ? "host" : "library";
+  const kind = crossDeskDevArtifactKind(env);
   const host = findArtifact(workspaceRoot, env, kind);
   if (!host) return undefined;
   const directory = join(resolve(storageRoot), "crossdesk", "dev-release");

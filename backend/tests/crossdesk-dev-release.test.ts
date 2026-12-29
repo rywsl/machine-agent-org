@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { expect, test } from "bun:test";
 import { canonicalBytes, digestBytes, SystemClock } from "../src/legacy/foundation";
 import { CrossDeskRelease, crossDeskProtocol, type HostRelease } from "../src/crossdesk-release";
-import { prepareLocalCrossDeskRelease } from "../src/crossdesk-dev-release";
+import { crossDeskDevArtifactKind, prepareLocalCrossDeskRelease } from "../src/crossdesk-dev-release";
 
 const testMcu = {
   version: "test-static-ort",
@@ -14,6 +14,17 @@ const testMcu = {
   modelSha256: `sha256:${"2".repeat(64)}`,
   providers: ["CPUExecutionProvider"],
 } as const;
+
+test("local development defaults to the combined library and requires an explicit host adapter", () => {
+  expect(crossDeskDevArtifactKind({})).toBe("library");
+  expect(crossDeskDevArtifactKind({ MAO_CROSSDESK_DEV_HOST: "host-adapter.exe" })).toBe("host");
+  expect(crossDeskDevArtifactKind({ MAO_CROSSDESK_DEV_LIBRARY: "runtime.dll" })).toBe("library");
+  expect(crossDeskDevArtifactKind({
+    MAO_CROSSDESK_DEV_LIBRARY: "runtime.dll",
+    MAO_CROSSDESK_DEV_HOST: "host-adapter.exe",
+  })).toBe("library");
+  expect(crossDeskDevArtifactKind({ MAO_CROSSDESK_DEV_LIBRARY: "  ", MAO_CROSSDESK_DEV_HOST: "host-adapter.exe" })).toBe("host");
+});
 
 test("local development release is signed from the detected host and remains stable", () => {
   const root = mkdtempSync(join(tmpdir(), "mao-crossdesk-dev-release-"));

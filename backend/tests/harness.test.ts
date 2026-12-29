@@ -343,7 +343,7 @@ test("Foreman platform contract prioritizes declared business operations over en
 
 test("preserves every stable Harness prefix byte and appends dynamic perception context at the prompt tail", () => {
   const prompt = harnessPrompt("MAO contract", "user task", "en-US");
-  expect(prompt).toBe("# MAO Context\n\n## Contract\nMAO contract\n\n## Task\nuser task");
+  expect(prompt).toBe("# MAO Context\n\n## Contract\n\nMAO contract\n\n## Task\n\nuser task");
   expect(prompt).not.toMatch(/official Harness|native tool|session capabilities/i);
   expect(prompt).toContain("MAO contract");
   expect(prompt.endsWith("user task")).toBe(true);
@@ -372,7 +372,7 @@ test("renders the MAO prompt envelope as stable Markdown in all supported locale
   ];
   for (const locale of locales) {
     const prompt = harnessPrompt("role rules", "current task", locale);
-    expect(prompt).toMatch(/^# .+\n\n## Contract\nrole rules\n\n## Task\ncurrent task$/);
+    expect(prompt).toMatch(/^# .+\n\n## Contract\n\nrole rules\n\n## Task\n\ncurrent task$/);
     for (const pattern of forbidden) expect(prompt).not.toMatch(pattern);
   }
 });

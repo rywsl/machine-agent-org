@@ -144,8 +144,8 @@ export async function runCommon(runtime: OfficialHarnessName, role: Role, scenar
         : runtime === "claude-code" ? { subagents: {}, session: { cursors: {}, promptSuggestions: {} } } : { subagents: {} });
       assert.deepEqual(create.params, { cwd: "/tmp", mcpServers: [] });
       assert.equal(prompt.params.sessionId, sim.launches[0].sessionId);
-      assert.ok(prompt.params.prompt[0].text.includes("## Contract\n" + request.contract));
-      assert.ok(prompt.params.prompt[0].text.includes("## Task\n" + request.task));
+      assert.ok(prompt.params.prompt[0].text.includes("## Contract\n\n" + request.contract));
+      assert.ok(prompt.params.prompt[0].text.includes("## Task\n\n" + request.task));
       assert.equal(terminal.metadata?.stopReason, "end_turn");
       await reject(async (rpc, ctx) => {
         if (rpc.method === "initialize") { ctx.reply({ protocolVersion: 0 }); return true; }

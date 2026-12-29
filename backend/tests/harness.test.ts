@@ -17,6 +17,7 @@ import { writePlatformContract } from "../src/platform-contract";
 import { setActivePlatformSettingsOverride } from "../src/platform-settings";
 import { selectedContainerClient, selectedContainerProvider } from "../runtime/selected";
 import { installArchiveFiles } from "../../deploy/harness/native-release";
+import { locales } from "../../shared/locales";
 
 const acpRequest = { task: "构建项目", contract: "你是厂长", model: "kimi", cwd: "/workspace" };
 const acpDefinition = officialHarness("kimi-code")!;
@@ -342,7 +343,8 @@ test("Foreman platform contract prioritizes declared business operations over en
 
 test("preserves every stable Harness prefix byte and appends dynamic perception context at the prompt tail", () => {
   const prompt = harnessPrompt("MAO contract", "user task", "en-US");
-  expect(prompt).toMatch(/^Keep the official Harness default system prompt, native tool instructions, and session capabilities active\./);
+  expect(prompt).toBe("# MAO Context\n\n## Contract\nMAO contract\n\n## Task\nuser task");
+  expect(prompt).not.toMatch(/official Harness|native tool|session capabilities/i);
   expect(prompt).toContain("MAO contract");
   expect(prompt.endsWith("user task")).toBe(true);
   const tail = JSON.stringify({ events: [{ sequence: 3, eventId: "wake-3", type: "FAILED" }] });
@@ -350,6 +352,29 @@ test("preserves every stable Harness prefix byte and appends dynamic perception 
   expect(injected.slice(0, injected.indexOf(`[${perceptionContextTailMarker}]`))).toBe(`${prompt}\n\n`);
   expect(injected.endsWith(`${tail}\n[/${perceptionContextTailMarker}]`)).toBe(true);
   expect(injected.lastIndexOf(tail)).toBeGreaterThan(injected.indexOf("user task"));
+});
+
+test("renders the MAO prompt envelope as stable Markdown in all supported locales", () => {
+  const forbidden = [
+    /official Harness/i,
+    /native tool/i,
+    /session capabilities/i,
+    /官方 Harness/,
+    /原生工具说明/,
+    /会话能力/,
+    /公式 Harness/,
+    /공식 Harness/,
+    /Harness officiel/,
+    /offiziellen Harness/,
+    /Harness oficial/,
+    /Harness oficial/,
+    /официального Harness/,
+  ];
+  for (const locale of locales) {
+    const prompt = harnessPrompt("role rules", "current task", locale);
+    expect(prompt).toMatch(/^# .+\n\n## Contract\nrole rules\n\n## Task\ncurrent task$/);
+    for (const pattern of forbidden) expect(prompt).not.toMatch(pattern);
+  }
 });
 
 test("Harness endpoints reject credential-bearing query strings", () => {

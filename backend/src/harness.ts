@@ -357,14 +357,23 @@ function withPerceptionCapabilities(definition: Omit<HarnessDefinition, "percept
  */
 export const perceptionContextTailMarker = "MAO_PERCEPTION_CONTEXT_V1";
 
-/** Keep the complete stable prompt untouched and append dynamic data once. */
+/** Append dynamic perception data once after the stable Markdown sections. */
 export function harnessContextTail(contextTail?: string): string {
-  return contextTail?.trim() ? `\n\n[${perceptionContextTailMarker}]\n${contextTail}\n[/${perceptionContextTailMarker}]` : "";
+  return contextTail?.trim() ? `\n\n[${perceptionContextTailMarker}]\n## Runtime context\n${contextTail}\n[/${perceptionContextTailMarker}]` : "";
 }
 
 export function harnessPrompt(contract: string, task: string, locale = getActivePlatformSettings().promptLocale,
   library = prompts, contextTail?: string): string {
-  const stable = [library.render("shared.harness", locale), contract, task].join("\n\n");
+  // MAO owns only this explicit context. The official Harness supplies its own
+  // system prompt, native tools and session semantics outside this string.
+  // Keep the injected material in stable Markdown sections so weaker models can
+  // distinguish role rules from the current task and dynamic observations.
+  const section = (heading: string, value: string) => `${heading}\n${value.trim()}`;
+  const stable = [
+    library.render("shared.harness", locale).trim(),
+    section("## Contract", contract),
+    section("## Task", task),
+  ].join("\n\n");
   return stable + harnessContextTail(contextTail);
 }
 

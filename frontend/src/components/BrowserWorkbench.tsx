@@ -7,6 +7,7 @@ import { api, ApiError } from "../api";
 import { chromeFramePoint, displayChromeFrame, fitChromeFrame } from "./chrome-projection";
 import { AskForemanButton } from "./ReferenceChipBar";
 import type { ContextReference } from "../types";
+import { LoadingIndicator } from "./LoadingIndicator";
 import "./browser-workbench.css";
 
 const message = (reason: unknown) => reason instanceof Error ? reason.message : tr(documentLocale(), "操作未完成");
@@ -488,6 +489,7 @@ export function ChromeWorkbench({authorizationId,onClose,onAskForeman}:{authoriz
   const desktopReady = !authorizationId && (status?.desktop==="watch" || status?.desktop==="paused");
   const [fullWorkspace,setWorkspace]=useState<Workspace>({tabs:[],defaultAccountId:"workspace-default"});
   const workspace=authorizationId ? snapshot?.workspace ?? {tabs:[],defaultAccountId:""} : fullWorkspace;
+  const workspacePending = !authorizationId && snapshot?.workspacePending === true;
   const [selected,setSelected]=useState("");
   const [requesting,setRequesting]=useState<"cancel"|"open-verification"|"confirm-login">();
   const location=snapshot?.location;
@@ -625,7 +627,7 @@ export function ChromeWorkbench({authorizationId,onClose,onAskForeman}:{authoriz
           <input disabled={!controlled} ref={fileInput} type="file" className="browser-file-input" onChange={e=>{const file=e.target.files?.[0];e.currentTarget.value="";if(file) guarded(()=>upload(file));}} />
         </div>
       </form>}
-      {active && activePath ? <BrowserViewport controlled={controlled} key={activePath + "/" + (snapshot?.viewRevision ?? 0)} path={activePath} tab={active} act={act} onError={setError} link={link}/> : <div className="browser-empty"/>}
+      {active && activePath ? <BrowserViewport controlled={controlled} key={activePath + "/" + (snapshot?.viewRevision ?? 0)} path={activePath} tab={active} act={act} onError={setError} link={link}/> : <div className="browser-empty">{workspacePending && <LoadingIndicator label={tr(locale, "正在加载…")} />}</div>}
       {activePath && snapshot?.dialog && !controlled && <div className="browser-dialog-readonly" role="status"><strong>{snapshot.dialog.origin}</strong><p>{snapshot.dialog.message}</p></div>}
       {controlled && activePath && snapshot?.dialog && <RemoteDialog key={snapshot.dialog.id} dialog={snapshot.dialog} respond={async(accept,promptText)=>{
         await act(activePath,"dialog",{dialogId:snapshot.dialog!.id,accept,promptText});

@@ -489,11 +489,12 @@ test("workbench socket publishes its initial status before a slow workspace quer
     const states = () => messages.filter((message): message is string => typeof message === "string")
       .map(message => JSON.parse(message)).filter(message => message.type === "state");
     expect(states()).toHaveLength(1);
-    expect(states()[0]).toMatchObject({status:{state:"ready",showWorkbench:true}});
+    expect(states()[0]).toMatchObject({status:{state:"ready",showWorkbench:true},workspacePending:true});
     expect(states()[0].workspace).toBeUndefined();
     release({tabs:[{id:"tab-one",accountId:"account-one"}],defaultAccountId:"account-one"});
     await pause(5);
     expect(states().at(-1)).toMatchObject({workspace:{tabs:[{id:"tab-one",accountId:"account-one"}],defaultAccountId:"account-one"}});
+    expect(states().at(-1)).not.toHaveProperty("workspacePending");
   } finally {
     viewer.close();
   }

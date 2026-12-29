@@ -27,7 +27,7 @@ export type Location = {id:string; status:string; detail:string; accountId:strin
 export type BrowserDialog = {id:string;type:"alert"|"confirm"|"prompt"|"beforeunload";message:string;origin:string};
 export type BrowserCapabilities = {protocol:string;cdp:boolean;script:boolean;targets:boolean;fileUpload:boolean;fileDownload:boolean;clipboard:boolean;permissions:boolean;input:string[]};
 export type ControlOffer = { path:string; generation:number; owner?:string; challenge:string; dialog?:string };
-export type Snapshot = {status:Status; workspace?:{tabs:Tab[]; defaultAccountId:string}; location?:Location;dialog?:BrowserDialog;capabilities?:BrowserCapabilities;events?:Array<Record<string,unknown>>;viewRevision?:number};
+export type Snapshot = {status:Status; workspace?:{tabs:Tab[]; defaultAccountId:string}; workspacePending?:boolean; location?:Location;dialog?:BrowserDialog;capabilities?:BrowserCapabilities;events?:Array<Record<string,unknown>>;viewRevision?:number};
 type View = {account:string;tab:string;width:number;height:number;scale:number};
 type FrameSink = (image:ArrayBuffer,ack:()=>void) => void;
 const disconnected = () => Error(tr(documentLocale(), "工作台连接中断，请检查操作结果"));

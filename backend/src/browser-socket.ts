@@ -271,7 +271,7 @@ export class WorkbenchViewer {
           if (desktops.length && watch.workspace) workspace = {tabs:desktops,defaultAccountId:""};
           this.emptyAccount = workspace && !workspace.tabs.length ? workspace.defaultAccountId : undefined;
           const initialSnapshot = JSON.stringify({type:"state", status, workspace, location, dialog,
-            capabilities: browserWorkbenchCapabilities});
+            ...(browserWorkspace && {workspacePending:true}), capabilities: browserWorkbenchCapabilities});
           if (this.watch === watch && (status.showWorkbench || !!this.desktop?.tab()) === this.visible() && initialSnapshot !== this.last) {
             this.last = initialSnapshot;
             this.socket?.send(initialSnapshot);

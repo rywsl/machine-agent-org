@@ -55,6 +55,15 @@ function DisplayPreview({display, large, broken, onError}:{display:DesktopDispla
   return <img src={display.previewUrl} alt={large ? display.label : ""} loading={large ? "eager" : "lazy"} onError={onError}/>;
 }
 
+type DisplayInventoryCache = {
+  revision: string;
+  displays: DesktopDisplay[];
+  canCreateVirtualDisplay: boolean;
+  at: number;
+};
+let displayInventoryCache: DisplayInventoryCache | undefined;
+const DISPLAY_INVENTORY_CACHE_TTL_MS = 10_000;
+
 function useWorkbench(workspace:boolean, authorization?:string, onFinished?:()=>void) {
   const [link] = useState(() => new WorkbenchConnection());
   const [snapshot,setSnapshot] = useState<Snapshot>();
@@ -83,15 +92,38 @@ function DesktopSetting({connection}:{connection:ReturnType<typeof useWorkbench>
   const state = connection.status?.desktop;
   const enabled = state === "watch" || state === "paused" || state === "connecting";
   const visibleDisplays = showPhysicalDisplays ? displays : displays.filter(item => item.kind !== "physical");
+  const displayLoad = useRef<Promise<void> | undefined>(undefined);
+  const applyDisplayInventory = useCallback((value: {revision:string; displays:DesktopDisplay[]; canCreateVirtualDisplay?:boolean}) => {
+    const nextDisplays = Array.isArray(value.displays) ? value.displays : [];
+    const nextCanCreateVirtualDisplay = value.canCreateVirtualDisplay === undefined
+      ? displayInventoryCache?.canCreateVirtualDisplay ?? false : value.canCreateVirtualDisplay === true;
+    displayInventoryCache = {
+      revision: typeof value.revision === "string" ? value.revision : "",
+      displays: nextDisplays,
+      canCreateVirtualDisplay: nextCanCreateVirtualDisplay,
+      at: Date.now(),
+    };
+    setDisplays(nextDisplays);
+    setCanCreateVirtualDisplay(nextCanCreateVirtualDisplay);
+    setDisplayRevision(typeof value.revision === "string" && value.revision.length > 0 ? value.revision : undefined);
+    setSelectedDisplay(current => current && nextDisplays.some(item => item.key === current) ? current : nextDisplays[0]?.key);
+  }, []);
   const loadDisplays = useCallback(async () => {
-    try {
-      const value = await api<{revision:string; displays:DesktopDisplay[]; canCreateVirtualDisplay?:boolean}>("/api/v1/browser/desktop/displays");
-      setDisplays(Array.isArray(value.displays) ? value.displays : []);
-      setCanCreateVirtualDisplay(value.canCreateVirtualDisplay === true);
-      setDisplayRevision(typeof value.revision === "string" && value.revision.length > 0 ? value.revision : undefined);
-      setSelectedDisplay(current => current && value.displays.some(item => item.key === current) ? current : value.displays[0]?.key);
-    } catch (error) { setFailure(desktopFailure(error,locale)); }
-  }, [locale]);
+    if (displayInventoryCache && Date.now() - displayInventoryCache.at <= DISPLAY_INVENTORY_CACHE_TTL_MS) {
+      applyDisplayInventory(displayInventoryCache);
+    }
+    if (displayLoad.current) return displayLoad.current;
+    const request = (async () => {
+      try {
+        const value = await api<{revision:string; displays:DesktopDisplay[]; canCreateVirtualDisplay?:boolean}>("/api/v1/browser/desktop/displays");
+        const nextDisplays = Array.isArray(value.displays) ? value.displays : [];
+        applyDisplayInventory(value);
+      } catch (error) { setFailure(desktopFailure(error,locale)); }
+    })();
+    const pending = request.finally(() => { if (displayLoad.current === pending) displayLoad.current = undefined; });
+    displayLoad.current = pending;
+    return pending;
+  }, [applyDisplayInventory,locale]);
   useEffect(() => {
     if (state === "watch" || state === "paused") void loadDisplays();
   }, [state,loadDisplays]);
@@ -110,7 +142,9 @@ function DesktopSetting({connection}:{connection:ReturnType<typeof useWorkbench>
     try {
       await api("/api/v1/browser/desktop",{method:"POST", headers:{"Content-Type":"application/json"},
         body: JSON.stringify({enabled:next})});
-      if (next) await loadDisplays(); else {
+      if (next) {
+        void loadDisplays();
+      } else {
         setDisplays([]); setDisplayRevision(undefined); setSelectedDisplay(undefined); setShowPhysicalDisplays(false);
       }
     } catch (error) { setFailure(desktopFailure(error,locale)); }
@@ -128,7 +162,7 @@ function DesktopSetting({connection}:{connection:ReturnType<typeof useWorkbench>
             method:"POST", headers:{"Content-Type":"application/json"},
             body:JSON.stringify({revision,key:display.key,excluded:desiredExcluded}),
           });
-          setDisplays(Array.isArray(value.displays) ? value.displays : []);
+          applyDisplayInventory(value);
           setDisplayRevision(typeof value.revision === "string" && value.revision.length > 0 ? value.revision : revision);
           return;
         } catch (error) {
@@ -151,7 +185,7 @@ function DesktopSetting({connection}:{connection:ReturnType<typeof useWorkbench>
     setFailure(undefined);
     try {
       await api("/api/v1/browser/desktop",{method:"POST", headers:{"Content-Type":"application/json"},body:JSON.stringify({enabled:true})});
-      await loadDisplays();
+      void loadDisplays();
     } catch (error) { setFailure(desktopFailure(error,locale)); }
     finally { setBusy(false); }
   };
@@ -164,7 +198,7 @@ function DesktopSetting({connection}:{connection:ReturnType<typeof useWorkbench>
         method:"POST", headers:{"Content-Type":"application/json"},
         body:JSON.stringify({revision:failed.displayRevision,key:failed.displayKey,excluded:failed.desiredExcluded}),
       });
-      setDisplays(Array.isArray(value.displays) ? value.displays : displays);
+      applyDisplayInventory(value);
       setDisplayRevision(typeof value.revision === "string" && value.revision.length > 0 ? value.revision : failed.displayRevision);
     } catch (error) { setFailure(desktopFailure(error,locale)); }
     finally { setBusy(false); }
@@ -176,9 +210,7 @@ function DesktopSetting({connection}:{connection:ReturnType<typeof useWorkbench>
       const value = await api<{revision:string; displays:DesktopDisplay[]; canCreateVirtualDisplay?:boolean}>("/api/v1/browser/desktop/virtual-displays", {
         method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({width:1920,height:1080}),
       });
-      setDisplays(Array.isArray(value.displays) ? value.displays : []);
-      setCanCreateVirtualDisplay(value.canCreateVirtualDisplay === true);
-      setDisplayRevision(typeof value.revision === "string" && value.revision.length > 0 ? value.revision : displayRevision);
+      applyDisplayInventory(value);
       setSelectedDisplay(current => current && value.displays.some(item => item.key === current) ? current : value.displays.find(item => item.kind === "virtual")?.key ?? value.displays[0]?.key);
     } catch (error) { setFailure(desktopFailure(error,locale)); }
     finally { setBusy(false); }

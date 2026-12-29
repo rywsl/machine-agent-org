@@ -100,6 +100,15 @@ test("desktop display cards render read-only preview URLs with an icon fallback"
   expect(source).toContain("<DesktopIcon/>");
 });
 
+test("desktop display discovery reuses a shared inventory request and paints cached displays first", () => {
+  const source = readFileSync(join(import.meta.dir, "../src/components/BrowserWorkbench.tsx"), "utf8");
+  expect(source).toContain("type DisplayInventoryCache");
+  expect(source).toContain("let displayInventoryCache: DisplayInventoryCache | undefined;");
+  expect(source).toContain("if (displayInventoryCache && Date.now() - displayInventoryCache.at <= DISPLAY_INVENTORY_CACHE_TTL_MS)");
+  expect(source).toContain("if (displayLoad.current) return displayLoad.current;");
+  expect(source).toContain("displayLoad.current = pending;");
+});
+
 test("desktop display permissions hide physical displays until explicitly revealed", () => {
   const source = readFileSync(join(import.meta.dir, "../src/components/BrowserWorkbench.tsx"), "utf8");
   const styles = readFileSync(join(import.meta.dir, "../src/components/browser-workbench.css"), "utf8");

@@ -631,7 +631,8 @@ export class BrowserWorkbench {
         } catch (error) { return json({ ...desktopEnableError(error, "create_virtual_display"), desktop:this.options.desktop?.status() ?? "off" }, 409); }
       }
       if (op === "desktop" && id === "virtual-displays" && sub && method === "DELETE") {
-        if (!access.admin || access.mailbox || !browserOrigin || this.stopped || !this.options.desktop?.destroyVirtualDisplay) return denied();
+        const desktop = this.options.desktop;
+        if (!access.admin || access.mailbox || !browserOrigin || this.stopped || !desktop?.destroyVirtualDisplay) return denied();
         let displayKey: string;
         try { displayKey = decodeURIComponent(sub); } catch { return json({error:"虚拟显示器参数无效"},400); }
         const displayRevision = url.searchParams.get("revision");
@@ -650,7 +651,7 @@ export class BrowserWorkbench {
               if (displayRevision !== current.revision) return json({code:"CROSSDESK_DISPLAY_REVISION_STALE",error:desktopEnableMessages.CROSSDESK_DISPLAY_REVISION_STALE,
                 revision:current.revision,displays:current.displays},409);
               try {
-                await this.options.desktop.destroyVirtualDisplay(displayKey,current.revision);
+                await desktop.destroyVirtualDisplay(displayKey,current.revision);
                 this.invalidateDisplayInventoryCache();
                 return json(await this.displayPolicy(url.origin, true));
               } catch (error) {

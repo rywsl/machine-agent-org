@@ -13,6 +13,7 @@ import { WorkbenchViewer } from "../src/browser-socket";
 import type { ManagedBrowser } from "../src/managed-browser";
 import type { BrowserAuthorizations } from "../src/browser-authorization";
 import type { Provider } from "../src/capabilities/common";
+import { FactoryError } from "../src/legacy/errors";
 
 const wait = (ms:number) => new Promise(resolve => setTimeout(resolve,ms));
 

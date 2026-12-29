@@ -177,7 +177,7 @@ export class BrowserWorkbench {
   private async loadDisplayInventory(force = false): Promise<DesktopDisplayInventory> {
     const provider = this.options.desktop?.displays;
     if (!provider) throw new FactoryError("CROSSDESK_DISPLAY_UNAVAILABLE", "本机桌面未提供显示器能力");
-    const now = Date.now();
+    const now = this.store.clock.now().getTime();
     const cached = this.displayInventoryCache;
     if (!force && cached && cached.expiresAt > now) return cached.inventory;
     const inFlight = this.displayInventoryInFlight;
@@ -193,7 +193,7 @@ export class BrowserWorkbench {
       }
       const normalized = {revision:inventory.revision,displays:[...displays]};
       if (epoch === this.displayInventoryEpoch) {
-        this.displayInventoryCache = {inventory:normalized, expiresAt:Date.now() + DISPLAY_INVENTORY_CACHE_TTL_MS};
+        this.displayInventoryCache = {inventory:normalized, expiresAt:this.store.clock.now().getTime() + DISPLAY_INVENTORY_CACHE_TTL_MS};
       }
       return normalized;
     }).finally(() => {

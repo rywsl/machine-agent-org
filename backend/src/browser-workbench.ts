@@ -532,11 +532,14 @@ export class BrowserWorkbench {
             typeof payload.excluded !== "boolean" || Object.keys(payload).some(key => !["revision","key","excluded"].includes(key))) {
           return json({error:"显示器排除参数无效"},400);
         }
+        const displayRevision = payload.revision as string;
+        const displayKey = payload.key as string;
+        const desiredExcluded = payload.excluded as boolean;
         try {
           return await this.serializeDisplayMutation(async () => {
             let current = await this.displayPolicy(url.origin);
-            if (payload.revision !== current.revision) return json({code:"CROSSDESK_DISPLAY_REVISION_STALE",error:desktopEnableMessages.CROSSDESK_DISPLAY_REVISION_STALE,revision:current.revision,displays:current.displays},409);
-            let display = current.displays.find(item => item.key === payload.key);
+            if (displayRevision !== current.revision) return json({code:"CROSSDESK_DISPLAY_REVISION_STALE",error:desktopEnableMessages.CROSSDESK_DISPLAY_REVISION_STALE,revision:current.revision,displays:current.displays},409);
+            let display = current.displays.find(item => item.key === displayKey);
             if (!display) return json({code:"CROSSDESK_DISPLAY_NOT_FOUND",error:desktopEnableMessages.CROSSDESK_DISPLAY_NOT_FOUND,revision:current.revision,displays:current.displays},409);
             for (let attempt = 0; attempt < 2; attempt++) {
               try {
@@ -544,33 +547,33 @@ export class BrowserWorkbench {
                 // If a per-display surface cannot start, keep the display excluded so
                 // a failed retry never advertises an unavailable MCU capability.
                 const applied = this.options.desktop?.setDisplayExcluded
-                  ? await this.options.desktop.setDisplayExcluded(payload.key, payload.excluded, current.revision)
+                  ? await this.options.desktop.setDisplayExcluded(displayKey, desiredExcluded, current.revision)
                   : undefined;
                 if (applied && applied.revision !== current.revision) {
                   current = await this.displayPolicy(url.origin);
-                  display = current.displays.find(item => item.key === payload.key);
+                  display = current.displays.find(item => item.key === displayKey);
                   if (!display) return json({code:"CROSSDESK_DISPLAY_NOT_FOUND",error:desktopEnableMessages.CROSSDESK_DISPLAY_NOT_FOUND,revision:current.revision,displays:current.displays},409);
                 }
                 const saved = await this.store.getPlatformRecord("browser.workbench");
                 const excluded = new Set<string>(Array.isArray(saved?.value.desktopExcludedDisplays)
                   ? saved!.value.desktopExcludedDisplays.filter((key): key is string => typeof key === "string") : []);
-                if (payload.excluded) excluded.add(payload.key); else excluded.delete(payload.key);
+                if (desiredExcluded) excluded.add(displayKey); else excluded.delete(displayKey);
                 const updated = await this.saveSettings({desktopExcludedDisplays:[...excluded].sort()}, url.origin);
-                return json({...current, displays:current.displays.map(item => item.key === payload.key ? {...item,excluded:payload.excluded} : item), ...updated});
+                return json({...current, displays:current.displays.map(item => item.key === displayKey ? {...item,excluded:desiredExcluded} : item), ...updated});
               } catch (error) {
                 if (attempt !== 0 || !(error instanceof FactoryError) || error.code !== "CROSSDESK_DISPLAY_REVISION_STALE") throw error;
                 // A virtual-display topology refresh can race the Host attach.
                 // Refresh once and retry against the new Host-owned revision.
                 current = await this.displayPolicy(url.origin);
-                display = current.displays.find(item => item.key === payload.key);
+                display = current.displays.find(item => item.key === displayKey);
                 if (!display) return json({code:"CROSSDESK_DISPLAY_NOT_FOUND",error:desktopEnableMessages.CROSSDESK_DISPLAY_NOT_FOUND,revision:current.revision,displays:current.displays},409);
               }
             }
             throw new FactoryError("CROSSDESK_DISPLAY_REVISION_STALE", desktopEnableMessages.CROSSDESK_DISPLAY_REVISION_STALE);
           });
           } catch (error) {
-            return json({ ...desktopEnableError(error, "set_display_excluded"), displayKey:payload.key, displayRevision:payload.revision,
-              desiredExcluded:payload.excluded, desktop:this.options.desktop?.status() ?? "off" }, 409);
+            return json({ ...desktopEnableError(error, "set_display_excluded"), displayKey, displayRevision,
+              desiredExcluded, desktop:this.options.desktop?.status() ?? "off" }, 409);
           }
       }
       if (op === "desktop" && id === "virtual-displays" && method === "POST") {

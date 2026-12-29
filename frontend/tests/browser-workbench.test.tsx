@@ -39,6 +39,15 @@ test("virtual display failures preserve the Host diagnostic and keep the desktop
   });
 });
 
+test("virtual display failures accept direct Host diagnostics", () => {
+  const failure = desktopFailure(new ApiError("raw", 409, {
+    code: "CROSSDESK_VIRTUAL_DISPLAY_FAILED",
+    error: "虚拟显示器创建失败",
+    hostError: "virtual_display_backend_refresh_failed",
+  }), "zh-CN");
+  expect(failure.diagnostic).toBe("Host: virtual_display_backend_refresh_failed");
+});
+
 test("Agent-created browser tabs keep the user close control disabled", () => {
   const source = readFileSync(join(import.meta.dir, "../src/components/BrowserWorkbench.tsx"), "utf8");
   expect(source).toContain('t.createdBy === "agent"');
@@ -106,6 +115,14 @@ test("virtual display cards expose a Web close action", () => {
   expect(source).toContain("method:\"DELETE\"");
   expect(source).toContain("关闭虚拟显示器");
   expect(source).toContain("selected?.kind === \"virtual\"");
+});
+
+test("virtual display creation refreshes the inventory after a failed request", () => {
+  const source = readFileSync(join(import.meta.dir, "../src/components/BrowserWorkbench.tsx"), "utf8");
+  expect(source).toContain("Creation can reach the VDD broker");
+  expect(source).toContain("setFailure(desktopFailure(error,locale));");
+  expect(source).toContain("void loadDisplays();");
+  expect(source).toContain('t(locale,"traceErrorCode")');
 });
 
 test("desktop display discovery reuses a shared inventory request and paints cached displays first", () => {

@@ -16,9 +16,14 @@ export function desktopFailure(reason: unknown, locale: ReturnType<typeof useLoc
   const payload = reason instanceof ApiError && reason.payload && typeof reason.payload === "object" && !Array.isArray(reason.payload)
     ? reason.payload as Record<string, unknown> : undefined;
   const code = typeof payload?.code === "string" ? payload.code : undefined;
-  const diagnostic = payload?.diagnostic && typeof payload.diagnostic === "object" && !Array.isArray(payload.diagnostic)
-    && typeof (payload.diagnostic as Record<string, unknown>).hostError === "string"
-    ? `Host: ${String((payload.diagnostic as Record<string, unknown>).hostError).slice(0, 256)}` : undefined;
+  const diagnosticValue = payload?.diagnostic;
+  const diagnosticHostError = diagnosticValue && typeof diagnosticValue === "object" && !Array.isArray(diagnosticValue)
+    && typeof (diagnosticValue as Record<string, unknown>).hostError === "string"
+    ? (diagnosticValue as Record<string, unknown>).hostError
+    : typeof payload?.hostError === "string" ? payload.hostError
+      : typeof diagnosticValue === "string" ? diagnosticValue : undefined;
+  const diagnostic = diagnosticHostError
+    ? `Host: ${String(diagnosticHostError).slice(0, 256)}` : undefined;
   const displayKey = typeof payload?.displayKey === "string" ? payload.displayKey : undefined;
   const displayRevision = typeof payload?.displayRevision === "string" ? payload.displayRevision : undefined;
   const desiredExcluded = typeof payload?.desiredExcluded === "boolean" ? payload.desiredExcluded : undefined;
@@ -147,7 +152,13 @@ function DesktopSetting({connection}:{connection:ReturnType<typeof useWorkbench>
       } else {
         setDisplays([]); setDisplayRevision(undefined); setSelectedDisplay(undefined); setShowPhysicalDisplays(false);
       }
-    } catch (error) { setFailure(desktopFailure(error,locale)); }
+    } catch (error) {
+      // Creation can reach the VDD broker before Windows finishes enumerating
+      // the new monitor. Refresh the inventory so a successful partial create
+      // is visible instead of leaving the page on a stale 409 state.
+      setFailure(desktopFailure(error,locale));
+      void loadDisplays();
+    }
     finally { setBusy(false); }
   };
   const updateExclusion = async (display:DesktopDisplay) => {
@@ -280,6 +291,7 @@ function DesktopSetting({connection}:{connection:ReturnType<typeof useWorkbench>
           : state === "connecting" ? tr(locale,"正在启动桌面 Host")
           : enabled ? tr(locale,"桌面控制已开启。MAO Web 可预览显示器，只有允许 MCU 使用的显示器才会提供给 Agent")
           : tr(locale,"开启后可在 MAO Web 预览显示器，并管理 MCU 可使用的显示器范围")}
+        {currentFailure?.code && <small className="desktop-setting-diagnostic" role="alert">{t(locale,"traceErrorCode")}: {currentFailure.code}</small>}
         {currentFailure?.diagnostic && <small className="desktop-setting-diagnostic" role="alert">{currentFailure.diagnostic}</small>}
       </small></div>
       {currentFailure && <button className="secondary-button" type="button" disabled={busy}

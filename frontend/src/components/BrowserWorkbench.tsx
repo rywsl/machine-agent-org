@@ -244,7 +244,7 @@ function desktopTabTitle(tab: Tab, locale: ReturnType<typeof useLocale>) {
   if (tab.title === "Windows") return "Windows";
   if (tab.title === "macOS") return "macOS";
   if (tab.title === "Linux") return "Linux";
-  return tab.title || tr(locale, "桌面");
+  return tab.title || tr(locale, "本机桌面");
 }
 
 function useTabInput(path: string, onError: (message: string) => void, link:WorkbenchConnection) {

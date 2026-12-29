@@ -6,7 +6,7 @@ metadata:
   category: workspace
 description:
   scenario: 厂长在受控容器内工作。
-  purpose: 说明可使用的原生工具、安装范围和工作区边界。
+  purpose: 说明安装范围和工作区边界。
   expected_effect: 在容器内准备并使用授权的依赖和脚本。
 behavior:
   expected:

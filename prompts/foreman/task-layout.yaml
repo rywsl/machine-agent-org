@@ -24,13 +24,65 @@ dependencies:
       purpose: "按时间顺序区分历史记录、当次消息、平台事实和待答问题。"
 content:
   zh-CN: |-
-    {{history}}{{appended}}{{current}}{{project}}{{reference}}{{source}}{{summary}}{{decision}}{{question}}
+    ## 历史与补充
+    {{history}}{{appended}}
+
+    ## 当前请求
+    {{current}}
+    {{project}}{{reference}}{{source}}{{summary}}{{decision}}{{question}}
   en-US: |-
-    {{history}}{{appended}}{{current}}{{project}}{{reference}}{{source}}{{summary}}{{decision}}{{question}}
-  ja-JP: "{{history}}{{appended}}{{current}}{{project}}{{reference}}{{source}}{{summary}}{{decision}}{{question}}"
-  ko-KR: "{{history}}{{appended}}{{current}}{{project}}{{reference}}{{source}}{{summary}}{{decision}}{{question}}"
-  fr-FR: "{{history}}{{appended}}{{current}}{{project}}{{reference}}{{source}}{{summary}}{{decision}}{{question}}"
-  de-DE: "{{history}}{{appended}}{{current}}{{project}}{{reference}}{{source}}{{summary}}{{decision}}{{question}}"
-  es-ES: "{{history}}{{appended}}{{current}}{{project}}{{reference}}{{source}}{{summary}}{{decision}}{{question}}"
-  pt-BR: "{{history}}{{appended}}{{current}}{{project}}{{reference}}{{source}}{{summary}}{{decision}}{{question}}"
-  ru-RU: "{{history}}{{appended}}{{current}}{{project}}{{reference}}{{source}}{{summary}}{{decision}}{{question}}"
+    ## History and additions
+    {{history}}{{appended}}
+
+    ## Current request
+    {{current}}
+    {{project}}{{reference}}{{source}}{{summary}}{{decision}}{{question}}
+  ja-JP: |-
+    ## 履歴と補足
+    {{history}}{{appended}}
+
+    ## 現在の依頼
+    {{current}}
+    {{project}}{{reference}}{{source}}{{summary}}{{decision}}{{question}}
+  ko-KR: |-
+    ## 기록 및 추가 내용
+    {{history}}{{appended}}
+
+    ## 현재 요청
+    {{current}}
+    {{project}}{{reference}}{{source}}{{summary}}{{decision}}{{question}}
+  fr-FR: |-
+    ## Historique et compléments
+    {{history}}{{appended}}
+
+    ## Demande actuelle
+    {{current}}
+    {{project}}{{reference}}{{source}}{{summary}}{{decision}}{{question}}
+  de-DE: |-
+    ## Verlauf und Ergänzungen
+    {{history}}{{appended}}
+
+    ## Aktuelle Anfrage
+    {{current}}
+    {{project}}{{reference}}{{source}}{{summary}}{{decision}}{{question}}
+  es-ES: |-
+    ## Historial y añadidos
+    {{history}}{{appended}}
+
+    ## Solicitud actual
+    {{current}}
+    {{project}}{{reference}}{{source}}{{summary}}{{decision}}{{question}}
+  pt-BR: |-
+    ## Histórico e complementos
+    {{history}}{{appended}}
+
+    ## Solicitação atual
+    {{current}}
+    {{project}}{{reference}}{{source}}{{summary}}{{decision}}{{question}}
+  ru-RU: |-
+    ## История и дополнения
+    {{history}}{{appended}}
+
+    ## Текущий запрос
+    {{current}}
+    {{project}}{{reference}}{{source}}{{summary}}{{decision}}{{question}}

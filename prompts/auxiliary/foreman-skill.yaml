@@ -35,7 +35,6 @@ content:
 
     # Foreman 技能
 
-    Foreman 会继承官方 Harness 的系统提示词、原生工具、MCP、终端、浏览器和子代理能力。本技能只补充当前轮次的 MAO 范围、授权和回执规则。
 
     主提示词只提供技能索引。需要操作时先读取 `$MAO_PLATFORM_CONTRACT_ROOT/contract/foreman/index.md`，再读取下一步所需的一个分片。
 
@@ -71,7 +70,6 @@ content:
 
     # Foreman skill
 
-    The Foreman retains the official Harness system prompt, native tools, MCP, terminal, browser and subagents. This skill adds MAO scope, authorization and receipt rules for the current turn.
 
     The main prompt points to the skill index. Before acting, read `$MAO_PLATFORM_CONTRACT_ROOT/contract/foreman/index.md`, then the one fragment needed for the next step.
 
@@ -107,7 +105,6 @@ content:
 
     # Foreman スキル
 
-    Foreman は公式 Harness のシステムプロンプト、ネイティブツール、MCP、端末、ブラウザー、サブエージェントを維持します。このスキルは現在のターンに MAO の適用範囲、権限、受領記録の規則を追加します。
 
     メインプロンプトはスキル索引を示します。操作前に `$MAO_PLATFORM_CONTRACT_ROOT/contract/foreman/index.md` を読み、次の手順に必要な断片を 1 つだけ読んでください。
 
@@ -143,7 +140,6 @@ content:
 
     # Foreman 스킬
 
-    Foreman은 공식 Harness 시스템 프롬프트, 기본 도구, MCP, 터미널, 브라우저 및 하위 에이전트를 유지합니다. 이 스킬은 현재 턴의 MAO 범위, 권한 및 처리 결과 규칙을 추가합니다.
 
     기본 프롬프트는 스킬 색인을 가리킵니다. 작업 전에 `$MAO_PLATFORM_CONTRACT_ROOT/contract/foreman/index.md`을 읽고 다음 단계에 필요한 부분 하나만 읽으세요.
 
@@ -179,7 +175,6 @@ content:
 
     # Compétence Foreman
 
-    Foreman conserve le message système officiel du Harness, les outils natifs, MCP, le terminal, le navigateur et les sous-agents. Cette compétence ajoute les règles de périmètre, d’autorisation et de reçus de MAO pour le tour actuel.
 
     Le message principal renvoie à l’index des compétences. Avant toute action, lisez `$MAO_PLATFORM_CONTRACT_ROOT/contract/foreman/index.md`, puis le seul fragment nécessaire à l’étape suivante.
 
@@ -215,7 +210,6 @@ content:
 
     # Foreman-Fertigkeit
 
-    Foreman behält den offiziellen Harness-Systemprompt, native Werkzeuge, MCP, Terminal, Browser und Unteragenten. Diese Fertigkeit ergänzt die MAO-Regeln für Geltungsbereich, Berechtigungen und Belege des aktuellen Durchlaufs.
 
     Der Hauptprompt verweist auf den Fertigkeitsindex. Lesen Sie vor dem Handeln `$MAO_PLATFORM_CONTRACT_ROOT/contract/foreman/index.md` und anschließend nur den Abschnitt für den nächsten Schritt.
 
@@ -251,7 +245,6 @@ content:
 
     # Habilidad de Foreman
 
-    Foreman conserva el mensaje de sistema oficial de Harness, las herramientas nativas, MCP, la terminal, el navegador y los subagentes. Esta habilidad añade las reglas de MAO sobre alcance, autorización y comprobantes del turno actual.
 
     El mensaje principal apunta al índice de habilidades. Antes de actuar lee `$MAO_PLATFORM_CONTRACT_ROOT/contract/foreman/index.md` y después solo el fragmento necesario para el siguiente paso.
 
@@ -287,7 +280,6 @@ content:
 
     # Habilidade do Foreman
 
-    O Foreman mantém o prompt de sistema oficial do Harness, ferramentas nativas, MCP, terminal, navegador e subagentes. Esta habilidade acrescenta as regras do MAO sobre escopo, autorização e comprovantes do turno atual.
 
     O prompt principal aponta para o índice de habilidades. Antes de agir, leia `$MAO_PLATFORM_CONTRACT_ROOT/contract/foreman/index.md` e depois apenas o trecho necessário para a próxima etapa.
 
@@ -323,7 +315,6 @@ content:
 
     # Навык Foreman
 
-    Foreman сохраняет официальный системный промпт Harness, встроенные инструменты, MCP, терминал, браузер и подчинённых агентов. Навык добавляет правила MAO для области действия, полномочий и квитанций текущего хода.
 
     Основной промпт указывает на индекс навыков. До начала действий прочитайте `$MAO_PLATFORM_CONTRACT_ROOT/contract/foreman/index.md`, затем только фрагмент для следующего шага.
 

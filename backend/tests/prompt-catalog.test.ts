@@ -82,6 +82,39 @@ describe("locale settings and prompt catalog", () => {
     }
   });
 
+  test("MAO role and skill prompts contain only MAO-owned constraints", () => {
+    const forbidden = [
+      /official Harness default prompt/i,
+      /official Harness system prompt/i,
+      /native tools? remain/i,
+      /current session capabilities/i,
+      /官方 Harness 默认提示词/,
+      /官方 Harness 的系统提示词/,
+      /原生工具继续生效/,
+      /当前会话的原生工具/,
+      /公式 Harness の既定/,
+      /공식 Harness의 기본/,
+      /offiziellen Harness-Systemprompt/i,
+      /Harness officiel.*outils natifs/i,
+      /mensaje de sistema oficial de Harness/i,
+      /prompt de sistema oficial do Harness/i,
+      /официальный системный промпт Harness/i,
+    ];
+    for (const locale of locales) {
+      const values = { role: "operator", authority: "MAO authority" };
+      const rendered = [
+        prompts.render("capability.agents", locale, values),
+        prompts.render("foreman.skill-index", locale),
+        prompts.render("foreman.external-skill", locale),
+        prompts.render("foreman.contract", locale),
+        prompts.render("foreman.planContract", locale),
+        prompts.render("operator.contract", locale),
+        prompts.render("operator.developerContract", locale),
+      ];
+      for (const prompt of rendered) for (const pattern of forbidden) expect(prompt).not.toMatch(pattern);
+    }
+  });
+
   test("technical templates require the requested language and preserve legacy output formats", () => {
     const partial = new PromptLibrary(promptResources);
     Reflect.deleteProperty(partial.get("capability.machines").content, "es-ES");

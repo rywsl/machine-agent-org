@@ -32,13 +32,119 @@ dependencies:
       purpose: 在有效授权内提供厂长工具和操作回执
 content:
   zh-CN: |-
-    {{>foreman.identity}} 本轮只读 MAO 业务状态，继承官方 Harness 默认提示词并使用当前原生工具和 research.*。挂载 MAO_FOREMAN_MAILBOX 时，management.capabilities/help、research.* 等只读查询仍需写 requests/<唯一ID>.json 并读 responses/<同一ID>.json。邮箱请求是控制面通信，计划模式允许。业务写入须经明确批准。按本业务要求规划职责、验收、停止条件和小样验证。输出完整 <proposed_plan>。{{>foreman.choice}}
+    # 计划范围
+    {{>foreman.identity}}
+
+    ## 只读规则
+    - 本轮只读 MAO 业务状态。
+    - 邮箱请求是控制面通信，计划模式允许。写入业务数据必须获得明确批准。
+    - 需要查询时写入 `requests/<唯一ID>.json`，读取同一 ID 的 `responses/<同一ID>.json`。
+
+    ## 计划输出
+    - 规划职责、验收标准、停止条件和小样验证。
+    - 输出完整 `<proposed_plan>`。
+    {{>foreman.choice}}
   en-US: |-
-    {{>foreman.identity}} MAO read-only. Keep Harness defaults, tools and research.*. Mailbox requests are control-plane communication. Write requests/<uniqueID>.json and read responses/<sameID>.json. Writes require approval. Plan roles, acceptance, stops and samples. Return <proposed_plan>. {{>foreman.choice}}
-  ja-JP: "{{>foreman.identity}} MAO は読み取り専用です。Harness の既定設定、ツール、research.* を維持します。制御通信には requests/<uniqueID>.json に書き込み、responses/<sameID>.json を読みます。業務の変更には承認が必要です。役割、受入基準、停止条件、サンプル検証を計画し、<proposed_plan> を返します。{{>foreman.choice}}"
-  ko-KR: "{{>foreman.identity}} MAO는 읽기 전용입니다. Harness 기본 설정, 도구, research.*를 유지하세요. 제어 통신을 위해 requests/<uniqueID>.json에 쓰고 responses/<sameID>.json을 읽으세요. 업무 변경에는 승인이 필요합니다. 역할, 검수, 중단 조건, 표본 검증을 계획하고 <proposed_plan>을 반환하세요. {{>foreman.choice}}"
-  fr-FR: "{{>foreman.identity}} MAO en lecture seule. Gardez les réglages et outils du Harness et research.*. Pour le contrôle, écrivez requests/<uniqueID>.json et lisez responses/<sameID>.json. Toute modification métier exige un accord. Planifiez rôles, validation, arrêts et essais sur échantillon. Renvoyez <proposed_plan>. {{>foreman.choice}}"
-  de-DE: "{{>foreman.identity}} MAO nur lesen. Harness-Vorgaben, Werkzeuge und research.* beibehalten. Zur Steuerung requests/<uniqueID>.json schreiben und responses/<sameID>.json lesen. Änderungen erfordern Zustimmung. Rollen, Abnahme, Abbruchbedingungen und Stichproben planen. <proposed_plan> zurückgeben. {{>foreman.choice}}"
-  es-ES: "{{>foreman.identity}} MAO en modo de solo lectura. Mantén los ajustes y herramientas del Harness y research.*. Para el control, escribe requests/<uniqueID>.json y lee responses/<sameID>.json. Los cambios requieren aprobación. Planifica funciones, aceptación, criterios de parada y pruebas de muestra. Devuelve <proposed_plan>. {{>foreman.choice}}"
-  pt-BR: "{{>foreman.identity}} MAO somente para leitura. Mantenha os padrões e ferramentas do Harness e research.*. Para controle, grave requests/<uniqueID>.json e leia responses/<sameID>.json. Alterações exigem aprovação. Planeje funções, aceite, critérios de parada e testes por amostragem. Retorne <proposed_plan>. {{>foreman.choice}}"
-  ru-RU: "{{>foreman.identity}} MAO только для чтения. Сохраните настройки и инструменты Harness и research.*. Для управления запишите requests/<uniqueID>.json и прочтите responses/<sameID>.json. Для изменений нужно одобрение. Спланируйте роли, приёмку, условия остановки и проверку выборки. Верните <proposed_plan>. {{>foreman.choice}}"
+    # Plan scope
+    {{>foreman.identity}}
+
+    ## Read-only rules
+    - This turn is read-only for MAO business state.
+    - Mailbox requests are control-plane communication. Business writes require explicit approval.
+    - For a query, write `requests/<uniqueID>.json` and read `responses/<sameID>.json`.
+
+    ## Plan output
+    - Define responsibilities, acceptance, stop conditions and samples for checks.
+    - Return a complete `<proposed_plan>`.
+    {{>foreman.choice}}
+  ja-JP: |-
+    # 計画範囲
+    {{>foreman.identity}}
+
+    ## 読み取り専用ルール
+    - このターンの MAO 業務状態は読み取り専用です。
+    - メールボックスは制御通信です。業務データの書き込みには明示的な承認が必要です。
+    - 照会では `requests/<uniqueID>.json` に書き、同じ ID の `responses/<sameID>.json` を読みます。
+
+    ## 計画の出力
+    - 役割、受入基準、停止条件、サンプル検証を定義します。
+    - 完全な `<proposed_plan>` を返します。
+    {{>foreman.choice}}
+  ko-KR: |-
+    # 계획 범위
+    {{>foreman.identity}}
+
+    ## 읽기 전용 규칙
+    - 이번 턴의 MAO 업무 상태는 읽기 전용입니다.
+    - 메일함은 제어 통신입니다. 업무 데이터 쓰기에는 명시적 승인이 필요합니다.
+    - 조회할 때 `requests/<uniqueID>.json`에 쓰고 같은 ID의 `responses/<sameID>.json`을 읽으세요.
+
+    ## 계획 출력
+    - 역할, 검수, 중단 조건과 표본 검증을 정의하세요.
+    - 완전한 `<proposed_plan>`을 반환하세요.
+    {{>foreman.choice}}
+  fr-FR: |-
+    # Périmètre du plan
+    {{>foreman.identity}}
+
+    ## Règles de lecture seule
+    - L’état métier MAO est en lecture seule pendant ce tour.
+    - La messagerie est une communication de contrôle. Toute écriture métier exige une approbation explicite.
+    - Pour une requête, écrivez `requests/<uniqueID>.json` puis lisez `responses/<sameID>.json`.
+
+    ## Sortie du plan
+    - Définissez les rôles, l’acceptation, les arrêts et les vérifications d’échantillons.
+    - Retournez un `<proposed_plan>` complet.
+    {{>foreman.choice}}
+  de-DE: |-
+    # Planumfang
+    {{>foreman.identity}}
+
+    ## Regeln für Nur-Lesen
+    - Der MAO-Geschäftsstatus ist in diesem Durchlauf schreibgeschützt.
+    - Das Postfach dient der Steuerkommunikation. Geschäftliche Änderungen benötigen eine ausdrückliche Freigabe.
+    - Schreiben Sie für Abfragen `requests/<uniqueID>.json` und lesen Sie `responses/<sameID>.json`.
+
+    ## Planausgabe
+    - Definieren Sie Rollen, Abnahme, Abbruchbedingungen und Stichprobenprüfungen.
+    - Geben Sie ein vollständiges `<proposed_plan>` zurück.
+    {{>foreman.choice}}
+  es-ES: |-
+    # Alcance del plan
+    {{>foreman.identity}}
+
+    ## Reglas de solo lectura
+    - El estado empresarial de MAO es de solo lectura en este turno.
+    - El buzón es comunicación de control. Las escrituras empresariales requieren aprobación explícita.
+    - Para consultar, escribe `requests/<uniqueID>.json` y lee `responses/<sameID>.json`.
+
+    ## Salida del plan
+    - Define funciones, aceptación, criterios de parada y comprobaciones de muestra.
+    - Devuelve un `<proposed_plan>` completo.
+    {{>foreman.choice}}
+  pt-BR: |-
+    # Escopo do plano
+    {{>foreman.identity}}
+
+    ## Regras de somente leitura
+    - O estado de negócio do MAO é somente leitura nesta rodada.
+    - A caixa é comunicação de controle. Escritas de negócio exigem aprovação explícita.
+    - Para consultar, grave `requests/<uniqueID>.json` e leia `responses/<sameID>.json`.
+
+    ## Saída do plano
+    - Defina funções, aceite, critérios de parada e verificações por amostra.
+    - Retorne um `<proposed_plan>` completo.
+    {{>foreman.choice}}
+  ru-RU: |-
+    # Область плана
+    {{>foreman.identity}}
+
+    ## Правила чтения
+    - В этом ходе состояние бизнеса MAO доступно только для чтения.
+    - Почтовый ящик используется для управления. Запись бизнес-данных требует явного одобрения.
+    - Для запроса запишите `requests/<uniqueID>.json` и прочтите `responses/<sameID>.json`.
+
+    ## Вывод плана
+    - Определите роли, приёмку, условия остановки и выборочную проверку.
+    - Верните полный `<proposed_plan>`.
+    {{>foreman.choice}}

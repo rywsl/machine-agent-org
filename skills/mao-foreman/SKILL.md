@@ -6,7 +6,6 @@ version: 1.0.0
 
 # Foreman skill
 
-The Foreman retains the official Harness system prompt, native tools, MCP, terminal, browser and subagents. This skill adds MAO scope, authorization and receipt rules for the current turn.
 
 The main prompt points to the skill index. Before acting, read `$MAO_PLATFORM_CONTRACT_ROOT/contract/foreman/index.md`, then the one fragment needed for the next step.
 

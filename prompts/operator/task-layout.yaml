@@ -24,17 +24,83 @@ dependencies:
       purpose: "让指令、执行上下文和交接条件边界一致。"
 content:
   zh-CN: |-
+    ## 工位指令
     {{header}}
+
+    ## 执行上下文
     {{context}}
+
+    ## 完成条件
     {{completion}}
   en-US: |-
+    ## Operator instructions
     {{header}}
+
+    ## Execution context
     {{context}}
+
+    ## Completion
     {{completion}}
-  ja-JP: "{{header}}\n{{context}}\n{{completion}}"
-  ko-KR: "{{header}}\n{{context}}\n{{completion}}"
-  fr-FR: "{{header}}\n{{context}}\n{{completion}}"
-  de-DE: "{{header}}\n{{context}}\n{{completion}}"
-  es-ES: "{{header}}\n{{context}}\n{{completion}}"
-  pt-BR: "{{header}}\n{{context}}\n{{completion}}"
-  ru-RU: "{{header}}\n{{context}}\n{{completion}}"
+  ja-JP: |-
+    ## Operator の指示
+    {{header}}
+
+    ## 実行コンテキスト
+    {{context}}
+
+    ## 完了条件
+    {{completion}}
+  ko-KR: |-
+    ## Operator 지침
+    {{header}}
+
+    ## 실행 컨텍스트
+    {{context}}
+
+    ## 완료 조건
+    {{completion}}
+  fr-FR: |-
+    ## Instructions de l’Operator
+    {{header}}
+
+    ## Contexte d’exécution
+    {{context}}
+
+    ## Conditions de fin
+    {{completion}}
+  de-DE: |-
+    ## Operator-Anweisungen
+    {{header}}
+
+    ## Ausführungskontext
+    {{context}}
+
+    ## Abschluss
+    {{completion}}
+  es-ES: |-
+    ## Instrucciones del Operator
+    {{header}}
+
+    ## Contexto de ejecución
+    {{context}}
+
+    ## Criterio de finalización
+    {{completion}}
+  pt-BR: |-
+    ## Instruções do Operator
+    {{header}}
+
+    ## Contexto de execução
+    {{context}}
+
+    ## Conclusão
+    {{completion}}
+  ru-RU: |-
+    ## Инструкции Operator
+    {{header}}
+
+    ## Контекст выполнения
+    {{context}}
+
+    ## Условие завершения
+    {{completion}}

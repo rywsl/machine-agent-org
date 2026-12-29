@@ -26,6 +26,13 @@ test("local development defaults to the combined library and requires an explici
   expect(crossDeskDevArtifactKind({ MAO_CROSSDESK_DEV_LIBRARY: "  ", MAO_CROSSDESK_DEV_HOST: "host-adapter.exe" })).toBe("host");
 });
 
+test("a release starts in the library mode before any artifact is loaded", () => {
+  const release = new CrossDeskRelease(() => {
+    throw new Error("not loaded in this assertion");
+  });
+  expect(release.kind()).toBe("library");
+});
+
 test("local development release is signed from the detected host and remains stable", () => {
   const root = mkdtempSync(join(tmpdir(), "mao-crossdesk-dev-release-"));
   try {

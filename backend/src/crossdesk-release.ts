@@ -149,7 +149,9 @@ async function download(value: string, limit: number, signal: AbortSignal, allow
 /** No network, identity, cache or host work happens until enable() is called. */
 export class CrossDeskRelease {
   private loading?: { cancel: AbortController; result: Promise<string> };
-  private activeKind: CrossDeskArtifactKind = "host";
+  // The combined runtime is the only implicit artifact. The executable host
+  // remains available only after an explicitly signed host manifest is loaded.
+  private activeKind: CrossDeskArtifactKind = "library";
   constructor(private settings: () => Settings,private readonly probe:Health=preflightHost,
     private readonly clock:Clock=new SystemClock(), private readonly libraryProbe:Health=preflightLibrary) {}
 

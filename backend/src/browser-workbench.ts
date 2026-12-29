@@ -29,6 +29,9 @@ const desktopEnableMessages: Record<string,string> = {
   CROSSDESK_DISPLAY_NOT_FOUND: "显示器已不可用，请刷新显示器权限后重试",
   CROSSDESK_VIRTUAL_DISPLAY_UNSUPPORTED: "本机 Host 不支持创建虚拟显示器",
   CROSSDESK_VIRTUAL_DISPLAY_FAILED: "虚拟显示器创建失败，请检查 CrossDesk VDD 驱动和本机权限",
+  CROSSDESK_VIRTUAL_DISPLAY_BACKEND_REFRESH_FAILED: "虚拟显示器已请求创建，但 Windows 显示器拓扑刷新失败，请稍后重试并检查 CrossDesk 日志",
+  CROSSDESK_VIRTUAL_DISPLAY_SIZE_INVALID: "虚拟显示器尺寸无效，请使用支持的显示器尺寸",
+  CROSSDESK_VIRTUAL_DISPLAY_RELEASE_FAILED: "虚拟显示器关闭失败，请稍后重试",
   CROSSDESK_VIRTUAL_DISPLAY_NOT_VISIBLE: "虚拟显示器已创建，但 Windows 尚未发现它，请稍后刷新显示器清单",
   CROSSDESK_VDD_PACKAGE_MISSING: "缺少 CrossDesk VDD 驱动包，请重新安装或重新准备桌面组件",
   CROSSDESK_VDD_UNSUPPORTED_ARCHITECTURE: "当前 Windows 架构没有可用的 CrossDesk VDD 驱动包",
@@ -628,7 +631,20 @@ export class BrowserWorkbench {
           await this.options.desktop.createVirtualDisplay(width as number,height as number);
           this.invalidateDisplayInventoryCache();
           return json(await this.displayPolicy(url.origin, true));
-        } catch (error) { return json({ ...desktopEnableError(error, "create_virtual_display"), desktop:this.options.desktop?.status() ?? "off" }, 409); }
+        } catch (error) {
+          const failure = desktopEnableError(error, "create_virtual_display");
+          // A VDD request can reach the elevated owner before Windows finishes
+          // publishing the new monitor. Refresh the inventory in the error
+          // response so the Web page can immediately show a display that did
+          // become visible, while retaining the original 409 diagnostic.
+          this.invalidateDisplayInventoryCache();
+          try {
+            const inventory = await this.displayPolicy(url.origin, true);
+            return json({...failure, ...inventory, desktop:this.options.desktop?.status() ?? "off"}, 409);
+          } catch {
+            return json({...failure, desktop:this.options.desktop?.status() ?? "off"}, 409);
+          }
+        }
       }
       if (op === "desktop" && id === "virtual-displays" && sub && method === "DELETE") {
         const desktop = this.options.desktop;

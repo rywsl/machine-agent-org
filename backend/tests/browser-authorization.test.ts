@@ -467,6 +467,36 @@ test("desktop virtual display failures preserve the Host diagnostic without stop
   } finally { await workbench.close(); f.store.close(); }
 });
 
+test("desktop virtual display 409 refreshes inventory and exposes backend refresh guidance", async () => {
+  const f = fixture();
+  const desktop = Object.assign(displayDesktop({revision:"display-rev-refresh",displays:[
+    {key:"display-main",label:"主显示器",kind:"physical",width:1920,height:1080},
+  ]}, false, true), {
+    createVirtualDisplay: async () => {
+      throw new FactoryError("CROSSDESK_VIRTUAL_DISPLAY_BACKEND_REFRESH_FAILED", "virtual_display_backend_refresh_failed", {
+        hostError:"virtual_display_backend_refresh_failed",
+      });
+    },
+  });
+  const hub = new DesktopSharingHub(); hub.add({id:"local",desktop});
+  const workbench = new BrowserWorkbench(f.chrome,f.store,f.vault,()=>{}, {localTest:true,desktop:hub});
+  const access: Parameters<BrowserWorkbench["handle"]>[1] = {admin:true,mailbox:false,canProject:()=>true};
+  try {
+    const response = await workbench.handle(new Request(origin+"/api/v1/browser/desktop/virtual-displays",{
+      method:"POST",headers:{origin,"content-type":"application/json"},body:JSON.stringify({width:1920,height:1080}),
+    }),access);
+    expect(response.status).toBe(409);
+    expect(await response.json()).toMatchObject({
+      code:"CROSSDESK_VIRTUAL_DISPLAY_BACKEND_REFRESH_FAILED",
+      error:"虚拟显示器已请求创建，但 Windows 显示器拓扑刷新失败，请稍后重试并检查 CrossDesk 日志",
+      diagnostic:{operation:"create_virtual_display",hostError:"virtual_display_backend_refresh_failed"},
+      revision:"display-rev-refresh",
+      displays:[{key:"display-main",kind:"physical"}],
+      desktop:"watch",
+    });
+  } finally { await workbench.close(); f.store.close(); }
+});
+
 test("desktop enable returns a safe setup code and current failed status", async () => {
   const f = fixture();
   const desktop = {

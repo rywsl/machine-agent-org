@@ -607,7 +607,8 @@ export function ChromeWorkbench({authorizationId,onClose,onAskForeman}:{authoriz
     details: { accountId: active.accountId, tabId: active.id, url: active.url, desktop: active.desktop === true },
   } : undefined;
   const account=active?.accountId || location?.accountId || workspace.defaultAccountId;
-  const browserAccount = workspace.defaultAccountId || workspace.tabs.find(tab => !tab.desktop)?.accountId || account || "workspace-default";
+  const browserAccount = workspace.defaultAccountId || workspace.tabs.find(tab => !tab.desktop)?.accountId || "workspace-default";
+  const browserWorkspaceReady = !workspacePending || workspace.tabs.some(tab => !tab.desktop);
   const controlPath = activePath || tabsPath(account);
   const {act, change, phase, controlled, returnToAgent, offer} = useTabInput(controlPath, setError, link);
   const busy = phase === "taking" || phase === "returning";
@@ -727,7 +728,7 @@ export function ChromeWorkbench({authorizationId,onClose,onAskForeman}:{authoriz
               title={tr(locale, t.createdBy === "agent" ? "Agent 正在使用，用户不能关闭" : "关闭标签页")} onClick={()=>guarded(()=>close(t))}>×</button>}
           </div>;
         })}
-        {!authorizationId && <button className="browser-tab-add" disabled={!controlled} aria-label={tr(locale, "新建标签页")} title={tr(locale, "新建标签页")} onClick={()=>guarded(()=>create())}>＋</button>}
+        {!authorizationId && <button className="browser-tab-add" disabled={!controlled || !browserWorkspaceReady} aria-label={tr(locale, "新建标签页")} title={tr(locale, "新建标签页")} onClick={()=>guarded(()=>create())}>＋</button>}
       </div>
       {authorizationId ? <div className="browser-toolbar"><div className="browser-omnibox auth-origin"><span aria-hidden="true" className="browser-globe"/><bdi>{url}</bdi></div></div> : active?.desktop ?
       <div className="browser-toolbar"><div className="browser-omnibox desktop-origin" role="textbox" aria-readonly="true" aria-label={tr(locale, "本机桌面控制")}><span aria-hidden="true" className="browser-desktop-icon"/><bdi>{url}</bdi></div></div> :

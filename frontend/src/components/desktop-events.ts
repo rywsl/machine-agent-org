@@ -16,6 +16,7 @@ export function bindDesktopEvents(canvas:HTMLCanvasElement, keyboard:HTMLTextAre
   const mask = () => (buttons.has("left") ? 1 : 0) | (buttons.has("right") ? 2 : 0) | (buttons.has("middle") ? 4 : 0);
   let inside = false;
   let last:Point | undefined;
+  let delivered:Point | undefined;
   let move:number|undefined;
   const cancelMove = () => {
     if (move !== undefined) win.cancelAnimationFrame(move);
@@ -23,16 +24,24 @@ export function bindDesktopEvents(canvas:HTMLCanvasElement, keyboard:HTMLTextAre
   };
   const sendMove = () => {
     move = undefined;
-    if (inside && last) send({type:"mouse",action:"move",...last,buttons:mask()});
+    if (!inside || !last) return;
+    delivered = last;
+    send({type:"mouse",action:"move",...last,buttons:mask()});
   };
   const flushMove = () => {
     if (move === undefined) return;
     cancelMove();
     sendMove();
   };
+  // A short drag can finish before its animation frame. Preserve the final
+  // in-bounds sample with the old button mask, before locate() replaces it.
+  const finishMotion = () => {
+    if (buttons.size && last && (last.x !== delivered?.x || last.y !== delivered?.y)) flushMove();
+    else cancelMove();
+  };
   const release = () => {
+    finishMotion();
     inside = false;
-    cancelMove();
     for (const button of buttons) {
       buttons.delete(button);
       send({type:"mouse",action:"up",...last,button,buttons:mask(),clickCount:1});
@@ -40,6 +49,7 @@ export function bindDesktopEvents(canvas:HTMLCanvasElement, keyboard:HTMLTextAre
     for (const key of keys.values()) send({type:"key",action:"up",...key,modifiers:0});
     keys.clear();
     last = undefined;
+    delivered = undefined;
     keyboard.value = "";
     if (page.activeElement === keyboard) keyboard.blur();
   };
@@ -75,10 +85,11 @@ export function bindDesktopEvents(canvas:HTMLCanvasElement, keyboard:HTMLTextAre
     const bit = button === "left" ? 1 : button === "right" ? 2 : 4;
     const down = event.type === "pointerdown" || (event.type === "pointermove" && !!(event.buttons & bit));
     if (buttons.has(button) === down) return;
+    finishMotion();
     const point = locate(event);
     if (!point) return;
     event.preventDefault();
-    cancelMove();
+    delivered = point;
     if (down) {
       buttons.add(button);
       keyboard.focus({preventScroll:true});

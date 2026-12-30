@@ -537,7 +537,7 @@ test("desktop input drops late replies after leaving a view or changing connecti
   expect(notice).toBeUndefined();
 });
 
-test("desktop canvas forwards local events only inside and releases held input on exit", () => {
+function desktopEventFixture() {
   let pending:FrameRequestCallback|undefined;
   const win = Object.assign(new EventTarget(),{
     requestAnimationFrame(callback:FrameRequestCallback){pending=callback;return 1;},
@@ -556,12 +556,70 @@ test("desktop canvas forwards local events only inside and releases held input o
     canvas.dispatchEvent(Object.assign(new Event(type),{
       clientX:x,clientY:y,isPrimary:true,button,buttons,deltaX:0,deltaY:1}));
   const key=(type:string) => keyboard.dispatchEvent(Object.assign(new Event(type),{key:"Shift",code:"ShiftLeft",keyCode:16}));
+  const paint=()=>{const callback=pending;pending=undefined;callback?.(0);};
+  return {win,page,keyboard,forwarded,stop,pointer,key,paint};
+}
+
+test("desktop fast drags deliver the final queued move before button release", () => {
+  const {pointer,forwarded,paint,stop}=desktopEventFixture();
+  try {
+    pointer("pointerdown");
+    pointer("pointermove",210,80,-1,1);
+    pointer("pointermove",310,90,-1,1);
+    pointer("pointerup",310,90);
+    paint();
+    expect(forwarded.map(({action,x,y,buttons})=>[action,x,y,buttons])).toEqual([
+      ["down",0.25,0.5,1],["move",0.75,0.25,1],["up",0.75,0.25,0],
+    ]);
+    // Returning to the press point before the animation frame must not
+    // overwrite the last real movement with the button-up coordinates.
+    pointer("pointerdown");
+    pointer("pointermove",210,80,-1,1);
+    pointer("pointerup");
+    expect(forwarded.slice(3).map(({action,x,y})=>[action,x,y])).toEqual([
+      ["down",0.25,0.5],["move",0.5,0.2],["up",0.25,0.5],
+    ]);
+    pointer("pointerdown");
+    pointer("pointermove",110,140,2,3);
+    pointer("pointermove",210,80,-1,3);
+    pointer("pointermove",310,90,0,2);
+    pointer("pointerup",310,90,2);
+    paint();
+    expect(forwarded.slice(6).map(({action,buttons})=>[action,buttons])).toEqual([
+      ["down",1],["down",3],["move",3],["up",2],["up",0],
+    ]);
+  } finally { stop(); }
+});
+
+test("desktop drag exit flushes only the last in-bounds move and releases once", () => {
+  for (const exit of ["pointerleave","pointermove","pointerup","pointercancel"]) {
+    const {pointer,forwarded,paint,stop}=desktopEventFixture();
+    try {
+      pointer("pointerdown");
+      pointer("pointermove",310,90,-1,1);
+      pointer(exit,610,350);
+      pointer("pointerleave",610,350);
+      pointer("pointerup",610,350);
+      paint();
+      expect(forwarded.map(({action,x,y,buttons})=>[action,x,y,buttons])).toEqual([
+        ["down",0.25,0.5,1],["move",0.75,0.25,1],["up",0.75,0.25,0],
+      ]);
+      pointer("pointerenter");
+      pointer("pointerleave",610,350);
+      paint();
+      expect(forwarded).toHaveLength(3);
+    } finally { stop(); }
+  }
+});
+
+test("desktop canvas forwards local events only inside and releases held input on exit", () => {
+  const {win,page,keyboard,forwarded,stop,pointer,key,paint}=desktopEventFixture();
   key("keydown");
   pointer("pointermove",8,140);
   expect(forwarded).toHaveLength(0);
   pointer("pointerenter");
   pointer("pointermove",310,90);
-  pending?.(0);
+  paint();
   expect(forwarded[0]).toMatchObject({type:"mouse",action:"move",normalized:true,x:0.75,y:0.25});
   expect(page.activeElement).toBe(keyboard);
   pointer("wheel");
@@ -572,7 +630,7 @@ test("desktop canvas forwards local events only inside and releases held input o
   expect(forwarded.slice(1).map(event=>event.action??event.text)).toEqual(["wheel","down","down","text"]);
   pointer("pointermove");
   pointer("pointerleave");
-  pending?.(0);
+  paint();
   expect(forwarded.slice(5)).toMatchObject([{type:"mouse",action:"up",buttons:0},{type:"key",action:"up",keyCode:16}]);
   expect(page.activeElement).toBeNull();
   key("keyup");
@@ -592,12 +650,12 @@ test("desktop canvas forwards local events only inside and releases held input o
   pointer("pointermove",120,135,2,3);
   pointer("pointermove",135,145,0,2);
   pointer("pointerleave");
-  pending?.(0);
+  paint();
   expect(forwarded.slice(9).map(({action,button,buttons})=>[action,button,buttons])).toEqual([
     ["down","left",1],["down","right",3],["up","left",2],["up","right",0],
   ]);
   pointer("pointerenter",110,140,-1,1);
-  pending?.(0);
+  paint();
   expect(forwarded.at(-1)).toMatchObject({action:"move",buttons:0});
   // Some desktop WebViews report button=0 even on a plain mouse move.
   // The destination must be known before a key arrives in the same frame.
@@ -611,7 +669,7 @@ test("desktop canvas forwards local events only inside and releases held input o
   keyboard.value="x";
   keyboard.dispatchEvent(new Event("input"));
   expect(forwarded.slice(-2)).toMatchObject([{action:"move",x:0.75,y:0.25},{type:"text",text:"x"}]);
-  pending?.(0);
+  paint();
   pointer("pointerleave");
   stop();
   pointer("pointerenter");

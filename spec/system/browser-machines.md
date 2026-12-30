@@ -88,13 +88,19 @@
 - 实现：`backend/src/browser-socket.ts#WorkbenchSockets`
 - 实现：`backend/src/browser-socket.ts#WorkbenchViewer`
 - 实现：`backend/src/browser-socket.ts#workbenchProjectionFrameRate`
+- 实现：`backend/src/browser-socket.ts#nativeDesktopBounds`
 - 实现：`frontend/src/components/BrowserWorkbench.tsx#ChromeWorkbench`
+- 实现：`frontend/src/components/BrowserWorkbench.tsx#DesktopZoomControl`
+- 实现：`frontend/src/components/BrowserWorkbench.tsx#workbenchProjectionView`
 - 实现：`frontend/src/components/workbench-connection.ts#WorkbenchConnection`
+- 实现：`frontend/src/components/chrome-projection.ts#fitChromeFrame`
 - 实现：`frontend/src/components/chrome-projection.ts#displayChromeFrame`
 - 实现：`frontend/src/components/desktop-events.ts#bindDesktopEvents`
 - 实现：`frontend/src/components/BrowserWorkbench.tsx#desktopInputStatus`
 - 实现：`backend/src/desktop-frame.ts#encodeDesktopPacket`
 - 实现：`backend/src/desktop-frame.ts#decodeDesktopBitmap`
+- 实现：`backend/src/desktop-frame.ts#desktopFrameChunks`
+- 实现：`backend/src/desktop-frame.ts#DesktopFrameReceiver`
 - 实现：`backend/src/browser-authorization.ts#BrowserAuthorizations`
 - 实现：`backend/src/browser-session-health.ts#browserHealthSchema`
 - 实现：`backend/src/browser-session-health.ts#browserHealthOperation`
@@ -254,11 +260,17 @@ MAO 设置不替 Agent 划分应用窗口，也不使用快捷键选择窗口。
 
 网页和 CrossDesk 桌面共用 Machine 浏览的标签栏、地址栏、投影区和接管按钮。浏览器清单查询中的 `workspacePending` 和显示器拓扑变更中的 `desktopPending` 表示快照可能不完整，前端保留已有标签与选中项。拓扑变更期间，服务端不能仅因中间快照缺少当前桌面就重置投影。操作完成后按完整清单移除失效的桌面。新建网页标签在首次被清单确认前最多保留 10 秒以容忍过期快照。桌面首帧短暂不可用时仅重试该投影，普通网页和工作台连接继续可用。
 
-本机桌面投影固定到所选 surface 的代次，直接向 CrossDesk 请求画面，无需等待 MCU 推理。采集端按显示器原始宽高比适配视口像素尺寸，不放大源图像。人工接管的调度目标为 60 FPS，交还、暂停或租约过期后恢复较低的观看采样率。桌面采集按相邻两次采集的开始时间调度。WebSocket 在收到当前投影代次的帧确认前暂停下一次采集，发送缓冲区积压时也会等待。宿主提供 `sourceSequence` 时，重复序号只需约每秒补发一帧，授权帧号递增不能证明画面有变化。前端仅保留最新待绘制帧，接收确认与绘制完成分开，当前代次实际绘制后才可发送输入。实际帧率受采集、传输与绘制耗时限制。
+仅桌面标签在只读地址栏右侧显示「桌面缩放」。每个桌面标签分别保留比例，默认「适应窗口」等比显示完整画面。100%、125%、150% 分别将收到的每个源像素映射为 1、1.25、1.5 个 CSS 像素。超出视口的部分在投影区内滚动查看，指针按滚动后画布的实际边界换算。缩放只改变显示尺寸，保留像素缓冲、订阅和控制租约。普通网页仍按视口尺寸和设备像素比订阅。
+
+本机桌面投影固定到所选 surface 的代次，直接向 CrossDesk 请求画面，无需等待 MCU 推理。管理员桌面订阅同时指定 `desktopNative: true` 和 `desktopEncoding: "bmp-xor-v1"` 时，按显示器源尺寸请求画面，长边超过 4096 像素时等比缩小，至多 16,777,216 像素。视口和设备像素比不改变该请求。旧服务端仍可使用客户端提供的 1920 × 1080、比例 1 的兼容参数。
+
+人工接管的调度目标为 60 FPS，交还、暂停或租约过期后恢复较低的观看采样率。桌面采集按相邻两次采集的开始时间调度。WebSocket 在收到当前投影代次的帧确认前暂停下一次采集，发送缓冲区积压时也会等待。宿主提供 `sourceSequence` 时，同尺寸重复序号只需约每秒补发一帧，授权帧号递增不能证明画面有变化。前端仅保留最新待绘制帧，接收确认与绘制完成分开，当前代次实际绘制后才可发送输入。实际帧率受采集、传输与绘制耗时限制。
 
 桌面标签仅在已接管且画面已连接时绑定输入。指针进入实际画面后，按画布坐标归一化转发移动、按下、松开和滚轮事件。移动按动画帧合并。多个鼠标按钮交错按下时，逐个转发画面内产生的按下和松开。从画面外按住按钮移入时，不把本地拖动带入远端。键盘事件由画面关联的输入框接收，输入法只发送已提交文本，用户粘贴只转发纯文本。指针离开或取消、窗口失焦、页面隐藏或解绑时，取消待发移动并尝试释放按住的键和鼠标按钮。禁止全局键盘监听和指针捕获，画面外的操作留给本地页面。
 
 Windows 存在虚拟屏时，观看和接管期间均阻止物理指针滑入虚拟屏。指针可自由离开 Web 投影。最后一个使用者退出时恢复原边界，其他应用已接管边界时不覆盖其设置。虚拟屏使用独立合成指针，不按投影区域裁剪或主动移动系统光标。鼠标消息发往坐标所在的目标窗口，拖动期间保持原目标。按实际命中点与当前显示器边界校验窗口，跨屏桌面和应用也可操作。首次点击前，键盘和文本发给已收到指针移动且仍在该位置的窗口。点击后，输入发给命中控件或其位于该点的焦点子控件，不转给同一窗口中的其他输入框。按键与文本发送前先发出尚未转发的指针位置。任务栏按钮支持自动化动作时，按下与松开须核对同一控件，仅执行一次。输入目标警告限本页本次连接，有效点击或键入后清除。目标失效、消息被拒或应用不响应时，禁止回退到全局输入、激活窗口或注入系统触摸。需要前台激活、原始输入或物理修饰键状态的应用可能无法操作。
+
+Windows 虚拟屏上的弹出菜单支持 UI 自动化时，悬停或点击父项可展开子菜单。悬停不得执行命令。按下和松开左键时须确认命中同一弹窗内的同一菜单项，每次点击最多执行一次。验证失败不得改发鼠标消息重试。向弹窗转发按键前，宿主必须核对目标进程、当前显示器和键盘焦点。弹窗关闭后不得把迟到的按键释放发给新目标。菜单行为取决于应用提供的自动化接口与窗口消息支持。
 
 Windows 动态库的 `bind` 回执必须明确包含 `displayEvents: true`，才能向虚拟屏授予人工或 Agent 写权。缺少此能力的旧库只允许预览虚拟屏。该条件独立于二进制采集能力 `captureBgrx32`。
 
@@ -280,6 +292,10 @@ Machine 监管器按固定周期巡检配置任务和统一运行生命周期的
 本机宿主接入注册回执时必须把 `deviceId`、`authToken` 和心跳 API 地址交给 `CrossDeskDeviceLease`。令牌只保存在宿主进程内存中。`LocalDesktop` 启动并完成首帧后先发送一次心跳，首个心跳失败会阻止桌面进入 `ready` 并进入 `degrade`。启用期间默认每 10 秒续租一次，后续心跳失败会立即通知 Machine 监管器并把运行生命周期降为 `degraded`，同时保留租约客户端在下一次脉冲重试，避免在未知设备状态下继续把运行时报告为 `ready`。恢复心跳不会自行把已降级生命周期提升回 `ready`，必须由监管器按当前配置和新代次重新启动并确认。设备被撤销时停止续租并关闭本机桌面。桌面停用、进程关闭或更换回执时清理计时器。未提供注册回执时不启动心跳客户端，保持本机兼容模式。
 
 桌面投影可以协商 `bmp-xor-v1`。每个订阅的首帧、尺寸变更和每两秒一次的刷新使用完整位图。其余画面可与上一张已确认的位图逐像素异或，再通过 WebSocket 压缩发送。接收端必须在确认和丢弃过时绘制任务前完整复原像素。切页和断线立即清空基准帧。未协商此编码的客户端继续使用完整位图。
+
+协商源分辨率后，服务端将完整帧或差分帧拆为每条最多 1 MiB 的 WebSocket 消息。每块以 20 字节大端序头开头，依次为投影代次、`MDF1` 标识、从 1 开始的帧号、位图总字节数和块偏移。接收端先验证首块的 32 位自顶向下位图头、尺寸和总长度（54 字节加每像素 4 字节），再为当前订阅分配一个组装缓冲区。仅按顺序接收当前代次的连续块，拒绝缺块、重复、乱序或长度变化。切页或断线时丢弃未完成的帧。
+
+服务端发送缓冲区积压达到 512 KiB 时暂停发块，按整帧交付耗时调整后续采集间隔。接收端组装并还原整帧后，才以 `generation` 和 `desktopFrame` 确认。最后一块发出前的确认、代次或帧号不匹配的确认均不能开放接管或触发下一次采集。兼容旧服务端的单消息完整帧和差分帧仍只确认代次。
 
 管理员更新显示器排除表时，MAO 只接受本机 Host 已发布的 display key 和当前清单 revision。缺少本机登记、display key 不存在、显示器已移除、排除表 revision 过期或该登记指向远端时拒绝请求。工作台观看桌面时使用 `selectTab(account, tab)` 路由画面和控制，切换标签不会改变排除表。显示器预览不会取得输入权，MCU 只有在目标 surface 当前未排除且授权代次有效时才能附加。
 
@@ -412,6 +428,10 @@ Web 回归由 `frontend/tests/browser-workbench.test.tsx` 中的 `desktop canvas
 
 同一文件的 `desktop input clears only the target warning on a successful press or text` 和 `desktop input drops late replies after leaving a view or changing connection generation` 验证输入恢复、错误隔离及过期回执处理。
 
+同一文件中的 `only the desktop toolbar offers localized fit and fixed zoom levels` 和 `desktop projections request source pixels independently of viewport size and DPR` 验证桌面专属缩放和网页订阅参数。`desktop zoom fits and resizes without changing source pixels`、`desktop painter preserves incoming pixels and uses the current zoom across source resizes` 和 `scrolled desktop input uses the zoomed canvas bounds and keeps focus from scrolling` 核对画布像素、尺寸变化以及滚动后的坐标和焦点。
+
+Windows 原生菜单须在装有对应 DLL 的虚拟屏单独验收。分别悬停、点击父项，核对子菜单展开且未执行命令。单击子菜单命令并确认只执行一次。再验证同屏弹窗获得焦点后能收到按键，焦点属于其他窗口或其他显示器时不会向该窗口误投，弹窗关闭后原按键的松开事件不会落到其他控件。默认 Web 和 Bun 测试不覆盖这些原生行为。
+
 - 验收：`backend/tests/crossdesk-dev-release.test.ts#local development release is signed from the detected host and remains stable`
 - 验收：`backend/tests/crossdesk-dev-release.test.ts#CrossDesk release can stage an explicitly trusted local file envelope`
 
@@ -437,6 +457,9 @@ Web 回归由 `frontend/tests/browser-workbench.test.tsx` 中的 `desktop canvas
 - 验收：`backend/tests/managed-browser.test.ts#user-created about:blank tabs can navigate without a human lease`
 - 验收：`backend/tests/managed-browser.test.ts#desktop topology snapshots remain marked pending while a surface is being attached`
 - 验收：`backend/tests/managed-browser.test.ts#desktop projection waits for acknowledgement and skips unchanged native callbacks`
+- 验收：`backend/tests/managed-browser.test.ts#native desktop resolution is independent of the browser viewport only after negotiation`
+- 验收：`backend/tests/managed-browser.test.ts#desktop chunk assembly rejects malformed sizes, gaps, replays and crossed generations`
+- 验收：`backend/tests/managed-browser.test.ts#native 4K desktop frames respect backpressure and only a complete frame can acknowledge control`
 - 验收：`backend/tests/managed-browser.test.ts#desktop deltas restore exact pixels and reset on resize or generation change`
 - 验收：`backend/tests/browser-authorization.test.ts#blank navigation resolves encoded account and tab ids only for a live socket`
 - 验收：`backend/tests/managed-browser.test.ts#desktop projection retries a transient first-frame failure without reconnecting the workspace`

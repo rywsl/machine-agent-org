@@ -449,8 +449,22 @@ test("desktop canvas forwards local events only inside and releases held input o
   pointer("pointerenter",110,140,-1,1);
   pending?.(0);
   expect(forwarded.at(-1)).toMatchObject({action:"move",buttons:0});
+  // Some desktop WebViews report button=0 even on a plain mouse move.
+  // The destination must be known before a key arrives in the same frame.
+  pointer("pointermove",210,80,0,0);
+  key("keydown");
+  expect(forwarded.slice(14)).toMatchObject([
+    {action:"move",x:0.5,y:0.2,buttons:0},{type:"key",action:"down"},
+  ]);
+  key("keyup");
+  pointer("pointermove",310,90);
+  keyboard.value="x";
+  keyboard.dispatchEvent(new Event("input"));
+  expect(forwarded.slice(-2)).toMatchObject([{action:"move",x:0.75,y:0.25},{type:"text",text:"x"}]);
+  pending?.(0);
+  pointer("pointerleave");
   stop();
   pointer("pointerenter");
   pointer("pointerdown");
-  expect(forwarded).toHaveLength(14);
+  expect(forwarded).toHaveLength(19);
 });

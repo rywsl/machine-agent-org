@@ -92,6 +92,7 @@
 - 实现：`frontend/src/components/workbench-connection.ts#WorkbenchConnection`
 - 实现：`frontend/src/components/chrome-projection.ts#displayChromeFrame`
 - 实现：`frontend/src/components/desktop-events.ts#bindDesktopEvents`
+- 实现：`frontend/src/components/BrowserWorkbench.tsx#desktopInputStatus`
 - 实现：`backend/src/desktop-frame.ts#encodeDesktopPacket`
 - 实现：`backend/src/desktop-frame.ts#decodeDesktopBitmap`
 - 实现：`backend/src/browser-authorization.ts#BrowserAuthorizations`
@@ -257,7 +258,7 @@ MAO 设置不替 Agent 划分应用窗口，也不使用快捷键选择窗口。
 
 桌面标签仅在已接管且画面已连接时绑定输入。指针进入实际画面后，按画布坐标归一化转发移动、按下、松开和滚轮事件。移动按动画帧合并。多个鼠标按钮交错按下时，逐个转发画面内产生的按下和松开。从画面外按住按钮移入时，不把本地拖动带入远端。键盘事件由画面关联的输入框接收，输入法只发送已提交文本，用户粘贴只转发纯文本。指针离开或取消、窗口失焦、页面隐藏或解绑时，取消待发移动并尝试释放按住的键和鼠标按钮。禁止全局键盘监听和指针捕获，画面外的操作留给本地页面。
 
-Windows 存在虚拟屏时，观看和接管期间均阻止物理指针滑入虚拟屏。指针可自由离开 Web 投影。最后一个使用者退出时恢复原边界，其他应用已接管边界时不覆盖其设置。虚拟屏使用独立合成指针，不按投影区域裁剪或主动移动系统光标。鼠标消息发往坐标所在的目标窗口，拖动期间保持原目标。键盘和文本只发给经点击并再次校验的同屏窗口或其焦点子控件。目标失效、消息被拒或应用不响应时，禁止回退到全局输入、激活窗口或注入系统触摸。需要前台激活、原始输入或物理修饰键状态的应用可能无法操作。
+Windows 存在虚拟屏时，观看和接管期间均阻止物理指针滑入虚拟屏。指针可自由离开 Web 投影。最后一个使用者退出时恢复原边界，其他应用已接管边界时不覆盖其设置。虚拟屏使用独立合成指针，不按投影区域裁剪或主动移动系统光标。鼠标消息发往坐标所在的目标窗口，拖动期间保持原目标。按实际命中点与当前显示器边界校验窗口，跨屏桌面和应用也可操作。首次点击前，键盘和文本发给已收到指针移动且仍在该位置的窗口。点击后，输入发给命中控件或其位于该点的焦点子控件，不转给同一窗口中的其他输入框。按键与文本发送前先发出尚未转发的指针位置。任务栏按钮支持自动化动作时，按下与松开须核对同一控件，仅执行一次。输入目标警告限本页本次连接，有效点击或键入后清除。目标失效、消息被拒或应用不响应时，禁止回退到全局输入、激活窗口或注入系统触摸。需要前台激活、原始输入或物理修饰键状态的应用可能无法操作。
 
 Windows 动态库的 `bind` 回执必须明确包含 `displayEvents: true`，才能向虚拟屏授予人工或 Agent 写权。缺少此能力的旧库只允许预览虚拟屏。该条件独立于二进制采集能力 `captureBgrx32`。
 
@@ -408,6 +409,8 @@ MAO 持有标签页、租约和长期经验。同步和异步仓储共用 `ui_ex
 ## 7. 验收测试
 
 Web 回归由 `frontend/tests/browser-workbench.test.tsx` 中的 `desktop canvas forwards local events only inside and releases held input on exit` 验证画面内事件转发、移出和失焦时的释放。该用例使用模拟事件目标，Windows 应用对窗口消息的响应需另行实测。
+
+同一文件的 `desktop input clears only the target warning on a successful press or text` 和 `desktop input drops late replies after leaving a view or changing connection generation` 验证输入恢复、错误隔离及过期回执处理。
 
 - 验收：`backend/tests/crossdesk-dev-release.test.ts#local development release is signed from the detected host and remains stable`
 - 验收：`backend/tests/crossdesk-dev-release.test.ts#CrossDesk release can stage an explicitly trusted local file envelope`

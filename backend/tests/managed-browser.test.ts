@@ -137,6 +137,61 @@ test("human workbench close is rejected for an Agent-created tab before touching
   }
 });
 
+test("first navigation restores only a current unleased user blank tab", async () => {
+  const root = mkdtempSync(join(tmpdir(), "mao-restored-blank-"));
+  const account = "account:one", url = "https://example.org/";
+  const tabs = ["tab:one", "agent", "occupied", "closed", "loaded", "popup", "stale"].map(id => ({
+    id, url: id === "loaded" ? url : "about:blank", createdBy: id === "agent" ? "agent" : "human",
+    ...(id === "popup" && {openerId:"agent"}),
+  }));
+  writeFileSync(join(root,"accounts.json"), JSON.stringify([{id:account,name:"fixture",tabs}]));
+  const browser = new ManagedBrowser({root});
+  const calls:string[] = [];
+  let liveUrl = "about:blank";
+  const running = {tabs:new Map(), chrome:{
+    native:false,
+    async send(method:string, params:{url?:string}) {
+      calls.push(method + (params.url ? " " + params.url : ""));
+      return {targetId:"restored",sessionId:"session"};
+    },
+    async targets() { return [{targetId:"restored",url:liveUrl}]; },
+    labelSession() {},
+  }};
+  Object.assign(browser, {profile:async () => running});
+  const navigate = (id:string, current = async () => true, address = url) =>
+    browser.navigateBlank(account,id,address,current);
+  try {
+    expect((await browser.workspaceTabs()).tabs[0]).toMatchObject({id:"tab:one",url:"about:blank",createdBy:"human"});
+    await browser.claim(account,"occupied",{kind:"human",id:"other"});
+    await Promise.all([browser.closeTab(account,"closed"),
+      expect(navigate("closed")).rejects.toMatchObject({code:"BROWSER_TAB_MISSING"})]);
+    for (const id of ["agent","occupied","loaded","popup"]) {
+      await expect(navigate(id)).rejects.toMatchObject({code:"BROWSER_TAB_BUSY"});
+    }
+    await expect(navigate("tab:one",undefined,"file:///private")).rejects.toThrow();
+    let valid = true;
+    Object.assign(browser, {profile:async () => { valid = false; return running; }});
+    await expect(navigate("stale",async () => valid)).rejects.toMatchObject({code:"BROWSER_TAB_BUSY"});
+    expect(calls).toEqual([]);
+    Object.assign(browser, {profile:async () => running});
+    await expect(navigate("tab:one",async () => !calls.includes("Target.attachToTarget")))
+      .rejects.toMatchObject({code:"BROWSER_TAB_BUSY"});
+    liveUrl = "https://already-loaded.example/";
+    await expect(navigate("tab:one")).rejects.toMatchObject({code:"BROWSER_TAB_BUSY"});
+    expect(calls).toEqual(["Target.createTarget about:blank","Target.attachToTarget"]);
+    liveUrl = "about:blank";
+    expect(await navigate("tab:one")).toMatchObject({url});
+    expect(calls).toEqual(["Target.createTarget about:blank","Target.attachToTarget","Page.navigate " + url]);
+    await expect(navigate("tab:one")).rejects.toMatchObject({code:"BROWSER_TAB_BUSY"});
+    const restored = (await new ManagedBrowser({root}).workspaceTabs()).tabs;
+    expect(restored.filter(tab => tab.id === "tab:one")).toMatchObject([{url}]);
+    expect(restored.some(tab => tab.id === "closed")).toBe(false);
+  } finally {
+    await browser.close();
+    rmSync(root,{recursive:true,force:true});
+  }
+});
+
 test("an existing Chrome installation can be reused offline without reporting download progress", async () => {
   const root = mkdtempSync(join(tmpdir(), "mao-browser-cache-"));
   const version = "158.0.8100.1";

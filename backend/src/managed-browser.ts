@@ -1162,21 +1162,38 @@ export class ManagedBrowser {
    * deliberately limited to about:blank and never accepts Agent-created tabs.
    */
   async navigateBlank(accountId: string, tabId: string, url: string, current: () => Promise<boolean>): Promise<BrowserActionResult> {
-    return this.serial(accountId, tabId, async () => {
+    const account = this.account(accountId);
+    const slot = account.tabs.find(tab => tab.id === tabId);
+    if (!slot) throw tabMissing();
+    // Use the same lock order as openTab and closeTab. A restored blank tab
+    // has a registry entry but no projection to lazily open its target.
+    return this.serial(accountId, "", () => this.serial(accountId, tabId, async () => {
       const address = browserAddress(url, this.options.allowLoopback);
       const key = this.key(accountId,tabId);
+      const checkBlank = () => {
+        if (!account.tabs.includes(slot)) throw tabMissing();
+        this.checkProjectionAccess(accountId,tabId);
+        if (slot.url !== "about:blank" || slot.createdBy !== "human" || this.nativeHandoffs.has(key) ||
+            (this.leases.get(key)?.expiresAt ?? 0) > this.clock.now().getTime()) throw tabBusy();
+      };
       if (!await current()) throw tabBusy();
-      const { chrome, sessionId, info, slot, live } = await this.resolveTarget(accountId,tabId);
-      this.checkProjectionAccess(accountId,tabId);
-      if (slot.url !== "about:blank" || info.url !== "about:blank" || slot.createdBy !== "human" ||
-          live.unopenedAuthorization || this.nativeHandoffs.has(key) ||
-          (this.leases.get(key)?.expiresAt ?? 0) > this.clock.now().getTime() || !await current()) throw tabBusy();
+      checkBlank();
+      const running = await this.profile(account);
+      if (!running.tabs.has(tabId)) {
+        if (running.chrome.native || slot.openerId || !await current()) throw tabBusy();
+        checkBlank();
+        await this.createTarget(running,tabId,"about:blank");
+      }
+      const { chrome, sessionId, info, live } = await this.resolveTarget(accountId,tabId);
+      if (info.url !== "about:blank" || live.unopenedAuthorization || !await current()) throw tabBusy();
+      checkBlank();
+      if (chrome !== running.chrome || running.tabs.get(tabId) !== live) throw tabMissing();
       const response = await chrome.send<{ errorText?: string }>("Page.navigate", { url: address }, sessionId);
       if (response.errorText && response.errorText !== "net::ERR_ABORTED") throw new FactoryError("BROWSER_NAVIGATION_FAILED", "Chrome 无法打开此页面");
       slot.url = publicAddress(address);
       this.save();
       return { url: slot.url, title: "" };
-    });
+    }));
   }
 
   private transferDirectory(): string {

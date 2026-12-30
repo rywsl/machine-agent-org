@@ -274,6 +274,10 @@ Windows 存在虚拟屏时，观看和接管期间均阻止物理指针滑入虚
 
 Windows 虚拟屏上的弹出菜单支持 UI 自动化时，悬停或点击父项可展开子菜单。悬停不得执行命令。按下和松开左键时须确认命中同一弹窗内的同一菜单项，每次点击最多执行一次。验证失败不得改发鼠标消息重试。向弹窗转发按键前，宿主必须核对目标进程、当前显示器和键盘焦点。弹窗关闭后不得把迟到的按键释放发给新目标。菜单行为取决于应用提供的自动化接口与窗口消息支持。
 
+Windows 虚拟屏的应用启动沿用已授权桌面的输入通道。MAO 选择显示器对应的 surface，校验当前代次和控制租约，转发投影内的指针事件。CrossDesk DLL 在本机核对副任务栏的应用按钮，确认 Windows 注册的应用标识或同一登录会话中已运行的本地程序映像后，单次请求新实例。MAO 不传入可执行路径、命令行或窗口句柄。右键菜单命令仍由原应用或 Windows 处理，DLL 只检查命令产生的窗口，不重发启动请求。
+
+DLL 在操作前记录已有顶层窗口，随后在有限时间内随采集检查新窗口。仅在当前虚拟屏仍有效、窗口属于同一登录会话且能唯一归属到本次操作时，才可将新建的可见顶层应用窗口放入虚拟屏工作区。保留物理屏已有窗口的位置，跳过正在拖动的窗口。仅凭前台变化不能认定归属。单实例应用可能复用已有窗口，身份不明或有多个候选时放弃定位。Windows 决定开始菜单能否在虚拟屏显示，MAO 不提供替代界面。
+
 Windows 动态库的 `bind` 回执必须明确包含 `displayEvents: true`，才能向虚拟屏授予人工或 Agent 写权。缺少此能力的旧库只允许预览虚拟屏。该条件独立于二进制采集能力 `captureBgrx32`。
 
 受管应用 MCP 也沿用这条 CrossDesk host pipe。本机 `LocalDesktop` 在 host 发现应用 provider 时处理父端回调，只允许当前桌面 generation 登记的 provider，并在应用修订、工具名称、输入、结果大小或人工接管状态不匹配时拒绝。应用目录和调用都经过 host 的 `application.catalog`、`application.call`，资源和提示词读取分别经过 `application.resource.read`、`application.prompt.get`，父进程不直接把 Bun provider 暴露给工作台。 集群 relay 还提供 generation/authorityEpoch 约束的 application observe/dispatch，允许同一 reviewed custom 阶段在远端 MCP 失效后通过 CrossDesk 完成受限修复，再回到 MCP。`application.call` 同样在目标 MAO 取得 durable agent lease 后才进入 host pipe，调用结束或失败立即释放，不能与另一节点或人工接管并发写入。
@@ -435,6 +439,8 @@ Web 回归由 `frontend/tests/browser-workbench.test.tsx` 中的 `desktop canvas
 同一文件中的 `only the desktop toolbar offers localized fit and fixed zoom levels` 和 `desktop projections request source pixels independently of viewport size and DPR` 验证桌面专属缩放和网页订阅参数。`desktop zoom fits and resizes without changing source pixels`、`desktop painter preserves incoming pixels and uses the current zoom across source resizes` 和 `scrolled desktop input uses the zoomed canvas bounds and keeps focus from scrolling` 核对画布像素、尺寸变化以及滚动后的坐标和焦点。`desktop draws raw BGRX without detaching its baseline and falls back on unsupported browsers` 验证原始像素绘制、差分基准保留、资源释放与兼容路径。
 
 Windows 原生菜单须在装有对应 DLL 的虚拟屏单独验收。分别悬停、点击父项，核对子菜单展开且未执行命令。单击子菜单命令并确认只执行一次。再验证同屏弹窗获得焦点后能收到按键，焦点属于其他窗口或其他显示器时不会向该窗口误投，弹窗关闭后原按键的松开事件不会落到其他控件。默认 Web 和 Bun 测试不覆盖这些原生行为。
+
+Windows 启动与窗口放置由外部 CrossDesk 仓库单独验收。在该仓库运行 `xmake run shell_launch_test` 检查应用标识、路径限制和单次派发参数，运行 `xmake run virtual_launch_test` 检查窗口归属、已有窗口排除、虚拟屏工作区坐标及按钮身份变化。两项均不计入 MAO 自动验收。真实 Web 验收还须保留物理屏上已打开的窗口，在虚拟屏副任务栏打开支持多实例的应用，确认新窗口出现在对应工作区且旧窗口未移动。另查右键命令只执行一次，单实例应用复用的旧窗口不会被移到虚拟屏。
 
 - 验收：`backend/tests/crossdesk-dev-release.test.ts#local development release is signed from the detected host and remains stable`
 - 验收：`backend/tests/crossdesk-dev-release.test.ts#CrossDesk release can stage an explicitly trusted local file envelope`

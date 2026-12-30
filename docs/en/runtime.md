@@ -22,6 +22,10 @@ Machine browse receives frames directly from CrossDesk without waiting for MCU i
 
 On a Windows virtual display, select **Take control** to interact with the desktop, taskbar and apps. Before the first click, keys and text go to the control under the pointer. After a click, they follow the selected control. Click another field to change where you type. Leaving the image or switching away stops forwarding and attempts to release held keys and mouse buttons. Your physical pointer can leave the image freely and stays off the virtual display. Pasting forwards plain text only.
 
+To open an app on the virtual display, click its button on that display’s secondary taskbar. CrossDesk checks the app’s Windows registration or verifies that the local executable is already running in your Windows sign-in session. It then requests a new instance. CrossDesk moves a new window to the virtual display only when it can link the window to that action. Existing windows on physical displays stay in place.
+
+The app or Windows handles commands from its own context menu. CrossDesk checks any new window before adjusting its position. A single-instance app may reuse an existing window. If CrossDesk cannot verify the app or identify the new window, you may see no new window on the virtual display. Windows controls whether the Start menu appears there. MAO does not provide a replacement menu.
+
 In supported Windows popup menus, hover over or click a parent item to expand its submenu, then click the command once. Hovering never runs a command. Before forwarding keystrokes, MAO checks that the popup is on the current virtual display and verifies the keyboard focus. Some menus only respond to clicks.
 
 If you can see the preview but MAO asks you to update the desktop component, install a Windows DLL that advertises `displayEvents: true`. Older DLLs only support viewing virtual displays. If MAO cannot find an input target, click the intended window again. Custom menus and apps that require foreground activation, raw input or system shortcuts may ignore these events. MAO never falls back to global mouse or keyboard input on a virtual display.

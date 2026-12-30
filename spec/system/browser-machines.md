@@ -295,6 +295,8 @@ Machine 监管器按固定周期巡检配置任务和统一运行生命周期的
 
 协商源分辨率后，服务端将完整帧或差分帧拆为每条最多 1 MiB 的 WebSocket 消息。每块以 20 字节大端序头开头，依次为投影代次、`MDF1` 标识、从 1 开始的帧号、位图总字节数和块偏移。接收端先验证首块的 32 位自顶向下位图头、尺寸和总长度（54 字节加每像素 4 字节），再为当前订阅分配一个组装缓冲区。仅按顺序接收当前代次的连续块，拒绝缺块、重复、乱序或长度变化。切页或断线时丢弃未完成的帧。
 
+发送差分帧时，服务端在异或和压缩前逐块比较前后两帧像素。只有与上一帧相同的非首块才能使用 `MDZ1`，此消息恰好为 20 字节，除标识外沿用 `MDF1` 头。接收端必须已验证当前 `XD` 差分帧的首块，按当前连续偏移补齐一个全零差分块，长度为 1 MiB 减 20 字节与剩余长度中的较小值。完整帧、首块、乱序块或带载荷的消息均不得使用该标识。
+
 服务端发送缓冲区积压达到 512 KiB 时暂停发块，按整帧交付耗时调整后续采集间隔。接收端组装并还原整帧后，才以 `generation` 和 `desktopFrame` 确认。最后一块发出前的确认、代次或帧号不匹配的确认均不能开放接管或触发下一次采集。兼容旧服务端的单消息完整帧和差分帧仍只确认代次。
 
 管理员更新显示器排除表时，MAO 只接受本机 Host 已发布的 display key 和当前清单 revision。缺少本机登记、display key 不存在、显示器已移除、排除表 revision 过期或该登记指向远端时拒绝请求。工作台观看桌面时使用 `selectTab(account, tab)` 路由画面和控制，切换标签不会改变排除表。显示器预览不会取得输入权，MCU 只有在目标 surface 当前未排除且授权代次有效时才能附加。
@@ -460,6 +462,7 @@ Windows 原生菜单须在装有对应 DLL 的虚拟屏单独验收。分别悬�
 - 验收：`backend/tests/managed-browser.test.ts#native desktop resolution is independent of the browser viewport only after negotiation`
 - 验收：`backend/tests/managed-browser.test.ts#desktop chunk assembly rejects malformed sizes, gaps, replays and crossed generations`
 - 验收：`backend/tests/managed-browser.test.ts#native 4K desktop frames respect backpressure and only a complete frame can acknowledge control`
+- 验收：`backend/tests/managed-browser.test.ts#native desktop zero chunks cover only consecutive unchanged XD ranges including a partial tail`
 - 验收：`backend/tests/managed-browser.test.ts#desktop deltas restore exact pixels and reset on resize or generation change`
 - 验收：`backend/tests/browser-authorization.test.ts#blank navigation resolves encoded account and tab ids only for a live socket`
 - 验收：`backend/tests/managed-browser.test.ts#desktop projection retries a transient first-frame failure without reconnecting the workspace`

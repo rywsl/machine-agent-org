@@ -385,7 +385,8 @@ export class WorkbenchViewer {
       const heldLeasePath = !scope && operation === "create" && !tab
         ? this.control.ownedPath(generation, m.body?.token) : undefined;
       const leasePath = heldLeasePath ?? (createFromView && this.view ? controlPath(this.view) : path);
-      const desktopLeaseHeld = !!heldLeasePath && (this.desktop?.tabs?.() ?? []).some(surface =>
+      const desktopTabs = this.desktop?.tabs?.() ?? (this.desktop?.tab() ? [this.desktop.tab()!] : []);
+      const desktopLeaseHeld = !!heldLeasePath && desktopTabs.some(surface =>
         controlPath({account:surface.accountId,tab:surface.id}) === heldLeasePath);
       const current = async () => {
         if (!this.socket || !this.visible() || !this.watch?.workspace ||

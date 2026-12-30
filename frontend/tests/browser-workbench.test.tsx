@@ -1,7 +1,11 @@
 import { expect, test } from "bun:test";
+import { renderToStaticMarkup } from "react-dom/server";
+import { LocaleContext } from "../src/locale";
 import { bindDesktopEvents } from "../src/components/desktop-events";
 import { ApiError } from "../src/api";
-import { desktopFailure, desktopInputStatus, visibleDesktopInputError, type DesktopInputNotice } from "../src/components/BrowserWorkbench";
+import { DesktopZoomControl, desktopFailure, desktopInputStatus, visibleDesktopInputError, workbenchProjectionView, type DesktopInputNotice } from "../src/components/BrowserWorkbench";
+import { displayChromeFrame, fitChromeFrame, type DesktopZoom } from "../src/components/chrome-projection";
+import { desktopFrameEncoding } from "../../backend/src/desktop-frame";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -303,6 +307,105 @@ test("Machine browse owns an independent page lifecycle", () => {
   expect(source).toContain('{page === "browser" && <ChromeWorkbench');
   expect(source).not.toContain('if (bootstrap && page === "browser" && browserPreferences.status');
   expect(source).not.toContain('!(browserAuthorization ? browserPreferences.status.enabled : showBrowserWorkbench)');
+});
+
+test("desktop projections request source pixels independently of viewport size and DPR", () => {
+  const desktop={accountId:"::mao-desktop",id:"screen",desktop:true};
+  const expected={account:desktop.accountId,tab:desktop.id,width:1920,height:1080,scale:1,
+    desktopNative:true,desktopEncoding:desktopFrameEncoding};
+  expect(workbenchProjectionView(desktop,993,559,1.25)).toEqual(expected);
+  expect(workbenchProjectionView(desktop,420,880,2)).toEqual(expected);
+  expect(workbenchProjectionView({accountId:"browser",id:"page"},993,559,1.25))
+    .toEqual({account:"browser",tab:"page",width:993,height:559,scale:1.25});
+});
+
+test("desktop zoom fits and resizes without changing source pixels", () => {
+  const canvas={width:1920,height:1080,style:{}} as HTMLCanvasElement;
+  fitChromeFrame(canvas,993,559);
+  expect(parseFloat(canvas.style.width)).toBeCloseTo(993);
+  expect(parseFloat(canvas.style.height)).toBeCloseTo(558.5625);
+  for (const zoom of [100,125,150] as const) {
+    for (const width of [993,480]) {
+      fitChromeFrame(canvas,width,559,zoom);
+      expect(canvas.style.width).toBe(`${1920*zoom/100}px`);
+      expect(canvas.style.height).toBe(`${1080*zoom/100}px`);
+    }
+  }
+  fitChromeFrame(canvas,1280,540,"fit");
+  expect(canvas.style).toEqual({width:"960px",height:"540px"});
+  expect([canvas.width,canvas.height]).toEqual([1920,1080]);
+});
+
+test("desktop painter preserves incoming pixels and uses the current zoom across source resizes", async () => {
+  const original=Object.getOwnPropertyDescriptor(globalThis,"createImageBitmap");
+  let source={width:1920,height:1080}, zoom:DesktopZoom="fit";
+  const draws:unknown[][]=[];
+  const canvas={width:300,height:150,style:{},parentElement:{clientWidth:993,clientHeight:559},
+    getContext:()=>({drawImage(...args:unknown[]){draws.push(args);}})} as unknown as HTMLCanvasElement;
+  const bitmap=()=>Promise.resolve({...source,close(){}});
+  Object.defineProperty(globalThis,"createImageBitmap",{configurable:true,value:bitmap});
+  const painter=displayChromeFrame(canvas,993,559,()=>{},()=>{throw Error("decode failed");},()=>zoom);
+  const frame=()=>new Promise<void>(painted=>painter.receive(new Uint8Array(1),()=>{},painted));
+  try {
+    await frame();
+    expect([canvas.width,canvas.height]).toEqual([1920,1080]);
+    expect(parseFloat(canvas.style.width)).toBeCloseTo(993);
+    source={width:2560,height:1440};
+    zoom=125;
+    await frame();
+    expect([canvas.width,canvas.height]).toEqual([2560,1440]);
+    expect(canvas.style).toEqual({width:"3200px",height:"1800px"});
+    expect(draws).toEqual([[expect.objectContaining({width:1920,height:1080}),0,0],
+      [expect.objectContaining({width:2560,height:1440}),0,0]]);
+  } finally {
+    painter.close();
+    if (original) Object.defineProperty(globalThis,"createImageBitmap",original);
+    else Reflect.deleteProperty(globalThis,"createImageBitmap");
+  }
+});
+
+test("only the desktop toolbar offers localized fit and fixed zoom levels", () => {
+  const render=(locale:"en-US"|"zh-CN",zoom:"fit"|125)=>renderToStaticMarkup(
+    <LocaleContext.Provider value={locale}><DesktopZoomControl zoom={zoom} onZoom={()=>{}}/></LocaleContext.Provider>);
+  const zh=render("zh-CN","fit"), en=render("en-US",125);
+  expect(zh).toContain('aria-label="桌面缩放"');
+  expect(zh).toMatch(/<option[^>]*selected[^>]*>适应窗口<\/option>/);
+  expect(en).toContain('aria-label="Desktop zoom"');
+  expect(en).toContain("Fit to window");
+  expect(en).toMatch(/<option[^>]*selected[^>]*>125%<\/option>/);
+  for (const value of [100,125,150]) expect(en).toContain(`>${value}%</option>`);
+  const source=readFileSync(join(import.meta.dir,"../src/components/BrowserWorkbench.tsx"),"utf8");
+  const control=source.indexOf("<DesktopZoomControl ");
+  expect(control).toBeGreaterThan(source.indexOf('className="browser-omnibox desktop-origin"'));
+  expect(control).toBeLessThan(source.indexOf('<form className="browser-toolbar"'));
+  expect(source).toContain('active?.desktop ? desktopZooms[activePath] ?? "fit" : "fit"');
+});
+
+test("scrolled desktop input uses the zoomed canvas bounds and keeps focus from scrolling", () => {
+  const page=Object.assign(new EventTarget(),{defaultView:new EventTarget(),hidden:false});
+  const offsets={left:1450,top:710};
+  const canvas=Object.assign(new EventTarget(),{
+    ownerDocument:page,width:1920,height:1080,style:{} as CSSStyleDeclaration,
+    getBoundingClientRect:()=>({left:100-offsets.left,top:50-offsets.top,
+      width:parseFloat(canvas.style.width),height:parseFloat(canvas.style.height)}),
+  });
+  const keyboard=Object.assign(new EventTarget(),{value:"",focus(options?:FocusOptions) {
+    if (!options?.preventScroll) offsets.left=offsets.top=0;
+  }});
+  const events:unknown[]=[];
+  const image=canvas as unknown as HTMLCanvasElement;
+  fitChromeFrame(image,950,640,125);
+  const stop=bindDesktopEvents(image,keyboard as unknown as HTMLTextAreaElement,event=>events.push(event));
+  try {
+    // 2400 x 1350 image scrolled to its bottom right. Click the last visible pixel.
+    canvas.dispatchEvent(Object.assign(new Event("pointerdown"),{
+      clientX:1049,clientY:689,button:0,buttons:1,isPrimary:true}));
+    expect(events[0]).toMatchObject({action:"down",normalized:true,x:2399/2400,y:1349/1350});
+    expect(offsets).toEqual({left:1450,top:710});
+  } finally { stop(); }
+  const css=readFileSync(join(import.meta.dir,"../src/components/browser-workbench.css"),"utf8");
+  expect(css).toMatch(/\.browser-desktop-scroll\s*\{[^}]*overflow: auto/);
+  expect(css).toMatch(/\.browser-desktop-scroll canvas\s*\{[^}]*position: static; flex: none/);
 });
 
 test("desktop input clears only the target warning on a successful press or text", async () => {

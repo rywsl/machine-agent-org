@@ -1,9 +1,13 @@
 import { tr } from "../translations";
 import { documentLocale } from "../locale";
+
+export const desktopZoomOptions = ["fit", 100, 125, 150] as const;
+export type DesktopZoom = typeof desktopZoomOptions[number];
+
 // The received bitmap can have a different aspect ratio from the requested view.
 // Size the canvas element itself so its hit area matches the visible page.
-export function fitChromeFrame(canvas: HTMLCanvasElement, width: number, height: number) {
-  const scale = Math.min(width / canvas.width, height / canvas.height);
+export function fitChromeFrame(canvas: HTMLCanvasElement, width: number, height: number, zoom: DesktopZoom = "fit") {
+  const scale = zoom === "fit" ? Math.min(width / canvas.width, height / canvas.height) : zoom / 100;
   canvas.style.width = `${canvas.width * scale}px`;
   canvas.style.height = `${canvas.height * scale}px`;
 }
@@ -20,10 +24,10 @@ export function chromeFramePoint(canvas: HTMLCanvasElement, x: number, y: number
 }
 
 export function displayChromeFrame(canvas: HTMLCanvasElement, width: number, height: number,
-  ready: () => void, onError:(error:string)=>void) {
+  ready: () => void, onError:(error:string)=>void, zoom?:()=>DesktopZoom) {
   const context=canvas.getContext("2d",{alpha:false})!;
   // Keep the previous frame fitted while waiting for a new subscription.
-  fitChromeFrame(canvas, width, height);
+  fitChromeFrame(canvas, width, height, zoom?.());
   let latest: {bytes:Uint8Array<ArrayBuffer>; painted:()=>void} | undefined;
   let busy=false, closed=false;
   const paint=async () => {
@@ -38,7 +42,7 @@ export function displayChromeFrame(canvas: HTMLCanvasElement, width: number, hei
           if (canvas.width !== bitmap.width || canvas.height !== bitmap.height) {
             if (canvas.width !== bitmap.width) canvas.width=bitmap.width;
             if (canvas.height !== bitmap.height) canvas.height=bitmap.height;
-            fitChromeFrame(canvas, canvas.parentElement?.clientWidth || width, canvas.parentElement?.clientHeight || height);
+            fitChromeFrame(canvas, canvas.parentElement?.clientWidth || width, canvas.parentElement?.clientHeight || height, zoom?.());
           }
           context.drawImage(bitmap,0,0);
           ready();

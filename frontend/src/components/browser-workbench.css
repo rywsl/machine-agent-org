@@ -63,7 +63,12 @@ button.browser-switch:hover:enabled { box-shadow: var(--control-ring); }
 .browser-omnibox { display: flex; align-items: center; gap: 10px; width: 100%; padding: 2px 3px 2px 12px; border-radius: 22px; background: var(--bg-canvas); border: 1px solid transparent; }
 .browser-omnibox:focus-within { background: var(--bg-input); border-color: var(--border-focus); }
 .browser-omnibox > bdi { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.browser-omnibox.desktop-origin { cursor: default; }
+.browser-omnibox.desktop-origin { flex: 1; min-width: 0; cursor: default; }
+.browser-toolbar .browser-desktop-zoom {
+  flex: none; width: auto; max-width: 46%; min-height: 30px; padding: 4px 29px 4px 10px;
+  border-radius: 16px; background-color: var(--bg-canvas); background-position: right 7px center;
+  border-color: var(--border-subtle); color: var(--text-primary); font-size: 12px;
+}
 .browser-page .browser-omnibox input { flex: 1; min-width: 0; width: 100%; border: 0; background: transparent; box-shadow: none; outline: none; border-radius: 0; padding: 4px 0; font: inherit; font-size: 14px; color: var(--text-primary); }
 .browser-omnibox button { font-size: 18px; color: var(--accent-primary); }
 .browser-omnibox button:disabled { opacity: .42; }
@@ -72,6 +77,13 @@ button.browser-switch:hover:enabled { box-shadow: var(--control-ring); }
 .browser-viewport, .browser-empty { position: relative; flex: 1; min-height: 0; min-width: 0; display: grid; place-items: center; overflow: hidden; background: var(--bg-surface-strong); }
 .browser-viewport[data-blank="true"] { background: transparent; }
 .browser-viewport canvas { position: absolute; inset: 0; margin: auto; touch-action: none; user-select: none; }
+.browser-desktop-scroll {
+  position: absolute; inset: 0; display: flex; overflow: auto; overscroll-behavior: contain;
+}
+.browser-desktop-scroll[data-zoom="fit"] { overflow: hidden; }
+/* Auto margins center a smaller image and leave both scroll origins reachable
+   when the image overflows. The keyboard focus target stays outside this box. */
+.browser-desktop-scroll canvas { position: static; flex: none; max-width: none; max-height: none; }
 .browser-keyboard { position: absolute; top: 0; left: 0; width: 1px; height: 1px; padding: 0; border: 0; opacity: 0; }
 .browser-auth-strip {
   flex: none;

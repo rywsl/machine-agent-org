@@ -1,12 +1,12 @@
 import { tr } from "../translations";
 import { t } from "../i18n";
 import { documentLocale, useLocale } from "../locale";
-import { createContext, useCallback, useContext, useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
 import { WorkbenchConnection, browserTabTitle, verificationLabel, workbenchError, type ControlOffer, type BrowserDialog, type Snapshot, type Tab, type Status, type DesktopDisplay } from "./workbench-connection";
 import { api, ApiError } from "../api";
 import { bindDesktopEvents } from "./desktop-events";
 import { desktopFrameEncoding } from "../../../backend/src/desktop-frame";
-import { chromeFramePoint, displayChromeFrame, fitChromeFrame } from "./chrome-projection";
+import { chromeFramePoint, desktopZoomOptions, displayChromeFrame, fitChromeFrame, type DesktopZoom } from "./chrome-projection";
 import { AskForemanButton } from "./ReferenceChipBar";
 import type { ContextReference } from "../types";
 import { LoadingIndicator } from "./LoadingIndicator";
@@ -473,6 +473,22 @@ function useTabInput(path: string, onError: (message: string) => void, link:Work
   return { act, change, phase, controlled, canCreate, createOffer, returnToAgent, offer: offer?.path === path ? offer : undefined };
 }
 
+export function workbenchProjectionView(tab:Pick<Tab,"accountId"|"id"|"desktop">,width:number,height:number,scale:number) {
+  const target={account:tab.accountId,tab:tab.id};
+  // Older servers ignore desktopNative and still need a fixed capture size.
+  return tab.desktop
+    ? {...target,width:1920,height:1080,scale:1,desktopEncoding:desktopFrameEncoding,desktopNative:true}
+    : {...target,width,height,scale};
+}
+
+export function DesktopZoomControl({zoom,onZoom}:{zoom:DesktopZoom;onZoom:(zoom:DesktopZoom)=>void}) {
+  const locale=useLocale();
+  return <select className="browser-desktop-zoom" aria-label={tr(locale,"桌面缩放")} value={zoom}
+    onChange={event=>onZoom(desktopZoomOptions.find(option=>String(option)===event.target.value) ?? "fit")}>
+    {desktopZoomOptions.map(option=><option key={option} value={option}>{option==="fit" ? tr(locale,"适应窗口") : `${option}%`}</option>)}
+  </select>;
+}
+
 type InputConnection = Pick<WorkbenchConnection, "epoch"|"displayGeneration">;
 export type DesktopInputNotice = {path:string;link:InputConnection;epoch:number;generation:number;text:string};
 type PublishInputNotice = (notice:DesktopInputNotice|undefined)=>void;
@@ -525,12 +541,19 @@ export function desktopInputStatus(path:string,link:InputConnection,dispatch:(ev
   };
 }
 
-function BrowserViewport({path,act,onError,onDesktopNotice,link,tab,controlled}:{path:string;act:ReturnType<typeof useTabInput>["act"];onError:(err:string)=>void;onDesktopNotice:PublishInputNotice;link:WorkbenchConnection;tab:Tab;controlled:boolean}) {
+function BrowserViewport({path,act,onError,onDesktopNotice,link,tab,controlled,zoom}:{path:string;act:ReturnType<typeof useTabInput>["act"];onError:(err:string)=>void;onDesktopNotice:PublishInputNotice;link:WorkbenchConnection;tab:Tab;controlled:boolean;zoom:DesktopZoom}) {
   const locale = useLocale();
   const blank = !tab.desktop && tab.url === "about:blank";
   const viewport = useRef<HTMLDivElement>(null);
   const keyboard = useRef<HTMLTextAreaElement>(null);
   const image = useRef<HTMLCanvasElement>(null);
+  // Zoom changes only CSS geometry. Keep the same source, decoder and lease.
+  const currentZoom = useRef(zoom);
+  useLayoutEffect(() => {
+    currentZoom.current=zoom;
+    const box=viewport.current;
+    if (tab.desktop && box && image.current) fitChromeFrame(image.current,box.clientWidth,box.clientHeight,zoom);
+  },[tab.desktop,zoom]);
   const [connected, setConnected] = useState(false);
   const dragging = useRef(false);
   const dragButton = useRef<"left"|"middle"|"right">("left");
@@ -559,15 +582,14 @@ function BrowserViewport({path,act,onError,onDesktopNotice,link,tab,controlled}:
       if (key===next) return;
       if (key && next && image.current) {
         key=next;
-        fitChromeFrame(image.current,width,height);
+        fitChromeFrame(image.current,width,height,currentZoom.current);
         return;
       }
       key=next;
       painter?.close();
       if (!next) { setConnected(false); link.hide(); return; }
-      painter=displayChromeFrame(image.current!,width,height,()=>setConnected(true),onError);
-      link.display({account:tab.accountId,tab:tab.id,width,height,scale,
-        ...(tab.desktop && {desktopEncoding:desktopFrameEncoding})},painter.receive);
+      painter=displayChromeFrame(image.current!,width,height,()=>setConnected(true),onError,()=>currentZoom.current);
+      link.display(workbenchProjectionView(tab,width,height,scale),painter.receive);
     };
     const resize=new ResizeObserver(connect);
     resize.observe(box);
@@ -580,7 +602,7 @@ function BrowserViewport({path,act,onError,onDesktopNotice,link,tab,controlled}:
     return () => { resize.disconnect(); document.removeEventListener("visibilitychange",connect);
       window.removeEventListener("resize",connect); window.removeEventListener("pagehide",suspend); window.removeEventListener("pageshow",connect);
       painter?.close(); link.hide(); };
-  },[blank,link,tab.id,tab.accountId,onError]);
+  },[blank,link,tab.id,tab.accountId,tab.desktop,onError]);
 
 
   const send = useCallback((input:unknown) => {
@@ -650,9 +672,10 @@ function BrowserViewport({path,act,onError,onDesktopNotice,link,tab,controlled}:
     e.preventDefault();
     send({type:"key",action,key:e.key,code:e.code,keyCode:e.keyCode,modifiers:(e.altKey?1:0)|(e.ctrlKey?2:0)|(e.metaKey?4:0)|(e.shiftKey?8:0)});
   };
+  const canvas=<canvas data-controlled={controlled} ref={image} role="img" aria-label={tab.desktop ? desktopTabTitle(tab, locale) : tr(locale, "Chrome 页面投影")} hidden={!connected || blank} onContextMenu={e=>e.preventDefault()}
+    onPointerDown={e=>pointer(e,"down")} onPointerMove={e=>pointer(e,"move")} onPointerUp={e=>pointer(e,"up")} onPointerCancel={e=>pointer(e,"up")}/>;
   return <div ref={viewport} className="browser-viewport" data-blank={blank ? "true" : undefined}>
-    <canvas data-controlled={controlled} ref={image} role="img" aria-label={tab.desktop ? desktopTabTitle(tab, locale) : tr(locale, "Chrome 页面投影")} hidden={!connected || blank} onContextMenu={e=>e.preventDefault()}
-      onPointerDown={e=>pointer(e,"down")} onPointerMove={e=>pointer(e,"move")} onPointerUp={e=>pointer(e,"up")} onPointerCancel={e=>pointer(e,"up")}/>
+    {tab.desktop ? <div className="browser-desktop-scroll" data-zoom={zoom}>{canvas}</div> : canvas}
     {!connected && !blank && <span>{tr(locale, "正在连接页面…")}</span>}
       <textarea disabled={!controlled} ref={keyboard} className="browser-keyboard" aria-label={tab.desktop ? tr(locale,"本机桌面控制") : tr(locale, "向当前页面输入")} autoComplete="off" spellCheck={false}
       onKeyDown={e=>key(e,"down")} onKeyUp={e=>key(e,"up")} onInput={e=>{
@@ -707,6 +730,7 @@ export function ChromeWorkbench({authorizationId,onClose,onAskForeman}:{authoriz
   const connection=useWorkbench(true,authorizationId,finish);
   const {status,error,setError,network,snapshot,link}=connection;
   const [desktopNotice,setDesktopNotice]=useState<DesktopInputNotice>();
+  const [desktopZooms,setDesktopZooms]=useState<Record<string,DesktopZoom>>({});
   const desktopReady = !authorizationId && (status?.desktop==="watch" || status?.desktop==="paused");
   const [fullWorkspace,setWorkspace]=useState<Workspace>({tabs:[],defaultAccountId:"workspace-default"});
   const workspace=authorizationId ? snapshot?.workspace ?? {tabs:[],defaultAccountId:""} : fullWorkspace;
@@ -726,6 +750,7 @@ export function ChromeWorkbench({authorizationId,onClose,onAskForeman}:{authoriz
   const hasDesktopTab = workspace.tabs.some(tab => tab.desktop);
   const workbenchReady = status?.state === "ready" || desktopReady || hasDesktopTab;
   const activePath=active ? tabPath(active) : "";
+  const zoom=active?.desktop ? desktopZooms[activePath] ?? "fit" : "fit";
   const pageReference: ContextReference | undefined = active ? {
     kind: "machine",
     id: active.id,
@@ -919,7 +944,9 @@ export function ChromeWorkbench({authorizationId,onClose,onAskForeman}:{authoriz
         {!authorizationId && <button className="browser-tab-add" disabled={!canCreate || !browserWorkspaceReady} aria-label={tr(locale, "新建标签页")} title={tr(locale, "新建标签页")} onClick={()=>guarded(()=>create())}>＋</button>}
       </div>
       {authorizationId ? <div className="browser-toolbar"><div className="browser-omnibox auth-origin"><span aria-hidden="true" className="browser-globe"/><bdi>{url}</bdi></div></div> : active?.desktop ?
-      <div className="browser-toolbar"><div className="browser-omnibox desktop-origin" role="textbox" aria-readonly="true" aria-label={tr(locale, "本机桌面控制")}><span aria-hidden="true" className="browser-desktop-icon"/><bdi>{url}</bdi></div></div> :
+      <div className="browser-toolbar"><div className="browser-omnibox desktop-origin" role="textbox" aria-readonly="true" aria-label={tr(locale, "本机桌面控制")}><span aria-hidden="true" className="browser-desktop-icon"/><bdi>{url}</bdi></div>
+        <DesktopZoomControl zoom={zoom} onZoom={value=>setDesktopZooms(previous=>({...previous,[activePath]:value}))}/>
+      </div> :
       <form className="browser-toolbar" onSubmit={e=>{e.preventDefault();if (!controlled && !canNavigateBlank) return;guarded(async()=>{
         const raw=address.trim(); if (!raw) return;
         const next=/^[a-z][a-z0-9+.-]*:\/\//i.test(raw) || raw==="about:blank" ? raw : "https://"+raw;
@@ -934,7 +961,7 @@ export function ChromeWorkbench({authorizationId,onClose,onAskForeman}:{authoriz
           <input disabled={!controlled} ref={fileInput} type="file" className="browser-file-input" onChange={e=>{const file=e.target.files?.[0];e.currentTarget.value="";if(file) guarded(()=>upload(file));}} />
         </div>
       </form>}
-      {active && activePath ? <BrowserViewport controlled={controlled} key={activePath + "/" + (snapshot?.viewRevision ?? 0)} path={activePath} tab={active} act={act} onError={setError} onDesktopNotice={setDesktopNotice} link={link}/> : <div className="browser-empty">{(workspacePending || desktopPending) && <LoadingIndicator label={tr(locale, "正在加载…")} />}</div>}
+      {active && activePath ? <BrowserViewport controlled={controlled} key={activePath + "/" + (snapshot?.viewRevision ?? 0)} path={activePath} tab={active} zoom={zoom} act={act} onError={setError} onDesktopNotice={setDesktopNotice} link={link}/> : <div className="browser-empty">{(workspacePending || desktopPending) && <LoadingIndicator label={tr(locale, "正在加载…")} />}</div>}
       {activePath && snapshot?.dialog && !controlled && <div className="browser-dialog-readonly" role="status"><strong>{snapshot.dialog.origin}</strong><p>{snapshot.dialog.message}</p></div>}
       {controlled && activePath && snapshot?.dialog && <RemoteDialog key={snapshot.dialog.id} dialog={snapshot.dialog} respond={async(accept,promptText)=>{
         await act(activePath,"dialog",{dialogId:snapshot.dialog!.id,accept,promptText});

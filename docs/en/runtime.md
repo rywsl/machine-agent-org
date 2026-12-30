@@ -24,7 +24,9 @@ On a Windows virtual display, select **Take control** to interact with the deskt
 
 To open an app on the virtual display, click its button on that display’s secondary taskbar. CrossDesk checks the app’s Windows registration or verifies that the local executable is already running in your Windows sign-in session. It then requests a new instance. CrossDesk moves a new window to the virtual display only when it can link the window to that action. Existing windows on physical displays stay in place.
 
-The app or Windows handles commands from its own context menu. CrossDesk checks any new window before adjusting its position. A single-instance app may reuse an existing window. If CrossDesk cannot verify the app or identify the new window, you may see no new window on the virtual display. Windows controls whether the Start menu appears there. MAO does not provide a replacement menu.
+To open Windows Terminal, right-click an empty area of the virtual desktop and choose **Open in Terminal**. Windows runs the original menu command. After verifying that the menu belongs to the Windows desktop, CrossDesk tracks the new Terminal window. An existing Terminal process can open a new window on the virtual display. If Terminal only adds a tab to an existing window, that window stays on its original display.
+
+Some versions of Windows assign temporary numeric IDs to menu items. In that case, CrossDesk also checks for a supported Chinese or English menu label. Windows handles unrecognized desktop menu items as usual. After the menu closes, check that the new window actually appears on the virtual display. If an app reuses a window or CrossDesk cannot identify the new window, existing windows stay in place. Windows controls whether the Start menu appears there. MAO does not provide a replacement menu.
 
 In supported Windows popup menus, hover over or click a parent item to expand its submenu, then click the command once. Hovering never runs a command. Before forwarding keystrokes, MAO checks that the popup is on the current virtual display and verifies the keyboard focus. Some menus only respond to clicks.
 

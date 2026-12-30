@@ -4813,13 +4813,10 @@ export function App(): ReactElement {
   const browserPreferences = useBrowserPreferences();
   const showBrowserWorkbench = !!browserPreferences.status?.enabled
     || browserPreferences.status?.desktop === "watch" || browserPreferences.status?.desktop === "paused";
-  useEffect(() => {
-    // During the initial bootstrap the Machine workbench is allowed to render
-    // independently. Do not bounce it back to the previous page merely
-    // because the preference socket has reported its first status meanwhile.
-    if (bootstrap && page === "browser" && browserPreferences.status
-      && !(browserAuthorization ? browserPreferences.status.enabled : showBrowserWorkbench)) setPage(priorPage.current);
-  }, [bootstrap, page, browserPreferences.status, showBrowserWorkbench, browserAuthorization]);
+  // Machine browse owns an independent socket and viewport lifecycle. Keep it
+  // mounted while the settings/preferences socket reconnects or reports a
+  // transient disabled state. Explicit navigation remains the only way to
+  // leave the page.
   useEffect(() => {
     if (page === "operator" && activeOperators.length === 0) setPage(operatorReturnPage.current);
   }, [activeOperators.length, page]);
@@ -5904,7 +5901,7 @@ export function App(): ReactElement {
         onToggleForeman={() => setForemanOpen((value) => !value)}
       />
       <main className={`app-main ${page === "compose" ? "app-main-compose" : ""}`}>
-        {page === "browser" && (showBrowserWorkbench || browserAuthorization) && <ChromeWorkbench key={browserAuthorization} authorizationId={browserAuthorization} onClose={()=>navigate(priorPage.current)} onAskForeman={handleAskForeman} />}
+        {page === "browser" && <ChromeWorkbench key={browserAuthorization} authorizationId={browserAuthorization} onClose={()=>navigate(priorPage.current)} onAskForeman={handleAskForeman} />}
         {page === "operator" && scopeReady && activeOperators.length > 0 && <OperatorWorkbench operators={activeOperators} onClose={() => navigate(operatorReturnPage.current)} onAskForeman={handleAskForeman} />}
         {page === "compose" && scope === "workarea" && activeGraph && workareaLoadError && (
           <ErrorBanner message={workareaLoadError} onDismiss={() => setWorkareaLoadError("")} />

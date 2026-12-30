@@ -239,3 +239,11 @@ test("Machine browse keeps the desktop takeover lease available for new browser 
   expect(source).toContain('disabled={!canCreate || !browserWorkspaceReady}');
 });
 
+test("Machine browse owns an independent page lifecycle", () => {
+  const source = readFileSync(join(import.meta.dir, "../src/App.tsx"), "utf8");
+  expect(source).toContain('// Machine browse owns an independent socket and viewport lifecycle.');
+  expect(source).toContain('{page === "browser" && <ChromeWorkbench');
+  expect(source).not.toContain('if (bootstrap && page === "browser" && browserPreferences.status');
+  expect(source).not.toContain('!(browserAuthorization ? browserPreferences.status.enabled : showBrowserWorkbench)');
+});
+

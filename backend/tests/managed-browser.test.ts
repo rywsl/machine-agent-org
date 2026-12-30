@@ -679,6 +679,54 @@ test("user-created about:blank tabs can navigate without a human lease", async (
   }
 });
 
+test("a selected user blank can create another blank with a single-use workspace challenge", async () => {
+  const tabs = [{id:"first",accountId:"account-one",url:"about:blank",createdBy:"human"}];
+  const chrome = {
+    status:()=>({enabled:true,state:"ready"}),
+    workspaceTabs:async()=>({tabs,defaultAccountId:"account-one"}),
+  } as unknown as ManagedBrowser;
+  const messages: any[] = [], calls: unknown[] = [];
+  const viewer = new WorkbenchViewer(chrome,{} as BrowserAuthorizations,async(path,body,current)=>{
+    calls.push([path,body,await current?.()]);
+    const tab = {...tabs[0]!,id:"next-"+calls.length};
+    tabs.push(tab);
+    return Response.json(tab, {status:201});
+  },()=>{},new FakeClock(),()=>true);
+  viewer.open({data:{viewer},send(message){if(typeof message==="string") messages.push(JSON.parse(message));return 1;},
+    close(){},getBufferedAmount:()=>0});
+  const send=(value:unknown)=>viewer.receive(JSON.stringify(value));
+  const select=(generation:number,tab:string)=>send({type:"hide",generation,blank:{account:"account-one",tab}});
+  const create=(id:number,generation:number,challenge:string,url="about:blank",account="account-one")=>
+    send({type:"command",id,generation,path:"/accounts/"+account+"/tabs/create",body:{url,challenge}});
+  const offer=(generation:number)=>messages.find(m=>m.type==="control" && m.generation===generation && m.path==="/accounts/account-one/tabs");
+  try {
+    send({type:"watch",workspace:true});
+    select(1,"first");
+    await pause(5);
+    expect(offer(1)?.challenge).toBeString();
+    const first=offer(1).challenge;
+    create(1,1,first,"https://example.org/");
+    create(2,1,first,"about:blank","other");
+    create(3,0,first);
+    create(4,1,first);
+    create(5,1,first);
+    await pause(10);
+    expect(calls).toEqual([["/accounts/account-one/tabs",{url:"about:blank"},true]]);
+    expect(messages.filter(m=>m.type==="result" && m.ok).map(m=>m.id)).toEqual([4]);
+    select(2,"next-1");
+    await pause(5);
+    const second=offer(2).challenge;
+    expect(second).not.toBe(first);
+    create(6,2,second);
+    await pause(5);
+    expect(calls).toHaveLength(2);
+    tabs[0]!.createdBy="agent";
+    select(3,"first");
+    await pause(5);
+    expect(offer(3)).toBeUndefined();
+  } finally { viewer.close(); }
+});
+
 test("desktop takeover keeps its lease while creating a normal browser tab", async () => {
   const clock = new FakeClock();
   const calls: string[] = [];

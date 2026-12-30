@@ -64,7 +64,7 @@ test("user-created about:blank tabs can close without takeover", () => {
   expect(source).toContain('link.command(path+"/close",{},link.displayGeneration)');
   expect(source).toContain('setSelected(current=>current===path ? (neighbor?tabPath(neighbor):"") : current)');
   expect(socket).toContain('const blankClose = operation === "close" && !scope && !!tab && m.body?.token === undefined');
-  expect(socket).toContain('if (blankNavigation || blankClose)');
+  expect(socket).toContain('if (blankNavigation || blankClose || blankCreate)');
   expect(socket).toContain('item.url === "about:blank" && item.createdBy === "human"');
   expect(workbench).toContain('this.chrome.closeTab(id,tabId,undefined,socketGuard)');
   const browser = readFileSync(join(import.meta.dir, "../../backend/src/managed-browser.ts"), "utf8");
@@ -281,6 +281,9 @@ test("Machine browse keeps the desktop takeover lease available for new browser 
   expect(source).toContain('const desktopLeasePrefix = tabsPath("::mao-desktop") + "/";');
   expect(source).toContain('link.preserveControlOnViewChange = () => lease.current?.path.startsWith(desktopLeasePrefix) === true;');
   expect(source).toContain('const canCreate = phase === "control"');
+  expect(source).toContain('const canCreate = canCreateWithLease || !!nextBlank;');
+  expect(source).toContain('canNavigateBlank && createOffer?.path === tabsPath(account)');
+  expect(source).toContain('link.command<Tab>(blank.path+"/create",{url,challenge:blank.challenge},blank.generation)');
   expect(source).toContain('lease.current.path.startsWith(desktopLeasePrefix)');
   expect(source).toContain('act(held.path,"heartbeat"');
   expect(source).toContain('disabled={!canCreate || !browserWorkspaceReady}');

@@ -12,7 +12,7 @@ Build and start the service at the repository root using [the first-run guide](g
 
 ## Display sharing through MAO Web
 
-Web pages and desktops share the same tab bar in Machine browse. You can switch to a web page while a desktop loads. On a blank tab you created, including one restored after a restart, type an address and press Enter to open the page, or select × to close the blank tab. Neither action requires takeover. Take control to interact with the loaded page.
+Web pages and desktops share the same tab bar in Machine browse. You can switch to a web page while a desktop loads. On a blank tab you created, including one restored after a restart, type an address and press Enter to open the page, or select × to close the blank tab. Neither action requires takeover. Select ＋ to open another blank tab without leaving the first one. Take control to interact with the loaded page.
 
 The read-only preview in settings refreshes about every 500 ms. When you allow MCU access, MAO hands capture over to the display’s dedicated desktop surface. Revoking access removes the surface but keeps the virtual display available. Use **Close virtual display** to remove it. Local display exclusions leave remote desktops unchanged.
 

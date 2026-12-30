@@ -312,6 +312,10 @@ export class WorkbenchViewer {
           ...(desktopPending && {desktopPending:true}), capabilities: browserWorkbenchCapabilities, ...(scope && {viewRevision:this.viewRevision})});
         if (this.watch === watch && (status.showWorkbench || this.desktopVisible()) === this.visible() && snapshot !== this.last) { this.last = snapshot; this.socket?.send(snapshot); }
         if (this.view && (this.acknowledged || dialog)) this.control.offer(this.view, this.generation, dialog?.id);
+        else if (!scope && this.blank && !this.control.isDesktopLease() && this.showWorkbench() &&
+            workspace?.tabs.some(item => item.accountId === this.blank?.account && item.id === this.blank.tab &&
+              item.url === "about:blank" && "createdBy" in item && item.createdBy === "human"))
+          this.control.offer({account:this.blank.account},this.generation);
         else if (!scope && this.emptyAccount && this.visible()) this.control.offer({ account: this.emptyAccount }, this.generation);
         if (!this.viewDialog) this.resumeFrames();
         this.flush();
@@ -398,19 +402,36 @@ export class WorkbenchViewer {
       const path = controlPath({account, tab});
       if (m.path !== path + "/" + operation || (scope && (account !== scope.accountId || !tab ||
           ["navigate","close","create","target","file-download"].includes(operation)))) return this.rejectCommand(m.id);
-      // A blank tab has no frame to acknowledge. Both unleased actions
-      // must still belong to its visible subscription across async checks.
+      // A blank tab has no frame to acknowledge. Keep actions bound to
+      // its visible subscription across async checks.
       const blank = this.blank;
       const blankNavigation = operation === "navigate" && !scope && !!tab && m.body?.token === undefined;
       const blankClose = operation === "close" && !scope && !!tab && m.body?.token === undefined;
-      if (blankNavigation || blankClose) {
+      const blankCreate = operation === "create" && !scope && !tab && !!blank && m.body?.token === undefined &&
+        m.body?.url === "about:blank" && typeof m.body?.challenge === "string";
+      if (blankNavigation || blankClose || blankCreate) {
         const selected = async () => !!this.socket && !!this.watch?.workspace && this.showWorkbench() &&
           !!blank && this.blank === blank && blank.generation === m.generation && generation === m.generation &&
-          blank.account === account && blank.tab === tab && account !== desktopAccountId;
+          blank.account === account && (blankCreate || blank.tab === tab) && account !== desktopAccountId;
         if (!await selected()) return this.rejectCommand(m.id);
         const workspace = await this.chrome.workspaceTabs();
-        if (!workspace.tabs.some(item => item.accountId === account && item.id === tab &&
+        if (!workspace.tabs.some(item => item.accountId === account && item.id === blank?.tab &&
             item.url === "about:blank" && item.createdBy === "human") || !await selected()) return this.rejectCommand(m.id);
+        if (blankCreate) {
+          // The + click confirms one workspace creation. Keep the token
+          // server-side and never confer input rights to either page.
+          const lease = await this.control.take(path,generation,m.body.challenge,selected);
+          if (!lease) return this.rejectCommand(m.id);
+          try {
+            const current = async () => await selected() && this.control.owns(path,generation,lease.token);
+            const response = await this.command(path,{url:"about:blank"},current);
+            this.send({type:"result",id:m.id,ok:response.ok,result:await response.json()});
+          } finally {
+            this.control.reset();
+            this.refresh();
+          }
+          return;
+        }
         const response = await this.command(m.path, blankClose ? {} : {url:m.body?.url}, selected);
         this.send({type:"result", id:m.id, ok:response.ok, result:await response.json()});
         if (response.ok) this.refresh();

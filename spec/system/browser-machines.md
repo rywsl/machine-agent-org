@@ -223,7 +223,7 @@ Operator 将 `browser.research.open` 返回的 `id` 作为后续操作的 `sessi
 - Operator 可从 `machine.mjs` 使用 `mountVisualWatcher(target, handler)`。`screenshot()` 按需获取画面，`notify` 与 `watch.notices()` 传递通知，`watch.close()` 释放监听。邮箱支持 `browser.session.watch`、`machine.browser.watch` 和 `browser.watch.*`。按序号等待变化，授权撤销或最后一名订阅者离开时停止对应采集。
 - 研究会话优先复用工作台浏览器。显式选择 `accountId` 时使用该档案，未选择时用匿名档案。创建独立浏览器的回退路径使用临时档案。公开页面入口和显式导航检查目标地址。同一所有者新开会话前关闭原会话，关闭共享标签时保留共享浏览器。
 
-工作台的普通与私人投影均默认只读。只有已验证来源、权限和一次性连接票据的工作台，才能在当前画面已确认或弹窗编号匹配后提交 takeover。挑战绑定当前连接、目标与代次，有效期 90 秒，用后失效。空工作区需单独申请创建权。服务端拒绝旧 claim、直接 HTTP 写标签、重复命令序号、其他连接的令牌和过时代次。普通观看按原尺寸取帧，浏览器端本地缩放，不能因观看清空已有控制权。
+工作台的普通与私人投影均默认只读。只有已验证来源、权限和一次性连接票据的工作台，才能在当前画面已确认或弹窗编号匹配后提交 takeover。挑战绑定当前连接、目标与代次，有效期 90 秒，用后失效。空工作区需单独申请创建权。在用户自己的空白页点击 ＋ 时，可由当前连接使用绑定同一账号和代次的一次性挑战再创建一个空白页。该操作只允许创建 about:blank，创建权在请求完成时释放，不能用于页面输入。服务端拒绝旧 claim、直接 HTTP 写标签、重复命令序号、其他连接的令牌和过时代次。普通观看按原尺寸取帧，浏览器端本地缩放，不能因观看清空已有控制权。
 
 人工接管先等待标签串行队列，确认后才签发租约。心跳每 8 秒续期，30 秒无续期即停写。导航、关闭、键鼠、中文输入、上传分块和弹窗答复都要持有效授权。失焦清理已按下的键鼠，隐藏、换页或断线撤回本连接的控制权并保留持久暂停。手势结束没有自动交还。重新接管后须明确交还，旧的 Agent 令牌始终失效。交还后重新取得标签控制权与业务效果核对是独立步骤，不能据此重放未知效果。
 
@@ -430,6 +430,7 @@ Web 回归由 `frontend/tests/browser-workbench.test.tsx` 中的 `desktop canvas
 - 验收：`backend/tests/managed-browser.test.ts#user-created about:blank tabs can close without a human lease`
 - 验收：`backend/tests/managed-browser.test.ts#unleased blank close checks the live target and does not start a dormant profile`
 - 验收：`backend/tests/managed-browser.test.ts#first navigation restores only a current unleased user blank tab`
+- 验收：`backend/tests/managed-browser.test.ts#a selected user blank can create another blank with a single-use workspace challenge`
 - 验收：`backend/tests/managed-browser.test.ts#user-created about:blank tabs can navigate without a human lease`
 - 验收：`backend/tests/managed-browser.test.ts#desktop topology snapshots remain marked pending while a surface is being attached`
 - 验收：`backend/tests/managed-browser.test.ts#desktop projection waits for acknowledgement and skips unchanged native callbacks`

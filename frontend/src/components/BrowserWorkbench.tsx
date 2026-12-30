@@ -468,7 +468,9 @@ function useTabInput(path: string, onError: (message: string) => void, link:Work
     }, 8000);
     return () => { clearInterval(timer); };
   }, [phase, path, link, act, invalidate, onError]);
-  return { act, change, phase, controlled, canCreate, returnToAgent, offer: offer?.path === path ? offer : undefined };
+  const createOffer = phase === "watch" && offer?.path.endsWith("/tabs") && offer.generation === link.displayGeneration
+    ? offer : undefined;
+  return { act, change, phase, controlled, canCreate, createOffer, returnToAgent, offer: offer?.path === path ? offer : undefined };
 }
 
 function BrowserViewport({path,act,onError,link,tab,controlled}:{path:string;act:ReturnType<typeof useTabInput>["act"];onError:(err:string)=>void;link:WorkbenchConnection;tab:Tab;controlled:boolean}) {
@@ -679,9 +681,11 @@ export function ChromeWorkbench({authorizationId,onClose,onAskForeman}:{authoriz
   const browserAccount = workspace.defaultAccountId || workspace.tabs.find(tab => !tab.desktop)?.accountId || "workspace-default";
   const browserWorkspaceReady = !workspacePending || workspace.tabs.some(tab => !tab.desktop);
   const controlPath = activePath || tabsPath(account);
-  const {act, change, phase, controlled, canCreate, returnToAgent, offer} = useTabInput(controlPath, setError, link);
+  const {act, change, phase, controlled, canCreate:canCreateWithLease, createOffer, returnToAgent, offer} = useTabInput(controlPath, setError, link);
   const canNavigateBlank = !authorizationId && !!active && !active.desktop && active.url === "about:blank"
     && active.createdBy !== "agent";
+  const nextBlank = canNavigateBlank && createOffer?.path === tabsPath(account) ? createOffer : undefined;
+  const canCreate = canCreateWithLease || !!nextBlank;
   const busy = phase === "taking" || phase === "returning";
   const url=active?.desktop ? desktopTabUrl(active) : active?.url==="about:blank" ? "" : active?.url || "";
   useEffect(()=>setAddress(url),[url,activePath]);
@@ -744,7 +748,11 @@ export function ChromeWorkbench({authorizationId,onClose,onAskForeman}:{authoriz
   },[workspace.tabs,selected]);
   useEffect(()=>{ if (location?.tabId) setSelected(tabPath({id:location.tabId,accountId:location.accountId})); },[location?.tabId,location?.accountId]);
   const create=async (url="about:blank")=>{
-    const tab={...await act(tabsPath(browserAccount), "create", {url}) as Tab,accountId:browserAccount};
+    const blank = url==="about:blank" && !canCreateWithLease ? nextBlank : undefined;
+    const created = blank
+      ? await link.command<Tab>(blank.path+"/create",{url,challenge:blank.challenge},blank.generation)
+      : await act(tabsPath(browserAccount), "create", {url}) as Tab;
+    const tab={...created,accountId:blank ? account : browserAccount};
     pendingTabs.current.set(tabPath(tab),Date.now());
     setWorkspace(w=>({...w,tabs:[...w.tabs.filter(t=>tabPath(t)!==tabPath(tab)),tab]}));
     setSelected(tabPath(tab));

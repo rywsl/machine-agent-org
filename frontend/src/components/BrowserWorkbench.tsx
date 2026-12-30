@@ -641,6 +641,17 @@ export function ChromeWorkbench({authorizationId,onClose,onAskForeman}:{authoriz
       return { ...incoming, tabs: [...incoming.tabs, ...retainedTabs] };
     });
   },[snapshot]);
+  useEffect(()=>{
+    if (!workspace.tabs.length) {
+      if (selected) setSelected("");
+      return;
+    }
+    // A settled snapshot can reorder or prepend browser tabs after the first
+    // desktop-only snapshot. Keep the current surface selected when it still
+    // exists instead of falling back to the newly first tab.
+    if (selected && workspace.tabs.some(tab => tabPath(tab) === selected)) return;
+    setSelected(tabPath(workspace.tabs[0]!));
+  },[workspace.tabs,selected]);
   useEffect(()=>{ if (location?.tabId) setSelected(tabPath({id:location.tabId,accountId:location.accountId})); },[location?.tabId,location?.accountId]);
   const create=async (url="about:blank")=>{
     const tab={...await act(tabsPath(browserAccount), "create", {url}) as Tab,accountId:browserAccount};

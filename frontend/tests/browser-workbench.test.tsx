@@ -216,3 +216,9 @@ test("Machine browse retains a newly created browser tab across a stale workspac
   expect(source).toContain("now-createdAt < 10_000");
 });
 
+test("Machine browse keeps the selected surface when workspace tab order changes", () => {
+  const source = readFileSync(join(import.meta.dir, "../src/components/BrowserWorkbench.tsx"), "utf8");
+  expect(source).toContain("if (selected && workspace.tabs.some(tab => tabPath(tab) === selected)) return;");
+  expect(source).toContain("setSelected(tabPath(workspace.tabs[0]!));");
+});
+

@@ -231,6 +231,7 @@ export class WorkbenchViewer {
         const watch = this.watch;
         const status = { ...this.chrome.status(), showWorkbench: this.scope ? this.visible() : this.showWorkbench(),
           ...(!this.scope && this.desktop && { desktop:this.desktop.status() }) };
+        const desktopPending = !this.scope && this.desktop?.topologyPending?.() === true;
         let workspace;
         let location;
         let dialog;
@@ -275,7 +276,7 @@ export class WorkbenchViewer {
           if (desktops.length && watch.workspace) workspace = {tabs:desktops,defaultAccountId:""};
           this.emptyAccount = workspace && !workspace.tabs.length ? workspace.defaultAccountId : undefined;
           const initialSnapshot = JSON.stringify({type:"state", status, workspace, location, dialog,
-            ...(browserWorkspace && {workspacePending:true}), capabilities: browserWorkbenchCapabilities});
+            ...(browserWorkspace && {workspacePending:true}), ...(desktopPending && {desktopPending:true}), capabilities: browserWorkbenchCapabilities});
           if (this.watch === watch && (status.showWorkbench || this.desktopVisible()) === this.visible() && initialSnapshot !== this.last) {
             this.last = initialSnapshot;
             this.socket?.send(initialSnapshot);
@@ -299,7 +300,7 @@ export class WorkbenchViewer {
           location = watch.authorization ? await this.auth.location(watch.authorization) : undefined;
         }
         const snapshot = JSON.stringify({type:"state", status, workspace, location, dialog,
-          capabilities: browserWorkbenchCapabilities, ...(scope && {viewRevision:this.viewRevision})});
+          ...(desktopPending && {desktopPending:true}), capabilities: browserWorkbenchCapabilities, ...(scope && {viewRevision:this.viewRevision})});
         if (this.watch === watch && (status.showWorkbench || this.desktopVisible()) === this.visible() && snapshot !== this.last) { this.last = snapshot; this.socket?.send(snapshot); }
         if (this.view && (this.acknowledged || dialog)) this.control.offer(this.view, this.generation, dialog?.id);
         else if (!scope && this.emptyAccount && this.visible()) this.control.offer({ account: this.emptyAccount }, this.generation);

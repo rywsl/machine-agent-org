@@ -100,6 +100,8 @@ export type DesktopControl = {
   supportsVirtualDisplay?():boolean;
   /** Reconcile all independent local surfaces with the persisted exclusion set. */
   syncDisplayExclusions?(excludedKeys:ReadonlySet<string>, revision:string):Promise<void>;
+  /** True while a display topology mutation is between its inventory and surface phases. */
+  topologyPending?():boolean;
   enable():Promise<void>;
   disable(failed?:boolean):Promise<void>;
 };
@@ -860,6 +862,7 @@ export class LocalDesktopGroup implements DesktopControl {
   private readonly inventoryOwner: LocalDesktop;
   private readonly surfaces = new Map<string,LocalDesktop>();
   private activeKey?: string;
+  private topologyMutation = false;
   private listener = () => {};
   private runtimeHook?: RuntimeLifecycleHook;
   private tail:Promise<unknown> = Promise.resolve();
@@ -892,6 +895,7 @@ export class LocalDesktopGroup implements DesktopControl {
 
   onChange(callback:()=>void) { this.listener = callback; }
   private changed() { try { this.listener(); } catch { /* observers cannot break desktop control */ } }
+  topologyPending() { return this.topologyMutation; }
   private serial<T>(work:()=>Promise<T>):Promise<T> {
     const next = this.tail.catch(() => undefined).then(work);
     this.tail = next.then(() => undefined, () => undefined);
@@ -974,24 +978,34 @@ export class LocalDesktopGroup implements DesktopControl {
   supportsVirtualDisplay() { return this.inventoryOwner.supportsVirtualDisplay(); }
 
   async setDisplayExcluded(key:string, excluded:boolean, revision:string):Promise<DesktopDisplayInventory> {
-    return this.serial(() => this.applyDisplayExcluded(key, excluded, revision));
+    return this.serial(async () => {
+      this.topologyMutation = true;
+      try { return await this.applyDisplayExcluded(key, excluded, revision); }
+      finally { this.topologyMutation = false; this.changed(); }
+    });
   }
 
   createVirtualDisplay(width:number, height:number) {
-    return this.serial(() => this.inventoryOwner.createVirtualDisplay(width,height));
+    return this.serial(async () => {
+      this.topologyMutation = true;
+      try { return await this.inventoryOwner.createVirtualDisplay(width,height); }
+      finally { this.topologyMutation = false; this.changed(); }
+    });
   }
 
   async destroyVirtualDisplay(key:string, revision:string):Promise<DesktopDisplayInventory> {
     return this.serial(async () => {
-      const inventory = await this.inventoryOwner.displays();
-      if (inventory.revision !== revision) throw new FactoryError("CROSSDESK_DISPLAY_REVISION_STALE", "显示器列表已变化，请刷新显示器权限后重试");
-      const display = inventory.displays.find(item => item.key === key);
-      if (!display) throw new FactoryError("CROSSDESK_DISPLAY_NOT_FOUND", "显示器已不可用，请刷新显示器权限后重试");
-      if (display.kind !== "virtual") throw new FactoryError("CROSSDESK_VIRTUAL_DISPLAY_REQUIRED", "只能关闭虚拟显示器");
-      await this.removeSurface(key, true);
-      if (!this.inventoryOwner.destroyVirtualDisplay) throw new Error("本机不支持关闭虚拟显示器");
-      const result = await this.inventoryOwner.destroyVirtualDisplay(key, revision);
-      return result;
+      this.topologyMutation = true;
+      try {
+        const inventory = await this.inventoryOwner.displays();
+        if (inventory.revision !== revision) throw new FactoryError("CROSSDESK_DISPLAY_REVISION_STALE", "显示器列表已变化，请刷新显示器权限后重试");
+        const display = inventory.displays.find(item => item.key === key);
+        if (!display) throw new FactoryError("CROSSDESK_DISPLAY_NOT_FOUND", "显示器已不可用，请刷新显示器权限后重试");
+        if (display.kind !== "virtual") throw new FactoryError("CROSSDESK_VIRTUAL_DISPLAY_REQUIRED", "只能关闭虚拟显示器");
+        await this.removeSurface(key, true);
+        if (!this.inventoryOwner.destroyVirtualDisplay) throw new Error("本机不支持关闭虚拟显示器");
+        return await this.inventoryOwner.destroyVirtualDisplay(key, revision);
+      } finally { this.topologyMutation = false; this.changed(); }
     });
   }
 

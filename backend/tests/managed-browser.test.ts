@@ -663,6 +663,52 @@ test("desktop takeover survives a temporary hidden viewport during tab switching
   }
 });
 
+test("desktop topology snapshots remain marked pending while a surface is being attached", async () => {
+  const clock = new FakeClock();
+  const desktopTab = { accountId: "::mao-desktop", id: "surface-one", title: "Virtual display", url: "mao://desktop/surface-one", desktop: true } as const;
+  let tabs = [desktopTab];
+  let pending = false;
+  const desktop = {
+    onChange() {},
+    status: () => "watch",
+    topologyPending: () => pending,
+    tab: () => tabs[0],
+    tabs: () => tabs,
+    matches: (account: string, tab: string) => tabs.some(item => item.accountId === account && item.id === tab),
+    controlStatus: () => "free",
+    frame: async () => ({ width: 2, height: 2, frame: 1, pixels: new Uint8Array(16), generation: desktopTab.id }),
+    checkHumanControl() {},
+  } as any;
+  const chrome = {
+    status: () => ({ enabled: true, state: "ready" }),
+    workspaceTabs: async () => ({ tabs: [{ id: "browser-one", accountId: "account-one", url: "about:blank" }], defaultAccountId: "account-one" }),
+  } as unknown as ManagedBrowser;
+  const wire: Array<string | Uint8Array> = [];
+  const viewer = new WorkbenchViewer(chrome, {} as BrowserAuthorizations, async () => Response.json({}), () => {}, clock, () => true, undefined, desktop);
+  const states = () => wire.map(value => typeof value === "string" ? JSON.parse(value) : undefined).filter(value => value?.type === "state");
+  viewer.open({ data: { viewer }, send(value) { wire.push(value); return 1; }, close() {}, getBufferedAmount: () => 0 });
+  try {
+    viewer.receive(JSON.stringify({ type: "watch", workspace: true }));
+    await pause(12);
+    expect(states().at(-1)?.workspace.tabs).toEqual(expect.arrayContaining([expect.objectContaining({ id: "surface-one" })]));
+
+    pending = true;
+    tabs = [];
+    viewer.refresh();
+    await pause(12);
+    expect(states().at(-1)).toMatchObject({ desktopPending: true });
+
+    pending = false;
+    tabs = [desktopTab];
+    viewer.refresh();
+    await pause(12);
+    expect(states().at(-1)).not.toHaveProperty("desktopPending");
+    expect(states().at(-1)?.workspace.tabs).toEqual(expect.arrayContaining([expect.objectContaining({ id: "surface-one" })]));
+  } finally {
+    viewer.close();
+  }
+});
+
 test("stale desktop projection never falls through to a browser account and recovers after re-enable", async () => {
   const clock = new FakeClock();
   const desktopTab = { accountId: "::mao-desktop", id: "surface-one", title: "Virtual display", url: "mao://desktop/surface-one", desktop: true } as const;

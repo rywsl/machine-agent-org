@@ -237,6 +237,15 @@ test("Machine browse keeps the selected surface when workspace tab order changes
   expect(source).toContain("setSelected(tabPath(workspace.tabs[0]!));");
 });
 
+test("Machine browse keeps desktop tabs during a pending Host topology mutation", () => {
+  const source = readFileSync(join(import.meta.dir, "../src/components/BrowserWorkbench.tsx"), "utf8");
+  const connection = readFileSync(join(import.meta.dir, "../src/components/workbench-connection.ts"), "utf8");
+  expect(connection).toContain("desktopPending?:boolean");
+  expect(source).toContain("const desktopPending = !authorizationId && snapshot?.desktopPending === true;");
+  expect(source).toContain("snapshot.workspacePending === true || snapshot.desktopPending === true");
+  expect(source).toContain("(workspacePending || desktopPending) && <LoadingIndicator");
+});
+
 test("Machine browse drops a stale desktop surface after the Host goes offline", () => {
   const source = readFileSync(join(import.meta.dir, "../src/components/BrowserWorkbench.tsx"), "utf8");
   expect(source).toContain('if (!snapshot?.workspace)');

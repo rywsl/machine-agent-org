@@ -222,3 +222,20 @@ test("Machine browse keeps the selected surface when workspace tab order changes
   expect(source).toContain("setSelected(tabPath(workspace.tabs[0]!));");
 });
 
+test("Machine browse drops a stale desktop surface after the Host goes offline", () => {
+  const source = readFileSync(join(import.meta.dir, "../src/components/BrowserWorkbench.tsx"), "utf8");
+  expect(source).toContain('if (!snapshot?.workspace)');
+  expect(source).toContain('snapshot?.status.desktop === "off" || snapshot?.status.desktop === "failed"');
+  expect(source).toContain('previous.tabs.filter(tab => !tab.desktop)');
+  expect(source).toContain('::mao-desktop');
+});
+
+test("Machine browse keeps the desktop takeover lease available for new browser tabs", () => {
+  const source = readFileSync(join(import.meta.dir, "../src/components/BrowserWorkbench.tsx"), "utf8");
+  expect(source).toContain('const desktopLeasePrefix = tabsPath("::mao-desktop") + "/";');
+  expect(source).toContain('const canCreate = phase === "control"');
+  expect(source).toContain('lease.current.path.startsWith(desktopLeasePrefix)');
+  expect(source).toContain('act(held.path,"heartbeat"');
+  expect(source).toContain('disabled={!canCreate || !browserWorkspaceReady}');
+});
+

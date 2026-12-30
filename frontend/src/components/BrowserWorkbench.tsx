@@ -439,20 +439,31 @@ function useTabInput(path: string, onError: (message: string) => void, link:Work
     }
   };
   const controlled = phase === "control" && lease.current?.path === path && lease.current?.epoch === link.epoch;
+  // A desktop takeover is a workspace capability. The backend keeps that
+  // lease while it creates ordinary browser tabs, so switching the visible
+  // tab must not disable the new-tab action or let the lease expire merely
+  // because the selected path changed.
+  const desktopLeasePrefix = tabsPath("::mao-desktop") + "/";
+  const canCreate = phase === "control" && lease.current?.epoch === link.epoch
+    && (controlled || lease.current.path.startsWith(desktopLeasePrefix));
   useEffect(() => {
-    if (!controlled) return;
-    const clear = () => { void act(path,"clear",{}).catch(() => {}); };
+    if (phase !== "control" || lease.current?.epoch !== link.epoch) return;
+    const clear = () => {
+      const held = lease.current;
+      if (held) void act(held.path,"clear",{}).catch(() => {});
+    };
     const timer = window.setInterval(() => {
       if (document.hidden || changing.current) return;
       const held = lease.current;
-      void act(path,"heartbeat",{}).catch(error => {
+      if (!held || held.epoch !== link.epoch) return;
+      void act(held.path,"heartbeat",{}).catch(error => {
         if (held && held === lease.current) { invalidate(); onError(message(error)); }
       });
     }, 8000);
     window.addEventListener("blur", clear);
     return () => { clearInterval(timer); window.removeEventListener("blur", clear); };
-  }, [controlled, path, act, invalidate, onError]);
-  return { act, change, phase, controlled, returnToAgent, offer: offer?.path === path ? offer : undefined };
+  }, [phase, path, link, act, invalidate, onError]);
+  return { act, change, phase, controlled, canCreate, returnToAgent, offer: offer?.path === path ? offer : undefined };
 }
 
 function BrowserViewport({path,act,onError,link,tab,controlled}:{path:string;act:ReturnType<typeof useTabInput>["act"];onError:(err:string)=>void;link:WorkbenchConnection;tab:Tab;controlled:boolean}) {
@@ -614,13 +625,27 @@ export function ChromeWorkbench({authorizationId,onClose,onAskForeman}:{authoriz
   const browserAccount = workspace.defaultAccountId || workspace.tabs.find(tab => !tab.desktop)?.accountId || "workspace-default";
   const browserWorkspaceReady = !workspacePending || workspace.tabs.some(tab => !tab.desktop);
   const controlPath = activePath || tabsPath(account);
-  const {act, change, phase, controlled, returnToAgent, offer} = useTabInput(controlPath, setError, link);
+  const {act, change, phase, controlled, canCreate, returnToAgent, offer} = useTabInput(controlPath, setError, link);
   const busy = phase === "taking" || phase === "returning";
   const url=active?.desktop ? desktopTabUrl(active) : active?.url==="about:blank" ? "" : active?.url || "";
   useEffect(()=>setAddress(url),[url,activePath]);
 
   useEffect(()=>{
-    if (!snapshot?.workspace) return;
+    // A desktop-only snapshot can outlive the local Host connection. Once the
+    // server reports that desktop control is off or failed and there is no
+    // pending browser workspace query, remove the stale desktop surface before
+    // the viewport can subscribe to it again. Keeping that old tab sends a
+    // ::mao-desktop view to a Host that no longer owns the surface and leaves
+    // the workbench stuck on "正在连接页面…".
+    if (!snapshot?.workspace) {
+      if (!workspacePending && (snapshot?.status.desktop === "off" || snapshot?.status.desktop === "failed")) {
+        setWorkspace(previous => {
+          const tabs = previous.tabs.filter(tab => !tab.desktop);
+          return tabs.length === previous.tabs.length ? previous : {...previous, tabs};
+        });
+      }
+      return;
+    }
     setWorkspace(previous => {
       const incoming = snapshot.workspace!;
       // The socket publishes a fast partial snapshot while the browser
@@ -752,7 +777,7 @@ export function ChromeWorkbench({authorizationId,onClose,onAskForeman}:{authoriz
               title={tr(locale, t.createdBy === "agent" ? "Agent 正在使用，用户不能关闭" : "关闭标签页")} onClick={()=>guarded(()=>close(t))}>×</button>}
           </div>;
         })}
-        {!authorizationId && <button className="browser-tab-add" disabled={!controlled || !browserWorkspaceReady} aria-label={tr(locale, "新建标签页")} title={tr(locale, "新建标签页")} onClick={()=>guarded(()=>create())}>＋</button>}
+        {!authorizationId && <button className="browser-tab-add" disabled={!canCreate || !browserWorkspaceReady} aria-label={tr(locale, "新建标签页")} title={tr(locale, "新建标签页")} onClick={()=>guarded(()=>create())}>＋</button>}
       </div>
       {authorizationId ? <div className="browser-toolbar"><div className="browser-omnibox auth-origin"><span aria-hidden="true" className="browser-globe"/><bdi>{url}</bdi></div></div> : active?.desktop ?
       <div className="browser-toolbar"><div className="browser-omnibox desktop-origin" role="textbox" aria-readonly="true" aria-label={tr(locale, "本机桌面控制")}><span aria-hidden="true" className="browser-desktop-icon"/><bdi>{url}</bdi></div></div> :

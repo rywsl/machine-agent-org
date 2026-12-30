@@ -21,6 +21,7 @@
 - 实现：`backend/src/browser-driver.ts#ensureBrowserDriver`
 - 实现：`backend/src/chrome-session.ts#ChromeSession`
 - 实现：`backend/src/managed-browser.ts#ManagedBrowser`
+- 实现：`backend/src/managed-browser.ts#navigateBlank`
 - 实现：`backend/src/managed-browser.ts#watchLogin`
 - 实现：`backend/src/browser-login-observer.ts#BrowserLoginObserver`
 - 实现：`backend/src/managed-browser.ts#perform`
@@ -86,6 +87,10 @@
 - 实现：`backend/src/browser-card-actions.ts#BrowserCardActions`
 - 实现：`backend/src/browser-socket.ts#WorkbenchSockets`
 - 实现：`backend/src/browser-socket.ts#WorkbenchViewer`
+- 实现：`backend/src/browser-socket.ts#workbenchProjectionFrameRate`
+- 实现：`frontend/src/components/BrowserWorkbench.tsx#ChromeWorkbench`
+- 实现：`frontend/src/components/workbench-connection.ts#WorkbenchConnection`
+- 实现：`frontend/src/components/chrome-projection.ts#displayChromeFrame`
 - 实现：`backend/src/browser-authorization.ts#BrowserAuthorizations`
 - 实现：`backend/src/browser-session-health.ts#browserHealthSchema`
 - 实现：`backend/src/browser-session-health.ts#browserHealthOperation`
@@ -102,6 +107,9 @@
 - 实现：`backend/src/crossdesk-mcu.ts#crossDeskMcu`
 - 实现：`backend/src/crossdesk-mcu.ts#mergeDesktopControls`
 - 实现：`backend/src/crossdesk-local.ts#LocalDesktop`
+- 实现：`backend/src/crossdesk-local.ts#LocalDesktopGroup`
+- 实现：`backend/src/crossdesk-local.ts#suspendCapture`
+- 实现：`backend/src/crossdesk-library.ts#startCrossDeskLibrary`
 - 实现：`backend/src/crossdesk-local.ts#DesktopControl`
 - 实现：`backend/src/crossdesk-local.ts#desktopPlatformTitle`
 - 实现：`backend/src/crossdesk-local.ts#startCrossDesk`
@@ -143,7 +151,7 @@ Operator 根据问题和证据缺口调用 `choose(id, reason, parentId?)`，同
 | `browser.authorization.start` | 厂长可在当前普通浏览器资源申请轮次内用 `mode=web` 发起网页授权。项目、信号和绑定名必须匹配该申请 |
 | `research.browser.*`、`browser.research.*` | 分别供厂长轮次和 Operator 尝试使用，按所有者打开、观察、操作和关闭研究标签页 |
 
-浏览器工作台持久化页面的创建者归属。工作台由用户新建的页面记录为 `createdBy: "human"`，Operator、厂长和其他 Agent 创建的页面记录为 `createdBy: "agent"`。历史记录没有该字段时按用户页面兼容读取。用户取得人工租约后可以关闭自己的页面。对 Agent 创建的页面，用户界面的关闭按钮保持禁用，后端即使收到人工租约关闭请求也返回 `BROWSER_TAB_USER_CLOSE_FORBIDDEN`，避免旧页面或绕过前端的请求破坏 Agent 正在使用的页面。Agent 或平台生命周期仍可使用其自身的关闭路径清理页面。桌面 APP surface 尚未复用该字段，桌面窗口关闭归属按桌面控制生命周期处理。
+浏览器工作台持久化页面的创建者归属。工作台由用户新建的页面记录为 `createdBy: "human"`，Operator、厂长和其他 Agent 创建的页面记录为 `createdBy: "agent"`。历史记录没有该字段时按用户页面兼容读取。用户取得人工租约后可以关闭自己的页面。在普通工作台中，用户新建的 `about:blank` 页可在未接管时直接关闭，或在地址栏输入网址按 Enter 发起首次导航。首次导航在标签页队列内校验目标地址、创建者、保存的 URL 和浏览器实际 URL，并排除授权页、原生交接和已有有效租约的页面。此操作不授予后续输入权。对 Agent 创建的页面，用户界面的关闭按钮保持禁用，后端即使收到人工租约关闭请求也返回 `BROWSER_TAB_USER_CLOSE_FORBIDDEN`，避免旧页面或绕过前端的请求破坏 Agent 正在使用的页面。Agent 或平台生命周期仍可使用其自身的关闭路径清理页面。桌面 APP surface 尚未复用该字段，桌面窗口关闭归属按桌面控制生命周期处理。
 
 Operator 将 `browser.research.open` 返回的 `id` 作为后续操作的 `sessionId`。仅省略 `accountId` 的匿名公开 HTTPS 会话在 `browser.research.step` 执行未指定 `frameId` 的顶层 `script` 时返回本次脚本的 `value`。平台复查公开地址、会话归属和工位领取权。脚本结果按 JSON 的 UTF-8 字节数计，默认 512 KiB，`maxBytes` 上限 4 MiB。没有返回值时省略字段，保留显式的 `null`、空串、零和布尔值。其他操作、指定账号和厂长调研仍只返回原有快照。后续观察不复用脚本值。浏览器操作事件只记录调用与状态，不附脚本和返回内容。
 
@@ -222,7 +230,13 @@ Operator 将 `browser.research.open` 返回的 `id` 作为后续操作的 `sessi
 
 MAO 设置不替 Agent 划分应用窗口，也不使用快捷键选择窗口。首次发现显示器时默认排除所有物理显示器。管理员只能在 MAO Web 中允许某个显示器供 MCU 使用。MCU 可用显示器面板默认隐藏物理显示器卡片，只保留虚拟显示器卡片，并在计数左侧提供低存在感的“显示物理显示器”按钮。这个按钮只改变 Web 展示，不改变排除表或 MAO 预览能力。新出现的物理或虚拟显示器自动进入排除表，直到管理员显式允许。Windows Host 支持通过 `create_virtual_display` 创建一个由当前 Host 会话持有的 CrossDesk 虚拟显示器，MAO Web 提供创建按钮，创建成功后重新发现并默认排除该显示器。虚拟显示器卡片提供 `DELETE /api/v1/browser/desktop/virtual-displays/{displayKey}?revision=...` 关闭入口，关闭只接受 Host 生成的虚拟显示器 key，物理显示器不能通过该接口移除。macOS 和 Linux 仅在 Host 报告相应能力时显示创建入口。显示器排除表保存显示器 key 和清单 revision，拓扑变化会轮换 revision，旧 revision 的更新被拒绝。一次显示器授权遇到 Host revision 竞争时，MAO 会刷新清单并自动重试一次，最终失败会返回显示器 key、操作名和 Host 诊断。Host 只在本机进程内维护显示器身份和采集对象，父端只能提交 Host 生成的 opaque display key，不能提交 HWND、PID、窗口标题或窗口清单。每个未排除显示器都作为独立 desktop surface 提供给 `DesktopSharingHub` 和 MCU，不设产品层数量上限。MAO Web 预览是只读动态预览，约每 500ms 刷新一次，不等同于 MCU 输入授权。桌面停止和恢复均由 MAO Web 页面控制，不使用本机快捷键。
 
-宿主校验可信公钥对规范 JSON 清单的签名及系统、架构、协议、长度和摘要。并发开启合并，撤销使所有未完成的启动回调失效。启用后父子进程使用匿名管道，关闭、断开和进程重启会保留可恢复的 Machine 生命周期状态。启用请求会等待本机启用完成，失败时返回受限的稳定错误码、可执行的处理说明和当前桌面状态，网页端保留状态并提供重试。显示器发现、排除变更和单个 surface 恢复不会返回窗口选择冲突。远端桌面启用失败不会掩盖本机失败，也不会阻断其他健康桌面。
+宿主校验可信公钥对规范 JSON 清单的签名及系统、架构、协议、长度和摘要。并发开启合并，撤销使所有未完成的启动回调失效。只有开发与验收用的独立 Host 通过匿名管道通信。关闭、断开和进程重启会保留可恢复的 Machine 生命周期状态。启用请求会等待本机启用完成，失败时返回受限的稳定错误码、可执行的处理说明和当前桌面状态，网页端保留状态并提供重试。显示器发现、排除变更和单个 surface 恢复不会返回窗口选择冲突。远端桌面启用失败不会掩盖本机失败，也不会阻断其他健康桌面。
+
+正式动态库由同一 MAO 进程内的 Bun Worker 调用。Worker 脚本内嵌在包中，按原生句柄独立排队。句柄的创建、同步 FFI 请求与销毁都在对应线程执行，每个句柄最多有一个在途请求。关闭时拒绝尚未派发的请求，等待正在执行的调用返回后销毁句柄。
+
+仅当 `bind` 明确返回 `captureBgrx32: true` 时，Worker 才加载可选导出 `mao_computer_use_runtime_capture_bgrx32`。带尺寸上限的非结构化 BGRX32 采集通过有界像素缓冲区传输，检查格式、尺寸和字节数。旧库未声明该能力时继续使用 JSON 和 Base64，结构化观察也沿用 JSON。二进制调用失败时直接返回错误，同一请求不再通过 JSON 重放。
+
+独立显示器绑定前，若清单句柄仍在采集只读预览，先通过 `pause` 停止该采集，再绑定专属句柄。允许后只读预览复用对应 surface。停止 MCU 使用只撤销该 surface，显式关闭虚拟显示器才会从当前会话移除该显示器。
 
 使用 crossDeskMcu 时，授权回调绑定业务、工位、尝试、来源和权限代次。观察不申请输入。Windows 受控端按显式请求收集同进程可见子控件类型、相对位置和启用状态，最多 256 个。不查询控件名称、内容和系统句柄，不向 Agent 发布原始像素。密码输入框不进入控件列表，窗口图像仍可能包含敏感信息。仅同序号独立新鲜帧允许关联。交并比达到 0.8 且双向唯一的相容记录可补充视觉区域。歧义单列，保留模型下标，结构单独不能提供输入权。无标注视觉对象的空来源、零组号和否定的可选标记可以省略，保留权限和所有非默认事实。
 
@@ -234,7 +248,11 @@ MAO 设置不替 Agent 划分应用窗口，也不使用快捷键选择窗口。
 
 工作台的桌面入口由 `DesktopControl` 统一表示。本机 `LocalDesktop` 与通过受信节点连接登记的 `RemoteDesktop` 都必须提供相同的观察、接管、输入、心跳和交还语义。`LocalDesktop.enable()` 必须等待平台创建或恢复的 Machine 生命周期监管器，禁止 legacy 桌面绕过统一生命周期。同步和异步服务都把 start、ready、degrade、stop 和 stopped 事件写入该监管器，任何初始化失败都必须保留稳定错误码和可恢复状态，不得静默丢弃事件。`DesktopSharingHub` 只路由已登记的桌面，不保存 CrossDesk 凭据。一个工作台可以显示多个已登记桌面，按 `accountId` 与 `tabId` 选择目标。观看不会取得写权，所有来源仍由目标桌面自己的代次和租约裁决。远端传输失效时只撤销该桌面，不把输入转到另一台机器。集群内的应用能力也按 Machine 统一解析。`DesktopSharingHub.applicationCatalogForMachine(machineId)` 只能从已登记且当前已启用的本机或远端桌面取得 `CrossDeskApplicationCatalog`，`applicationProviderForMachine` 复用相同目录返回 provider。调用方不提交 relay 地址、令牌或窗口句柄，目录和工具调用继续由 CrossDesk 的 application revision、desktop generation 与 connection epoch 共同裁决。未登记、未启用或没有应用目录的 Machine 直接失败关闭。远端 frame 和 application observation 必须复用 `normalizeControlGeometry`，role、坐标边界、enabled 和 checkbox checked 结构与本机路径一致。application observation 的返回 epoch 若存在必须等于请求 epoch，dispatch 不能把当前 epoch 回退。
 
-Machine 浏览器和 CrossDesk 桌面页签共用同一个 MAO Machine浏览工作台、接管按钮和帧确认通道。桌面页签的 `desktop` 字段只用于内部能力路由，用户界面不再显示第二套 CrossDesk 浏览器。观看态使用低采样率，人工接管后 Host 和 Web 投影目标为 60 FPS，交还、暂停或租约过期后恢复观看采样率。桌面接管帧允许按工作台视口提升像素尺寸，并使用 WebSocket 协商压缩，前端丢弃过期待绘制帧。Windows 人工接管时释放系统鼠标裁剪，桌面输入仍由 MAO Web 画布发送合成指针事件，交还后恢复观看态的物理鼠标隔离。
+网页和 CrossDesk 桌面共用 Machine 浏览的标签栏、地址栏、投影区和接管按钮。浏览器清单查询中的 `workspacePending` 和显示器拓扑变更中的 `desktopPending` 表示快照可能不完整，前端保留已有标签与选中项。拓扑变更期间，服务端不能仅因中间快照缺少当前桌面就重置投影。操作完成后按完整清单移除失效的桌面。新建网页标签在首次被清单确认前最多保留 10 秒以容忍过期快照。桌面首帧短暂不可用时仅重试该投影，普通网页和工作台连接继续可用。
+
+本机桌面投影固定到所选 surface 的代次，直接向 CrossDesk 请求画面，无需等待 MCU 推理。采集端按显示器原始宽高比适配视口像素尺寸，不放大源图像。人工接管的调度目标为 60 FPS，交还、暂停或租约过期后恢复较低的观看采样率。WebSocket 根据在途帧和发送缓冲区施加背压。前端仅保留最新待绘制帧，接收确认与绘制完成分开，当前代次实际绘制后才可发送输入。实际帧率受采集、传输与绘制耗时限制。
+
+Windows 存在虚拟屏时，观看和接管期间均阻止物理指针滑入虚拟屏。物理指针可自由离开 Web 投影，投影内事件使用独立合成指针，不按投影区域裁剪或主动移动系统光标。最后一个使用者退出时恢复原边界。
 
 受管应用 MCP 也沿用这条 CrossDesk host pipe。本机 `LocalDesktop` 在 host 发现应用 provider 时处理父端回调，只允许当前桌面 generation 登记的 provider，并在应用修订、工具名称、输入、结果大小或人工接管状态不匹配时拒绝。应用目录和调用都经过 host 的 `application.catalog`、`application.call`，资源和提示词读取分别经过 `application.resource.read`、`application.prompt.get`，父进程不直接把 Bun provider 暴露给工作台。 集群 relay 还提供 generation/authorityEpoch 约束的 application observe/dispatch，允许同一 reviewed custom 阶段在远端 MCP 失效后通过 CrossDesk 完成受限修复，再回到 MCP。`application.call` 同样在目标 MAO 取得 durable agent lease 后才进入 host pipe，调用结束或失败立即释放，不能与另一节点或人工接管并发写入。
 
@@ -387,6 +405,19 @@ MAO 持有标签页、租约和长期经验。同步和异步仓储共用 `ui_ex
 - 验收：`backend/tests/crossdesk-local.test.ts#desktop installation is opt-in, coalesced, pinned to the platform and cancelled by revocation`
 - 验收：`backend/tests/crossdesk-local.test.ts#desktop binds an opaque display inventory and attaches one display without window selection`
 - 验收：`backend/tests/crossdesk-local.test.ts#desktop group exposes independent tabs for every unexcluded display`
+- 验收：`backend/tests/crossdesk-local.test.ts#desktop group previews an allowed display through its dedicated surface`
+- 验收：`backend/tests/crossdesk-local.test.ts#desktop group detaches MCU use without destroying a virtual display`
+- 验收：`backend/tests/crossdesk-local.test.ts#desktop bitmap copies a viewport-sized CrossDesk frame without a second pixel loop`
+- 验收：`backend/tests/crossdesk-library.test.ts#desktop DLL shutdown retires queued commands and is idempotent even before bind`
+- 验收：`backend/tests/crossdesk-library.test.ts#desktop DLL shutdown after a failed dispatch still releases its worker`
+- 验收：`backend/tests/crossdesk-library.test.ts#desktop DLL synchronous work leaves the Bun event loop available`
+- 验收：`backend/tests/crossdesk-library.test.ts#desktop DLL worker transfers only valid bounded frames and never replays capture errors`
+- 验收：`backend/tests/crossdesk-library.test.ts#desktop DLL worker uses only the original JSON ABI for legacy libraries`
+- 验收：`backend/tests/browser-socket-rate.test.ts#desktop projections use the interactive cadence only during human takeover`
+- 验收：`backend/tests/managed-browser.test.ts#user-created about:blank tabs can close without a human lease`
+- 验收：`backend/tests/managed-browser.test.ts#user-created about:blank tabs can navigate without a human lease`
+- 验收：`backend/tests/managed-browser.test.ts#desktop topology snapshots remain marked pending while a surface is being attached`
+- 验收：`backend/tests/managed-browser.test.ts#desktop projection retries a transient first-frame failure without reconnecting the workspace`
 - 验收：`backend/tests/browser-authorization.test.ts#desktop displays default to excluded and can be listed from the workbench`
 - 验收：`backend/tests/browser-authorization.test.ts#desktop display previews are bounded and read-only`
 - 验收：`backend/tests/browser-authorization.test.ts#desktop virtual display creation refreshes inventory and keeps the new display excluded`

@@ -139,7 +139,8 @@
 | `backend/tests/storage-bun-sql.test.ts` | Bun 原生 SQLite/PostgreSQL/MySQL 连接池、Promise-only 异步数据库边界、异步事务、占位符转换、MySQL 保留标识符转义、迁移、provider fail-closed，以及异步工厂不构造同步 CLI SQL provider 的静态门禁 |
 | `backend/tests/async-db.test.ts` | Promise-only AsyncBusinessStore 的业务系统、项目、业务单元、物料、Run、密钥申请、对话、Foreman 队列和事件事务。覆盖厂长开单的可信来源、终态事件绑定和两个连接恢复同一封结果 |
 | `backend/tests/secret-validator.test.ts` | 两个入口按领取与失败代次重试厂长消息，项目密钥首次提交的多入口竞争、撤销、回滚、Vault 回读、验证摘要、失败重开与成功后请求可用 |
-| `backend/tests/crossdesk-local.test.ts` | 桌面组件按需获取、签名和缓存、工作台交接、旧代次拒绝、显示器 surface 的代次与输入租约、显示器排除后的能力边界、虚拟显示器关闭。Windows 可选 MAO_CROSSDESK_TEST_HOST 和 MAO_CROSSDESK_TEST_WINDOW 运行 fork 实际 IPC 验收。再指定 MAO_MCU_TEST_MODULE、MAO_MCU_TEST_LIBRARY 和 MAO_MCU_TEST_ORT 验证模型、控件和单次获准输入。MAO_CROSSDESK_PREFLIGHT_HOST 指向发行构建，验证离线体检。设置 MAO_CROSSDESK_CANDIDATE_MANIFEST 后用临时测试签名验证本地候选的完整安装 |
+| `backend/tests/crossdesk-library.test.ts` | 同进程 Bun Worker 关闭时清理句柄、拒绝排队请求。用内存中的 ABI 替身检查同步调用期间主事件循环仍可运行、BGRX32 帧边界和缓冲区传输、采集失败不重放、旧库 JSON 兼容 |
+| `backend/tests/crossdesk-local.test.ts` | 桌面组件按需获取、签名和缓存、只读预览暂停与专属采集交接、视口尺寸位图复制、工作台交接、旧代次拒绝、显示器 surface 的代次与输入租约、显示器排除后的能力边界、虚拟显示器关闭。Windows 可选 MAO_CROSSDESK_TEST_HOST 和 MAO_CROSSDESK_TEST_WINDOW 运行 fork 实际 IPC 验收。再指定 MAO_MCU_TEST_MODULE、MAO_MCU_TEST_LIBRARY 和 MAO_MCU_TEST_ORT 验证模型、控件和单次获准输入。MAO_CROSSDESK_PREFLIGHT_HOST 指向发行构建，验证离线体检。设置 MAO_CROSSDESK_CANDIDATE_MANIFEST 后用临时测试签名验证本地候选的完整安装 |
 | `backend/tests/browser-socket-rate.test.ts` | Machine浏览桌面投影在观看、Agent 操作和人工接管之间的帧率选择，人工接管目标 60 FPS，交还后回到低采样率 |
 | `backend/tests/server-startup-latency.test.ts` | Machine 网关恢复较慢时，静态页面、Web bootstrap 和浏览器 socket ticket 仍可先响应，不把 MAO 外壳阻塞在网关恢复之后 |
 | `backend/tests/machine-gateway-routing.test.ts` | 同步和异步服务器对 Machine 发布路径、管理路径、readyz 与 Web/浏览器路径采用正确的网关等待边界 |
@@ -186,7 +187,7 @@
 | `backend/tests/machine-lifecycle-contract.test.ts` | 配置任务的 default/custom 生命周期、运行能力生命周期、责任交接、配置摘要一致性、代次和截止期限、可执行 recovery 事件，以及逾期监管判定 |
 | `backend/tests/machine-runtime-fencing.test.ts` | 公开运行生命周期管理只接受外部 evidenceRef，拒绝伪造租约或 token 摘要 |
 | `backend/tests/machine-local-lifecycle.test.ts` | 本地 Machine 的统一 create/start/stop/restart/remove 生命周期、配置持久化、状态围栏、可执行 recovery 事件和异常恢复 |
-| `backend/tests/managed-browser.test.ts` | 托管 Chrome 默认关闭，复用已安装版本，持久化账号并校验目标地址。离线核对绑定输入在异步查找后复查文档和控制权。验证 CloakBrowser 外置驱动配置、127.0.0.1 CDP URL 校验和单账号限制。无头验收自动启动临时独立 CDP Chrome，验证连接、导航、断开后 Chrome 继续运行。真实 Chrome 还覆盖正式 Chrome 定位与版本固定、普通浏览无头桌面指纹（`navigator.webdriver`、User-Agent、屏幕/窗口关系）、headed 授权探针指纹、国内/国外下载镜像选择、登录、弹出标签页、高分屏截图、连续投影及断开后的页面操作、账号隔离与重启恢复；`MAO_TEST_ZHIHU=1` 时实时验收所选驱动打开知乎问题页的正常内容 |
+| `backend/tests/managed-browser.test.ts` | 工作台用户空白页首次导航与关闭、拓扑变更中的桌面快照、首帧暂时不可用时局部重试、桌面接管后新建网页。托管 Chrome 默认关闭，复用已安装版本，持久化账号并校验目标地址。离线核对绑定输入在异步查找后复查文档和控制权。验证 CloakBrowser 外置驱动配置、127.0.0.1 CDP URL 校验和单账号限制。无头验收自动启动临时独立 CDP Chrome，验证连接、导航、断开后 Chrome 继续运行。真实 Chrome 还覆盖正式 Chrome 定位与版本固定、普通浏览无头桌面指纹（`navigator.webdriver`、User-Agent、屏幕/窗口关系）、headed 授权探针指纹、国内/国外下载镜像选择、登录、弹出标签页、高分屏截图、连续投影及断开后的页面操作、账号隔离与重启恢复；`MAO_TEST_ZHIHU=1` 时实时验收所选驱动打开知乎问题页的正常内容 |
 | `backend/tests/browser-login-observer.test.ts` | 显式隔离上下文中的登录绑定不启用 Runtime，过滤其他会话及旧文档事件。覆盖导航中的上下文销毁、重试、安装失败清理、共享调用方取消、挂起安装和 CDP 断开。无头验收自动验证真实 Chrome 在 Runtime 事件关闭时仍接收 DOM 通知，重定向、重载及延迟账号标志有效，页面主世界无新增监听变量，停止后不再通知或重新安装 |
 | `backend/tests/host-browser.test.ts` | 主机所有者与工位双向授权、专用登录与登记轮换、提交结果核对和阻止重放。配置 `MAO_TEST_CHROME` 后以本机合成页面验证精确地址、账号标志和原生表单。 |
 | `backend/tests/host-git.test.ts` | 已配对主机的单分支拉取、单仓库部署密钥、授权撤销、分块推送与断线后的远端引用核对。 |
@@ -451,7 +452,7 @@
 
 `frontend/tests/browser-authorization.test.ts` 检查普通登录卡缺少活动页面时的操作提示、验证状态、九语授权页签及工作台错误提示。
 
-`frontend/tests/browser-workbench.test.tsx` 检查桌面启用错误码映射为可执行的 Machine 生命周期、发行配置或设备登记处理说明，并保留安全服务端错误提示。
+`frontend/tests/browser-workbench.test.tsx` 检查用户空白页的地址栏首次导航与关闭、网页和桌面共用投影区、临时快照保留标签与选中项、宿主离线清理。检查桌面启用错误码映射为可执行的 Machine 生命周期、发行配置或设备登记处理说明，并保留安全服务端错误提示。
 `frontend/tests/browser-visibility.test.ts` 检查内置浏览器启用后工作台默认可见，且设置页不再提供独立的「显示 Machine浏览」开关。
 
 `frontend/tests/api-network.test.ts` 检查 API 和事件流的网络异常本地化为本地服务提示、取消请求保持原语义，并报告离线状态。`frontend/tests/connection-status.test.ts` 检查看板使用实时连接状态，以及首屏和事件流失败时的离线映射。

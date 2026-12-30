@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } f
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { deflateRawSync } from "node:zlib";
-import { desktopFrameEncoding, encodeDesktopPacket, decodeDesktopBitmap } from "../src/desktop-frame";
+import { desktopFrameChunks, DesktopFrameReceiver, desktopFrameEncoding, encodeDesktopPacket, decodeDesktopBitmap } from "../src/desktop-frame";
 import { desktopBitmap } from "../src/crossdesk-local";
 import { installChrome, chromeArchiveUrl, chromeDownloadBase, domesticChromeDownloadBase, officialChromeDownloadBase } from "../src/chrome-install";
 import { createZip, updateZipCrc } from "../src/zip";
@@ -1023,6 +1023,152 @@ test("desktop projection waits for acknowledgement and skips unchanged native ca
     expect(packets[1]).toEqual(packets[0]);
     send({type:"hide"});
     expect(new DataView(packets[1]!.buffer).getUint32(0)).toBe(10);
+  } finally {viewer.close();}
+});
+
+test("native desktop resolution is independent of the browser viewport only after negotiation", async () => {
+  const tab = {accountId:"::mao-desktop",id:"virtual",title:"Desktop",url:"mao://desktop/virtual",desktop:true};
+  let native = {width:1920,height:1080};
+  const sizes: Array<{width:number;height:number}> = [];
+  const desktop = {
+    status:()=>"watch",tabs:()=>[tab],matches:(account:string,id:string)=>account===tab.accountId && id===tab.id,
+    nativeSize:()=>native,controlStatus:()=>"human",
+    frame:async(size:{width:number;height:number})=>{
+      sizes.push(size);
+      return {width:2,height:1,frame:sizes.length,pixels:new Uint8Array(8),generation:tab.id};
+    },
+  } as any;
+  const chrome = {status:()=>({enabled:false,state:"disabled"})} as ManagedBrowser;
+  const viewer = new WorkbenchViewer(chrome,{} as BrowserAuthorizations,async()=>Response.json({}),()=>{},new FakeClock(),()=>true,undefined,desktop);
+  viewer.open({data:{viewer},send(){return 1;},close(){},getBufferedAmount:()=>0});
+  const view = async (generation:number,desktopNative:boolean,desktopEncoding?:string) => {
+    viewer.receive(JSON.stringify({type:"view",account:tab.accountId,tab:tab.id,generation,
+      width:768,height:432,scale:1,desktopNative,desktopEncoding}));
+    await pause(5);
+    return sizes.at(-1);
+  };
+  try {
+    viewer.receive(JSON.stringify({type:"watch",workspace:true}));
+    expect(await view(1,false,desktopFrameEncoding)).toEqual({width:768,height:432});
+    expect(await view(2,true)).toEqual({width:768,height:432});
+    expect(await view(3,true,desktopFrameEncoding)).toEqual(native);
+    native={width:2160,height:3840};
+    expect(await view(4,true,desktopFrameEncoding)).toEqual(native);
+    native={width:3840,height:2160};
+    expect(await view(5,true,desktopFrameEncoding)).toEqual(native);
+  } finally { viewer.close(); }
+});
+
+test("desktop chunk assembly rejects malformed sizes, gaps, replays and crossed generations", () => {
+  const pixels = new Uint8Array(512*600*4);
+  pixels[0]=21; pixels[pixels.length-1]=101;
+  const packet = desktopBitmap({width:512,height:600,frame:1,generation:"desktop",pixels},512,600,7);
+  const parts = [...desktopFrameChunks(packet,1)];
+  expect(parts.length).toBe(2);
+  const [first,last] = parts as [Uint8Array<ArrayBuffer>,Uint8Array<ArrayBuffer>];
+  const patch = (part:Uint8Array,offset:number,value:number,littleEndian=false) => {
+    const copy=part.slice();
+    new DataView(copy.buffer).setUint32(offset,value,littleEndian);
+    return copy;
+  };
+  expect(()=>new DesktopFrameReceiver(7).receive(last)).toThrow();
+  expect(()=>new DesktopFrameReceiver(7).receive(first.slice(0,-1))).toThrow();
+  expect(()=>new DesktopFrameReceiver(7).receive(patch(first,12,0xffffffff))).toThrow();
+  expect(()=>new DesktopFrameReceiver(7).receive(patch(first,20+18,10000,true))).toThrow();
+  expect(()=>new DesktopFrameReceiver(7).receive(patch(first,20+22,600,true))).toThrow();
+  expect(()=>new DesktopFrameReceiver(7).receive(patch(first,20+34,1,true))).toThrow();
+  for (const invalid of [first,packet,patch(last,0,8),patch(last,8,2),patch(last,12,packet.length+1),patch(last,16,1)]) {
+    const receiver=new DesktopFrameReceiver(7);
+    expect(receiver.receive(first)).toBeUndefined();
+    expect(()=>receiver.receive(invalid)).toThrow();
+  }
+  const receiver=new DesktopFrameReceiver(7);
+  expect(receiver.receive(first)).toBeUndefined();
+  const frame=receiver.receive(last)!;
+  expect(frame.desktopFrame).toBe(1);
+  expect(frame.bytes.length).toBe(packet.length-4);
+  expect(frame.bytes[54]).toBe(21);
+  expect(frame.bytes.at(-1)).toBe(101);
+  expect(()=>receiver.receive(first)).toThrow();
+  // A new subscription can land on an older MAO server which knows only
+  // bmp-xor-v1. Its unchunked keyframes and deltas retain generation-only ACKs.
+  const legacyReceiver=new DesktopFrameReceiver(7);
+  const legacy=legacyReceiver.receive(packet.slice())!;
+  expect(legacy.desktopFrame).toBeUndefined();
+  expect(legacy.bytes.length).toBe(frame.bytes.length);
+  expect(decodeDesktopBitmap(legacy.bytes)).toBe(true);
+
+  pixels[0]=51; pixels[pixels.length-1]=123;
+  const next=desktopBitmap({width:512,height:600,frame:2,generation:"desktop",pixels},512,600,7);
+  const legacyDelta=legacyReceiver.receive(encodeDesktopPacket(next,packet.slice()) as Uint8Array<ArrayBuffer>)!;
+  expect(legacyDelta.desktopFrame).toBeUndefined();
+  expect(decodeDesktopBitmap(legacyDelta.bytes,legacy.bytes)).toBe(true);
+  expect(legacyDelta.bytes[54]).toBe(51);
+  expect(legacyDelta.bytes.at(-1)).toBe(123);
+  const delta = [...desktopFrameChunks(encodeDesktopPacket(next,packet),2)];
+  expect(receiver.receive(delta[0]!)).toBeUndefined();
+  const updated = receiver.receive(delta[1]!)!;
+  expect(updated.desktopFrame).toBe(2);
+  expect(decodeDesktopBitmap(updated.bytes,frame.bytes)).toBe(true);
+  expect(updated.bytes[54]).toBe(51);
+  expect(updated.bytes.at(-1)).toBe(123);
+});
+
+test("native 4K desktop frames respect backpressure and only a complete frame can acknowledge control", async () => {
+  const tab={accountId:"::mao-desktop",id:"native",title:"Desktop",url:"mao://desktop/native",desktop:true};
+  const native={width:3840,height:2160};
+  let captures=0, buffered=0, chunks=0, offers=0, closed=false;
+  const desktop = {
+    status:()=>"watch",tabs:()=>[tab],matches:(account:string,id:string)=>account===tab.accountId && id===tab.id,
+    nativeSize:()=>native,controlStatus:()=>"human",
+    frame:async(size:{width:number;height:number})=>{
+      expect(size).toEqual(native);
+      const pixels=new Uint8Array(size.width*size.height*4);
+      pixels[0]=53; pixels[pixels.length-1]=124;
+      return {...size,frame:++captures,pixels,generation:tab.id};
+    },
+  } as any;
+  const chrome = {status:()=>({enabled:false,state:"disabled"})} as ManagedBrowser;
+  const viewer=new WorkbenchViewer(chrome,{} as BrowserAuthorizations,async()=>Response.json({}),()=>{},new FakeClock(),()=>true,undefined,desktop);
+  const send=(message:unknown)=>viewer.receive(JSON.stringify(message));
+  const receiver=new DesktopFrameReceiver(19);
+  let received:ReturnType<DesktopFrameReceiver["receive"]>;
+  viewer.open({data:{viewer},send(value,compressed){
+    if (typeof value==="string") {
+      if (JSON.parse(value).type==="control") offers++;
+      return 1;
+    }
+    expect(compressed).toBe(true);
+    expect(value.length).toBeLessThanOrEqual(1024*1024);
+    received=receiver.receive(value as Uint8Array<ArrayBuffer>);
+    if (++chunks===1) buffered=512*1024;
+    return 1;
+  },close(){closed=true;},getBufferedAmount:()=>buffered});
+  try {
+    send({type:"watch",workspace:true});
+    send({type:"view",account:tab.accountId,tab:tab.id,generation:19,width:768,height:432,scale:1,
+      desktopNative:true,desktopEncoding:desktopFrameEncoding});
+    await pause(20);
+    expect(chunks).toBe(1);
+    expect(received).toBeUndefined();
+    send({type:"ack",generation:19,desktopFrame:1});
+    await pause(10);
+    expect(chunks).toBe(1);
+    expect(offers).toBe(0);
+    buffered=0;
+    for (let i=0;!received && i<100;i++) await pause(5);
+    expect(received?.bytes.length).toBe(54+3840*2160*4);
+    expect(received?.bytes[54]).toBe(53);
+    expect(received?.bytes.at(-1)).toBe(124);
+    expect(received?.desktopFrame).toBe(1);
+    send({type:"ack",generation:19});
+    send({type:"ack",generation:18,desktopFrame:1});
+    send({type:"ack",generation:19,desktopFrame:2});
+    expect(offers).toBe(0);
+    expect(captures).toBe(1);
+    send({type:"ack",generation:19,desktopFrame:1});
+    expect(offers).toBe(1);
+    expect(closed).toBe(false);
   } finally {viewer.close();}
 });
 

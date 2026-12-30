@@ -1,7 +1,7 @@
 import { tr } from "../translations";
 import { documentLocale } from "../locale";
 import { api } from "../api";
-import { decodeDesktopBitmap, desktopFrameEncoding } from "../../../backend/src/desktop-frame";
+import { decodeDesktopBitmap, desktopFrameEncoding, DesktopFrameReceiver } from "../../../backend/src/desktop-frame";
 import type { WebVerificationProgress } from "../../../backend/src/browser-authorization-status";
 
 export type DesktopDisplay = {key:string; label:string; kind?:"physical"|"virtual"|string; width?:number; height?:number; excluded:boolean; previewUrl?:string};
@@ -30,7 +30,7 @@ export type BrowserDialog = {id:string;type:"alert"|"confirm"|"prompt"|"beforeun
 export type BrowserCapabilities = {protocol:string;cdp:boolean;script:boolean;targets:boolean;fileUpload:boolean;fileDownload:boolean;clipboard:boolean;permissions:boolean;input:string[]};
 export type ControlOffer = { path:string; generation:number; owner?:string; challenge:string; dialog?:string };
 export type Snapshot = {status:Status; workspace?:{tabs:Tab[]; defaultAccountId:string}; workspacePending?:boolean; desktopPending?:boolean; location?:Location;dialog?:BrowserDialog;capabilities?:BrowserCapabilities;events?:Array<Record<string,unknown>>;viewRevision?:number};
-type View = {account:string;tab:string;width:number;height:number;scale:number;desktopEncoding?:string};
+type View = {account:string;tab:string;width:number;height:number;scale:number;desktopEncoding?:string;desktopNative?:boolean};
 type FrameSink = (image:Uint8Array<ArrayBuffer>,ack:()=>void,painted:()=>void) => void;
 const disconnected = () => Error(tr(documentLocale(), "工作台连接中断，请检查操作结果"));
 
@@ -43,6 +43,7 @@ export class WorkbenchConnection {
   private synchronized = false;
   private painted = -1;
   private desktopBaseline?:Uint8Array;
+  private desktopReceiver?:DesktopFrameReceiver;
   private id = 0;
   private pending = new Map<number,{resolve:(data:any)=>void;reject:(error:Error)=>void}>();
   epoch = 0;
@@ -79,20 +80,28 @@ export class WorkbenchConnection {
           if (e.data instanceof ArrayBuffer) {
             if (e.data.byteLength <= 4 || new DataView(e.data).getUint32(0) !== this.generation) return;
             const generation = this.generation;
+            let bytes = new Uint8Array(e.data,4);
+            let desktopFrame:number|undefined;
+            if (this.desktopReceiver) {
+              try {
+                const frame = this.desktopReceiver.receive(new Uint8Array(e.data));
+                if (!frame) return;
+                ({bytes,desktopFrame}=frame);
+              } catch { return ws.close(4002,"invalid desktop frame"); }
+            }
+            if (this.view?.params.desktopEncoding === desktopFrameEncoding) {
+              if (!decodeDesktopBitmap(bytes,this.desktopBaseline)) return ws.close(4002,"invalid desktop delta");
+              this.desktopBaseline=bytes;
+            }
             const acknowledge = () => {
               if (this.socket !== ws || ws.readyState !== WebSocket.OPEN || generation !== this.generation) return;
-              ws.send(JSON.stringify({type:"ack",generation}));
+              ws.send(JSON.stringify({type:"ack",generation,desktopFrame}));
             };
             const painted = () => {
               if (this.socket !== ws || generation !== this.generation) return;
               this.painted=generation;
               clearTimeout(warning); warning=0; delay=400; connectionStatus("");
             };
-            const bytes = new Uint8Array(e.data,4);
-            if (this.view?.params.desktopEncoding === desktopFrameEncoding) {
-              if (!decodeDesktopBitmap(bytes,this.desktopBaseline)) return ws.close(4002,"invalid desktop delta");
-              this.desktopBaseline=bytes;
-            }
             this.view?.receive(bytes, acknowledge, painted);
             return;
           }
@@ -141,6 +150,7 @@ export class WorkbenchConnection {
   }
   private disconnect() {
     this.desktopBaseline=undefined;
+    this.desktopReceiver=undefined;
     this.epoch++;
     this.onControl?.();
     this.synchronized=false;
@@ -167,6 +177,8 @@ export class WorkbenchConnection {
   private subscribe() {
     this.desktopBaseline=undefined;
     this.generation++;
+    this.desktopReceiver=!this.scoped && this.view?.params.desktopNative && this.view.params.desktopEncoding===desktopFrameEncoding
+      ? new DesktopFrameReceiver(this.generation) : undefined;
     if (!this.preserveControlOnViewChange?.()) this.onControl?.();
     this.painted=-1;
     if (this.synchronized && this.socket?.readyState === WebSocket.OPEN) this.socket.send(JSON.stringify(this.view

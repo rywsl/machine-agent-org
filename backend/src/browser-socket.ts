@@ -1,6 +1,6 @@
 import { desktopAccountId, desktopBitmap, type DesktopControl, type DesktopFrameSize } from "./crossdesk-local";
 import { BrowserControl, controlPath } from "./browser-control";
-import { desktopFrameEncoding, encodeDesktopPacket } from "./desktop-frame";
+import { desktopFrameChunks, desktopFrameEncoding, desktopNativeEdge, encodeDesktopPacket } from "./desktop-frame";
 import { randomUuid, type Clock } from "./legacy/foundation";
 import type { ManagedBrowser } from "./managed-browser";
 import type { BrowserAuthorizations, BrowserAuthorizationStatus } from "./browser-authorization";
@@ -25,7 +25,14 @@ const controlCommand = /^\/accounts\/([\w.:%-]+)\/tabs(?:\/([\w.:%-]+))?\/(takeo
 const settingsCommand = /^\/(settings|retry|authorizations\/[\w.:%-]+\/code)$/;
 type Command = (path: string, data: unknown, current?: () => Promise<boolean>, owner?: string) => Promise<Response>;
 type ReadAuthorization = () => Promise<BrowserAuthorizationStatus | undefined>;
-type Viewport = {width:number;height:number;scale:number;desktopDelta?:boolean};
+type Viewport = {width:number;height:number;scale:number;desktopDelta?:boolean;desktopNative?:boolean};
+
+function nativeDesktopBounds(surface:DesktopControl):DesktopFrameSize {
+  const source = surface.nativeSize?.();
+  if (!source) return {width:desktopNativeEdge,height:desktopNativeEdge};
+  const scale = Math.min(1, desktopNativeEdge / Math.max(source.width,source.height));
+  return {width:Math.max(1,Math.floor(source.width*scale)),height:Math.max(1,Math.floor(source.height*scale))};
+}
 /** Projection cadence follows the same control boundary as desktop input.
  * Watching stays cheap, while a human desktop takeover is delivered at the
  * interactive 60 FPS ceiling. */
@@ -170,6 +177,8 @@ export class WorkbenchViewer {
   private interactingUntil=0;
   private sentAt=-Infinity;
   private inFlight=0;
+  private desktopFrame?:number;
+  private deliveryPeriod=0;
   private resumeDesktop?:()=>void;
   private frameTimer?:ReturnType<typeof setTimeout>;
   private latest?:Uint8Array;
@@ -365,15 +374,24 @@ export class WorkbenchViewer {
       this.view = {account:m.account, tab:m.tab};
       const scale = Math.min(3, Math.max(1,m.scale), Math.sqrt(16777216 / (m.width*m.height)));
       const viewport:Viewport = {width:m.width,height:m.height,scale};
-      if (!this.scope && m.desktopEncoding === desktopFrameEncoding && this.desktop?.matches(m.account,m.tab)) viewport.desktopDelta=true;
+      if (!this.scope && m.desktopEncoding === desktopFrameEncoding && this.desktop?.matches(m.account,m.tab)) {
+        viewport.desktopDelta=true;
+        viewport.desktopNative=m.desktopNative===true;
+      }
       void this.project(m.account, m.tab, viewport, m.generation, controller).catch(() => {
         if (!controller.signal.aborted) this.socket?.close(1011,"projection unavailable");
       });
       return;
     }
     if (m.type === "ack") {
-      if (m.generation === this.generation && this.inFlight) {
+      if (m.generation === this.generation && this.inFlight && m.desktopFrame === this.desktopFrame) {
         const elapsed=this.clock.monotonic()-this.inFlight;
+        if (this.desktopFrame !== undefined) {
+          // Preserve source pixels under pressure. Smooth the observed delivery
+          // time instead of queueing extra frames behind a slow connection.
+          this.deliveryPeriod=this.deliveryPeriod*0.75+Math.min(0.1,Math.max(0,elapsed))*0.25;
+          this.desktopFrame=undefined;
+        }
         this.pressure?.(elapsed>0.22 || (this.socket?.getBufferedAmount() ?? 0)>512*1024);
         this.acknowledged = true;
         if (this.view) this.control.offer(this.view, this.generation, this.viewDialog?.id);
@@ -515,6 +533,8 @@ export class WorkbenchViewer {
   private resetPreview(keepPrivateView = false, preserveDesktopLease = false) {
     this.projection?.abort();
     this.resumeDesktop?.(); this.resumeDesktop=undefined;
+    this.desktopFrame=undefined;
+    this.deliveryPeriod=0;
     this.sentAt=-Infinity;
     if (!keepPrivateView && this.privateView) {
       this.chrome.endAuthorizationProjection(this.privateView.account,this.privateView.tab,this.projectionOwner);
@@ -569,6 +589,29 @@ export class WorkbenchViewer {
     // accumulate an unbounded queue.
     if (!ws.send(packet,true)) ws.close(1011,"frame delivery failed");
   }
+  private async writeNativeDesktop(ws:ViewerSocket, packet:Uint8Array, frame:number, current:()=>boolean) {
+    const start=this.clock.monotonic();
+    let burst=0;
+    for (const part of desktopFrameChunks(packet,frame)) {
+      // Yield periodically even on a fast local socket; deflate is synchronous.
+      if (burst>=4*1024*1024) {
+        await new Promise(resolve=>setTimeout(resolve,0));
+        burst=0;
+      }
+      while (current() && ws.getBufferedAmount()>=512*1024)
+        await new Promise(resolve=>setTimeout(resolve,4));
+      if (!current()) return false;
+      if (!ws.send(part,true)) { ws.close(1011,"frame delivery failed"); return false; }
+      burst+=part.byteLength;
+    }
+    if (!current()) return false;
+    // Until the final chunk has been accepted, even an ACK with the right
+    // generation and frame number must not open the control offer.
+    this.sentAt=start;
+    this.desktopFrame=frame;
+    this.inFlight=start || Number.EPSILON;
+    return true;
+  }
   private async project(account: string, tab: string, viewport: Viewport, generation: number, controller: AbortController) {
     this.generation=generation;
     if (!this.scope && this.desktop?.matches(account,tab)) {
@@ -580,7 +623,7 @@ export class WorkbenchViewer {
       // stable for the lifetime of this view.
       const surface = this.desktop.selectTab?.(account,tab) ?? this.desktop;
       let captureRetryDelay = 80;
-      const size:DesktopFrameSize = {
+      const viewportSize:DesktopFrameSize = {
         width: Math.min(1920, Math.max(2, Math.ceil(viewport.width * viewport.scale))),
         height: Math.min(1080, Math.max(2, Math.ceil(viewport.height * viewport.scale))),
       };
@@ -588,6 +631,7 @@ export class WorkbenchViewer {
       // so neither capture time nor a full polling tick is added to each frame.
       let due = this.clock.monotonic();
       let lastDelivery = -Infinity, lastSource:number|undefined;
+      let frame=0, lastWidth=0, lastHeight=0;
       let baseline:Uint8Array|undefined, keyframeAt = -Infinity;
       while (!controller.signal.aborted && surface.matches(account,tab)) {
         if (this.inFlight) {
@@ -600,6 +644,7 @@ export class WorkbenchViewer {
           await new Promise(resolve=>setTimeout(resolve,16));
           continue;
         }
+        const size=viewport.desktopNative ? nativeDesktopBounds(surface) : viewportSize;
         let image;
         try {
           image = await surface.frame(size);
@@ -623,20 +668,28 @@ export class WorkbenchViewer {
         const ready = this.clock.monotonic();
         // DXGI can retain the last image on an idle desktop. Session.frame is
         // an authorization counter, not proof that a new image was produced.
-        const changed = image.sourceSequence === undefined || image.sourceSequence !== lastSource;
+        const changed = image.sourceSequence === undefined || image.sourceSequence !== lastSource ||
+          image.width!==lastWidth || image.height!==lastHeight;
         const deliver = changed || ready-lastDelivery >= 1;
         if (deliver) {
           const packet = desktopBitmap(image,size.width,size.height,generation);
           const output = viewport.desktopDelta && ready-keyframeAt < 2 ? encodeDesktopPacket(packet,baseline) : packet;
           if (output === packet) keyframeAt = ready;
           baseline = viewport.desktopDelta ? packet : undefined;
-          this.writeFrame(ws,output);
+          if (viewport.desktopNative) {
+            const sent=await this.writeNativeDesktop(ws,output,++frame,()=>!controller.signal.aborted &&
+              this.socket===ws && this.visible() && !this.viewDialog && surface.matches(account,tab));
+            if (!sent) return;
+          } else this.writeFrame(ws,output);
+          lastWidth=image.width;
+          lastHeight=image.height;
           lastDelivery = ready;
         }
         lastSource = image.sourceSequence;
         const now = this.clock.monotonic();
         const rate = workbenchProjectionFrameRate(surface,{account,tab},now,this.interactingUntil);
-        due = Math.min(now + 1/rate, Math.max(due + 1/rate, now));
+        const period=viewport.desktopNative ? Math.max(1/rate,this.deliveryPeriod) : 1/rate;
+        due = Math.min(now + period, Math.max(due + period, now));
         if (due>now) await new Promise(resolve=>setTimeout(resolve,Math.round((due-now)*1000)));
       }
       return;

@@ -77,6 +77,8 @@ export type DesktopControl = {
   selectTab?(account:string,tab:string):DesktopControl;
   matches(account:string,tab:string):boolean;
   controlStatus(account?:string,tab?:string):string;
+  /** Pixel dimensions of the selected output from the last Host inventory. */
+  nativeSize?():DesktopFrameSize|undefined;
   frame(size?:DesktopFrameSize):Promise<DesktopFrame>;
   checkHumanControl(account:string,tab:string,token:string):void;
   claim(account:string,tab:string,current:()=>Promise<boolean>):Promise<{token:string}>;
@@ -795,9 +797,14 @@ export class LocalDesktop {
     });
   }
 
+  nativeSize():DesktopFrameSize|undefined {
+    const display = this.displayInventory?.displays.find(item => item.key === this.displayKey);
+    return display?.width && display.height ? {width:display.width,height:display.height} : undefined;
+  }
+
   private async read(structure=false, size?:DesktopFrameSize) {
     if (!this.displayKey) throw new FactoryError("CROSSDESK_DISPLAY_NOT_FOUND", "尚未附加可用显示器");
-    const display = this.displayInventory?.displays.find(item => item.key === this.displayKey);
+    const display = this.nativeSize();
     let capture:Record<string,unknown> = structure ? {structure:true,checkboxes:true} : {};
     if (!structure && size && display?.width && display.height) {
       const scale = Math.min(1, size.width / display.width, size.height / display.height);

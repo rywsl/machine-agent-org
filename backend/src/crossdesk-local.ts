@@ -1078,23 +1078,29 @@ export class LocalDesktopGroup implements DesktopControl {
 
   async syncDisplayExclusions(excludedKeys:ReadonlySet<string>, revision:string):Promise<void> {
     await this.serial(async () => {
-      const inventory = await this.inventoryOwner.displays();
-      if (inventory.revision !== revision) throw new FactoryError("CROSSDESK_DISPLAY_REVISION_STALE", "显示器列表已变化，请刷新显示器权限后重试");
-      const excluded = new Set(excludedKeys);
-      let removed = false;
-      for (const key of [...this.surfaces.keys()]) {
-        const missing = !inventory.displays.some(item => item.key === key);
-        if (excluded.has(key) || missing) {
-          removed = await this.removeSurface(key, missing) || removed;
+      this.topologyMutation = true;
+      try {
+        const inventory = await this.inventoryOwner.displays();
+        if (inventory.revision !== revision) throw new FactoryError("CROSSDESK_DISPLAY_REVISION_STALE", "显示器列表已变化，请刷新显示器权限后重试");
+        const excluded = new Set(excludedKeys);
+        let removed = false;
+        for (const key of [...this.surfaces.keys()]) {
+          const missing = !inventory.displays.some(item => item.key === key);
+          if (excluded.has(key) || missing) {
+            removed = await this.removeSurface(key, missing) || removed;
+          }
         }
-      }
-      for (const display of inventory.displays) {
-        if (!excluded.has(display.key)) {
-          try { await this.applyDisplayExcluded(display.key, false, revision); }
-          catch { this.changed(); }
+        for (const display of inventory.displays) {
+          if (!excluded.has(display.key)) {
+            try { await this.applyDisplayExcluded(display.key, false, revision); }
+            catch { this.changed(); }
+          }
         }
+        if (removed) this.changed();
+      } finally {
+        this.topologyMutation = false;
+        this.changed();
       }
-      if (removed) this.changed();
     });
   }
 

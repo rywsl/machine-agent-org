@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { bindDesktopEvents } from "../src/components/desktop-events";
 import { ApiError } from "../src/api";
-import { desktopFailure } from "../src/components/BrowserWorkbench";
+import { desktopFailure, desktopInputStatus, visibleDesktopInputError, type DesktopInputNotice } from "../src/components/BrowserWorkbench";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -303,6 +303,88 @@ test("Machine browse owns an independent page lifecycle", () => {
   expect(source).toContain('{page === "browser" && <ChromeWorkbench');
   expect(source).not.toContain('if (bootstrap && page === "browser" && browserPreferences.status');
   expect(source).not.toContain('!(browserAuthorization ? browserPreferences.status.enabled : showBrowserWorkbench)');
+});
+
+test("desktop input clears only the target warning on a successful press or text", async () => {
+  const link={epoch:1,displayGeneration:4};
+  const target="请点击虚拟显示器内支持输入的窗口后重试";
+  let notice:DesktopInputNotice|undefined;
+  let failure="";
+  const input=desktopInputStatus("display",link,async () => {
+    if (failure) throw Error(failure);
+  }, value=>{notice=value;});
+  const shown=()=>visibleDesktopInputError(notice,"display",link);
+  for (const event of [{type:"mouse",action:"down"},{type:"key",action:"down"},{type:"text"},{type:"clipboard",action:"paste"}]) {
+    failure=target;
+    await input.send({type:"mouse",action:"down"});
+    expect(shown()).toBe(target);
+    failure="";
+    for(const other of [{type:"mouse",action:"move"},{type:"mouse",action:"up"},{type:"mouse",action:"wheel"},{type:"key",action:"up"}]) {
+      await input.send(other);
+      expect(shown()).toBe(target);
+    }
+    await input.send(event);
+    expect(shown()).toBe("");
+  }
+  failure="浏览器操作未完成";
+  await input.send({type:"key",action:"down"});
+  failure=target;
+  await input.send({type:"mouse",action:"down"});
+  failure="";
+  await input.send({type:"mouse",action:"down"});
+  expect(shown()).toBe("浏览器操作未完成");
+  input.close();
+});
+
+test("desktop input drops late replies after leaving a view or changing connection generation", async () => {
+  const link={epoch:1,displayGeneration:4};
+  let notice:DesktopInputNotice|undefined;
+  const publish=(value:DesktopInputNotice|undefined)=>{notice=value;};
+  const shown=()=>visibleDesktopInputError(notice,"display",link);
+  const target="请点击虚拟显示器内支持输入的窗口后重试";
+  const click={type:"mouse",action:"down"};
+  const queue:Array<ReturnType<typeof Promise.withResolvers<void>>>=[];
+  const input=desktopInputStatus("display",link,()=>{
+    const request=Promise.withResolvers<void>();
+    queue.push(request);
+    return request.promise;
+  },publish);
+  const stale=input.send(click);
+  const recovered=input.send(click);
+  queue[1]!.resolve();
+  queue[0]!.reject(Error(target));
+  await Promise.all([stale,recovered]);
+  expect(shown()).toBe("");
+  const oldSuccess=input.send(click);
+  const failed=input.send(click);
+  queue[3]!.reject(Error(target));
+  queue[2]!.resolve();
+  await Promise.all([failed,oldSuccess]);
+  expect(shown()).toBe(target);
+  expect(visibleDesktopInputError(notice,"other",link)).toBe("");
+  expect(visibleDesktopInputError(notice,"display",{...link})).toBe("");
+  const oldView=input.send(click);
+  const prior=notice;
+  link.displayGeneration++;
+  expect(shown()).toBe("");
+  queue[4]!.reject(Error("old view"));
+  await oldView;
+  expect(notice).toBe(prior);
+  const oldSocket=input.send(click);
+  link.epoch++;
+  queue[5]!.reject(Error("old connection"));
+  await oldSocket;
+  expect(notice).toBe(prior);
+  expect(shown()).toBe("");
+  const unmounted=input.send(click);
+  input.close();
+  const next=desktopInputStatus("other",link,async()=>{throw Error("other error");},publish);
+  await next.send(click);
+  queue[6]!.reject(Error("unmounted"));
+  await unmounted;
+  expect(visibleDesktopInputError(notice,"other",link)).toBe("other error");
+  next.close();
+  expect(notice).toBeUndefined();
 });
 
 test("desktop canvas forwards local events only inside and releases held input on exit", () => {

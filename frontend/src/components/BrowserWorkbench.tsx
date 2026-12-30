@@ -2,7 +2,7 @@ import { tr } from "../translations";
 import { t } from "../i18n";
 import { documentLocale, useLocale } from "../locale";
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
-import { WorkbenchConnection, browserTabTitle, verificationLabel, type ControlOffer, type BrowserDialog, type Snapshot, type Tab, type Status, type DesktopDisplay } from "./workbench-connection";
+import { WorkbenchConnection, browserTabTitle, verificationLabel, workbenchError, type ControlOffer, type BrowserDialog, type Snapshot, type Tab, type Status, type DesktopDisplay } from "./workbench-connection";
 import { api, ApiError } from "../api";
 import { bindDesktopEvents } from "./desktop-events";
 import { desktopFrameEncoding } from "../../../backend/src/desktop-frame";
@@ -473,7 +473,59 @@ function useTabInput(path: string, onError: (message: string) => void, link:Work
   return { act, change, phase, controlled, canCreate, createOffer, returnToAgent, offer: offer?.path === path ? offer : undefined };
 }
 
-function BrowserViewport({path,act,onError,link,tab,controlled}:{path:string;act:ReturnType<typeof useTabInput>["act"];onError:(err:string)=>void;link:WorkbenchConnection;tab:Tab;controlled:boolean}) {
+type InputConnection = Pick<WorkbenchConnection, "epoch"|"displayGeneration">;
+export type DesktopInputNotice = {path:string;link:InputConnection;epoch:number;generation:number;text:string};
+type PublishInputNotice = (notice:DesktopInputNotice|undefined)=>void;
+export function visibleDesktopInputError(notice:DesktopInputNotice|undefined,path:string,link:InputConnection) {
+  return notice && notice.path===path && notice.link===link && notice.epoch===link.epoch &&
+    notice.generation===link.displayGeneration ? notice.text : "";
+}
+
+// One reporter per desktop binding. A successful move or unmatched release can
+// be a no-op even when there is no input target on the virtual display.
+export function desktopInputStatus(path:string,link:InputConnection,dispatch:(event:unknown)=>Promise<unknown>,publish:PublishInputNotice) {
+  let closed=false, sequence=0, recovered=0;
+  let shown:(DesktopInputNotice & {sequence:number;target:boolean})|undefined;
+  return {
+    async send(event:unknown) {
+      if (closed) return;
+      const id=++sequence, epoch=link.epoch, generation=link.displayGeneration;
+      const current=()=>!closed && epoch===link.epoch && generation===link.displayGeneration;
+      try {
+        await dispatch(event);
+      } catch (error) {
+        if (!current()) return;
+        const text=message(error);
+        const target=text===workbenchError("请点击虚拟显示器内支持输入的窗口后重试");
+        if (target && id<=recovered) return;
+        if (shown && visibleDesktopInputError(shown,path,link)) {
+          // A missing target is recoverable. Never replace a different input
+          // failure with that warning or clear it on the next valid click.
+          if (target && !shown.target) return;
+          if (target===shown.target && id<shown.sequence) return;
+        }
+        shown={path,link,epoch,generation,text,sequence:id,target};
+        publish(shown);
+        return;
+      }
+      const {type,action}=event as {type:string;action?:string};
+      if (!current() || !((type==="mouse" || type==="key") && action==="down" ||
+          type==="text" || type==="clipboard" && action==="paste")) return;
+      recovered=Math.max(recovered,id);
+      if (shown?.target && shown.sequence<id) {
+        shown=undefined;
+        publish(undefined);
+      }
+    },
+    close() {
+      closed=true;
+      if (shown) publish(undefined);
+      shown=undefined;
+    },
+  };
+}
+
+function BrowserViewport({path,act,onError,onDesktopNotice,link,tab,controlled}:{path:string;act:ReturnType<typeof useTabInput>["act"];onError:(err:string)=>void;onDesktopNotice:PublishInputNotice;link:WorkbenchConnection;tab:Tab;controlled:boolean}) {
   const locale = useLocale();
   const blank = !tab.desktop && tab.url === "about:blank";
   const viewport = useRef<HTMLDivElement>(null);
@@ -485,6 +537,13 @@ function BrowserViewport({path,act,onError,link,tab,controlled}:{path:string;act
   const lastPoint = useRef<{normalized:true;x:number;y:number} | undefined>(undefined);
   const controlRef = useRef(controlled);
   controlRef.current = controlled;
+  // Detach input before the projection cleanup advances the view generation.
+  useEffect(() => {
+    if (!tab.desktop || !controlled || !connected || !image.current || !keyboard.current) return;
+    const input=desktopInputStatus(path,link,value=>act(path,"input",{input:value}),onDesktopNotice);
+    const unbind=bindDesktopEvents(image.current,keyboard.current,input.send);
+    return () => { unbind(); input.close(); };
+  },[tab.desktop,controlled,connected,path,link,act,onDesktopNotice]);
   useEffect(() => {
     if (blank) {
       setConnected(false);
@@ -529,10 +588,6 @@ function BrowserViewport({path,act,onError,link,tab,controlled}:{path:string;act
       if (controlRef.current) onError(message(error));
     });
   },[path,act,controlled,onError]);
-  useEffect(() => {
-    if (tab.desktop && controlled && connected && image.current && keyboard.current)
-      return bindDesktopEvents(image.current,keyboard.current,send);
-  },[tab.desktop,controlled,connected,send]);
   const lastMove = useRef(0);
   const pointer = (event:PointerEvent<HTMLCanvasElement>,action:"down"|"move"|"up") => {
     if (!controlled || tab.desktop) return;
@@ -651,6 +706,7 @@ export function ChromeWorkbench({authorizationId,onClose,onAskForeman}:{authoriz
   const finish=useCallback(()=>closeRef.current(),[]);
   const connection=useWorkbench(true,authorizationId,finish);
   const {status,error,setError,network,snapshot,link}=connection;
+  const [desktopNotice,setDesktopNotice]=useState<DesktopInputNotice>();
   const desktopReady = !authorizationId && (status?.desktop==="watch" || status?.desktop==="paused");
   const [fullWorkspace,setWorkspace]=useState<Workspace>({tabs:[],defaultAccountId:"workspace-default"});
   const workspace=authorizationId ? snapshot?.workspace ?? {tabs:[],defaultAccountId:""} : fullWorkspace;
@@ -682,6 +738,7 @@ export function ChromeWorkbench({authorizationId,onClose,onAskForeman}:{authoriz
   const browserWorkspaceReady = !workspacePending || workspace.tabs.some(tab => !tab.desktop);
   const controlPath = activePath || tabsPath(account);
   const {act, change, phase, controlled, canCreate:canCreateWithLease, createOffer, returnToAgent, offer} = useTabInput(controlPath, setError, link);
+  const notice=network || error || (active?.desktop && controlled ? visibleDesktopInputError(desktopNotice,activePath,link) : "");
   const canNavigateBlank = !authorizationId && !!active && !active.desktop && active.url === "about:blank"
     && active.createdBy !== "agent";
   const nextBlank = canNavigateBlank && createOffer?.path === tabsPath(account) ? createOffer : undefined;
@@ -836,7 +893,7 @@ export function ChromeWorkbench({authorizationId,onClose,onAskForeman}:{authoriz
         </button>}
       </div>
     </div>}
-    {(error || network) && <p role="status" className={status?.state==="ready" ? "browser-connection-notice" : "browser-error"}>{network || error}</p>}
+    {notice && <p role="status" className={status?.state==="ready" ? "browser-connection-notice" : "browser-error"}>{notice}</p>}
     {workbenchReady && <div className="browser-control">
       <span role="status">{phase==="taking" ? tr(locale,"正在接管…") : phase==="returning" ? tr(locale,"正在交还…")
         : controlled ? tr(locale,"你正在操作") : offer?.owner==="paused" ? tr(locale,"已暂停")
@@ -877,7 +934,7 @@ export function ChromeWorkbench({authorizationId,onClose,onAskForeman}:{authoriz
           <input disabled={!controlled} ref={fileInput} type="file" className="browser-file-input" onChange={e=>{const file=e.target.files?.[0];e.currentTarget.value="";if(file) guarded(()=>upload(file));}} />
         </div>
       </form>}
-      {active && activePath ? <BrowserViewport controlled={controlled} key={activePath + "/" + (snapshot?.viewRevision ?? 0)} path={activePath} tab={active} act={act} onError={setError} link={link}/> : <div className="browser-empty">{(workspacePending || desktopPending) && <LoadingIndicator label={tr(locale, "正在加载…")} />}</div>}
+      {active && activePath ? <BrowserViewport controlled={controlled} key={activePath + "/" + (snapshot?.viewRevision ?? 0)} path={activePath} tab={active} act={act} onError={setError} onDesktopNotice={setDesktopNotice} link={link}/> : <div className="browser-empty">{(workspacePending || desktopPending) && <LoadingIndicator label={tr(locale, "正在加载…")} />}</div>}
       {activePath && snapshot?.dialog && !controlled && <div className="browser-dialog-readonly" role="status"><strong>{snapshot.dialog.origin}</strong><p>{snapshot.dialog.message}</p></div>}
       {controlled && activePath && snapshot?.dialog && <RemoteDialog key={snapshot.dialog.id} dialog={snapshot.dialog} respond={async(accept,promptText)=>{
         await act(activePath,"dialog",{dialogId:snapshot.dialog!.id,accept,promptText});

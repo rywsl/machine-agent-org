@@ -478,17 +478,23 @@ export class WorkbenchViewer {
   private async project(account: string, tab: string, viewport: Viewport, generation: number, controller: AbortController) {
     this.generation=generation;
     if (!this.scope && this.desktop?.matches(account,tab)) {
-      this.desktop.selectTab?.(account,tab);
-      while (!controller.signal.aborted && this.desktop.matches(account,tab)) {
+      // Pin this projection to the selected surface. Calling frame() on the
+      // group-level DesktopControl resolves through its mutable active target,
+      // so a second desktop tab subscription could otherwise make the first
+      // projection receive the wrong generation and remain in a permanent
+      // connecting state. The selected child keeps the surface identity
+      // stable for the lifetime of this view.
+      const surface = this.desktop.selectTab?.(account,tab) ?? this.desktop;
+      while (!controller.signal.aborted && surface.matches(account,tab)) {
         if (!this.inFlight && !this.latest && (this.socket?.getBufferedAmount() ?? Infinity) < 512*1024) {
-          const image = await this.desktop.frame();
+          const image = await surface.frame();
           if (controller.signal.aborted || image.generation !== tab) return;
           const maxWidth = Math.min(2560, Math.max(1280, Math.ceil(viewport.width * viewport.scale)));
           const maxHeight = Math.min(1600, Math.max(720, Math.ceil(viewport.height * viewport.scale)));
           this.latest = desktopBitmap(image, maxWidth, maxHeight);
           this.flush();
         }
-        const rate=workbenchProjectionFrameRate(this.desktop,{account,tab},this.clock.monotonic(),this.interactingUntil);
+        const rate=workbenchProjectionFrameRate(surface,{account,tab},this.clock.monotonic(),this.interactingUntil);
         await new Promise(resolve=>setTimeout(resolve,Math.ceil(1000/rate)));
       }
       return;

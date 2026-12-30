@@ -1,4 +1,4 @@
-import { desktopAccountId, desktopBitmap, type DesktopControl } from "./crossdesk-local";
+import { desktopAccountId, desktopBitmap, type DesktopControl, type DesktopFrameSize } from "./crossdesk-local";
 import { BrowserControl, controlPath } from "./browser-control";
 import { randomUuid, type Clock } from "./legacy/foundation";
 import type { ManagedBrowser } from "./managed-browser";
@@ -287,7 +287,13 @@ export class WorkbenchViewer {
             this.emptyAccount = workspace.tabs.length ? undefined : workspace.defaultAccountId;
           }
           const view = this.view;
-          if (view && !workspace?.tabs.some(tab => tab.accountId === view.account && tab.id === view.tab))
+          // A topology mutation can temporarily remove every desktop tab from
+          // the inventory while CrossDesk is rebuilding its display surfaces.
+          // Keep the current projection alive during that fenced interval.
+          // Resetting here makes the browser switch away from the virtual
+          // display and the next snapshot starts a new view, which is the
+          // visible tab-jump reported while a VDD is loading.
+          if (!desktopPending && view && !workspace?.tabs.some(tab => tab.accountId === view.account && tab.id === view.tab))
             this.resetPreview(false, this.control.isDesktopLease());
           if (view && view === this.view && !this.desktop?.matches(view.account,view.tab)) dialog = await this.chrome.currentDialog?.(view.account, view.tab);
           if (!this.socket || view !== this.view || this.dirty) { this.dirty = true; continue; }
@@ -342,8 +348,10 @@ export class WorkbenchViewer {
       if (preserveDesktopLease) this.control.rebindDesktopGeneration(m.generation);
       const controller = this.projection = new AbortController();
       this.view = {account:m.account, tab:m.tab};
+      console.error("CrossDesk desktop view requested", {account:m.account, tab:m.tab, generation:m.generation});
       const scale = Math.min(3, Math.max(1,m.scale), Math.sqrt(16777216 / (m.width*m.height)));
       void this.project(m.account, m.tab, {width:m.width,height:m.height,scale}, m.generation, controller).catch(() => {
+        console.error("CrossDesk desktop projection failed", {account:m.account, tab:m.tab, generation:m.generation});
         if (!controller.signal.aborted) this.socket?.close(1011,"projection unavailable");
       });
       return;
@@ -513,6 +521,9 @@ export class WorkbenchViewer {
     if (!ws.send(packet,true)) ws.close(1011,"frame delivery failed");
   }
   private async project(account: string, tab: string, viewport: Viewport, generation: number, controller: AbortController) {
+    console.error("CrossDesk desktop projection started", {account, tab, generation});
+    let captureWindowStart = Date.now();
+    let captureCount = 0;
     this.generation=generation;
     if (!this.scope && this.desktop?.matches(account,tab)) {
       // Pin this projection to the selected surface. Calling frame() on the
@@ -522,12 +533,40 @@ export class WorkbenchViewer {
       // connecting state. The selected child keeps the surface identity
       // stable for the lifetime of this view.
       const surface = this.desktop.selectTab?.(account,tab) ?? this.desktop;
+      let captureRetryDelay = 80;
+      const maxWidth = Math.min(2560, Math.max(1280, Math.ceil(viewport.width * viewport.scale)));
+      const maxHeight = Math.min(1600, Math.max(720, Math.ceil(viewport.height * viewport.scale)));
+      const captureSize: DesktopFrameSize = {width:maxWidth,height:maxHeight};
       while (!controller.signal.aborted && surface.matches(account,tab)) {
         if (!this.inFlight && !this.latest && (this.socket?.getBufferedAmount() ?? Infinity) < 512*1024) {
-          const image = await surface.frame();
+          let image;
+          try {
+            console.error("CrossDesk desktop capture begin", {account, tab});
+            image = await surface.frame(captureSize);
+            captureCount++;
+            const elapsed = Date.now() - captureWindowStart;
+            if (elapsed >= 1000) {
+              console.error("CrossDesk desktop projection rate", {account, tab, fps: captureCount * 1000 / elapsed});
+              captureCount = 0;
+              captureWindowStart = Date.now();
+            }
+            console.error("CrossDesk desktop capture done", {account, tab, frame:image.frame, width:image.width, height:image.height});
+            captureRetryDelay = 80;
+          } catch (error) {
+            const code = error && typeof error === "object" && "code" in error ? String((error as {code?:unknown}).code) : "";
+            // Display topology and the first frame can settle independently.
+            // Keep the workspace socket alive while CrossDesk retries a
+            // transient capture instead of forcing the browser into a full
+            // reconnect loop that leaves a stale desktop tab selected.
+            if (code === "CROSSDESK_DISPLAY_UNAVAILABLE" || code === "CROSSDESK_CAPTURE_TIMEOUT" ||
+                code === "CROSSDESK_CAPTURE_DISPLAY_MISMATCH" || code === "CROSSDESK_DISPLAY_SELECTION_REQUIRED") {
+              await new Promise(resolve => setTimeout(resolve, captureRetryDelay));
+              captureRetryDelay = Math.min(500, captureRetryDelay * 2);
+              continue;
+            }
+            throw error;
+          }
           if (controller.signal.aborted || image.generation !== tab) return;
-          const maxWidth = Math.min(2560, Math.max(1280, Math.ceil(viewport.width * viewport.scale)));
-          const maxHeight = Math.min(1600, Math.max(720, Math.ceil(viewport.height * viewport.scale)));
           this.latest = desktopBitmap(image, maxWidth, maxHeight);
           this.flush();
         }

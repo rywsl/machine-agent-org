@@ -1114,6 +1114,64 @@ test("desktop chunk assembly rejects malformed sizes, gaps, replays and crossed 
   expect(updated.bytes.at(-1)).toBe(123);
 });
 
+test("native desktop zero chunks cover only consecutive unchanged XD ranges including a partial tail", () => {
+  const pixels=new Uint8Array(1024*540*4).fill(33);
+  const make=()=>desktopBitmap({width:1024,height:540,frame:1,generation:"desktop",pixels},1024,540,7);
+  const base=make();
+  const full=[...desktopFrameChunks(base,1)];
+  expect(full).toHaveLength(3);
+  expect(full.every(part=>part.length>20)).toBe(true);
+  pixels[0]=99;
+  const next=make();
+  const delta=[...desktopFrameChunks(next,2,{packet:base,compare:Buffer.compare})];
+  expect(delta.map(part=>part.length)).toEqual([1024*1024,20,20]);
+  const [start,zero,tail]=delta as [Uint8Array<ArrayBuffer>,Uint8Array<ArrayBuffer>,Uint8Array<ArrayBuffer>];
+  expect(new DataView(zero.buffer).getUint32(4)).toBe(0x4d445a31);
+  const receiver=new DesktopFrameReceiver(7);
+  let prior:Uint8Array|undefined;
+  for (const part of full) prior=receiver.receive(part)?.bytes;
+  expect(prior?.at(-1)).toBe(33);
+  expect(receiver.receive(start)).toBeUndefined();
+  expect(receiver.receive(zero)).toBeUndefined();
+  const restored=receiver.receive(tail)!;
+  expect(decodeDesktopBitmap(restored.bytes,prior)).toBe(true);
+  expect(restored.bytes[54]).toBe(99);
+  expect(restored.bytes.at(-1)).toBe(33);
+  expect(restored.bytes.every((value,index)=>value===next[index+4])).toBe(true);
+  // A one-byte change at either edge of a chunk must survive word scanning.
+  pixels[1024*1024-20-54]=101;
+  pixels[pixels.length-1]=201;
+  const changed=[...desktopFrameChunks(make(),3,{packet:next,compare:Buffer.compare})];
+  expect(changed.every(part=>part.length>20)).toBe(true);
+  let result:Uint8Array|undefined;
+  for (const part of changed) result=receiver.receive(part)?.bytes;
+  expect(decodeDesktopBitmap(result!,restored.bytes)).toBe(true);
+  expect(result?.[1024*1024-20]).toBe(101);
+  expect(result?.at(-1)).toBe(201);
+
+  const patch=(part:Uint8Array,offset:number,value:number)=>{
+    const copy=part.slice();
+    new DataView(copy.buffer).setUint32(offset,value);
+    return copy;
+  };
+  const forgedFirst=patch(patch(zero,8,1),16,0);
+  expect(()=>new DesktopFrameReceiver(7).receive(forgedFirst)).toThrow();
+  const keyframe=new DesktopFrameReceiver(7);
+  keyframe.receive(full[0]!);
+  expect(()=>keyframe.receive(patch(zero,8,1))).toThrow();
+  const extra=new Uint8Array(21);
+  extra.set(zero);
+  const guarded=new DesktopFrameReceiver(7);
+  for (const part of full) guarded.receive(part);
+  guarded.receive(start);
+  for (const invalid of [tail,extra,patch(zero,0,8),patch(zero,8,3),patch(zero,12,0xffffffff),
+      patch(zero,16,0xffffffff),patch(zero,4,0x4d444631)]) expect(()=>guarded.receive(invalid)).toThrow();
+  guarded.receive(zero);
+  expect(()=>guarded.receive(zero)).toThrow();
+  expect(guarded.receive(tail)?.desktopFrame).toBe(2);
+  expect(()=>guarded.receive(tail)).toThrow();
+});
+
 test("native 4K desktop frames respect backpressure and only a complete frame can acknowledge control", async () => {
   const tab={accountId:"::mao-desktop",id:"native",title:"Desktop",url:"mao://desktop/native",desktop:true};
   const native={width:3840,height:2160};

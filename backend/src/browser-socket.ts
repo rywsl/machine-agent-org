@@ -589,10 +589,11 @@ export class WorkbenchViewer {
     // accumulate an unbounded queue.
     if (!ws.send(packet,true)) ws.close(1011,"frame delivery failed");
   }
-  private async writeNativeDesktop(ws:ViewerSocket, packet:Uint8Array, frame:number, current:()=>boolean) {
+  private async writeNativeDesktop(ws:ViewerSocket, packet:Uint8Array, frame:number, current:()=>boolean, previous?:Uint8Array) {
     const start=this.clock.monotonic();
     let burst=0;
-    for (const part of desktopFrameChunks(packet,frame)) {
+    const reference=previous && {packet:previous,compare:Buffer.compare};
+    for (const part of desktopFrameChunks(packet,frame,reference)) {
       // Yield periodically even on a fast local socket; deflate is synchronous.
       if (burst>=4*1024*1024) {
         await new Promise(resolve=>setTimeout(resolve,0));
@@ -673,14 +674,14 @@ export class WorkbenchViewer {
         const deliver = changed || ready-lastDelivery >= 1;
         if (deliver) {
           const packet = desktopBitmap(image,size.width,size.height,generation);
-          const output = viewport.desktopDelta && ready-keyframeAt < 2 ? encodeDesktopPacket(packet,baseline) : packet;
-          if (output === packet) keyframeAt = ready;
+          const previous = ready-keyframeAt < 2 && image.width===lastWidth && image.height===lastHeight ? baseline : undefined;
+          if (!previous) keyframeAt = ready;
           baseline = viewport.desktopDelta ? packet : undefined;
           if (viewport.desktopNative) {
-            const sent=await this.writeNativeDesktop(ws,output,++frame,()=>!controller.signal.aborted &&
-              this.socket===ws && this.visible() && !this.viewDialog && surface.matches(account,tab));
+            const sent=await this.writeNativeDesktop(ws,packet,++frame,()=>!controller.signal.aborted &&
+              this.socket===ws && this.visible() && !this.viewDialog && surface.matches(account,tab),previous);
             if (!sent) return;
-          } else this.writeFrame(ws,output);
+          } else this.writeFrame(ws,encodeDesktopPacket(packet,previous));
           lastWidth=image.width;
           lastHeight=image.height;
           lastDelivery = ready;

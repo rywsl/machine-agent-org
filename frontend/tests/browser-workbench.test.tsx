@@ -74,10 +74,10 @@ test("user-created about:blank tabs accept the first address-bar navigation", ()
   expect(source).toContain('if (canNavigateBlank && activePath) await link.command(activePath+"/navigate"');
   expect(source).toContain('readOnly={!controlled && !canNavigateBlank}');
   expect(socket).toContain('const blankNavigation = operation === "navigate"');
-  expect(socket).toContain('if (!blankNavigation && !await current()) return this.rejectCommand(m.id);');
+  expect(socket).toContain('this.blank === blank && blank.generation === m.generation');
   expect(workbench).toContain('if (action === "navigate" && typeof b.token !== "string")');
-  expect(workbench).toContain('navigateBlank?: (accountId:string, tabId:string, url:string)');
-  expect(browser).toContain('async navigateBlank(accountId: string, tabId: string, url: string)');
+  expect(workbench).toContain('this.chrome.navigateBlank(id,tabId,b.url,socketGuard)');
+  expect(browser).toContain('async navigateBlank(accountId: string, tabId: string, url: string, current:');
 });
 
 test("Machine browse no longer embeds the global Operator activity panel", () => {

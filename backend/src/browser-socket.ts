@@ -181,6 +181,7 @@ export class WorkbenchViewer {
   private awaitingScope = false;
   private tabs = new Set<string>();
   private view?: { account: string; tab: string };
+  private blank?: { account:string; tab:string; generation:number };
   private privateView?: { account:string; tab:string };
   private acknowledged = false;
   private readonly projectionOwner = randomUuid();
@@ -330,6 +331,13 @@ export class WorkbenchViewer {
     if (m.type === "hide") {
       const preserveDesktopLease = m.preserveDesktopLease === true && this.control.isDesktopLease();
       this.resetPreview(false, preserveDesktopLease);
+      if (!this.scope && this.showWorkbench() && this.watch?.workspace && m.blank &&
+          typeof m.blank.account === "string" && safeId.test(m.blank.account) &&
+          typeof m.blank.tab === "string" && safeId.test(m.blank.tab) &&
+          Number.isSafeInteger(m.generation) && m.generation > this.generation && m.generation <= 0xffffffff) {
+        this.generation = m.generation;
+        this.blank = {account:m.blank.account,tab:m.blank.tab,generation:m.generation};
+      }
       this.refresh();
       return;
     }
@@ -385,6 +393,23 @@ export class WorkbenchViewer {
       const account = decodeURIComponent(rawAccount);
       const tab = rawTab ? decodeURIComponent(rawTab) : undefined;
       const path = controlPath({account, tab});
+      // A blank tab has no frame to acknowledge. Bind the one navigation
+      // exception to its visible subscription, including across async checks.
+      const blank = this.blank;
+      const blankNavigation = operation === "navigate" && !scope && !!tab && m.body?.token === undefined;
+      if (blankNavigation) {
+        const selected = async () => !!this.socket && !!this.watch?.workspace && this.showWorkbench() &&
+          !!blank && this.blank === blank && blank.generation === m.generation && generation === m.generation &&
+          blank.account === account && blank.tab === tab && account !== desktopAccountId;
+        if (!await selected()) return this.rejectCommand(m.id);
+        const workspace = await this.chrome.workspaceTabs();
+        if (!workspace.tabs.some(item => item.accountId === account && item.id === tab &&
+            item.url === "about:blank" && item.createdBy === "human") || !await selected()) return this.rejectCommand(m.id);
+        const response = await this.command(m.path, {url:m.body?.url}, selected);
+        this.send({type:"result", id:m.id, ok:response.ok, result:await response.json()});
+        if (response.ok) this.refresh();
+        return;
+      }
       if (m.path !== path + "/" + operation || (scope && (account !== scope.accountId || !tab ||
           ["navigate","close","create","target","file-download"].includes(operation)))) return this.rejectCommand(m.id);
       // A human who has taken over a desktop surface must still be able to
@@ -475,6 +500,7 @@ export class WorkbenchViewer {
       this.chrome.endAuthorizationProjection(this.privateView.account,this.privateView.tab,this.projectionOwner);
       this.privateView=undefined;
     }
+    this.blank=undefined;
     this.projection=undefined;
     this.view=undefined;
     this.viewOrigin=undefined;

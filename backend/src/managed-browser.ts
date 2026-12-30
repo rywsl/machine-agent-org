@@ -1161,13 +1161,16 @@ export class ManagedBrowser {
    * the initial address-bar action for a newly opened workbench tab. It is
    * deliberately limited to about:blank and never accepts Agent-created tabs.
    */
-  async navigateBlank(accountId: string, tabId: string, url: string): Promise<BrowserActionResult> {
+  async navigateBlank(accountId: string, tabId: string, url: string, current: () => Promise<boolean>): Promise<BrowserActionResult> {
     return this.serial(accountId, tabId, async () => {
-      const account = this.account(accountId);
-      const slot = account.tabs.find(tab => tab.id === tabId);
-      if (!slot || slot.url !== "about:blank" || slot.createdBy === "agent") throw tabBusy();
       const address = browserAddress(url, this.options.allowLoopback);
-      const { chrome, sessionId } = await this.resolveTarget(accountId, tabId);
+      const key = this.key(accountId,tabId);
+      if (!await current()) throw tabBusy();
+      const { chrome, sessionId, info, slot, live } = await this.resolveTarget(accountId,tabId);
+      this.checkProjectionAccess(accountId,tabId);
+      if (slot.url !== "about:blank" || info.url !== "about:blank" || slot.createdBy !== "human" ||
+          live.unopenedAuthorization || this.nativeHandoffs.has(key) ||
+          (this.leases.get(key)?.expiresAt ?? 0) > this.clock.now().getTime() || !await current()) throw tabBusy();
       const response = await chrome.send<{ errorText?: string }>("Page.navigate", { url: address }, sessionId);
       if (response.errorText && response.errorText !== "net::ERR_ABORTED") throw new FactoryError("BROWSER_NAVIGATION_FAILED", "Chrome 无法打开此页面");
       slot.url = publicAddress(address);

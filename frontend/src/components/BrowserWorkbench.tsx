@@ -481,8 +481,8 @@ function BrowserViewport({path,act,onError,link,tab,controlled}:{path:string;act
   useEffect(() => {
     if (blank) {
       setConnected(false);
-      link.hide();
-      return;
+      link.hide({account:tab.accountId,tab:tab.id});
+      return () => link.hide();
     }
     const box = viewport.current!;
     let key="";

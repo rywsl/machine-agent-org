@@ -35,6 +35,7 @@ const disconnected = () => Error(tr(documentLocale(), "工作台连接中断，�
 export class WorkbenchConnection {
   private socket?: WebSocket;
   private view?: {params:View; receive:FrameSink};
+  private blank?: Pick<View,"account"|"tab">;
   private generation = 0;
   private scoped = false;
   private synchronized = false;
@@ -97,6 +98,7 @@ export class WorkbenchConnection {
             this.synchronized=true;
             if (!authorization || !workspace || m.dialog) { clearTimeout(warning); warning=0; delay=400; connectionStatus(""); }
             state(m);
+            if (first && this.blank && !authorization) this.subscribe();
             if (first && this.view && (!authorization || m.workspace?.tabs?.some((tab:Tab)=>tab.accountId===this.view?.params.account && tab.id===this.view?.params.tab))) this.subscribe();
           } else if (m.type === "result") {
             const pending = this.pending.get(m.id);
@@ -159,8 +161,8 @@ export class WorkbenchConnection {
     this.painted=-1;
     if (this.synchronized && this.socket?.readyState === WebSocket.OPEN) this.socket.send(JSON.stringify(this.view
       ? {type:"view",generation:this.generation,...this.view.params}
-      : {type:"hide",preserveDesktopLease:this.preserveControlOnViewChange?.() === true}));
+      : {type:"hide",generation:this.generation,blank:this.blank,preserveDesktopLease:this.preserveControlOnViewChange?.() === true}));
   }
-  display(params:View, receive:FrameSink) { this.view={params,receive}; this.subscribe(); }
-  hide() { this.view=undefined; this.subscribe(); }
+  display(params:View, receive:FrameSink) { this.blank=undefined; this.view={params,receive}; this.subscribe(); }
+  hide(blank?:Pick<View,"account"|"tab">) { this.blank=blank; this.view=undefined; this.subscribe(); }
 }

@@ -530,6 +530,48 @@ test("user-created about:blank tabs can close without a human lease", async () =
   }
 });
 
+test("user-created about:blank tabs can navigate without a human lease", async () => {
+  const clock = new FakeClock();
+  const messages: Array<string | Uint8Array> = [];
+  const tabs = [{id:"blank",accountId:"account-one",url:"about:blank",createdBy:"human" as const}];
+  const chrome = {
+    status: () => ({enabled:true,state:"ready"}),
+    workspaceTabs: async () => ({tabs,defaultAccountId:"account-one"}),
+    tabs: async () => tabs,
+  } as unknown as ManagedBrowser;
+  const calls: Array<{path:string;body:unknown;guarded:boolean}> = [];
+  const viewer = new WorkbenchViewer(chrome,{} as BrowserAuthorizations,async(path,body,guard) => {
+    calls.push({path,body,guarded:!!guard && await guard()});
+    tabs[0]!.url = "https://example.com/";
+    return Response.json({url:tabs[0]!.url});
+  },()=>{},clock,()=>true);
+  viewer.open({data:{viewer},send(message){messages.push(message);return 1;},close(){},getBufferedAmount:()=>0});
+  try {
+    viewer.receive(JSON.stringify({type:"watch",workspace:true}));
+    await pause(5);
+    viewer.receive(JSON.stringify({type:"hide",generation:2,blank:{account:"account-one",tab:"blank"}}));
+    viewer.receive(JSON.stringify({type:"command",id:1,generation:2,path:"/accounts/account-one/tabs/blank/navigate",body:{url:"https://example.com/"}}));
+    await pause(5);
+    const result = messages.map(value => typeof value === "string" ? JSON.parse(value) : undefined)
+      .find(value => value?.type === "result" && value.id === 1);
+    expect(result).toMatchObject({ok:true,result:{url:"https://example.com/"}});
+    expect(calls).toEqual([{path:"/accounts/account-one/tabs/blank/navigate",body:{url:"https://example.com/"},guarded:true}]);
+    const navigate = (id:number,generation:number) => viewer.receive(JSON.stringify({type:"command",id,generation,
+      path:"/accounts/account-one/tabs/blank/navigate",body:{url:"https://example.org/"}}));
+    navigate(2,2); // A second unleased navigation may not replace the first.
+    await pause(5);
+    tabs[0]!.url = "about:blank";
+    navigate(3,1);
+    viewer.receive(JSON.stringify({type:"hide",generation:3,blank:{account:"account-one",tab:"other"}}));
+    navigate(4,3);
+    await pause(5);
+    expect(calls).toHaveLength(1);
+    expect(messages.filter(value => typeof value === "string" && JSON.parse(value).type === "result" && !JSON.parse(value).ok)).toHaveLength(3);
+  } finally {
+    viewer.close();
+  }
+});
+
 test("desktop takeover keeps its lease while creating a normal browser tab", async () => {
   const clock = new FakeClock();
   const calls: string[] = [];

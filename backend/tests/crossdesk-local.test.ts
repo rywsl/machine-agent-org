@@ -425,6 +425,55 @@ test("desktop group and hub retire tabs when the host removes a display", async 
   } finally { await group.disable(); }
 });
 
+test("desktop group keeps a virtual display identity and geometry when a physical display disconnects", async () => {
+  const virtualKey = "display-virtual-stable";
+  let inventory = {revision:"display-rev-connected",displays:[
+    {key:"display-laptop",label:"Laptop",kind:"physical" as const,primary:true,left:0,top:0,width:1920,height:1080},
+    {key:virtualKey,label:"CrossDesk Virtual",kind:"virtual" as const,left:1920,top:0,width:1920,height:1080},
+  ]};
+  let launches = 0;
+  const group = new LocalDesktopGroup({enable:async()=>"signed",disable(){}}, () => {
+    ++launches;
+    let frame = 0;
+    return {
+      send: async (op,args = {}) => {
+        if (op === "bind" || op === "list_displays") return {ok:true,epoch:1,mode:"display_inventory",targetScope:"display",displayRevision:inventory.revision,displays:inventory.displays};
+        if (op === "select_display") {
+          if (args.displayKey !== virtualKey) throw new Error("the virtual display key must remain opaque and stable");
+          return {ok:true,epoch:1,targetScope:"display",displayKey:args.displayKey,displayRevision:inventory.revision};
+        }
+        if (op === "capture") return {ok:true,epoch:1,width:1920,height:1080,pixels:"AQIDBA==",frame:++frame,format:"bgrx32"};
+        if (op === "pause") return {ok:true,epoch:1};
+        throw new Error(`unexpected ${op}`);
+      },
+      exited:new Promise(()=>{}),
+      close:async()=>{},
+    };
+  });
+  group.setRuntimeLifecycleHook(async()=>{});
+  try {
+    await group.enable();
+    await group.setDisplayExcluded(virtualKey,false,inventory.revision);
+    const [tab] = group.tabs();
+    expect(tab).toBeDefined();
+    const originalGeneration = tab!.id;
+    expect(launches).toBe(2);
+
+    // The physical laptop panel is disconnected. The virtual output remains
+    // the same surface with the same opaque identity and desktop geometry.
+    inventory = {revision:"display-rev-physical-disconnected",displays:[
+      {key:virtualKey,label:"CrossDesk Virtual",kind:"virtual" as const,left:1920,top:0,width:1920,height:1080},
+    ]};
+    await group.syncDisplayExclusions(new Set(),inventory.revision);
+
+    const displays = await group.displays();
+    expect(displays).toEqual(inventory);
+    expect(group.tabs()).toHaveLength(1);
+    expect(group.tabs()[0]).toMatchObject({id:originalGeneration,title:"CrossDesk Virtual"});
+    expect(launches).toBe(2);
+  } finally { await group.disable(); }
+});
+
 test("desktop-only Machine browse retracts a tab after host topology removal", async () => {
   let inventory = {revision:"display-rev-workbench-1",displays:[
     {key:"display-main",label:"主显示器",kind:"physical" as const,width:1920,height:1080},

@@ -1157,6 +1157,25 @@ export class ManagedBrowser {
     return this.perform(accountId, tabId, token, { type: "navigate", url });
   }
 
+  /** Navigate a user-created blank tab before a human lease exists. This is
+   * the initial address-bar action for a newly opened workbench tab. It is
+   * deliberately limited to about:blank and never accepts Agent-created tabs.
+   */
+  async navigateBlank(accountId: string, tabId: string, url: string): Promise<BrowserActionResult> {
+    return this.serial(accountId, tabId, async () => {
+      const account = this.account(accountId);
+      const slot = account.tabs.find(tab => tab.id === tabId);
+      if (!slot || slot.url !== "about:blank" || slot.createdBy === "agent") throw tabBusy();
+      const address = browserAddress(url, this.options.allowLoopback);
+      const { chrome, sessionId } = await this.resolveTarget(accountId, tabId);
+      const response = await chrome.send<{ errorText?: string }>("Page.navigate", { url: address }, sessionId);
+      if (response.errorText && response.errorText !== "net::ERR_ABORTED") throw new FactoryError("BROWSER_NAVIGATION_FAILED", "Chrome 无法打开此页面");
+      slot.url = publicAddress(address);
+      this.save();
+      return { url: slot.url, title: "" };
+    });
+  }
+
   private transferDirectory(): string {
     const directory = join(this.options.root, "transfers");
     mkdirSync(directory, { recursive: true, mode: 0o700 });

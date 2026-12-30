@@ -668,6 +668,8 @@ export function ChromeWorkbench({authorizationId,onClose,onAskForeman}:{authoriz
   const browserWorkspaceReady = !workspacePending || workspace.tabs.some(tab => !tab.desktop);
   const controlPath = activePath || tabsPath(account);
   const {act, change, phase, controlled, canCreate, returnToAgent, offer} = useTabInput(controlPath, setError, link);
+  const canNavigateBlank = !authorizationId && !!active && !active.desktop && active.url === "about:blank"
+    && active.createdBy !== "agent";
   const busy = phase === "taking" || phase === "returning";
   const url=active?.desktop ? desktopTabUrl(active) : active?.url==="about:blank" ? "" : active?.url || "";
   useEffect(()=>setAddress(url),[url,activePath]);
@@ -839,14 +841,15 @@ export function ChromeWorkbench({authorizationId,onClose,onAskForeman}:{authoriz
       </div>
       {authorizationId ? <div className="browser-toolbar"><div className="browser-omnibox auth-origin"><span aria-hidden="true" className="browser-globe"/><bdi>{url}</bdi></div></div> : active?.desktop ?
       <div className="browser-toolbar"><div className="browser-omnibox desktop-origin" role="textbox" aria-readonly="true" aria-label={tr(locale, "本机桌面控制")}><span aria-hidden="true" className="browser-desktop-icon"/><bdi>{url}</bdi></div></div> :
-      <form className="browser-toolbar" onSubmit={e=>{e.preventDefault();if (!controlled) return;guarded(async()=>{
+      <form className="browser-toolbar" onSubmit={e=>{e.preventDefault();if (!controlled && !canNavigateBlank) return;guarded(async()=>{
         const raw=address.trim(); if (!raw) return;
         const next=/^[a-z][a-z0-9+.-]*:\/\//i.test(raw) || raw==="about:blank" ? raw : "https://"+raw;
-        if (activePath) await act(activePath,"navigate",{url:next}); else await create(next);
+        if (canNavigateBlank && activePath) await link.command(activePath+"/navigate",{url:next},link.displayGeneration);
+        else if (activePath) await act(activePath,"navigate",{url:next}); else await create(next);
       });}}>
-        <div className="browser-omnibox"><span aria-hidden="true" className="browser-globe"/><input readOnly={!controlled} ref={input} aria-label={tr(locale, "网页地址")} placeholder={tr(locale, "输入网址")} autoCapitalize="off" autoComplete="off" spellCheck={false} value={address}
+        <div className="browser-omnibox"><span aria-hidden="true" className="browser-globe"/><input readOnly={!controlled && !canNavigateBlank} ref={input} aria-label={tr(locale, "网页地址")} placeholder={tr(locale, "输入网址")} autoCapitalize="off" autoComplete="off" spellCheck={false} value={address}
           onChange={e=>setAddress(e.target.value)} onFocus={e=>e.target.select()}/>
-          <button type="submit" aria-label={tr(locale, "前往")} title={tr(locale, "前往")} disabled={!controlled || !address.trim()}>→</button>
+          <button type="submit" aria-label={tr(locale, "前往")} title={tr(locale, "前往")} disabled={(!controlled && !canNavigateBlank) || !address.trim()}>→</button>
           <button type="button" className="browser-upload-button" aria-label={tr(locale, "上传文件")} title={tr(locale, "上传文件")} disabled={!controlled || !activePath}
             onClick={()=>fileInput.current?.click()}>⇧</button>
           <input disabled={!controlled} ref={fileInput} type="file" className="browser-file-input" onChange={e=>{const file=e.target.files?.[0];e.currentTarget.value="";if(file) guarded(()=>upload(file));}} />

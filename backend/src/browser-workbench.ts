@@ -758,6 +758,15 @@ export class BrowserWorkbench {
             await this.chrome.closeTab(id,tabId,b.token);
             return json({closed:true});
           }
+          if (action === "navigate" && typeof b.token !== "string") {
+            const tabs = await this.chrome.tabs(id);
+            const target = tabs.find(tab => tab.id === tabId);
+            const navigateBlank = (this.chrome as unknown as {
+              navigateBlank?: (accountId:string, tabId:string, url:string) => Promise<unknown>;
+            }).navigateBlank;
+            if (!target || target.url !== "about:blank" || target.createdBy === "agent" || !navigateBlank) return denied();
+            return json(await navigateBlank.call(this.chrome,id,tabId,String(b.url ?? "")));
+          }
           if (typeof b.token !== "string") return denied();
           if (action === "input") await this.chrome.input(id,tabId,b.token,b.input as BrowserInput,socketGuard);
           else if (action === "navigate") await this.chrome.navigate(id,tabId,String(b.url ?? ""),b.token);

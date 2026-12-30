@@ -65,6 +65,21 @@ test("user-created about:blank tabs can close without takeover", () => {
   expect(workbench).toContain('target.url !== "about:blank" || target.createdBy === "agent"');
 });
 
+test("user-created about:blank tabs accept the first address-bar navigation", () => {
+  const source = readFileSync(join(import.meta.dir, "../src/components/BrowserWorkbench.tsx"), "utf8");
+  const socket = readFileSync(join(import.meta.dir, "../../backend/src/browser-socket.ts"), "utf8");
+  const workbench = readFileSync(join(import.meta.dir, "../../backend/src/browser-workbench.ts"), "utf8");
+  const browser = readFileSync(join(import.meta.dir, "../../backend/src/managed-browser.ts"), "utf8");
+  expect(source).toContain('const canNavigateBlank = !authorizationId && !!active && !active.desktop && active.url === "about:blank"');
+  expect(source).toContain('if (canNavigateBlank && activePath) await link.command(activePath+"/navigate"');
+  expect(source).toContain('readOnly={!controlled && !canNavigateBlank}');
+  expect(socket).toContain('const blankNavigation = operation === "navigate"');
+  expect(socket).toContain('if (!blankNavigation && !await current()) return this.rejectCommand(m.id);');
+  expect(workbench).toContain('if (action === "navigate" && typeof b.token !== "string")');
+  expect(workbench).toContain('navigateBlank?: (accountId:string, tabId:string, url:string)');
+  expect(browser).toContain('async navigateBlank(accountId: string, tabId: string, url: string)');
+});
+
 test("Machine browse no longer embeds the global Operator activity panel", () => {
   const source = readFileSync(join(import.meta.dir, "../src/components/BrowserWorkbench.tsx"), "utf8");
   expect(source).not.toContain("OperatorTerminalActivity");

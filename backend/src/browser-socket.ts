@@ -148,7 +148,7 @@ class AuthorizationStatusViewer implements BrowserViewer {
 }
 
 export const viewerWebSocket = {
-  idleTimeout: 0, sendPings: true, maxPayloadLength: 256 * 1024,
+  idleTimeout: 0, sendPings: true, perMessageDeflate: true, maxPayloadLength: 256 * 1024,
   backpressureLimit: 8 * 1024 * 1024, closeOnBackpressureLimit: true,
   open(ws: ViewerSocket) { ws.data.viewer.open(ws); },
   message(ws: ViewerSocket, message: string | Uint8Array<ArrayBuffer>) {
@@ -169,6 +169,7 @@ export class WorkbenchViewer {
   private interactingUntil=0;
   private sentAt=-Infinity;
   private inFlight=0;
+  private resumeDesktop?:()=>void;
   private frameTimer?:ReturnType<typeof setTimeout>;
   private latest?:Uint8Array;
   private pressure?: (slow:boolean)=>void;
@@ -369,7 +370,7 @@ export class WorkbenchViewer {
         this.pressure?.(elapsed>0.22 || (this.socket?.getBufferedAmount() ?? 0)>512*1024);
         this.acknowledged = true;
         if (this.view) this.control.offer(this.view, this.generation, this.viewDialog?.id);
-        this.inFlight=0; this.flush();
+        this.inFlight=0; this.resumeDesktop?.(); this.resumeDesktop=undefined; this.flush();
       }
       return;
     }
@@ -495,6 +496,8 @@ export class WorkbenchViewer {
   }
   private resetPreview(keepPrivateView = false, preserveDesktopLease = false) {
     this.projection?.abort();
+    this.resumeDesktop?.(); this.resumeDesktop=undefined;
+    this.sentAt=-Infinity;
     if (!keepPrivateView && this.privateView) {
       this.chrome.endAuthorizationProjection(this.privateView.account,this.privateView.tab,this.projectionOwner);
       this.privateView=undefined;
@@ -538,6 +541,9 @@ export class WorkbenchViewer {
     const packet=new Uint8Array(4+image.byteLength);
     new DataView(packet.buffer).setUint32(0,this.generation);
     packet.set(image,4);
+    this.writeFrame(ws,packet);
+  }
+  private writeFrame(ws:ViewerSocket, packet:Uint8Array) {
     this.sentAt=this.clock.monotonic();
     this.inFlight=this.sentAt || Number.EPSILON;
     // Let the negotiated WebSocket compression reduce desktop frame payloads.
@@ -560,32 +566,76 @@ export class WorkbenchViewer {
         width: Math.min(1920, Math.max(2, Math.ceil(viewport.width * viewport.scale))),
         height: Math.min(1080, Math.max(2, Math.ceil(viewport.height * viewport.scale))),
       };
+      // Pace capture start-to-start. A late ACK wakes this loop directly,
+      // so neither capture time nor a full polling tick is added to each frame.
+      let due = performance.now();
+      const stats = process.env.MAO_DESKTOP_FRAME_STATS === "1";
+      let start = due, lastDelivery = -Infinity, frames = 0, unique = 0, callbacks = 0, lastSource:number|undefined;
+      let captureMs = 0, sendMs = 0, attempts = 0;
       while (!controller.signal.aborted && surface.matches(account,tab)) {
-        if (!this.inFlight && !this.latest && (this.socket?.getBufferedAmount() ?? Infinity) < 512*1024) {
-          let image;
-          try {
-            image = await surface.frame(size);
-            captureRetryDelay = 80;
-          } catch (error) {
-            const code = error && typeof error === "object" && "code" in error ? String((error as {code?:unknown}).code) : "";
-            // Display topology and the first frame can settle independently.
-            // Keep the workspace socket alive while CrossDesk retries a
-            // transient capture instead of forcing the browser into a full
-            // reconnect loop that leaves a stale desktop tab selected.
-            if (code === "CROSSDESK_DISPLAY_UNAVAILABLE" || code === "CROSSDESK_CAPTURE_TIMEOUT" ||
-                code === "CROSSDESK_CAPTURE_DISPLAY_MISMATCH" || code === "CROSSDESK_DISPLAY_SELECTION_REQUIRED") {
-              await new Promise(resolve => setTimeout(resolve, captureRetryDelay));
-              captureRetryDelay = Math.min(500, captureRetryDelay * 2);
-              continue;
-            }
-            throw error;
-          }
-          if (controller.signal.aborted || !surface.matches(account,tab) || image.generation !== tab) return;
-          this.latest = desktopBitmap(image, size.width, size.height);
-          this.flush();
+        if (this.inFlight) {
+          await new Promise<void>(resolve => { this.resumeDesktop=resolve; });
+          continue;
         }
-        const rate=workbenchProjectionFrameRate(surface,{account,tab},this.clock.monotonic(),this.interactingUntil);
-        await new Promise(resolve=>setTimeout(resolve,Math.ceil(1000/rate)));
+        const ws = this.socket;
+        if (!ws || !this.visible()) return;
+        if (this.viewDialog || ws.getBufferedAmount() >= 512*1024) {
+          await new Promise(resolve=>setTimeout(resolve,16));
+          continue;
+        }
+        let image;
+        const beforeCapture = performance.now();
+        try {
+          image = await surface.frame(size);
+          captureRetryDelay = 80;
+        } catch (error) {
+          const code = error && typeof error === "object" && "code" in error ? String((error as {code?:unknown}).code) : "";
+          // Display topology and the first frame can settle independently.
+          // Keep the workspace socket alive while CrossDesk retries a
+          // transient capture instead of forcing the browser into a full
+          // reconnect loop that leaves a stale desktop tab selected.
+          if (code === "CROSSDESK_DISPLAY_UNAVAILABLE" || code === "CROSSDESK_CAPTURE_TIMEOUT" ||
+              code === "CROSSDESK_CAPTURE_DISPLAY_MISMATCH" || code === "CROSSDESK_DISPLAY_SELECTION_REQUIRED") {
+            await new Promise(resolve => setTimeout(resolve, captureRetryDelay));
+            captureRetryDelay = Math.min(500, captureRetryDelay * 2);
+            continue;
+          }
+          throw error;
+        }
+        if (controller.signal.aborted || !surface.matches(account,tab) || image.generation !== tab) return;
+        if (ws !== this.socket || !this.visible() || this.viewDialog) return;
+        const ready = performance.now();
+        // DXGI can retain the last image on an idle desktop. Session.frame is
+        // an authorization counter, not proof that a new image was produced.
+        const changed = image.sourceSequence === undefined || image.sourceSequence !== lastSource;
+        const deliver = changed || ready-lastDelivery >= 1000;
+        if (deliver) {
+          this.writeFrame(ws,desktopBitmap(image,size.width,size.height,generation));
+          lastDelivery = ready;
+        }
+        const rate = workbenchProjectionFrameRate(surface,{account,tab},this.clock.monotonic(),this.interactingUntil);
+        const now = performance.now();
+        if (stats) {
+          attempts++;
+          captureMs += ready-beforeCapture;
+          sendMs += now-ready;
+          if (deliver) frames++;
+          if (image.sourceSequence !== undefined && changed) {
+            unique++;
+            if (lastSource !== undefined) callbacks += Math.max(0,image.sourceSequence-lastSource);
+          }
+          if (now-start >= 3000) {
+            const fps = (count:number) => Math.round(count*10000/(now-start))/10;
+            console.debug("Desktop projection", {width:image.width,height:image.height,rate,
+              captureMs:Math.round(captureMs*10/attempts)/10,sendMs:Math.round(sendMs*10/attempts)/10,
+              sampledFps:fps(attempts),sentFps:fps(frames),
+              ...(image.sourceSequence !== undefined && {distinctFps:fps(unique),sourceFps:fps(callbacks)})});
+            start=now; frames=unique=callbacks=attempts=captureMs=sendMs=0;
+          }
+        }
+        lastSource = image.sourceSequence;
+        due = Math.max(due + 1000/rate, now);
+        if (due>now) await new Promise(resolve=>setTimeout(resolve,Math.round(due-now)));
       }
       return;
     }

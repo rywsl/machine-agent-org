@@ -24,7 +24,7 @@ export function displayChromeFrame(canvas: HTMLCanvasElement, width: number, hei
   const context=canvas.getContext("2d",{alpha:false})!;
   // Keep the previous frame fitted while waiting for a new subscription.
   fitChromeFrame(canvas, width, height);
-  let latest: {bytes:ArrayBuffer; painted:()=>void} | undefined;
+  let latest: {bytes:Uint8Array<ArrayBuffer>; painted:()=>void} | undefined;
   let busy=false, closed=false;
   const paint=async () => {
     busy=true;
@@ -48,7 +48,7 @@ export function displayChromeFrame(canvas: HTMLCanvasElement, width: number, hei
     } finally { busy=false; }
   };
   return {
-    receive(bytes:ArrayBuffer, ack:()=>void, painted:()=>void) {
+    receive(bytes:Uint8Array<ArrayBuffer>, ack:()=>void, painted:()=>void) {
       latest={bytes,painted};
       // Acknowledging on enqueue keeps the transport independent from image
       // decode and paint latency. The receiver deliberately retains only the

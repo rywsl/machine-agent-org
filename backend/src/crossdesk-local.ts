@@ -252,11 +252,15 @@ function bitmapScaleMap(source:number,target:number):Uint32Array {
   return map;
 }
 
-export function desktopBitmap(image:DesktopFrame, maxWidth=1920, maxHeight=1200) {
+export function desktopBitmap(image:DesktopFrame, maxWidth=1920, maxHeight=1200, generation?:number) {
   const scale = Math.min(1, maxWidth / image.width, maxHeight / image.height);
   const width = Math.max(1, Math.floor(image.width*scale)), height = Math.max(1, Math.floor(image.height*scale));
-  const bytes = new Uint8Array(54+width*height*4);
-  const info = new DataView(bytes.buffer);
+  // Build the optional workbench envelope and BMP in one allocation.
+  const offset = generation === undefined ? 0 : 4;
+  const packet = new Uint8Array(offset+54+width*height*4);
+  if (generation !== undefined) new DataView(packet.buffer).setUint32(0,generation);
+  const bytes = packet.subarray(offset);
+  const info = new DataView(packet.buffer,offset);
   bytes.set([66,77]);
   for (const [offset,value] of [[2,bytes.length],[10,54],[14,40],[18,width],[22,-height],[34,bytes.length-54]]) {
     info.setInt32(offset,value,true);
@@ -269,7 +273,7 @@ export function desktopBitmap(image:DesktopFrame, maxWidth=1920, maxHeight=1200)
   // fallback when the source still needs a second scale.
   if (width === image.width && height === image.height) {
     bytes.set(image.pixels,54);
-    return bytes;
+    return packet;
   }
   const from = new DataView(image.pixels.buffer,image.pixels.byteOffset,image.pixels.byteLength);
   const xMap = bitmapScaleMap(image.width,width);
@@ -278,7 +282,7 @@ export function desktopBitmap(image:DesktopFrame, maxWidth=1920, maxHeight=1200)
     const row = yMap[y] * image.width;
     for (let x=0;x<width;x++) info.setUint32(54+4*(y*width+x),from.getUint32((row+xMap[x])*4));
   }
-  return bytes;
+  return packet;
 }
 
 export function checkboxState(elements:ControlGeometry[],box:CheckboxEnable["box"]) {

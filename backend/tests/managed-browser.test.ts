@@ -808,6 +808,42 @@ test("stale desktop projection never falls through to a browser account and reco
   }
 });
 
+test("desktop projection waits for acknowledgement and skips unchanged native callbacks", async () => {
+  const clock = new FakeClock();
+  let sequence = 7, captures = 0;
+  const tab = {accountId:"::mao-desktop",id:"virtual",title:"Desktop",url:"mao://desktop/virtual",desktop:true};
+  const desktop = {
+    status:()=>"watch", tabs:()=>[tab], matches:(account:string,id:string)=>account===tab.accountId && id===tab.id,
+    controlStatus:()=>"human", frame:async()=>({width:1,height:1,frame:++captures,sourceSequence:sequence,
+      pixels:new Uint8Array(4),generation:tab.id}),
+  } as any;
+  const chrome = {status:()=>({enabled:false,state:"disabled"})} as ManagedBrowser;
+  const viewer = new WorkbenchViewer(chrome,{} as BrowserAuthorizations,async()=>Response.json({}),()=>{},clock,()=>true,undefined,desktop);
+  const packets:Uint8Array[] = [];
+  viewer.open({data:{viewer},send(value,compressed){if(typeof value!=="string"){expect(compressed).toBe(true);packets.push(value);}return 1;},
+    close(){},getBufferedAmount:()=>0});
+  const send = (message:unknown) => viewer.receive(JSON.stringify(message));
+  try {
+    send({type:"watch",workspace:true});
+    send({type:"view",account:tab.accountId,tab:tab.id,generation:10,width:640,height:480,scale:1});
+    await pause(45);
+    expect(packets).toHaveLength(1);
+    expect(captures).toBe(1);
+    send({type:"ack",generation:9});
+    await pause(25);
+    expect(captures).toBe(1);
+    send({type:"ack",generation:10});
+    await pause(45);
+    expect(captures).toBeGreaterThan(1);
+    expect(packets).toHaveLength(1);
+    sequence++;
+    await pause(45);
+    expect(packets).toHaveLength(2);
+    send({type:"hide"});
+    expect(new DataView(packets[1]!.buffer).getUint32(0)).toBe(10);
+  } finally {viewer.close();}
+});
+
 test("desktop projection retries a transient first-frame failure without reconnecting the workspace", async () => {
   const clock = new FakeClock();
   const desktopTab = { accountId: "::mao-desktop", id: "surface-one", title: "Virtual display", url: "mao://desktop/surface-one", desktop: true } as const;

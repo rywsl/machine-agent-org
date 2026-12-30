@@ -29,7 +29,7 @@ export type BrowserCapabilities = {protocol:string;cdp:boolean;script:boolean;ta
 export type ControlOffer = { path:string; generation:number; owner?:string; challenge:string; dialog?:string };
 export type Snapshot = {status:Status; workspace?:{tabs:Tab[]; defaultAccountId:string}; workspacePending?:boolean; desktopPending?:boolean; location?:Location;dialog?:BrowserDialog;capabilities?:BrowserCapabilities;events?:Array<Record<string,unknown>>;viewRevision?:number};
 type View = {account:string;tab:string;width:number;height:number;scale:number};
-type FrameSink = (image:ArrayBuffer,ack:()=>void,painted:()=>void) => void;
+type FrameSink = (image:Uint8Array<ArrayBuffer>,ack:()=>void,painted:()=>void) => void;
 const disconnected = () => Error(tr(documentLocale(), "工作台连接中断，请检查操作结果"));
 
 export class WorkbenchConnection {
@@ -85,7 +85,7 @@ export class WorkbenchConnection {
               this.painted=generation;
               clearTimeout(warning); warning=0; delay=400; connectionStatus("");
             };
-            this.view?.receive(e.data.slice(4), acknowledge, painted);
+            this.view?.receive(new Uint8Array(e.data,4), acknowledge, painted);
             return;
           }
           const m = JSON.parse(e.data);

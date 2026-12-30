@@ -28,6 +28,9 @@ test("desktop bitmap copies a viewport-sized CrossDesk frame without a second pi
   const bitmap = desktopBitmap({width:2,height:1,frame:1,pixels,generation:"display"},2,1);
   expect(bitmap.byteLength).toBe(54 + pixels.byteLength);
   expect([...bitmap.slice(54)]).toEqual([...pixels]);
+  const packet = desktopBitmap({width:2,height:1,frame:1,pixels,generation:"display"},2,1,0x11223344);
+  expect([...packet.subarray(0,4)]).toEqual([17,34,51,68]);
+  expect(packet.slice(4)).toEqual(bitmap);
 });
 
 test("dynamic library loader fails closed when the ABI artifact is missing", async () => {

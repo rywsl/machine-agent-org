@@ -1,6 +1,7 @@
 import { tr } from "../translations";
 import { documentLocale } from "../locale";
 import { api } from "../api";
+import { decodeDesktopBitmap, desktopFrameEncoding } from "../../../backend/src/desktop-frame";
 import type { WebVerificationProgress } from "../../../backend/src/browser-authorization-status";
 
 export type DesktopDisplay = {key:string; label:string; kind?:"physical"|"virtual"|string; width?:number; height?:number; excluded:boolean; previewUrl?:string};
@@ -29,7 +30,7 @@ export type BrowserDialog = {id:string;type:"alert"|"confirm"|"prompt"|"beforeun
 export type BrowserCapabilities = {protocol:string;cdp:boolean;script:boolean;targets:boolean;fileUpload:boolean;fileDownload:boolean;clipboard:boolean;permissions:boolean;input:string[]};
 export type ControlOffer = { path:string; generation:number; owner?:string; challenge:string; dialog?:string };
 export type Snapshot = {status:Status; workspace?:{tabs:Tab[]; defaultAccountId:string}; workspacePending?:boolean; desktopPending?:boolean; location?:Location;dialog?:BrowserDialog;capabilities?:BrowserCapabilities;events?:Array<Record<string,unknown>>;viewRevision?:number};
-type View = {account:string;tab:string;width:number;height:number;scale:number};
+type View = {account:string;tab:string;width:number;height:number;scale:number;desktopEncoding?:string};
 type FrameSink = (image:Uint8Array<ArrayBuffer>,ack:()=>void,painted:()=>void) => void;
 const disconnected = () => Error(tr(documentLocale(), "工作台连接中断，请检查操作结果"));
 
@@ -41,6 +42,7 @@ export class WorkbenchConnection {
   private scoped = false;
   private synchronized = false;
   private painted = -1;
+  private desktopBaseline?:Uint8Array;
   private id = 0;
   private pending = new Map<number,{resolve:(data:any)=>void;reject:(error:Error)=>void}>();
   epoch = 0;
@@ -86,7 +88,12 @@ export class WorkbenchConnection {
               this.painted=generation;
               clearTimeout(warning); warning=0; delay=400; connectionStatus("");
             };
-            this.view?.receive(new Uint8Array(e.data,4), acknowledge, painted);
+            const bytes = new Uint8Array(e.data,4);
+            if (this.view?.params.desktopEncoding === desktopFrameEncoding) {
+              if (!decodeDesktopBitmap(bytes,this.desktopBaseline)) return ws.close(4002,"invalid desktop delta");
+              this.desktopBaseline=bytes;
+            }
+            this.view?.receive(bytes, acknowledge, painted);
             return;
           }
           const m = JSON.parse(e.data);
@@ -133,6 +140,7 @@ export class WorkbenchConnection {
     return () => { active=false; clearTimeout(timer); clearTimeout(warning); this.disconnect(); };
   }
   private disconnect() {
+    this.desktopBaseline=undefined;
     this.epoch++;
     this.onControl?.();
     this.synchronized=false;
@@ -157,6 +165,7 @@ export class WorkbenchConnection {
     });
   };
   private subscribe() {
+    this.desktopBaseline=undefined;
     this.generation++;
     if (!this.preserveControlOnViewChange?.()) this.onControl?.();
     this.painted=-1;

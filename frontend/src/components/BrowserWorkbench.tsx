@@ -5,6 +5,7 @@ import { createContext, useCallback, useContext, useEffect, useRef, useState, ty
 import { WorkbenchConnection, browserTabTitle, verificationLabel, type ControlOffer, type BrowserDialog, type Snapshot, type Tab, type Status, type DesktopDisplay } from "./workbench-connection";
 import { api, ApiError } from "../api";
 import { bindDesktopEvents } from "./desktop-events";
+import { desktopFrameEncoding } from "../../../backend/src/desktop-frame";
 import { chromeFramePoint, displayChromeFrame, fitChromeFrame } from "./chrome-projection";
 import { AskForemanButton } from "./ReferenceChipBar";
 import type { ContextReference } from "../types";
@@ -504,7 +505,8 @@ function BrowserViewport({path,act,onError,link,tab,controlled}:{path:string;act
       painter?.close();
       if (!next) { setConnected(false); link.hide(); return; }
       painter=displayChromeFrame(image.current!,width,height,()=>setConnected(true),onError);
-      link.display({account:tab.accountId,tab:tab.id,width,height,scale},painter.receive);
+      link.display({account:tab.accountId,tab:tab.id,width,height,scale,
+        ...(tab.desktop && {desktopEncoding:desktopFrameEncoding})},painter.receive);
     };
     const resize=new ResizeObserver(connect);
     resize.observe(box);

@@ -92,6 +92,8 @@
 - 实现：`frontend/src/components/workbench-connection.ts#WorkbenchConnection`
 - 实现：`frontend/src/components/chrome-projection.ts#displayChromeFrame`
 - 实现：`frontend/src/components/desktop-events.ts#bindDesktopEvents`
+- 实现：`backend/src/desktop-frame.ts#encodeDesktopPacket`
+- 实现：`backend/src/desktop-frame.ts#decodeDesktopBitmap`
 - 实现：`backend/src/browser-authorization.ts#BrowserAuthorizations`
 - 实现：`backend/src/browser-session-health.ts#browserHealthSchema`
 - 实现：`backend/src/browser-session-health.ts#browserHealthOperation`
@@ -276,6 +278,8 @@ Machine 监管器按固定周期巡检配置任务和统一运行生命周期的
 
 本机宿主接入注册回执时必须把 `deviceId`、`authToken` 和心跳 API 地址交给 `CrossDeskDeviceLease`。令牌只保存在宿主进程内存中。`LocalDesktop` 启动并完成首帧后先发送一次心跳，首个心跳失败会阻止桌面进入 `ready` 并进入 `degrade`。启用期间默认每 10 秒续租一次，后续心跳失败会立即通知 Machine 监管器并把运行生命周期降为 `degraded`，同时保留租约客户端在下一次脉冲重试，避免在未知设备状态下继续把运行时报告为 `ready`。恢复心跳不会自行把已降级生命周期提升回 `ready`，必须由监管器按当前配置和新代次重新启动并确认。设备被撤销时停止续租并关闭本机桌面。桌面停用、进程关闭或更换回执时清理计时器。未提供注册回执时不启动心跳客户端，保持本机兼容模式。
 
+桌面投影可以协商 `bmp-xor-v1`。每个订阅的首帧、尺寸变更和每两秒一次的刷新使用完整位图。其余画面可与上一张已确认的位图逐像素异或，再通过 WebSocket 压缩发送。接收端必须在确认和丢弃过时绘制任务前完整复原像素。切页和断线立即清空基准帧。未协商此编码的客户端继续使用完整位图。
+
 管理员更新显示器排除表时，MAO 只接受本机 Host 已发布的 display key 和当前清单 revision。缺少本机登记、display key 不存在、显示器已移除、排除表 revision 过期或该登记指向远端时拒绝请求。工作台观看桌面时使用 `selectTab(account, tab)` 路由画面和控制，切换标签不会改变排除表。显示器预览不会取得输入权，MCU 只有在目标 surface 当前未排除且授权代次有效时才能附加。
 
 ### 5.3 本机浏览器
@@ -427,6 +431,7 @@ Web 回归由 `frontend/tests/browser-workbench.test.tsx` 中的 `desktop canvas
 - 验收：`backend/tests/managed-browser.test.ts#user-created about:blank tabs can navigate without a human lease`
 - 验收：`backend/tests/managed-browser.test.ts#desktop topology snapshots remain marked pending while a surface is being attached`
 - 验收：`backend/tests/managed-browser.test.ts#desktop projection waits for acknowledgement and skips unchanged native callbacks`
+- 验收：`backend/tests/managed-browser.test.ts#desktop deltas restore exact pixels and reset on resize or generation change`
 - 验收：`backend/tests/managed-browser.test.ts#desktop projection retries a transient first-frame failure without reconnecting the workspace`
 - 验收：`backend/tests/browser-authorization.test.ts#desktop displays default to excluded and can be listed from the workbench`
 - 验收：`backend/tests/browser-authorization.test.ts#desktop display previews are bounded and read-only`

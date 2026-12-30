@@ -5,6 +5,8 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } f
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { deflateRawSync } from "node:zlib";
+import { desktopFrameEncoding, encodeDesktopPacket, decodeDesktopBitmap } from "../src/desktop-frame";
+import { desktopBitmap } from "../src/crossdesk-local";
 import { installChrome, chromeArchiveUrl, chromeDownloadBase, domesticChromeDownloadBase, officialChromeDownloadBase } from "../src/chrome-install";
 import { createZip, updateZipCrc } from "../src/zip";
 import { operatorPrintChrome, printOperatorHtml } from "../src/operator-print";
@@ -808,6 +810,29 @@ test("stale desktop projection never falls through to a browser account and reco
   }
 });
 
+test("desktop deltas restore exact pixels and reset on resize or generation change", () => {
+  const make = (width:number,height:number,seed:number,generation=4) => desktopBitmap({
+    width,height,frame:1,generation:"vdd",pixels:Uint8Array.from({length:width*height*4},(_,i)=>(i*17+seed)&255),
+  },width,height,generation);
+  let prior:Uint8Array|undefined, decoded:Uint8Array|undefined;
+  for (let i=0;i<7;i++) {
+    const next = make(13,7,i);
+    const packet = encodeDesktopPacket(next,prior).slice();
+    expect(packet[4]).toBe(i===0 ? 66 : 88);
+    if (i) expect(decodeDesktopBitmap(packet.subarray(4))).toBe(false);
+    expect(decodeDesktopBitmap(packet.subarray(4),decoded)).toBe(true);
+    expect(packet).toEqual(next);
+    decoded = packet.subarray(4);
+    prior = next;
+  }
+  const resized = make(7,13,1);
+  expect(encodeDesktopPacket(resized,prior)).toBe(resized);
+  const changed = make(13,7,2,5);
+  expect(encodeDesktopPacket(changed,prior)).toBe(changed);
+  const next = make(13,7,3);
+  expect(decodeDesktopBitmap(encodeDesktopPacket(next,prior).subarray(4),resized.subarray(4))).toBe(false);
+});
+
 test("desktop projection waits for acknowledgement and skips unchanged native callbacks", async () => {
   const clock = new FakeClock();
   let sequence = 7, captures = 0;
@@ -820,12 +845,12 @@ test("desktop projection waits for acknowledgement and skips unchanged native ca
   const chrome = {status:()=>({enabled:false,state:"disabled"})} as ManagedBrowser;
   const viewer = new WorkbenchViewer(chrome,{} as BrowserAuthorizations,async()=>Response.json({}),()=>{},clock,()=>true,undefined,desktop);
   const packets:Uint8Array[] = [];
-  viewer.open({data:{viewer},send(value,compressed){if(typeof value!=="string"){expect(compressed).toBe(true);packets.push(value);}return 1;},
+  viewer.open({data:{viewer},send(value,compressed){if(typeof value!=="string"){expect(compressed).toBe(true);packets.push(value.slice());}return 1;},
     close(){},getBufferedAmount:()=>0});
   const send = (message:unknown) => viewer.receive(JSON.stringify(message));
   try {
     send({type:"watch",workspace:true});
-    send({type:"view",account:tab.accountId,tab:tab.id,generation:10,width:640,height:480,scale:1});
+    send({type:"view",account:tab.accountId,tab:tab.id,generation:10,width:640,height:480,scale:1,desktopEncoding:desktopFrameEncoding});
     await pause(45);
     expect(packets).toHaveLength(1);
     expect(captures).toBe(1);
@@ -839,6 +864,10 @@ test("desktop projection waits for acknowledgement and skips unchanged native ca
     sequence++;
     await pause(45);
     expect(packets).toHaveLength(2);
+    expect(packets[0]![4]).toBe(66);
+    expect(packets[1]![4]).toBe(88);
+    expect(decodeDesktopBitmap(packets[1]!.subarray(4), packets[0]!.subarray(4))).toBe(true);
+    expect(packets[1]).toEqual(packets[0]);
     send({type:"hide"});
     expect(new DataView(packets[1]!.buffer).getUint32(0)).toBe(10);
   } finally {viewer.close();}

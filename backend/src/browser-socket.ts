@@ -1,5 +1,6 @@
 import { desktopAccountId, desktopBitmap, type DesktopControl, type DesktopFrameSize } from "./crossdesk-local";
 import { BrowserControl, controlPath } from "./browser-control";
+import { desktopFrameEncoding, encodeDesktopPacket } from "./desktop-frame";
 import { randomUuid, type Clock } from "./legacy/foundation";
 import type { ManagedBrowser } from "./managed-browser";
 import type { BrowserAuthorizations, BrowserAuthorizationStatus } from "./browser-authorization";
@@ -24,7 +25,7 @@ const controlCommand = /^\/accounts\/([\w.:%-]+)\/tabs(?:\/([\w.:%-]+))?\/(takeo
 const settingsCommand = /^\/(settings|retry|authorizations\/[\w.:%-]+\/code)$/;
 type Command = (path: string, data: unknown, current?: () => Promise<boolean>, owner?: string) => Promise<Response>;
 type ReadAuthorization = () => Promise<BrowserAuthorizationStatus | undefined>;
-type Viewport = {width:number;height:number;scale:number};
+type Viewport = {width:number;height:number;scale:number;desktopDelta?:boolean};
 /** Projection cadence follows the same control boundary as desktop input.
  * Watching stays cheap, while a human desktop takeover is delivered at the
  * interactive 60 FPS ceiling. */
@@ -359,7 +360,9 @@ export class WorkbenchViewer {
       const controller = this.projection = new AbortController();
       this.view = {account:m.account, tab:m.tab};
       const scale = Math.min(3, Math.max(1,m.scale), Math.sqrt(16777216 / (m.width*m.height)));
-      void this.project(m.account, m.tab, {width:m.width,height:m.height,scale}, m.generation, controller).catch(() => {
+      const viewport:Viewport = {width:m.width,height:m.height,scale};
+      if (!this.scope && m.desktopEncoding === desktopFrameEncoding && this.desktop?.matches(m.account,m.tab)) viewport.desktopDelta=true;
+      void this.project(m.account, m.tab, viewport, m.generation, controller).catch(() => {
         if (!controller.signal.aborted) this.socket?.close(1011,"projection unavailable");
       });
       return;
@@ -574,6 +577,7 @@ export class WorkbenchViewer {
       // so neither capture time nor a full polling tick is added to each frame.
       let due = this.clock.monotonic();
       let lastDelivery = -Infinity, lastSource:number|undefined;
+      let baseline:Uint8Array|undefined, keyframeAt = -Infinity;
       while (!controller.signal.aborted && surface.matches(account,tab)) {
         if (this.inFlight) {
           await new Promise<void>(resolve => { this.resumeDesktop=resolve; });
@@ -611,7 +615,11 @@ export class WorkbenchViewer {
         const changed = image.sourceSequence === undefined || image.sourceSequence !== lastSource;
         const deliver = changed || ready-lastDelivery >= 1;
         if (deliver) {
-          this.writeFrame(ws,desktopBitmap(image,size.width,size.height,generation));
+          const packet = desktopBitmap(image,size.width,size.height,generation);
+          const output = viewport.desktopDelta && ready-keyframeAt < 2 ? encodeDesktopPacket(packet,baseline) : packet;
+          if (output === packet) keyframeAt = ready;
+          baseline = viewport.desktopDelta ? packet : undefined;
+          this.writeFrame(ws,output);
           lastDelivery = ready;
         }
         lastSource = image.sourceSequence;

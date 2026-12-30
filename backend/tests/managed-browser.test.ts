@@ -557,6 +557,51 @@ test("desktop takeover keeps its lease while creating a normal browser tab", asy
   }
 });
 
+test("stale desktop projection never falls through to a browser account and recovers after re-enable", async () => {
+  const clock = new FakeClock();
+  const desktopTab = { accountId: "::mao-desktop", id: "surface-one", title: "Virtual display", url: "mao://desktop/surface-one", desktop: true } as const;
+  let available = false;
+  let browserOpenCalls = 0;
+  let closed = false;
+  const desktop = {
+    onChange() {},
+    status: () => available ? "watch" : "off",
+    tab: () => available ? desktopTab : undefined,
+    tabs: () => available ? [desktopTab] : [],
+    matches: (account: string, tab: string) => available && account === desktopTab.accountId && tab === desktopTab.id,
+    controlStatus: () => "free",
+    frame: async () => ({ width: 2, height: 2, frame: 1, pixels: new Uint8Array(16), generation: desktopTab.id }),
+    checkHumanControl() {},
+  } as any;
+  const chrome = {
+    status: () => ({ enabled: true, state: "ready" }),
+    openTab: () => { browserOpenCalls++; throw Error("stale desktop must not open a browser tab"); },
+    workspaceTabs: async () => ({ tabs: [{ id: "browser-one", accountId: "account-one", url: "about:blank" }], defaultAccountId: "account-one" }),
+  } as unknown as ManagedBrowser;
+  const wire: Array<string | Uint8Array> = [];
+  const viewer = new WorkbenchViewer(chrome, {} as BrowserAuthorizations, async () => Response.json({}), () => {}, clock, () => true, undefined, desktop);
+  viewer.open({ data: { viewer }, send(value) { wire.push(value); return 1; }, close() { closed = true; }, getBufferedAmount: () => 0 });
+  try {
+    viewer.receive(JSON.stringify({ type: "watch", workspace: true }));
+    await pause(10);
+    viewer.receive(JSON.stringify({ type: "view", account: desktopTab.accountId, tab: desktopTab.id, generation: 1, width: 640, height: 480, scale: 1 }));
+    await pause(20);
+    expect(browserOpenCalls).toBe(0);
+    expect(closed).toBe(false);
+
+    available = true;
+    viewer.refresh();
+    await pause(10);
+    viewer.receive(JSON.stringify({ type: "view", account: desktopTab.accountId, tab: desktopTab.id, generation: 2, width: 640, height: 480, scale: 1 }));
+    await pause(30);
+    expect(browserOpenCalls).toBe(0);
+    expect(closed).toBe(false);
+    expect(wire.some(value => value instanceof Uint8Array)).toBe(true);
+  } finally {
+    viewer.close();
+  }
+});
+
 test("scoped authorization preview survives an unbounded web deadline and fences input and revocation", async () => {
   let active = true;
   const clock = new FakeClock();

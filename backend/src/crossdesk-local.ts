@@ -7,7 +7,7 @@ import { CrossDeskApplicationCatalog } from "./crossdesk-application-catalog";
 import type { Action, Obj, Provider } from "./capabilities/common";
 
 const unavailable = () => new FactoryError("CROSSDESK_UNAVAILABLE", "此桌面连接已失效或未获授权");
-const accountId = "::mao-desktop";
+export const desktopAccountId = "::mao-desktop";
 export function desktopPlatformTitle(platform = process.platform) {
   return platform === "darwin" ? "macOS" : platform === "linux" ? "Linux" : platform === "win32" ? "Windows" : platform;
 }
@@ -525,13 +525,13 @@ export class LocalDesktop {
   status() { return this.mode; }
   tab():DesktopTab|undefined {
     return this.generation && this.displayKey && (this.mode === "watch" || this.mode === "paused")
-      ? {accountId,id:this.generation,title:this.displayLabel || desktopPlatformTitle(),
+      ? {accountId:desktopAccountId,id:this.generation,title:this.displayLabel || desktopPlatformTitle(),
         // This is a MAO-local address used only to keep desktop surfaces
         // visually consistent with ordinary browser tabs. It is never sent
         // to a browser or treated as a navigable external URL.
         url:`mao://desktop/${encodeURIComponent(this.displayKey)}`,desktop:true} : undefined;
   }
-  matches(account:string,tab:string) { return account === accountId && this.tab()?.id === tab; }
+  matches(account:string,tab:string) { return account === desktopAccountId && this.tab()?.id === tab; }
   controlStatus(_account?:string,_tab?:string) { return this.token ? "human" : this.agent ? "agent" : this.mode === "paused" ? "paused" : "free"; }
 
   enable() {

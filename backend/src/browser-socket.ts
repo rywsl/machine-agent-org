@@ -1,4 +1,4 @@
-import { desktopBitmap, type DesktopControl } from "./crossdesk-local";
+import { desktopAccountId, desktopBitmap, type DesktopControl } from "./crossdesk-local";
 import { BrowserControl, controlPath } from "./browser-control";
 import { randomUuid, type Clock } from "./legacy/foundation";
 import type { ManagedBrowser } from "./managed-browser";
@@ -499,6 +499,13 @@ export class WorkbenchViewer {
       }
       return;
     }
+    // A desktop tab can outlive a short Host restart in the browser UI. Never
+    // route that opaque MAO-local surface to ManagedBrowser. The account is
+    // not a real browser account, so doing so would close the socket with
+    // "browser account not found" and strand the whole workbench in reconnect.
+    // The next desktop inventory snapshot removes the stale tab, and a later
+    // user selection can attach to the new surface generation.
+    if (!this.scope && account === desktopAccountId) return;
     if (this.scope) {
       if (!await this.scope.current()) return this.close(true);
       const permitted = (await this.scope.tabs()).find(candidate => candidate.id === tab);

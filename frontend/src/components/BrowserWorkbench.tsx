@@ -588,7 +588,8 @@ function BrowserViewport({path,act,onError,onDesktopNotice,link,tab,controlled,z
       key=next;
       painter?.close();
       if (!next) { setConnected(false); link.hide(); return; }
-      painter=displayChromeFrame(image.current!,width,height,()=>setConnected(true),onError,()=>currentZoom.current);
+      painter=displayChromeFrame(image.current!,width,height,()=>setConnected(true),onError,
+        tab.desktop ? ()=>currentZoom.current : undefined);
       link.display(workbenchProjectionView(tab,width,height,scale),painter.receive);
     };
     const resize=new ResizeObserver(connect);

@@ -364,6 +364,53 @@ test("desktop painter preserves incoming pixels and uses the current zoom across
   }
 });
 
+test("desktop draws raw BGRX without detaching its baseline and falls back on unsupported browsers", async () => {
+  const globals = ["VideoFrame","createImageBitmap"] as const;
+  const initial = globals.map(name=>Object.getOwnPropertyDescriptor(globalThis,name));
+  const packed = new Uint8Array(4+54+8);
+  const bytes = packed.subarray(4);
+  const header = new DataView(bytes.buffer,bytes.byteOffset);
+  bytes.set([66,77]);
+  for (const [offset,value] of [[2,62],[10,54],[14,40],[18,2],[22,-1],[34,8]]) header.setInt32(offset,value,true);
+  header.setUint16(26,1,true);
+  header.setUint16(28,32,true);
+  bytes.set([3,2,1,0,7,6,5,255],54);
+  const bitmap = bytes.slice();
+  const calls:string[]=[];
+  let reject=false;
+  class FakeVideoFrame {
+    displayWidth = 2;
+    displayHeight = 1;
+    constructor(data:Uint8Array,meta:VideoFrameBufferInit) {
+      calls.push(meta.format);
+      expect(data).toEqual(bitmap.subarray(54));
+      expect([meta.codedWidth,meta.codedHeight,meta.transfer]).toEqual([2,1,undefined]);
+      if (reject) throw Error("unsupported");
+    }
+    close() { calls.push("close"); }
+  }
+  const canvas={width:1,height:1,style:{},getContext:()=>({drawImage(){calls.push("draw");}})} as unknown as HTMLCanvasElement;
+  Object.defineProperty(globalThis,"VideoFrame",{configurable:true,value:FakeVideoFrame});
+  Object.defineProperty(globalThis,"createImageBitmap",{configurable:true,value:async()=>{
+    calls.push("decode");
+    return {width:2,height:1,close(){calls.push("close");}};
+  }});
+  try {
+    for (const desktop of [true,false,true]) {
+      const painter=displayChromeFrame(canvas,800,400,()=>{},()=>{throw Error("paint failed");},desktop?()=>"fit":undefined);
+      await new Promise<void>(painted=>painter.receive(bytes,()=>calls.push("ack"),painted));
+      painter.close();
+      expect(bytes).toEqual(bitmap);
+      expect([canvas.width,canvas.height]).toEqual([2,1]);
+      reject=true;
+    }
+    expect(calls).toEqual(["ack","BGRX","draw","close","ack","decode","draw","close",
+      "ack","BGRX","decode","draw","close"]);
+  } finally {
+    globals.forEach((name,i)=>{ const old=initial[i]; if (old) Object.defineProperty(globalThis,name,old); else Reflect.deleteProperty(globalThis,name); });
+  }
+});
+
 test("only the desktop toolbar offers localized fit and fixed zoom levels", () => {
   const render=(locale:"en-US"|"zh-CN",zoom:"fit"|125)=>renderToStaticMarkup(
     <LocaleContext.Provider value={locale}><DesktopZoomControl zoom={zoom} onZoom={()=>{}}/></LocaleContext.Provider>);

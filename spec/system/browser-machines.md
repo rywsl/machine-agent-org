@@ -266,6 +266,8 @@ MAO 设置不替 Agent 划分应用窗口，也不使用快捷键选择窗口。
 
 人工接管的调度目标为 60 FPS，交还、暂停或租约过期后恢复较低的观看采样率。桌面采集按相邻两次采集的开始时间调度。WebSocket 在收到当前投影代次的帧确认前暂停下一次采集，发送缓冲区积压时也会等待。宿主提供 `sourceSequence` 时，同尺寸重复序号只需约每秒补发一帧，授权帧号递增不能证明画面有变化。前端仅保留最新待绘制帧，接收确认与绘制完成分开，当前代次实际绘制后才可发送输入。实际帧率受采集、传输与绘制耗时限制。
 
+前端在完成位图头校验及差分还原后，优先用 `VideoFrame` 直接绘制桌面的 BGRX 像素。绘制后释放帧对象，保留原始字节作为下一帧的差分基准。浏览器缺少此能力或拒绝该像素格式时，当前订阅使用位图解码。普通网页始终沿用原有图像解码流程。
+
 桌面标签仅在已接管且画面已连接时绑定输入。指针进入实际画面后，按画布坐标归一化转发移动、按下、松开和滚轮事件。移动按动画帧合并。多个鼠标按钮交错按下时，逐个转发画面内产生的按下和松开。从画面外按住按钮移入时，不把本地拖动带入远端。键盘事件由画面关联的输入框接收，输入法只发送已提交文本，用户粘贴只转发纯文本。指针离开或取消、窗口失焦、页面隐藏或解绑时，取消待发移动并尝试释放按住的键和鼠标按钮。禁止全局键盘监听和指针捕获，画面外的操作留给本地页面。
 
 Windows 存在虚拟屏时，观看和接管期间均阻止物理指针滑入虚拟屏。指针可自由离开 Web 投影。最后一个使用者退出时恢复原边界，其他应用已接管边界时不覆盖其设置。虚拟屏使用独立合成指针，不按投影区域裁剪或主动移动系统光标。鼠标消息发往坐标所在的目标窗口，拖动期间保持原目标。按实际命中点与当前显示器边界校验窗口，跨屏桌面和应用也可操作。首次点击前，键盘和文本发给已收到指针移动且仍在该位置的窗口。点击后，输入发给命中控件或其位于该点的焦点子控件，不转给同一窗口中的其他输入框。按键与文本发送前先发出尚未转发的指针位置。任务栏按钮支持自动化动作时，按下与松开须核对同一控件，仅执行一次。输入目标警告限本页本次连接，有效点击或键入后清除。目标失效、消息被拒或应用不响应时，禁止回退到全局输入、激活窗口或注入系统触摸。需要前台激活、原始输入或物理修饰键状态的应用可能无法操作。
@@ -430,7 +432,7 @@ Web 回归由 `frontend/tests/browser-workbench.test.tsx` 中的 `desktop canvas
 
 同一文件的 `desktop input clears only the target warning on a successful press or text` 和 `desktop input drops late replies after leaving a view or changing connection generation` 验证输入恢复、错误隔离及过期回执处理。
 
-同一文件中的 `only the desktop toolbar offers localized fit and fixed zoom levels` 和 `desktop projections request source pixels independently of viewport size and DPR` 验证桌面专属缩放和网页订阅参数。`desktop zoom fits and resizes without changing source pixels`、`desktop painter preserves incoming pixels and uses the current zoom across source resizes` 和 `scrolled desktop input uses the zoomed canvas bounds and keeps focus from scrolling` 核对画布像素、尺寸变化以及滚动后的坐标和焦点。
+同一文件中的 `only the desktop toolbar offers localized fit and fixed zoom levels` 和 `desktop projections request source pixels independently of viewport size and DPR` 验证桌面专属缩放和网页订阅参数。`desktop zoom fits and resizes without changing source pixels`、`desktop painter preserves incoming pixels and uses the current zoom across source resizes` 和 `scrolled desktop input uses the zoomed canvas bounds and keeps focus from scrolling` 核对画布像素、尺寸变化以及滚动后的坐标和焦点。`desktop draws raw BGRX without detaching its baseline and falls back on unsupported browsers` 验证原始像素绘制、差分基准保留、资源释放与兼容路径。
 
 Windows 原生菜单须在装有对应 DLL 的虚拟屏单独验收。分别悬停、点击父项，核对子菜单展开且未执行命令。单击子菜单命令并确认只执行一次。再验证同屏弹窗获得焦点后能收到按键，焦点属于其他窗口或其他显示器时不会向该窗口误投，弹窗关闭后原按键的松开事件不会落到其他控件。默认 Web 和 Bun 测试不覆盖这些原生行为。
 

@@ -24,10 +24,37 @@ export function chromeFramePoint(canvas: HTMLCanvasElement, x: number, y: number
 }
 
 export function displayChromeFrame(canvas: HTMLCanvasElement, width: number, height: number,
-  ready: () => void, onError:(error:string)=>void, zoom?:()=>DesktopZoom) {
+  ready: () => void, onError:(error:string)=>void, desktopZoom?:()=>DesktopZoom) {
   const context=canvas.getContext("2d",{alpha:false})!;
   // Keep the previous frame fitted while waiting for a new subscription.
-  fitChromeFrame(canvas, width, height, zoom?.());
+  fitChromeFrame(canvas, width, height, desktopZoom?.());
+  let direct=!!desktopZoom && typeof VideoFrame!=="undefined";
+  const draw=(source:ImageBitmap|VideoFrame,w:number,h:number)=>{
+    if (canvas.width!==w || canvas.height!==h) {
+      if (canvas.width!==w) canvas.width=w;
+      if (canvas.height!==h) canvas.height=h;
+      fitChromeFrame(canvas,canvas.parentElement?.clientWidth || width,canvas.parentElement?.clientHeight || height,desktopZoom?.());
+    }
+    context.drawImage(source,0,0);
+  };
+  // The desktop receiver has already validated and reconstructed a top-down
+  // 32-bit BMP. Keep its backing store for the next XOR instead of transferring it.
+  const drawDesktop=(bytes:Uint8Array<ArrayBuffer>)=>{
+    if (!direct || bytes.length<58 || bytes[0]!==66 || bytes[1]!==77) return false;
+    const header=new DataView(bytes.buffer,bytes.byteOffset,54);
+    const w=header.getInt32(18,true),h=-header.getInt32(22,true);
+    if (w<=0 || h<=0 || bytes.length!==54+w*h*4) return false;
+    let video:VideoFrame|undefined;
+    try {
+      video=new VideoFrame(bytes.subarray(54),{format:"BGRX",codedWidth:w,codedHeight:h,timestamp:0});
+      draw(video,w,h);
+      return true;
+    } catch {
+      // Some WebCodecs implementations expose VideoFrame without BGRX support.
+      direct=false;
+      return false;
+    } finally { video?.close(); }
+  };
   let latest: {bytes:Uint8Array<ArrayBuffer>; painted:()=>void} | undefined;
   let busy=false, closed=false;
   const paint=async () => {
@@ -36,18 +63,15 @@ export function displayChromeFrame(canvas: HTMLCanvasElement, width: number, hei
       while (!closed && latest) {
         const frame=latest;
         latest=undefined;
-        const bitmap=await createImageBitmap(new Blob([frame.bytes]));
-        try {
-          if (closed) return;
-          if (canvas.width !== bitmap.width || canvas.height !== bitmap.height) {
-            if (canvas.width !== bitmap.width) canvas.width=bitmap.width;
-            if (canvas.height !== bitmap.height) canvas.height=bitmap.height;
-            fitChromeFrame(canvas, canvas.parentElement?.clientWidth || width, canvas.parentElement?.clientHeight || height, zoom?.());
-          }
-          context.drawImage(bitmap,0,0);
-          ready();
-          frame.painted();
-        } finally { bitmap.close(); }
+        if (!drawDesktop(frame.bytes)) {
+          const bitmap=await createImageBitmap(new Blob([frame.bytes]));
+          try {
+            if (closed) return;
+            draw(bitmap,bitmap.width,bitmap.height);
+          } finally { bitmap.close(); }
+        }
+        ready();
+        frame.painted();
       }
     } finally { busy=false; }
   };

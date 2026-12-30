@@ -130,7 +130,18 @@ export class BrowserControl {
       this.pause();
       return true;
     }
-    if (tab) await this.source(writer.target).finishControl(account, tab, writer.token, action, current);
+    try {
+      if (tab) await this.source(writer.target).finishControl(account, tab, writer.token, action, current);
+    } catch (error) {
+      // CrossDesk fences the local human token before attempting the optional
+      // post-handback frame. Do not retain a BrowserControl writer that the
+      // source can no longer renew or finish.
+      if (action === "handback" && this.writer === writer) {
+        try { this.source(writer.target).checkHumanControl?.(account, tab!, writer.token); }
+        catch { this.writer = undefined; this.arm(); }
+      }
+      throw error;
+    }
     if (action === "handback" && this.writer === writer) {
       if (!tab) this.releaseWorkspace();
       this.writer = undefined;

@@ -820,11 +820,21 @@ export class LocalDesktop {
       if (!this.matches(account,tab) || this.token!==token) throw unavailable();
       clearInterval(this.pulse);
       this.token = undefined;
-      await this.send("pause");
       this.mode = "paused";
-      if (mode === "handback" && current && await current()) {
-        await this.read();
-        if (await current()) { this.authority++; this.mode = "watch"; }
+      await this.send("pause");
+      this.last = undefined;
+      if (mode === "handback") {
+        // The human lease is already fenced by the successful pause. A cold
+        // capture or a transient frame read must not turn that completed
+        // handback into a stale browser lease. The next Agent read can warm
+        // the capture path again and establish its own fresh frame.
+        this.authority++;
+        this.mode = "watch";
+        try {
+          if (current && await current()) await this.read();
+        } catch {
+          this.last = undefined;
+        }
       }
       this.changed();
     });

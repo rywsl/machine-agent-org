@@ -51,7 +51,18 @@ test("virtual display failures accept direct Host diagnostics", () => {
 test("Agent-created browser tabs keep the user close control disabled", () => {
   const source = readFileSync(join(import.meta.dir, "../src/components/BrowserWorkbench.tsx"), "utf8");
   expect(source).toContain('t.createdBy === "agent"');
-  expect(source).toContain('disabled={!controlled || activePath!==path || t.createdBy === "agent"}');
+  expect(source).toContain('disabled={( !controlled && !canCloseBlank(t,path)) || activePath!==path || t.createdBy === "agent"}'.replace("( ","("));
+});
+
+test("user-created about:blank tabs can close without takeover", () => {
+  const source = readFileSync(join(import.meta.dir, "../src/components/BrowserWorkbench.tsx"), "utf8");
+  const socket = readFileSync(join(import.meta.dir, "../../backend/src/browser-socket.ts"), "utf8");
+  const workbench = readFileSync(join(import.meta.dir, "../../backend/src/browser-workbench.ts"), "utf8");
+  expect(source).toContain('const closeBlank=async(tab:Tab)=>');
+  expect(source).toContain('const canCloseBlank=(tab:Tab,path:string) => !authorizationId && !tab.desktop && tab.url === "about:blank"');
+  expect(source).toContain('link.command(path+"/close",{},link.displayGeneration)');
+  expect(socket).toContain('operation === "close" && !scope && tab && typeof m.body?.token !== "string"');
+  expect(workbench).toContain('target.url !== "about:blank" || target.createdBy === "agent"');
 });
 
 test("Machine browse no longer embeds the global Operator activity panel", () => {

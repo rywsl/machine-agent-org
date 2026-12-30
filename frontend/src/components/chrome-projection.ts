@@ -8,7 +8,7 @@ export function fitChromeFrame(canvas: HTMLCanvasElement, width: number, height:
   canvas.style.height = `${canvas.height * scale}px`;
 }
 
-export function chromeFramePoint(canvas: HTMLCanvasElement, x: number, y: number) {
+export function chromeFramePoint(canvas: HTMLCanvasElement, x: number, y: number): {normalized:true;x:number;y:number} | undefined {
   const box = canvas.getBoundingClientRect();
   if (!box.width || !box.height) return;
   // A captured drag can end in the margin. Release it at the nearest page edge.

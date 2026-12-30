@@ -500,6 +500,36 @@ test("workbench socket publishes its initial status before a slow workspace quer
   }
 });
 
+test("user-created about:blank tabs can close without a human lease", async () => {
+  const clock = new FakeClock();
+  const messages: Array<string | Uint8Array> = [];
+  const tabs = [{id:"blank",accountId:"account-one",url:"about:blank",createdBy:"human" as const}];
+  const chrome = {
+    status: () => ({enabled:true,state:"ready"}),
+    workspaceTabs: async () => ({tabs,defaultAccountId:"account-one"}),
+    tabs: async () => tabs,
+  } as unknown as ManagedBrowser;
+  const calls: Array<{path:string;body:unknown;guarded:boolean}> = [];
+  const viewer = new WorkbenchViewer(chrome,{} as BrowserAuthorizations,async(path,body,guard) => {
+    calls.push({path,body,guarded:!!guard && await guard()});
+    tabs.splice(0,1);
+    return Response.json({closed:true});
+  },()=>{},clock,()=>true);
+  viewer.open({data:{viewer},send(message){messages.push(message);return 1;},close(){},getBufferedAmount:()=>0});
+  try {
+    viewer.receive(JSON.stringify({type:"watch",workspace:true}));
+    await pause(5);
+    viewer.receive(JSON.stringify({type:"command",id:1,generation:0,path:"/accounts/account-one/tabs/blank/close",body:{}}));
+    await pause(5);
+    const result = messages.map(value => typeof value === "string" ? JSON.parse(value) : undefined)
+      .find(value => value?.type === "result" && value.id === 1);
+    expect(result).toMatchObject({ok:true,result:{closed:true}});
+    expect(calls).toEqual([{path:"/accounts/account-one/tabs/blank/close",body:{},guarded:true}]);
+  } finally {
+    viewer.close();
+  }
+});
+
 test("desktop takeover keeps its lease while creating a normal browser tab", async () => {
   const clock = new FakeClock();
   const calls: string[] = [];

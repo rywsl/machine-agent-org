@@ -748,7 +748,13 @@ export class BrowserWorkbench {
           if (!socketGuard || !await socketGuard()) return denied();
           const b = await body();
           if (action === "close") {
-            if (typeof b.token !== "string") return denied();
+            if (typeof b.token !== "string") {
+              const tabs = await this.chrome.tabs(id);
+              const target = tabs.find(tab => tab.id === tabId);
+              if (!target || target.url !== "about:blank" || target.createdBy === "agent") return denied();
+              await this.chrome.closeTab(id,tabId);
+              return json({closed:true});
+            }
             await this.chrome.closeTab(id,tabId,b.token);
             return json({closed:true});
           }

@@ -473,6 +473,11 @@ function BrowserViewport({path,act,onError,link,tab,controlled}:{path:string;act
   const keyboard = useRef<HTMLTextAreaElement>(null);
   const image = useRef<HTMLCanvasElement>(null);
   const [connected, setConnected] = useState(false);
+  const dragging = useRef(false);
+  const dragButton = useRef<"left"|"middle"|"right">("left");
+  const lastPoint = useRef<{normalized:true;x:number;y:number} | undefined>(undefined);
+  const controlRef = useRef(controlled);
+  controlRef.current = controlled;
   useEffect(() => {
     if (blank) {
       setConnected(false);
@@ -512,21 +517,51 @@ function BrowserViewport({path,act,onError,link,tab,controlled}:{path:string;act
 
 
   const send = useCallback((input:unknown) => {
-    if (controlled) void act(path,"input",{input}).catch(error => onError(message(error)));
+    if (controlled) void act(path,"input",{input}).catch(error => {
+      if (controlRef.current) onError(message(error));
+    });
   },[path,act,controlled,onError]);
   const lastMove = useRef(0);
   const pointer = (event:PointerEvent<HTMLCanvasElement>,action:"down"|"move"|"up") => {
     if (!controlled) return;
-    if (action!=="down" && !event.currentTarget.hasPointerCapture(event.pointerId)) return;
-    if (action==="move" && (!event.buttons || performance.now()-lastMove.current<16)) return;
+    if (action==="move" && performance.now()-lastMove.current<16) return;
     const point=chromeFramePoint(event.currentTarget,event.clientX,event.clientY);
     if (!point) return;
     event.preventDefault();
-    if (action==="down") { event.currentTarget.setPointerCapture(event.pointerId); keyboard.current?.focus({preventScroll:true}); }
+    if (action==="down") {
+      dragging.current=true;
+      dragButton.current=event.button===1 ? "middle" : event.button===2 ? "right" : "left";
+      keyboard.current?.focus({preventScroll:true});
+    }
     if (action==="move") lastMove.current=performance.now();
-    send({type:"mouse",action,...point,button:["left","middle","right"][event.button] ?? "left",
+    if (action==="up") dragging.current=false;
+    lastPoint.current=point;
+    const button = event.button===1 ? "middle" : event.button===2 ? "right" : "left";
+    send({type:"mouse",action,...point,button:action==="up" ? dragButton.current : button,
       buttons:event.buttons,clickCount:event.detail||1});
   };
+  useEffect(() => {
+    const release = (event:PointerEvent | Event) => {
+      if (!dragging.current || !controlRef.current || !lastPoint.current) return;
+      dragging.current=false;
+      event.preventDefault();
+      send({type:"mouse",action:"up",...lastPoint.current,button:dragButton.current,buttons:0,clickCount:1});
+    };
+    window.addEventListener("pointerup",release);
+    window.addEventListener("pointercancel",release);
+    window.addEventListener("blur",release);
+    return () => {
+      window.removeEventListener("pointerup",release);
+      window.removeEventListener("pointercancel",release);
+      window.removeEventListener("blur",release);
+    };
+  },[send]);
+  useEffect(() => {
+    if (!controlled) {
+      dragging.current=false;
+      lastPoint.current=undefined;
+    }
+  },[controlled]);
   useEffect(() => {
     const canvas=image.current!;
     const wheel = (event:WheelEvent) => {
@@ -704,6 +739,22 @@ export function ChromeWorkbench({authorizationId,onClose,onAskForeman}:{authoriz
     }
     setWorkspace(w=>({...w,tabs:w.tabs.filter(t=>tabPath(t)!==path)}));
   };
+  const closeBlank=async(tab:Tab)=>{
+    const path=tabPath(tab);
+    await link.command(path+"/close",{},link.displayGeneration);
+    pendingTabs.current.delete(path);
+    const index=workspace.tabs.findIndex(t=>tabPath(t)===path);
+    const rest=workspace.tabs.filter(t=>tabPath(t)!==path);
+    if (activePath===path) {
+      const neighbor=rest[Math.min(index,rest.length-1)];
+      setSelected(neighbor?tabPath(neighbor):"");
+      if (!neighbor) input.current?.focus();
+    }
+    setWorkspace(w=>({...w,tabs:w.tabs.filter(t=>tabPath(t)!==path)}));
+  };
+  const canCloseBlank=(tab:Tab,path:string) => !authorizationId && !tab.desktop && tab.url === "about:blank"
+    && tab.createdBy !== "agent" && activePath === path;
+  const closeTab=(tab:Tab,path:string)=>canCloseBlank(tab,path) && !controlled ? closeBlank(tab) : close(tab);
   const guarded=(call:()=>Promise<unknown>)=>{setError("");void call().catch(e=>setError(message(e)));};
   const authorizationAction=async(action:"cancel"|"open-verification"|"confirm-login")=>{
     if (!authorizationId || requesting) return;
@@ -775,12 +826,12 @@ export function ChromeWorkbench({authorizationId,onClose,onAskForeman}:{authoriz
       <div className="browser-tabs" role="tablist" aria-label={tr(locale, "Machine页面")}>
         {workspace.tabs.map(t=>{
           const path=tabPath(t), title=t.desktop ? desktopTabTitle(t, locale) : browserTabTitle(t, Boolean(authorizationId), locale);
-          return <div className="browser-tab" data-active={activePath===path} key={path} onAuxClick={e=>{if(!t.desktop && controlled && activePath===path && !authorizationId && e.button===1){e.preventDefault();guarded(()=>close(t));}}}>
+          return <div className="browser-tab" data-active={activePath===path} key={path} onAuxClick={e=>{if(!t.desktop && (controlled || canCloseBlank(t,path)) && activePath===path && !authorizationId && e.button===1){e.preventDefault();guarded(()=>closeTab(t,path));}}}>
             <button role="tab" className="browser-tab-select" aria-selected={activePath===path} title={title} onClick={()=>setSelected(path)}
-              onKeyDown={e=>{if(!t.desktop && controlled && activePath===path && !authorizationId && e.key==="Delete"){e.preventDefault();guarded(()=>close(t));}}}><span className={t.desktop ? "browser-desktop-icon" : "browser-globe"} aria-hidden="true"/><span>{title}</span></button>
-            {!t.desktop && !authorizationId && <button className="browser-tab-close" disabled={!controlled || activePath!==path || t.createdBy === "agent"}
+              onKeyDown={e=>{if(!t.desktop && (controlled || canCloseBlank(t,path)) && activePath===path && !authorizationId && e.key==="Delete"){e.preventDefault();guarded(()=>closeTab(t,path));}}}><span className={t.desktop ? "browser-desktop-icon" : "browser-globe"} aria-hidden="true"/><span>{title}</span></button>
+            {!t.desktop && !authorizationId && <button className="browser-tab-close" disabled={(!controlled && !canCloseBlank(t,path)) || activePath!==path || t.createdBy === "agent"}
               aria-label={tr(locale, t.createdBy === "agent" ? "Agent 正在使用，用户不能关闭" : "关闭标签页") + " "+title}
-              title={tr(locale, t.createdBy === "agent" ? "Agent 正在使用，用户不能关闭" : "关闭标签页")} onClick={()=>guarded(()=>close(t))}>×</button>}
+              title={tr(locale, t.createdBy === "agent" ? "Agent 正在使用，用户不能关闭" : "关闭标签页")} onClick={()=>guarded(()=>closeTab(t,path))}>×</button>}
           </div>;
         })}
         {!authorizationId && <button className="browser-tab-add" disabled={!canCreate || !browserWorkspaceReady} aria-label={tr(locale, "新建标签页")} title={tr(locale, "新建标签页")} onClick={()=>guarded(()=>create())}>＋</button>}

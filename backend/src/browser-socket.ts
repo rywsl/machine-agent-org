@@ -393,6 +393,17 @@ export class WorkbenchViewer {
       const desktopTabs = this.desktop?.tabs?.() ?? (this.desktop?.tab() ? [this.desktop.tab()!] : []);
       const desktopLeaseHeld = !!heldLeasePath && desktopTabs.some(surface =>
         controlPath({account:surface.accountId,tab:surface.id}) === heldLeasePath);
+      // A user-created about:blank page has no projection to take over. Let
+      // its close button remove it directly while keeping all non-blank and
+      // Agent-created tabs behind the normal human lease.
+      if (operation === "close" && !scope && tab && typeof m.body?.token !== "string") {
+        const workspace = await this.chrome.workspaceTabs();
+        const target = workspace.tabs.find(item => item.id === tab && item.accountId === account);
+        if (target?.url === "about:blank" && target.createdBy !== "agent") {
+          const response = await this.command(m.path, {}, async () => true);
+          return this.send({type:"result", id:m.id, ok:response.ok, result:await response.json()});
+        }
+      }
       const current = async () => {
         if (!this.socket || !this.visible() || !this.watch?.workspace ||
             (!heldLeasePath && (m.generation !== generation || this.generation !== generation))) return false;

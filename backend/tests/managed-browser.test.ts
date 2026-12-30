@@ -576,14 +576,64 @@ test("user-created about:blank tabs can close without a human lease", async () =
   try {
     viewer.receive(JSON.stringify({type:"watch",workspace:true}));
     await pause(5);
-    viewer.receive(JSON.stringify({type:"command",id:1,generation:0,path:"/accounts/account-one/tabs/blank/close",body:{}}));
+    const close = (id:number,generation:number) => viewer.receive(JSON.stringify({
+      type:"command",id,generation,path:"/accounts/account-one/tabs/blank/close",body:{}}));
+    close(1,0);
+    await pause(5);
+    viewer.receive(JSON.stringify({type:"hide",generation:1,blank:{account:"account-one",tab:"other"}}));
+    close(2,1);
+    viewer.receive(JSON.stringify({type:"hide",generation:2,blank:{account:"account-one",tab:"blank"}}));
+    close(3,1);
+    await pause(5);
+    expect(calls).toHaveLength(0);
+    expect(messages.filter(value => typeof value === "string" && JSON.parse(value).type === "result" && !JSON.parse(value).ok)).toHaveLength(3);
+    close(4,2);
     await pause(5);
     const result = messages.map(value => typeof value === "string" ? JSON.parse(value) : undefined)
-      .find(value => value?.type === "result" && value.id === 1);
+      .find(value => value?.type === "result" && value.id === 4);
     expect(result).toMatchObject({ok:true,result:{closed:true}});
     expect(calls).toEqual([{path:"/accounts/account-one/tabs/blank/close",body:{},guarded:true}]);
   } finally {
     viewer.close();
+  }
+});
+
+test("unleased blank close checks the live target and does not start a dormant profile", async () => {
+  const root = mkdtempSync(join(tmpdir(),"mao-blank-close-"));
+  const account = "account-one";
+  const tabs = ["dormant","live","occupied","agent"].map(id => ({
+    id,url:"about:blank",createdBy:id==="agent"?"agent":"human",
+  }));
+  writeFileSync(join(root,"accounts.json"),JSON.stringify([{id:account,name:"fixture",tabs}]));
+  const browser = new ManagedBrowser({root});
+  const close = (id:string, current = async()=>true) => browser.closeTab(account,id,undefined,current);
+  const calls:string[]=[];
+  let url = "https://already-loaded.example/";
+  const running = {tabs:new Map([["live",{targetId:"one"}]]),chrome:{
+    async targets(){return [{targetId:"one",url}];},
+    async send(method:string){calls.push(method);return {success:true};},
+  }};
+  const profiles = new Map<string,Promise<typeof running>>();
+  Object.assign(browser,{profiles,profile:async()=>{throw Error("unexpected browser start");}});
+  try {
+    await browser.claim(account,"occupied",{kind:"human",id:"other"});
+    await expect(close("occupied")).rejects.toMatchObject({code:"BROWSER_TAB_BUSY"});
+    await expect(close("agent")).rejects.toMatchObject({code:"BROWSER_TAB_BUSY"});
+    await close("dormant");
+    profiles.set(account,Promise.resolve(running));
+    await expect(close("live")).rejects.toMatchObject({code:"BROWSER_TAB_BUSY"});
+    url="about:blank";
+    let checks=0;
+    await expect(close("live",async()=>++checks===1)).rejects.toMatchObject({code:"BROWSER_TAB_BUSY"});
+    expect(calls).toEqual([]);
+    await close("live");
+    expect(calls).toEqual(["Target.closeTarget"]);
+    profiles.clear();
+    expect((await browser.workspaceTabs()).tabs.map(tab=>tab.id)).toEqual(["occupied","agent"]);
+  } finally {
+    profiles.clear();
+    await browser.close();
+    rmSync(root,{recursive:true,force:true});
   }
 });
 

@@ -398,11 +398,12 @@ export class WorkbenchViewer {
       const path = controlPath({account, tab});
       if (m.path !== path + "/" + operation || (scope && (account !== scope.accountId || !tab ||
           ["navigate","close","create","target","file-download"].includes(operation)))) return this.rejectCommand(m.id);
-      // A blank tab has no frame to acknowledge. Bind the one navigation
-      // exception to its visible subscription, including across async checks.
+      // A blank tab has no frame to acknowledge. Both unleased actions
+      // must still belong to its visible subscription across async checks.
       const blank = this.blank;
       const blankNavigation = operation === "navigate" && !scope && !!tab && m.body?.token === undefined;
-      if (blankNavigation) {
+      const blankClose = operation === "close" && !scope && !!tab && m.body?.token === undefined;
+      if (blankNavigation || blankClose) {
         const selected = async () => !!this.socket && !!this.watch?.workspace && this.showWorkbench() &&
           !!blank && this.blank === blank && blank.generation === m.generation && generation === m.generation &&
           blank.account === account && blank.tab === tab && account !== desktopAccountId;
@@ -410,7 +411,7 @@ export class WorkbenchViewer {
         const workspace = await this.chrome.workspaceTabs();
         if (!workspace.tabs.some(item => item.accountId === account && item.id === tab &&
             item.url === "about:blank" && item.createdBy === "human") || !await selected()) return this.rejectCommand(m.id);
-        const response = await this.command(m.path, {url:m.body?.url}, selected);
+        const response = await this.command(m.path, blankClose ? {} : {url:m.body?.url}, selected);
         this.send({type:"result", id:m.id, ok:response.ok, result:await response.json()});
         if (response.ok) this.refresh();
         return;
@@ -430,17 +431,6 @@ export class WorkbenchViewer {
       const desktopTabs = this.desktop?.tabs?.() ?? (this.desktop?.tab() ? [this.desktop.tab()!] : []);
       const desktopLeaseHeld = !!heldLeasePath && desktopTabs.some(surface =>
         controlPath({account:surface.accountId,tab:surface.id}) === heldLeasePath);
-      // A user-created about:blank page has no projection to take over. Let
-      // its close button remove it directly while keeping all non-blank and
-      // Agent-created tabs behind the normal human lease.
-      if (operation === "close" && !scope && tab && typeof m.body?.token !== "string") {
-        const workspace = await this.chrome.workspaceTabs();
-        const target = workspace.tabs.find(item => item.id === tab && item.accountId === account);
-        if (target?.url === "about:blank" && target.createdBy !== "agent") {
-          const response = await this.command(m.path, {}, async () => true);
-          return this.send({type:"result", id:m.id, ok:response.ok, result:await response.json()});
-        }
-      }
       const current = async () => {
         if (!this.socket || !this.visible() || !this.watch?.workspace ||
             (!heldLeasePath && (m.generation !== generation || this.generation !== generation))) return false;

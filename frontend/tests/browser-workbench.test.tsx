@@ -62,8 +62,14 @@ test("user-created about:blank tabs can close without takeover", () => {
   expect(source).toContain('const closeBlank=async(tab:Tab)=>');
   expect(source).toContain('const canCloseBlank=(tab:Tab,path:string) => !authorizationId && !tab.desktop && tab.url === "about:blank"');
   expect(source).toContain('link.command(path+"/close",{},link.displayGeneration)');
-  expect(socket).toContain('operation === "close" && !scope && tab && typeof m.body?.token !== "string"');
-  expect(workbench).toContain('target.url !== "about:blank" || target.createdBy === "agent"');
+  expect(source).toContain('setSelected(current=>current===path ? (neighbor?tabPath(neighbor):"") : current)');
+  expect(socket).toContain('const blankClose = operation === "close" && !scope && !!tab && m.body?.token === undefined');
+  expect(socket).toContain('if (blankNavigation || blankClose)');
+  expect(socket).toContain('item.url === "about:blank" && item.createdBy === "human"');
+  expect(workbench).toContain('this.chrome.closeTab(id,tabId,undefined,socketGuard)');
+  const browser = readFileSync(join(import.meta.dir, "../../backend/src/managed-browser.ts"), "utf8");
+  expect(browser).toContain('slot.url !== "about:blank" || slot.createdBy !== "human"');
+  expect(browser).toContain('target && target.url !== "about:blank"');
 });
 
 test("user-created about:blank tabs accept the first address-bar navigation", () => {

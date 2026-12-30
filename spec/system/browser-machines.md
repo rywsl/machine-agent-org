@@ -154,7 +154,7 @@ Operator 根据问题和证据缺口调用 `choose(id, reason, parentId?)`，同
 | `browser.authorization.start` | 厂长可在当前普通浏览器资源申请轮次内用 `mode=web` 发起网页授权。项目、信号和绑定名必须匹配该申请 |
 | `research.browser.*`、`browser.research.*` | 分别供厂长轮次和 Operator 尝试使用，按所有者打开、观察、操作和关闭研究标签页 |
 
-浏览器工作台持久化页面的创建者归属。工作台由用户新建的页面记录为 `createdBy: "human"`，Operator、厂长和其他 Agent 创建的页面记录为 `createdBy: "agent"`。历史记录没有该字段时按用户页面兼容读取。用户取得人工租约后可以关闭自己的页面。在普通工作台中，用户新建的 `about:blank` 页可在未接管时直接关闭，或在地址栏输入网址按 Enter 发起首次导航。首次导航在标签页队列内校验目标地址、创建者、保存的 URL 和浏览器实际 URL，并排除授权页、原生交接和已有有效租约的页面。此操作不授予后续输入权。对 Agent 创建的页面，用户界面的关闭按钮保持禁用，后端即使收到人工租约关闭请求也返回 `BROWSER_TAB_USER_CLOSE_FORBIDDEN`，避免旧页面或绕过前端的请求破坏 Agent 正在使用的页面。Agent 或平台生命周期仍可使用其自身的关闭路径清理页面。桌面 APP surface 尚未复用该字段，桌面窗口关闭归属按桌面控制生命周期处理。
+浏览器工作台持久化页面的创建者归属。工作台由用户新建的页面记录为 `createdBy: "human"`，Operator、厂长和其他 Agent 创建的页面记录为 `createdBy: "agent"`。历史记录没有该字段时按用户页面兼容读取。用户取得人工租约后可以关闭自己的页面。在普通工作台中，用户新建的 `about:blank` 页可在未接管时直接关闭，或在地址栏输入网址按 Enter 发起首次导航。首次导航和直接关闭均绑定当前选中的空白页与连接代次，在标签页队列内校验创建者、保存的 URL 和已有目标的实际 URL，并排除授权页、原生交接和已有有效租约的页面。重启后仍登记的用户空白页仅在首次导航时按需恢复目标，直接关闭无需启动浏览器。关闭结果晚到时保留用户后来选中的页面。此操作不授予后续输入权。对 Agent 创建的页面，用户界面的关闭按钮保持禁用，后端即使收到人工租约关闭请求也返回 `BROWSER_TAB_USER_CLOSE_FORBIDDEN`，避免旧页面或绕过前端的请求破坏 Agent 正在使用的页面。Agent 或平台生命周期仍可使用其自身的关闭路径清理页面。桌面 APP surface 尚未复用该字段，桌面窗口关闭归属按桌面控制生命周期处理。
 
 Operator 将 `browser.research.open` 返回的 `id` 作为后续操作的 `sessionId`。仅省略 `accountId` 的匿名公开 HTTPS 会话在 `browser.research.step` 执行未指定 `frameId` 的顶层 `script` 时返回本次脚本的 `value`。平台复查公开地址、会话归属和工位领取权。脚本结果按 JSON 的 UTF-8 字节数计，默认 512 KiB，`maxBytes` 上限 4 MiB。没有返回值时省略字段，保留显式的 `null`、空串、零和布尔值。其他操作、指定账号和厂长调研仍只返回原有快照。后续观察不复用脚本值。浏览器操作事件只记录调用与状态，不附脚本和返回内容。
 
@@ -428,6 +428,8 @@ Web 回归由 `frontend/tests/browser-workbench.test.tsx` 中的 `desktop canvas
 - 验收：`backend/tests/crossdesk-library.test.ts#desktop DLL worker uses only the original JSON ABI for legacy libraries`
 - 验收：`backend/tests/browser-socket-rate.test.ts#desktop projections use the interactive cadence only during human takeover`
 - 验收：`backend/tests/managed-browser.test.ts#user-created about:blank tabs can close without a human lease`
+- 验收：`backend/tests/managed-browser.test.ts#unleased blank close checks the live target and does not start a dormant profile`
+- 验收：`backend/tests/managed-browser.test.ts#first navigation restores only a current unleased user blank tab`
 - 验收：`backend/tests/managed-browser.test.ts#user-created about:blank tabs can navigate without a human lease`
 - 验收：`backend/tests/managed-browser.test.ts#desktop topology snapshots remain marked pending while a surface is being attached`
 - 验收：`backend/tests/managed-browser.test.ts#desktop projection waits for acknowledgement and skips unchanged native callbacks`

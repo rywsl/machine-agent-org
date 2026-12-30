@@ -761,10 +761,8 @@ export class BrowserWorkbench {
           const b = await body();
           if (action === "close") {
             if (typeof b.token !== "string") {
-              const tabs = await this.chrome.tabs(id);
-              const target = tabs.find(tab => tab.id === tabId);
-              if (!target || target.url !== "about:blank" || target.createdBy === "agent") return denied();
-              await this.chrome.closeTab(id,tabId);
+              if (b.token !== undefined) return denied();
+              await this.chrome.closeTab(id,tabId,undefined,socketGuard);
               return json({closed:true});
             }
             await this.chrome.closeTab(id,tabId,b.token);

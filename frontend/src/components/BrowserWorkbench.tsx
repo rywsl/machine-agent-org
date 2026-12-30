@@ -750,31 +750,24 @@ export function ChromeWorkbench({authorizationId,onClose,onAskForeman}:{authoriz
     setSelected(tabPath(tab));
     if (url==="about:blank") input.current?.focus();
   };
-  const close=async(tab:Tab)=>{
-    const path=tabPath(tab);
-    await act(path,"close",{});
+  const removeClosedTab=(path:string)=>{
     pendingTabs.current.delete(path);
     const index=workspace.tabs.findIndex(t=>tabPath(t)===path);
     const rest=workspace.tabs.filter(t=>tabPath(t)!==path);
-    if (activePath===path) {
-      const neighbor=rest[Math.min(index,rest.length-1)];
-      setSelected(neighbor?tabPath(neighbor):"");
-      if (!neighbor) input.current?.focus();
-    }
+    const neighbor=rest[Math.min(index,rest.length-1)];
+    // A pending close can finish after the user switched back to a desktop.
+    setSelected(current=>current===path ? (neighbor?tabPath(neighbor):"") : current);
     setWorkspace(w=>({...w,tabs:w.tabs.filter(t=>tabPath(t)!==path)}));
+  };
+  const close=async(tab:Tab)=>{
+    const path=tabPath(tab);
+    await act(path,"close",{});
+    removeClosedTab(path);
   };
   const closeBlank=async(tab:Tab)=>{
     const path=tabPath(tab);
     await link.command(path+"/close",{},link.displayGeneration);
-    pendingTabs.current.delete(path);
-    const index=workspace.tabs.findIndex(t=>tabPath(t)===path);
-    const rest=workspace.tabs.filter(t=>tabPath(t)!==path);
-    if (activePath===path) {
-      const neighbor=rest[Math.min(index,rest.length-1)];
-      setSelected(neighbor?tabPath(neighbor):"");
-      if (!neighbor) input.current?.focus();
-    }
-    setWorkspace(w=>({...w,tabs:w.tabs.filter(t=>tabPath(t)!==path)}));
+    removeClosedTab(path);
   };
   const canCloseBlank=(tab:Tab,path:string) => !authorizationId && !tab.desktop && tab.url === "about:blank"
     && tab.createdBy !== "agent" && activePath === path;

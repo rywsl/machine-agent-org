@@ -510,28 +510,50 @@ export class ManagedBrowser {
     running.tabs.set(id, { targetId, ...(authorizationEntry && { unopenedAuthorization: url }) });
   }
 
-  async closeTab(accountId: string, tabId: string, token?: string): Promise<void> {
+  private checkUserBlank(account:Account, slot:TabSlot) {
+    if (!account.tabs.includes(slot)) throw tabMissing();
+    const key = this.key(account.id,slot.id);
+    this.checkProjectionAccess(account.id,slot.id);
+    if (slot.url !== "about:blank" || slot.createdBy !== "human" || this.nativeHandoffs.has(key) ||
+        (this.leases.get(key)?.expiresAt ?? 0) > this.clock.now().getTime()) throw tabBusy();
+  }
+
+  async closeTab(accountId: string, tabId: string, token?: string, blankCurrent?: () => Promise<boolean>): Promise<void> {
     const account = this.account(accountId);
+    const selected = blankCurrent && account.tabs.find(tab => tab.id === tabId);
     return this.serial(accountId, "", () => this.serial(accountId, tabId, async () => {
       const slot = account.tabs.find(tab => tab.id === tabId);
       if (!slot) throw tabMissing();
+      if (blankCurrent) {
+        if (slot !== selected || !await blankCurrent()) throw tabBusy();
+        this.checkUserBlank(account,slot);
+      }
       const lease = token !== undefined ? this.lease(accountId, tabId, token) : undefined;
       if (lease?.owner.kind === "human" && slot.createdBy === "agent") {
         throw new FactoryError("BROWSER_TAB_USER_CLOSE_FORBIDDEN", "此页面由 Agent 打开，用户不能关闭");
       }
-      const running = await this.profile(account);
-      const slotIndex = account.tabs.findIndex(tab => tab.id === tabId);
-      const live = running.tabs.get(tabId);
-      await live?.loginWatch?.close();
-      if (live && (await running.chrome.targets(tabId)).some(target => target.targetId === live.targetId)) {
+      // A saved blank tab has no target until it is navigated. Closing its
+      // registry entry must not cause a browser launch.
+      const profile = blankCurrent ? this.profiles.get(accountId) : this.profile(account);
+      const running = await profile;
+      const live = running?.tabs.get(tabId);
+      if (!blankCurrent) await live?.loginWatch?.close();
+      const target = running && live && (await running.chrome.targets(tabId)).find(item => item.targetId === live.targetId);
+      if (blankCurrent) {
+        if (!await blankCurrent() || this.profiles.get(accountId) !== profile || running?.tabs.get(tabId) !== live ||
+            live?.loginWatch || live?.unopenedAuthorization || running?.chrome.native ||
+            (target && target.url !== "about:blank")) throw tabBusy();
+        this.checkUserBlank(account,slot);
+      }
+      if (running && live && target) {
         const result = await running.chrome.send<{ success: boolean }>("Target.closeTarget", { targetId: live.targetId });
         if (!result.success) throw new FactoryError("BROWSER_TAB_CLOSE_FAILED", "标签页未能关闭");
       }
-      running.tabs.delete(tabId);
+      running?.tabs.delete(tabId);
       this.leases.delete(this.key(accountId, tabId));
       this.privateProjections.delete(this.key(accountId, tabId));
       this.nativeHandoffs.delete(this.key(accountId, tabId));
-      if (slotIndex >= 0 && this.removeTab(account, tabId)) this.save();
+      if (this.removeTab(account, tabId)) this.save();
     }));
   }
 
@@ -1169,13 +1191,7 @@ export class ManagedBrowser {
     // has a registry entry but no projection to lazily open its target.
     return this.serial(accountId, "", () => this.serial(accountId, tabId, async () => {
       const address = browserAddress(url, this.options.allowLoopback);
-      const key = this.key(accountId,tabId);
-      const checkBlank = () => {
-        if (!account.tabs.includes(slot)) throw tabMissing();
-        this.checkProjectionAccess(accountId,tabId);
-        if (slot.url !== "about:blank" || slot.createdBy !== "human" || this.nativeHandoffs.has(key) ||
-            (this.leases.get(key)?.expiresAt ?? 0) > this.clock.now().getTime()) throw tabBusy();
-      };
+      const checkBlank = () => this.checkUserBlank(account,slot);
       if (!await current()) throw tabBusy();
       checkBlank();
       const running = await this.profile(account);

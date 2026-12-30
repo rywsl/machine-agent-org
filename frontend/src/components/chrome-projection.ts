@@ -24,7 +24,7 @@ export function displayChromeFrame(canvas: HTMLCanvasElement, width: number, hei
   const context=canvas.getContext("2d",{alpha:false})!;
   // Keep the previous frame fitted while waiting for a new subscription.
   fitChromeFrame(canvas, width, height);
-  let latest: {bytes:ArrayBuffer; ack:()=>void} | undefined;
+  let latest: {bytes:ArrayBuffer; painted:()=>void} | undefined;
   let busy=false, closed=false;
   const paint=async () => {
     busy=true;
@@ -42,14 +42,20 @@ export function displayChromeFrame(canvas: HTMLCanvasElement, width: number, hei
           }
           context.drawImage(bitmap,0,0);
           ready();
-        } finally { bitmap.close(); frame.ack(); }
+          frame.painted();
+        } finally { bitmap.close(); }
       }
     } finally { busy=false; }
   };
   return {
-    receive(bytes:ArrayBuffer, ack:()=>void) {
-      latest={bytes,ack};
-      if (!busy) void paint().catch(() => { ack(); onError(tr(documentLocale(), "画面解码失败")); });
+    receive(bytes:ArrayBuffer, ack:()=>void, painted:()=>void) {
+      latest={bytes,painted};
+      // Acknowledging on enqueue keeps the transport independent from image
+      // decode and paint latency. The receiver deliberately retains only the
+      // newest frame, so a fast CrossDesk stream cannot build an unbounded
+      // queue while the browser is painting a previous frame.
+      ack();
+      if (!busy) void paint().catch(() => { onError(tr(documentLocale(), "画面解码失败")); });
     },
     close() { closed=true; latest=undefined; }
   };

@@ -234,6 +234,21 @@ export function startCrossDesk(executable:string, sessionKey = randomUuid()): Pi
   }};
 }
 
+type BitmapScaleMap = { source:number; target:number; map:Uint32Array };
+const bitmapScaleMaps = new Map<string,BitmapScaleMap>();
+function bitmapScaleMap(source:number,target:number):Uint32Array {
+  const key = `${source}/${target}`;
+  const cached = bitmapScaleMaps.get(key);
+  if (cached) return cached.map;
+  const map = new Uint32Array(target);
+  for (let index=0; index<target; index++) map[index] = Math.floor(index * source / target);
+  bitmapScaleMaps.set(key,{source,target,map});
+  // Viewport resizes can otherwise retain an unbounded number of maps. The
+  // most recent sizes are useful, while old sizes have no further value.
+  if (bitmapScaleMaps.size > 32) bitmapScaleMaps.delete(bitmapScaleMaps.keys().next().value!);
+  return map;
+}
+
 export function desktopBitmap(image:DesktopFrame, maxWidth=1920, maxHeight=1200) {
   const scale = Math.min(1, maxWidth / image.width, maxHeight / image.height);
   const width = Math.max(1, Math.floor(image.width*scale)), height = Math.max(1, Math.floor(image.height*scale));
@@ -246,9 +261,11 @@ export function desktopBitmap(image:DesktopFrame, maxWidth=1920, maxHeight=1200)
   info.setUint16(26,1,true);
   info.setUint16(28,32,true);
   const from = new DataView(image.pixels.buffer,image.pixels.byteOffset,image.pixels.byteLength);
+  const xMap = bitmapScaleMap(image.width,width);
+  const yMap = bitmapScaleMap(image.height,height);
   for (let y=0;y<height;y++) {
-    const row = Math.floor(y*image.height/height)*image.width;
-    for (let x=0;x<width;x++) info.setUint32(54+4*(y*width+x),from.getUint32((row+Math.floor(x*image.width/width))*4));
+    const row = yMap[y] * image.width;
+    for (let x=0;x<width;x++) info.setUint32(54+4*(y*width+x),from.getUint32((row+xMap[x])*4));
   }
   return bytes;
 }

@@ -29,7 +29,7 @@ export type BrowserCapabilities = {protocol:string;cdp:boolean;script:boolean;ta
 export type ControlOffer = { path:string; generation:number; owner?:string; challenge:string; dialog?:string };
 export type Snapshot = {status:Status; workspace?:{tabs:Tab[]; defaultAccountId:string}; workspacePending?:boolean; desktopPending?:boolean; location?:Location;dialog?:BrowserDialog;capabilities?:BrowserCapabilities;events?:Array<Record<string,unknown>>;viewRevision?:number};
 type View = {account:string;tab:string;width:number;height:number;scale:number};
-type FrameSink = (image:ArrayBuffer,ack:()=>void) => void;
+type FrameSink = (image:ArrayBuffer,ack:()=>void,painted:()=>void) => void;
 const disconnected = () => Error(tr(documentLocale(), "工作台连接中断，请检查操作结果"));
 
 export class WorkbenchConnection {
@@ -75,12 +75,16 @@ export class WorkbenchConnection {
           if (e.data instanceof ArrayBuffer) {
             if (e.data.byteLength <= 4 || new DataView(e.data).getUint32(0) !== this.generation) return;
             const generation = this.generation;
-            this.view?.receive(e.data.slice(4), () => {
+            const acknowledge = () => {
               if (this.socket !== ws || ws.readyState !== WebSocket.OPEN || generation !== this.generation) return;
+              ws.send(JSON.stringify({type:"ack",generation}));
+            };
+            const painted = () => {
+              if (this.socket !== ws || generation !== this.generation) return;
               this.painted=generation;
               clearTimeout(warning); warning=0; delay=400; connectionStatus("");
-              ws.send(JSON.stringify({type:"ack",generation}));
-            });
+            };
+            this.view?.receive(e.data.slice(4), acknowledge, painted);
             return;
           }
           const m = JSON.parse(e.data);

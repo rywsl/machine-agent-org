@@ -34,8 +34,8 @@ export function normalizeControlGeometry(elements: unknown, width: number, heigh
 export type CheckboxEnable={type:"enable_checkbox";box:[number,number,number,number]};
 type Reply = { status?:string; mode?:string; targetScope?:string; displayKey?:unknown; displayRevision?:unknown; displays?:unknown;
   code?:string; error?:string;
-  elements?:unknown; ok:boolean; epoch:number; writer?:string; frame?:number; format?:string; width?:number; height?:number; pixels?:string };
-export type DesktopFrame = { elements?:ControlGeometry[]; width:number; height:number; frame:number; pixels:Uint8Array; generation:string };
+  elements?:unknown; ok:boolean; epoch:number; writer?:string; frame?:number; format?:string; width?:number; height?:number; pixels?:string|Uint8Array; sourceSequence?:number };
+export type DesktopFrame = { elements?:ControlGeometry[]; width:number; height:number; frame:number; sourceSequence?:number; pixels:Uint8Array; generation:string };
 export type DesktopPreview = { width:number; height:number; pixels:Uint8Array; generation:string; displayKey:string; displayRevision:string };
 export type DesktopCommand = (op:string, args:Record<string,unknown>) => Promise<Reply>;
 export type DesktopTab = {accountId:string; id:string; title:string; url:string; desktop:true};
@@ -77,7 +77,7 @@ export type DesktopControl = {
   selectTab?(account:string,tab:string):DesktopControl;
   matches(account:string,tab:string):boolean;
   controlStatus(account?:string,tab?:string):string;
-  frame():Promise<DesktopFrame>;
+  frame(size?:DesktopFrameSize):Promise<DesktopFrame>;
   checkHumanControl(account:string,tab:string,token:string):void;
   claim(account:string,tab:string,current:()=>Promise<boolean>):Promise<{token:string}>;
   renew(account:string,tab:string,token:string):void;
@@ -105,6 +105,9 @@ export type DesktopControl = {
   enable():Promise<void>;
   disable(failed?:boolean):Promise<void>;
 };
+/** Optional capture bound used by the Web projection. Native MCU perception
+ * continues to request the full display frame. */
+export type DesktopFrameSize = {width:number;height:number};
 type Agent = { id: string; generation: string; epoch: number; live: () => Promise<boolean>; revoke: () => void };
 export type DesktopObservation={input:{width:number;height:number;rgb:Uint8Array};sourceSequence:number;sourceGeneration:string;
   independent:true;elements:ControlGeometry[]};
@@ -260,6 +263,14 @@ export function desktopBitmap(image:DesktopFrame, maxWidth=1920, maxHeight=1200)
   }
   info.setUint16(26,1,true);
   info.setUint16(28,32,true);
+  // CrossDesk can already produce a frame bounded to the browser viewport.
+  // Copying that BGRX payload directly avoids a per-pixel DataView loop on
+  // every frame. The old loop is kept for the occasional aspect-preserving
+  // fallback when the source still needs a second scale.
+  if (width === image.width && height === image.height) {
+    bytes.set(image.pixels,54);
+    return bytes;
+  }
   const from = new DataView(image.pixels.buffer,image.pixels.byteOffset,image.pixels.byteLength);
   const xMap = bitmapScaleMap(image.width,width);
   const yMap = bitmapScaleMap(image.height,height);
@@ -302,12 +313,14 @@ export class LocalDesktop {
   private token?:string;
   private agent?:Agent;
   private agentAllowed = false;
+  private previewActive = false;
   private handoff = false;
   private authority = 0;
   private sourceSequence = 0;
   private last?:DesktopFrame;
   private pulse?:ReturnType<typeof setInterval>;
   private capture?:Promise<DesktopFrame>;
+  private captureSize?:DesktopFrameSize;
   private displayInventory?:DesktopDisplayInventory;
   private displayKey?:string;
   private displayLabel?:string;
@@ -627,6 +640,7 @@ export class LocalDesktop {
     this.displayInventory = undefined;
     this.displayKey = undefined;
     this.displayLabel = undefined;
+    this.previewActive = false;
     this.applicationProviders.clear();
     clearInterval(this.pulse);
     this.deviceLease?.stop();
@@ -660,7 +674,9 @@ export class LocalDesktop {
       return reply;
     } catch (error) {
       const displayFailure = error instanceof FactoryError &&
-        (error.code.startsWith("CROSSDESK_DISPLAY_") || error.code.startsWith("CROSSDESK_VIRTUAL_DISPLAY_") || error.code.startsWith("CROSSDESK_VDD_"));
+        (error.code.startsWith("CROSSDESK_DISPLAY_") || error.code.startsWith("CROSSDESK_VIRTUAL_DISPLAY_") ||
+          error.code.startsWith("CROSSDESK_VDD_") || error.code === "CROSSDESK_CAPTURE_TIMEOUT" ||
+          error.code === "CROSSDESK_CAPTURE_DISPLAY_MISMATCH");
       if (pipe === this.pipe && !displayFailure) void this.disable(true);
       throw error instanceof FactoryError ? error : unavailable();
     }
@@ -671,11 +687,14 @@ export class LocalDesktop {
     return this.serial(() => this.refreshDisplays());
   }
 
+  previewInventory() { return this.displayInventory ?? this.displays(); }
+
   previewDisplay(key:string, revision:string):Promise<DesktopPreview> {
     return this.serial(async () => {
       const inventory = this.displayInventory ?? await this.refreshDisplays();
       if (inventory.revision !== revision) throw new FactoryError("CROSSDESK_DISPLAY_REVISION_STALE", "显示器列表已变化，请刷新显示器权限后重试");
       if (!inventory.displays.some(item => item.key === key)) throw new FactoryError("CROSSDESK_DISPLAY_NOT_FOUND", "显示器已不可用，请刷新显示器权限后重试");
+      this.previewActive = true;
       const reply = await this.send("preview_display",{displayKey:key,displayRevision:revision});
       const width = reply.width, height = reply.height;
       if (reply.mode !== "display_preview" || reply.targetScope !== "display" || typeof reply.displayKey !== "string"
@@ -764,27 +783,49 @@ export class LocalDesktop {
     });
   }
 
-  private async read(structure=false) {
+  private async read(structure=false, size?:DesktopFrameSize) {
     if (!this.displayKey) throw new FactoryError("CROSSDESK_DISPLAY_NOT_FOUND", "尚未附加可用显示器");
-    const {width,height,pixels,frame,format,elements} = await this.send("capture",structure?{structure:true,checkboxes:true}:{});
+    const display = this.displayInventory?.displays.find(item => item.key === this.displayKey);
+    let capture:Record<string,unknown> = structure ? {structure:true,checkboxes:true} : {};
+    if (!structure && size && display?.width && display.height) {
+      const scale = Math.min(1, size.width / display.width, size.height / display.height);
+      capture = {width:Math.max(1, Math.floor(display.width * scale)),height:Math.max(1, Math.floor(display.height * scale))};
+    }
+    const {width,height,pixels,frame,format,elements,sourceSequence} = await this.send("capture",capture);
     if (format!=="bgrx32" || !frame || !width || !height || !pixels || ![width,height,frame].every(Number.isSafeInteger)
         || width<1 || height<1 || width*height>16777216) throw unavailable();
-    const bytes = Buffer.from(pixels,"base64");
-    if (bytes.length !== width*height*4) throw unavailable();
+    const bytes = typeof pixels === "string" ? Buffer.from(pixels,"base64") : pixels;
+    if (!(bytes instanceof Uint8Array) || bytes.length !== width*height*4) throw unavailable();
     let controls:ControlGeometry[]|undefined;
     if (structure) {
       try { controls = normalizeControlGeometry(elements, width, height); }
       catch { throw unavailable(); }
     }
-    return this.last = { width,height,frame,pixels:bytes,generation:this.generation,...(structure && {elements:controls}) };
+    return this.last = { width,height,frame,...(Number.isSafeInteger(sourceSequence) && {sourceSequence}),pixels:bytes,generation:this.generation,...(structure && {elements:controls}) };
   }
 
-  frame() {
-    if (!this.capture) {
-      const next = this.serial(() => this.read()).finally(() => { if (this.capture === next) this.capture = undefined; });
+  frame(size?:DesktopFrameSize) {
+    if (!this.capture || this.captureSize?.width !== size?.width || this.captureSize?.height !== size?.height) {
+      this.captureSize = size;
+      const next = this.serial(() => this.read(false,size)).finally(() => { if (this.capture === next) this.capture = undefined; });
       this.capture = next;
     }
     return this.capture;
+  }
+
+  /** Stop a read-only preview before another Host attaches the same display.
+   * Windows capture backends allow only one active duplication per output. A
+   * preview that remains warm can therefore make the newly authorized surface
+   * fail its first capture even though the display itself is healthy.
+   */
+  async suspendCapture() {
+    const generation = this.generation;
+    if (!this.pipe || !generation || !this.previewActive) return;
+    await this.serial(async () => {
+      if (!this.pipe || this.generation !== generation || !this.previewActive) return;
+      await this.send("pause");
+      this.previewActive = false;
+    });
   }
 
   checkHumanControl(account:string,tab:string,token:string) {
@@ -800,12 +841,12 @@ export class LocalDesktop {
         this.mode = "paused";
         await this.send("pause");
       }
-      const frame = await this.read();
+      const frame = await this.read(false,{width:1280,height:720});
       if (!await current()) throw unavailable();
       await this.send("grant",{actor:"human",frame:frame.frame});
       this.seq = 0;
       this.last = undefined;
-      await this.read();
+      await this.read(false,{width:1280,height:720});
       if (!await current()) {
         await this.send("pause");
         throw unavailable();
@@ -850,7 +891,7 @@ export class LocalDesktop {
         this.authority++;
         this.mode = "watch";
         try {
-          if (current && await current()) await this.read();
+          if (current && await current()) await this.read(false,{width:1280,height:720});
         } catch {
           this.last = undefined;
         }
@@ -880,6 +921,7 @@ export class LocalDesktopGroup implements DesktopControl {
   private readonly surfaces = new Map<string,LocalDesktop>();
   private activeKey?: string;
   private topologyMutation = false;
+  private readonly previews = new Map<string,Promise<DesktopPreview>>();
   private listener = () => {};
   private runtimeHook?: RuntimeLifecycleHook;
   private tail:Promise<unknown> = Promise.resolve();
@@ -944,7 +986,7 @@ export class LocalDesktopGroup implements DesktopControl {
     return target;
   }
   controlStatus(account?:string, tab?:string) { return this.target(account,tab)?.controlStatus() ?? "free"; }
-  frame() { const target = this.target(); return target ? target.frame() : Promise.reject(unavailable()); }
+  frame(size?:DesktopFrameSize) { const target = this.target(); return target ? target.frame(size) : Promise.reject(unavailable()); }
   checkHumanControl(account:string,tab:string,token:string) { return this.selectTab(account,tab).checkHumanControl(account,tab,token); }
   claim(account:string,tab:string,current:()=>Promise<boolean>) { return this.selectTab(account,tab).claim(account,tab,current); }
   renew(account:string,tab:string,token:string) { return this.selectTab(account,tab).renew(account,tab,token); }
@@ -969,6 +1011,14 @@ export class LocalDesktopGroup implements DesktopControl {
 
   displays() { return this.serial(() => this.inventoryOwner.displays()); }
   async previewDisplay(key:string, revision:string):Promise<DesktopPreview> {
+    const id = JSON.stringify([key,revision]);
+    const pending = this.previews.get(id);
+    if (pending) return pending;
+    const preview = this.readPreview(key,revision).finally(() => this.previews.delete(id));
+    this.previews.set(id,preview);
+    return preview;
+  }
+  private readPreview(key:string, revision:string):Promise<DesktopPreview> {
     // Serialize preview with display authorization and topology mutations.
     // Otherwise a 500ms Web preview poll can start the inventory Host's DXGI
     // duplication while applyDisplayExcluded is starting a dedicated surface
@@ -978,14 +1028,14 @@ export class LocalDesktopGroup implements DesktopControl {
       // An allowed display has its own Host surface. Reuse that surface for
       // the read-only preview so the inventory Host never opens a second DXGI
       // duplication for an output already owned by the MCU surface.
-      const inventory = await this.inventoryOwner.displays();
+      const inventory = await this.inventoryOwner.previewInventory();
       if (inventory.revision !== revision)
         throw new FactoryError("CROSSDESK_DISPLAY_REVISION_STALE", "显示器列表已变化，请刷新显示器权限后重试");
       if (!inventory.displays.some(item => item.key === key))
         throw new FactoryError("CROSSDESK_DISPLAY_NOT_FOUND", "显示器已不可用，请刷新显示器权限后重试");
       const surface = this.surfaces.get(key);
       if (surface && surface.status() !== "failed" && surface.status() !== "off") {
-        const frame = await surface.frame();
+        const frame = await surface.frame({width:480,height:270});
         return {width:frame.width, height:frame.height, pixels:frame.pixels,
           generation:frame.generation, displayKey:key, displayRevision:revision};
       }
@@ -1053,6 +1103,11 @@ export class LocalDesktopGroup implements DesktopControl {
       return inventory;
     }
     if (existing) return inventory;
+    // Release any warm read-only capture before a dedicated MCU surface
+    // attaches the same output. Without this handoff the first child capture
+    // can fail with a transient timeout and strand the browser tab in a
+    // reconnect loop.
+    await this.inventoryOwner.suspendCapture();
     const surface = new LocalDesktop(this.release,this.launch,this.clock,this.sessionKey);
     // The inventory owner emits lifecycle events. Child Host processes use a
     // no-op hook so one display toggle cannot duplicate Machine lifecycle

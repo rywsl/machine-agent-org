@@ -700,6 +700,18 @@ test("desktop takeover survives a temporary hidden viewport during tab switching
     await pause(8);
     expect(wire.map(value => typeof value === "string" ? JSON.parse(value) : undefined)
       .find(value => value?.type === "result" && value.id === 2)).toMatchObject({ ok: true });
+    send({ type:"hide", preserveDesktopLease:true, generation:2, blank:{account:"account-one",tab:"browser-one"} });
+    send({ type:"command",id:3,generation:2,path:"/accounts/account-one/tabs/create",body:{token:"desktop-lease"} });
+    await pause(8);
+    send({ type:"view",account:"account-one",tab:"browser-one",generation:3,width:640,height:480,scale:1 });
+    await pause(8);
+    send({ type:"hide", preserveDesktopLease:true });
+    send({ type:"view",account:desktopTab.accountId,tab:desktopTab.id,generation:4,width:640,height:480,scale:1 });
+    await pause(8);
+    send({ type:"command",id:4,generation:4,path:"/accounts/%3A%3Amao-desktop/tabs/surface-one/heartbeat",body:{token:"desktop-lease"} });
+    await pause(8);
+    for (const id of [3,4]) expect(wire.map(value => typeof value === "string" ? JSON.parse(value) : undefined)
+      .find(value => value?.type === "result" && value.id === id)).toMatchObject({ok:true});
   } finally {
     viewer.close();
   }
@@ -732,7 +744,7 @@ test("desktop topology snapshots remain marked pending while a surface is being 
   try {
     viewer.receive(JSON.stringify({ type: "watch", workspace: true }));
     await pause(12);
-    expect(states().at(-1)?.workspace.tabs).toEqual(expect.arrayContaining([expect.objectContaining({ id: "surface-one" })]));
+    expect(states().at(-1)?.workspace.tabs.map((tab:{id:string}) => tab.id)).toContain("surface-one");
 
     pending = true;
     tabs = [];
@@ -745,7 +757,7 @@ test("desktop topology snapshots remain marked pending while a surface is being 
     viewer.refresh();
     await pause(12);
     expect(states().at(-1)).not.toHaveProperty("desktopPending");
-    expect(states().at(-1)?.workspace.tabs).toEqual(expect.arrayContaining([expect.objectContaining({ id: "surface-one" })]));
+    expect(states().at(-1)?.workspace.tabs.map((tab:{id:string}) => tab.id)).toContain("surface-one");
   } finally {
     viewer.close();
   }
@@ -789,6 +801,48 @@ test("stale desktop projection never falls through to a browser account and reco
     viewer.receive(JSON.stringify({ type: "view", account: desktopTab.accountId, tab: desktopTab.id, generation: 2, width: 640, height: 480, scale: 1 }));
     await pause(30);
     expect(browserOpenCalls).toBe(0);
+    expect(closed).toBe(false);
+    expect(wire.some(value => value instanceof Uint8Array)).toBe(true);
+  } finally {
+    viewer.close();
+  }
+});
+
+test("desktop projection retries a transient first-frame failure without reconnecting the workspace", async () => {
+  const clock = new FakeClock();
+  const desktopTab = { accountId: "::mao-desktop", id: "surface-one", title: "Virtual display", url: "mao://desktop/surface-one", desktop: true } as const;
+  let attempts = 0;
+  const sizes: Array<{width:number;height:number}> = [];
+  let closed = false;
+  const desktop = {
+    onChange() {},
+    status: () => "watch",
+    tab: () => desktopTab,
+    tabs: () => [desktopTab],
+    matches: (account: string, tab: string) => account === desktopTab.accountId && tab === desktopTab.id,
+    controlStatus: () => "human",
+    frame: async (size: {width:number;height:number}) => {
+      sizes.push(size);
+      attempts++;
+      if (attempts === 1) throw Object.assign(Error("display settling"), { code: "CROSSDESK_DISPLAY_UNAVAILABLE" });
+      return { width: 2, height: 2, frame: attempts, pixels: new Uint8Array(16), generation: desktopTab.id };
+    },
+    checkHumanControl() {},
+  } as any;
+  const chrome = {
+    status: () => ({ enabled: true, state: "ready" }),
+    workspaceTabs: async () => ({ tabs: [], defaultAccountId: "" }),
+  } as unknown as ManagedBrowser;
+  const wire: Array<string | Uint8Array> = [];
+  const viewer = new WorkbenchViewer(chrome, {} as BrowserAuthorizations, async () => Response.json({}), () => {}, clock, () => true, undefined, desktop);
+  viewer.open({ data: { viewer }, send(value) { wire.push(value); return 1; }, close() { closed = true; }, getBufferedAmount: () => 0 });
+  try {
+    viewer.receive(JSON.stringify({ type: "watch", workspace: true }));
+    await pause(10);
+    viewer.receive(JSON.stringify({ type: "view", account: desktopTab.accountId, tab: desktopTab.id, generation: 1, width: 640, height: 480, scale: 1 }));
+    await pause(180);
+    expect(attempts).toBeGreaterThanOrEqual(2);
+    expect(sizes.some(size => size.width === 640 && size.height === 480)).toBe(true);
     expect(closed).toBe(false);
     expect(wire.some(value => value instanceof Uint8Array)).toBe(true);
   } finally {

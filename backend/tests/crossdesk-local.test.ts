@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { canonicalBytes, digestBytes, FakeClock } from "../src/legacy/foundation";
 import { CrossDeskRelease, crossDeskProtocol, type HostRelease } from "../src/crossdesk-release";
 import { startCrossDeskLibrary } from "../src/crossdesk-library";
-import { LocalDesktop, LocalDesktopGroup, desktopPlatformTitle, type DesktopCommand } from "../src/crossdesk-local";
+import { LocalDesktop, LocalDesktopGroup, desktopBitmap, desktopPlatformTitle, type DesktopCommand } from "../src/crossdesk-local";
 import { DesktopSharingHub } from "../src/desktop-sharing";
 import { WorkbenchViewer } from "../src/browser-socket";
 import type { ManagedBrowser } from "../src/managed-browser";
@@ -21,6 +21,13 @@ test("desktop platform labels match the native CrossDesk target",()=>{
   expect(desktopPlatformTitle("win32")).toBe("Windows");
   expect(desktopPlatformTitle("darwin")).toBe("macOS");
   expect(desktopPlatformTitle("linux")).toBe("Linux");
+});
+
+test("desktop bitmap copies a viewport-sized CrossDesk frame without a second pixel loop", () => {
+  const pixels = new Uint8Array([1,2,3,4,5,6,7,8]);
+  const bitmap = desktopBitmap({width:2,height:1,frame:1,pixels,generation:"display"},2,1);
+  expect(bitmap.byteLength).toBe(54 + pixels.byteLength);
+  expect([...bitmap.slice(54)]).toEqual([...pixels]);
 });
 
 test("dynamic library loader fails closed when the ABI artifact is missing", async () => {
@@ -223,16 +230,21 @@ test("desktop group previews an allowed display through its dedicated surface", 
   let ownerPreviews = 0;
   let surfacePreviews = 0;
   let launches = 0;
+  const operations: string[] = [];
   const group = new LocalDesktopGroup({enable:async()=>"signed",disable(){}}, () => {
     const isOwner = launches++ === 0;
     let frame = 0;
+    let ownerEpoch = 1;
     return {
       send: async (op,args = {}) => {
-        if (op === "bind" || op === "list_displays") return {ok:true,epoch:1,mode:"display_inventory",targetScope:"display",displayRevision:inventory.revision,displays:inventory.displays};
-        if (op === "select_display") return {ok:true,epoch:1,targetScope:"display",displayKey:args.displayKey,displayRevision:args.displayRevision};
+        operations.push(`${isOwner ? "owner" : "surface"}:${op}`);
+        const epoch = isOwner ? ownerEpoch : 1;
+        if (op === "bind" || op === "list_displays") return {ok:true,epoch,mode:"display_inventory",targetScope:"display",displayRevision:inventory.revision,displays:inventory.displays};
+        if (op === "select_display") return {ok:true,epoch,targetScope:"display",displayKey:args.displayKey,displayRevision:inventory.revision};
+        if (op === "pause") return {ok:true,epoch:++ownerEpoch};
         if (op === "preview_display") {
           if (isOwner) ownerPreviews++; else surfacePreviews++;
-          return {ok:true,epoch:1,mode:"display_preview",targetScope:"display",displayKey:args.displayKey,displayRevision:args.displayRevision,
+          return {ok:true,epoch:isOwner ? ownerEpoch : 1,mode:"display_preview",targetScope:"display",displayKey:args.displayKey,displayRevision:args.displayRevision,
             readonly:true,format:"bgrx32",width:1,height:1,pixels:"AQIDBA=="};
         }
         if (op === "capture") return {ok:true,epoch:1,width:1,height:1,pixels:"AQIDBA==",frame:++frame,format:"bgrx32"};
@@ -244,12 +256,15 @@ test("desktop group previews an allowed display through its dedicated surface", 
   group.setRuntimeLifecycleHook(async()=>{});
   try {
     await group.enable();
+    await expect(group.previewDisplay("display-main",inventory.revision)).resolves.toMatchObject({displayKey:"display-main"});
     await group.setDisplayExcluded("display-main",false,inventory.revision);
+    expect(operations.indexOf("owner:pause")).toBeGreaterThanOrEqual(0);
+    expect(operations.indexOf("owner:pause")).toBeLessThan(operations.indexOf("surface:bind"));
     await expect(group.previewDisplay("display-main",inventory.revision)).resolves.toMatchObject({displayKey:"display-main"});
     expect(surfacePreviews).toBe(0);
-    expect(ownerPreviews).toBe(0);
-    await expect(group.previewDisplay("display-aux",inventory.revision)).resolves.toMatchObject({displayKey:"display-aux"});
     expect(ownerPreviews).toBe(1);
+    await expect(group.previewDisplay("display-aux",inventory.revision)).resolves.toMatchObject({displayKey:"display-aux"});
+    expect(ownerPreviews).toBe(2);
   } finally { await group.disable(); }
 });
 
@@ -359,12 +374,17 @@ test("desktop group and hub retire tabs when the host removes a display", async 
     {key:"display-main",label:"主显示器",kind:"physical" as const,width:1920,height:1080},
     {key:"display-aux",label:"辅助显示器",kind:"virtual" as const,width:1280,height:720},
   ]};
+  const topologyStates:boolean[] = [];
+  const captures:Array<Record<string,unknown>> = [];
   let closed = 0;
   const group = new LocalDesktopGroup({enable:async()=>"signed",disable(){}}, () => ({
     send: async (op,args = {}) => {
       if (op === "bind" || op === "list_displays") return {ok:true,epoch:1,mode:"display_inventory",targetScope:"display",displayRevision:inventory.revision,displays:inventory.displays};
       if (op === "select_display") return {ok:true,epoch:1,targetScope:"display",displayKey:args.displayKey,displayRevision:args.displayRevision};
-      if (op === "capture") return {ok:true,epoch:1,width:1,height:1,pixels:"AQIDBA==",frame:1,format:"bgrx32"};
+      if (op === "capture") {
+        captures.push(args);
+        return {ok:true,epoch:1,width:1,height:1,pixels:new Uint8Array([1,2,3,4]),sourceSequence:9,frame:1,format:"bgrx32"};
+      }
       if (op === "pause") return {ok:true,epoch:1};
       throw new Error(`unexpected ${op}`);
     },
@@ -373,12 +393,26 @@ test("desktop group and hub retire tabs when the host removes a display", async 
   }));
   const hub = new DesktopSharingHub();
   hub.add({id:"local",desktop:group});
+  hub.onChange(()=>topologyStates.push(hub.topologyPending()));
   group.setRuntimeLifecycleHook(async()=>{});
   try {
     await group.enable();
     await group.setDisplayExcluded("display-main",false,inventory.revision);
     await group.setDisplayExcluded("display-aux",false,inventory.revision);
     expect(hub.tabs().map(item=>item.title)).toEqual(["主显示器","辅助显示器"]);
+
+    expect(topologyStates).toContain(true);
+    expect(hub.topologyPending()).toBe(false);
+    const [main,aux] = hub.tabs();
+    const first = hub.selectTab(main!.accountId,main!.id);
+    const second = hub.selectTab(aux!.accountId,aux!.id);
+    expect(first).not.toBe(second);
+    const [image,full] = await Promise.all([first.frame({width:768,height:710}), first.frame()]);
+    expect(image.generation).toBe(main!.id);
+    expect(image.sourceSequence).toBe(9);
+    expect(full.generation).toBe(main!.id);
+    expect(captures[0]).toMatchObject({width:768,height:432});
+    expect(captures[1]).not.toHaveProperty("width");
 
     inventory = {revision:"display-rev-topology-2",displays:[inventory.displays[1]! ]};
     await group.syncDisplayExclusions(new Set(),inventory.revision);

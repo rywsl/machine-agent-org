@@ -543,11 +543,13 @@ export class BrowserWorkbench {
         if (!key || key.length > 192 || /[\r\n]/.test(key) || !revision || revision.length > 256 || /[\r\n]/.test(revision))
           return json({error:"显示器预览参数无效"},400);
         try {
-          const current = await this.displayPolicy(url.origin);
+          // A preview is read-only. Reconciliation here could apply a stale
+          // exclusion list between a successful attach and its policy commit.
+          const current = await this.loadDisplayInventory();
           if (revision !== current.revision) return json({code:"CROSSDESK_DISPLAY_REVISION_STALE",error:desktopEnableMessages.CROSSDESK_DISPLAY_REVISION_STALE,
-            revision:current.revision,displays:current.displays},409);
+            revision:current.revision},409);
           if (!current.displays.some(item => item.key === key)) return json({code:"CROSSDESK_DISPLAY_NOT_FOUND",error:desktopEnableMessages.CROSSDESK_DISPLAY_NOT_FOUND,
-            revision:current.revision,displays:current.displays},409);
+            revision:current.revision},409);
           const preview = await this.options.desktop.previewDisplay(key, revision);
           const bitmap = desktopBitmap({...preview, frame:1, generation:"display-preview"},480,270);
           return new Response(bitmap,{status:200,headers:{"content-type":"image/bmp","cache-control":"no-store","x-content-type-options":"nosniff"}});

@@ -1,5 +1,5 @@
 import type { BrowserInput } from "./managed-browser";
-import { desktopPlatformTitle, normalizeControlGeometry, type ControlGeometry, type DesktopApplicationBinding, type DesktopBinding, type DesktopControl, type DesktopDisplayInventory, type DesktopFrame, type DesktopObservation, type DesktopPreview, type DesktopTab } from "./crossdesk-local";
+import { desktopPlatformTitle, normalizeControlGeometry, type ControlGeometry, type DesktopApplicationBinding, type DesktopBinding, type DesktopControl, type DesktopDisplayInventory, type DesktopFrame, type DesktopFrameSize, type DesktopObservation, type DesktopPreview, type DesktopTab } from "./crossdesk-local";
 import { CrossDeskApplicationCatalog } from "./crossdesk-application-catalog";
 import type { CrossDeskDeviceRegistry } from "./crossdesk-device-registry";
 
@@ -391,6 +391,8 @@ export class DesktopSharingHub implements DesktopControl {
     throw new Error("桌面操作不支持");
   }
 
+  topologyPending() { return this.entries.get("local")?.desktop.topologyPending?.() === true; }
+
   async displays(): Promise<DesktopDisplayInventory> {
     const local = this.entries.get("local");
     if (!local || !local.desktop.displays) throw new Error("本机显示器能力不可用");
@@ -436,7 +438,7 @@ export class DesktopSharingHub implements DesktopControl {
     const match = this.list().find(({desktop}) => desktop.matches(account,tab));
     if (!match) throw new Error("桌面目标不存在");
     this.selected=match.id;
-    return match.desktop;
+    return match.desktop.selectTab?.(account,tab) ?? match.desktop;
   }
 
   private target(account?:string,tab?:string) {
@@ -454,10 +456,10 @@ export class DesktopSharingHub implements DesktopControl {
   tab() { return this.target()?.tab(); }
   matches(account:string,tab:string) { return this.list().some(({desktop})=>desktop.matches(account,tab)); }
   controlStatus(account?:string,tab?:string) { return this.target(account,tab)?.controlStatus(account,tab) ?? "free"; }
-  frame():Promise<DesktopFrame> {
+  frame(size?:DesktopFrameSize):Promise<DesktopFrame> {
     const target=this.target();
     if (!target) return Promise.reject(new Error("桌面连接不可用"));
-    return target.frame();
+    return target.frame(size);
   }
   checkHumanControl(account:string,tab:string,token:string) { return this.selectTab(account,tab).checkHumanControl(account,tab,token); }
   async claim(account:string,tab:string,current:()=>Promise<boolean>) { return this.selectTab(account,tab).claim(account,tab,current); }

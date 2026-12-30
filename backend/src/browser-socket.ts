@@ -336,6 +336,7 @@ export class WorkbenchViewer {
           typeof m.blank.tab === "string" && safeId.test(m.blank.tab) &&
           Number.isSafeInteger(m.generation) && m.generation > this.generation && m.generation <= 0xffffffff) {
         this.generation = m.generation;
+        if (preserveDesktopLease) this.control.rebindDesktopGeneration(m.generation);
         this.blank = {account:m.blank.account,tab:m.blank.tab,generation:m.generation};
       }
       this.refresh();
@@ -348,18 +349,16 @@ export class WorkbenchViewer {
       if ((this.scope && m.account !== this.scope.accountId) || m.generation <= this.generation || m.generation > 0xffffffff) {
         return this.close(true);
       }
-      const switchingFromDesktop = !!this.view && !!this.desktop?.matches(this.view.account, this.view.tab)
-        && !this.desktop?.matches(m.account, m.tab);
-      const preserveDesktopLease = switchingFromDesktop && this.control.isDesktopLease();
+      // React may hide the previous viewport before subscribing to another
+      // one, so this.view alone cannot tell us if a desktop lease survived.
+      const preserveDesktopLease = !this.scope && this.control.isDesktopLease();
       this.resetPreview(this.privateView?.account === m.account && this.privateView?.tab === m.tab, preserveDesktopLease);
       this.generation = m.generation;
       if (preserveDesktopLease) this.control.rebindDesktopGeneration(m.generation);
       const controller = this.projection = new AbortController();
       this.view = {account:m.account, tab:m.tab};
-      console.error("CrossDesk desktop view requested", {account:m.account, tab:m.tab, generation:m.generation});
       const scale = Math.min(3, Math.max(1,m.scale), Math.sqrt(16777216 / (m.width*m.height)));
       void this.project(m.account, m.tab, {width:m.width,height:m.height,scale}, m.generation, controller).catch(() => {
-        console.error("CrossDesk desktop projection failed", {account:m.account, tab:m.tab, generation:m.generation});
         if (!controller.signal.aborted) this.socket?.close(1011,"projection unavailable");
       });
       return;
@@ -393,6 +392,8 @@ export class WorkbenchViewer {
       const account = decodeURIComponent(rawAccount);
       const tab = rawTab ? decodeURIComponent(rawTab) : undefined;
       const path = controlPath({account, tab});
+      if (m.path !== path + "/" + operation || (scope && (account !== scope.accountId || !tab ||
+          ["navigate","close","create","target","file-download"].includes(operation)))) return this.rejectCommand(m.id);
       // A blank tab has no frame to acknowledge. Bind the one navigation
       // exception to its visible subscription, including across async checks.
       const blank = this.blank;
@@ -410,8 +411,6 @@ export class WorkbenchViewer {
         if (response.ok) this.refresh();
         return;
       }
-      if (m.path !== path + "/" + operation || (scope && (account !== scope.accountId || !tab ||
-          ["navigate","close","create","target","file-download"].includes(operation)))) return this.rejectCommand(m.id);
       // A human who has taken over a desktop surface must still be able to
       // open a normal browser tab. The lease belongs to the desktop surface,
       // while the create command is routed to the browser account path.
@@ -441,7 +440,7 @@ export class WorkbenchViewer {
       const current = async () => {
         if (!this.socket || !this.visible() || !this.watch?.workspace ||
             (!heldLeasePath && (m.generation !== generation || this.generation !== generation))) return false;
-        if (!tab) return createFromView || (!scope && !this.view && this.emptyAccount === account);
+        if (!tab) return desktopLeaseHeld || createFromView || (!scope && !this.view && this.emptyAccount === account);
         const detachedDesktopLease = !scope && this.desktop?.matches(account, tab);
         if (detachedDesktopLease && ["heartbeat", "clear", "handback"].includes(operation)) {
           return this.desktop?.matches(account, tab) === true;
@@ -500,9 +499,9 @@ export class WorkbenchViewer {
       this.chrome.endAuthorizationProjection(this.privateView.account,this.privateView.tab,this.projectionOwner);
       this.privateView=undefined;
     }
-    this.blank=undefined;
     this.projection=undefined;
     this.view=undefined;
+    this.blank=undefined;
     this.viewOrigin=undefined;
     this.viewDialog=undefined;
     this.pendingProjection=undefined;
@@ -547,9 +546,6 @@ export class WorkbenchViewer {
     if (!ws.send(packet,true)) ws.close(1011,"frame delivery failed");
   }
   private async project(account: string, tab: string, viewport: Viewport, generation: number, controller: AbortController) {
-    console.error("CrossDesk desktop projection started", {account, tab, generation});
-    let captureWindowStart = Date.now();
-    let captureCount = 0;
     this.generation=generation;
     if (!this.scope && this.desktop?.matches(account,tab)) {
       // Pin this projection to the selected surface. Calling frame() on the
@@ -560,23 +556,15 @@ export class WorkbenchViewer {
       // stable for the lifetime of this view.
       const surface = this.desktop.selectTab?.(account,tab) ?? this.desktop;
       let captureRetryDelay = 80;
-      const maxWidth = Math.min(2560, Math.max(1280, Math.ceil(viewport.width * viewport.scale)));
-      const maxHeight = Math.min(1600, Math.max(720, Math.ceil(viewport.height * viewport.scale)));
-      const captureSize: DesktopFrameSize = {width:maxWidth,height:maxHeight};
+      const size:DesktopFrameSize = {
+        width: Math.min(1920, Math.max(2, Math.ceil(viewport.width * viewport.scale))),
+        height: Math.min(1080, Math.max(2, Math.ceil(viewport.height * viewport.scale))),
+      };
       while (!controller.signal.aborted && surface.matches(account,tab)) {
         if (!this.inFlight && !this.latest && (this.socket?.getBufferedAmount() ?? Infinity) < 512*1024) {
           let image;
           try {
-            console.error("CrossDesk desktop capture begin", {account, tab});
-            image = await surface.frame(captureSize);
-            captureCount++;
-            const elapsed = Date.now() - captureWindowStart;
-            if (elapsed >= 1000) {
-              console.error("CrossDesk desktop projection rate", {account, tab, fps: captureCount * 1000 / elapsed});
-              captureCount = 0;
-              captureWindowStart = Date.now();
-            }
-            console.error("CrossDesk desktop capture done", {account, tab, frame:image.frame, width:image.width, height:image.height});
+            image = await surface.frame(size);
             captureRetryDelay = 80;
           } catch (error) {
             const code = error && typeof error === "object" && "code" in error ? String((error as {code?:unknown}).code) : "";
@@ -592,8 +580,8 @@ export class WorkbenchViewer {
             }
             throw error;
           }
-          if (controller.signal.aborted || image.generation !== tab) return;
-          this.latest = desktopBitmap(image, maxWidth, maxHeight);
+          if (controller.signal.aborted || !surface.matches(account,tab) || image.generation !== tab) return;
+          this.latest = desktopBitmap(image, size.width, size.height);
           this.flush();
         }
         const rate=workbenchProjectionFrameRate(surface,{account,tab},this.clock.monotonic(),this.interactingUntil);

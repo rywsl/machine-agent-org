@@ -408,7 +408,8 @@ function useTabInput(path: string, onError: (message: string) => void, link:Work
     if (changing.current || !held || (!createFromDesktop && held.path !== target) || held.epoch !== link.epoch) {
       throw Error(tr(locale, "等待当前页面连接后再操作"));
     }
-    return link.command(target + "/" + action, { ...payload, token: held.token }, held.generation);
+    return link.command(target + "/" + action, { ...payload, token: held.token },
+      held.path.startsWith(desktopLeasePrefix) ? link.displayGeneration : held.generation);
   }, [link, locale]);
 
   const change = async () => {
@@ -425,10 +426,12 @@ function useTabInput(path: string, onError: (message: string) => void, link:Work
     onError("");
     try {
       if (held) {
-        await link.command(path + "/handback", {token: held.token}, held.generation);
+        await link.command(held.path + "/handback", {token: held.token},
+          held.path.startsWith(desktopLeasePrefix) ? link.displayGeneration : held.generation);
         if (lease.current === held) lease.current = undefined;
-      } else {
-        if (!offer) return;
+      }
+      if (!held || held.path !== path) {
+        if (!offer || offer.path !== path || epoch !== link.epoch || !changing.current) return;
         const response = await link.command<{token:string}>(path + "/takeover",
           { challenge: offer.challenge, dialogId: offer.dialog }, offer.generation);
         if (epoch === link.epoch && changing.current && !document.hidden && response.token) {
@@ -682,7 +685,7 @@ export function ChromeWorkbench({authorizationId,onClose,onAskForeman}:{authoriz
     // ::mao-desktop view to a Host that no longer owns the surface and leaves
     // the workbench stuck on "正在连接页面…".
     if (!snapshot?.workspace) {
-      if (!workspacePending && (snapshot?.status.desktop === "off" || snapshot?.status.desktop === "failed")) {
+      if (!workspacePending && !desktopPending && (snapshot?.status.desktop === "off" || snapshot?.status.desktop === "failed")) {
         setWorkspace(previous => {
           const tabs = previous.tabs.filter(tab => !tab.desktop);
           return tabs.length === previous.tabs.length ? previous : {...previous, tabs};
@@ -707,7 +710,16 @@ export function ChromeWorkbench({authorizationId,onClose,onAskForeman}:{authoriz
         const createdAt=pendingTabs.current.get(path);
         return createdAt !== undefined && now-createdAt < 10_000;
       });
-      return { ...incoming, tabs: [...incoming.tabs, ...retainedTabs] };
+      // A fast desktop-only snapshot must not move existing tabs to the
+      // other end of the strip before the browser inventory returns.
+      const merged = new Map([...incoming.tabs,...retainedTabs].map(tab => [tabPath(tab),tab]));
+      const tabs:Tab[] = [];
+      for (const tab of previous.tabs) {
+        const entry = merged.get(tabPath(tab));
+        if (entry) { tabs.push(entry); merged.delete(tabPath(tab)); }
+      }
+      return { ...incoming, defaultAccountId:incoming.defaultAccountId || previous.defaultAccountId,
+        tabs:[...tabs,...merged.values()] };
     });
   },[snapshot]);
   useEffect(()=>{

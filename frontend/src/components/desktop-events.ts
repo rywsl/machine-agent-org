@@ -13,6 +13,7 @@ export function bindDesktopEvents(canvas:HTMLCanvasElement, keyboard:HTMLTextAre
   const options = {signal:scope.signal};
   const keys = new Map<string,HeldKey>();
   const buttons = new Set<Button>();
+  const mask = () => (buttons.has("left") ? 1 : 0) | (buttons.has("right") ? 2 : 0) | (buttons.has("middle") ? 4 : 0);
   let inside = false;
   let last:Point | undefined;
   let move:number|undefined;
@@ -23,8 +24,10 @@ export function bindDesktopEvents(canvas:HTMLCanvasElement, keyboard:HTMLTextAre
   const release = () => {
     inside = false;
     cancelMove();
-    for (const button of buttons) send({type:"mouse",action:"up",...last,button,buttons:0,clickCount:1});
-    buttons.clear();
+    for (const button of buttons) {
+      buttons.delete(button);
+      send({type:"mouse",action:"up",...last,button,buttons:mask(),clickCount:1});
+    }
     for (const key of keys.values()) send({type:"key",action:"up",...key,modifiers:0});
     keys.clear();
     last = undefined;
@@ -48,16 +51,20 @@ export function bindDesktopEvents(canvas:HTMLCanvasElement, keyboard:HTMLTextAre
     return point;
   };
   const motion = (event:PointerEvent) => {
+    // Chord changes arrive as pointermove. A pointer entering the image
+    // with a button already held outside must never start a remote drag.
+    if (event.type === "pointermove" && event.button >= 0 && event.button <= 2) return edge(event);
     if (!event.isPrimary || !locate(event) || move !== undefined) return;
     move = win.requestAnimationFrame(() => {
       move = undefined;
-      if (inside && last) send({type:"mouse",action:"move",...last,buttons:event.buttons});
+      if (inside && last) send({type:"mouse",action:"move",...last,buttons:mask()});
     });
   };
   const edge = (event:PointerEvent) => {
     if (!event.isPrimary || event.button < 0 || event.button > 2) return;
     const button:Button = event.button === 2 ? "right" : event.button === 1 ? "middle" : "left";
-    const down = event.type === "pointerdown";
+    const bit = button === "left" ? 1 : button === "right" ? 2 : 4;
+    const down = event.type === "pointerdown" || (event.type === "pointermove" && !!(event.buttons & bit));
     if (buttons.has(button) === down) return;
     const point = locate(event);
     if (!point) return;
@@ -67,7 +74,7 @@ export function bindDesktopEvents(canvas:HTMLCanvasElement, keyboard:HTMLTextAre
       buttons.add(button);
       keyboard.focus({preventScroll:true});
     } else buttons.delete(button);
-    send({type:"mouse",action:down ? "down" : "up",...point,button,buttons:event.buttons,clickCount:event.detail||1});
+    send({type:"mouse",action:down ? "down" : "up",...point,button,buttons:mask(),clickCount:event.detail||1});
   };
   canvas.addEventListener("pointerenter",motion,options);
   canvas.addEventListener("pointermove",motion,options);

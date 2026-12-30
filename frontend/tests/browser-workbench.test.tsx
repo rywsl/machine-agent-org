@@ -311,8 +311,9 @@ test("desktop canvas forwards local events only inside and releases held input o
   const forwarded:any[]=[];
   const stop = bindDesktopEvents(canvas as unknown as HTMLCanvasElement,keyboard as unknown as HTMLTextAreaElement,
     value=>forwarded.push(value));
-  const pointer=(type:string,x=110,y=140) => canvas.dispatchEvent(Object.assign(new Event(type),{
-    clientX:x,clientY:y,isPrimary:true,button:0,buttons:0,deltaX:0,deltaY:1}));
+  const pointer=(type:string,x=110,y=140,button=type==="pointermove"?-1:0,buttons=type==="pointerdown"?1:0) =>
+    canvas.dispatchEvent(Object.assign(new Event(type),{
+      clientX:x,clientY:y,isPrimary:true,button,buttons,deltaX:0,deltaY:1}));
   const key=(type:string) => keyboard.dispatchEvent(Object.assign(new Event(type),{key:"Shift",code:"ShiftLeft",keyCode:16}));
   key("keydown");
   pointer("pointermove",8,140);
@@ -343,8 +344,22 @@ test("desktop canvas forwards local events only inside and releases held input o
   pointer("pointerdown");
   win.dispatchEvent(new Event("blur"));
   expect(forwarded.slice(-2).map(event=>event.action)).toEqual(["down","up"]);
+  // For a chord, only the first press and final release use down/up.
+  // Intermediate button changes arrive on pointermove.
+  pointer("pointerenter");
+  pointer("pointerdown");
+  pointer("pointermove",120,135,2,3);
+  pointer("pointermove",135,145,0,2);
+  pointer("pointerleave");
+  pending?.(0);
+  expect(forwarded.slice(9).map(({action,button,buttons})=>[action,button,buttons])).toEqual([
+    ["down","left",1],["down","right",3],["up","left",2],["up","right",0],
+  ]);
+  pointer("pointerenter",110,140,-1,1);
+  pending?.(0);
+  expect(forwarded.at(-1)).toMatchObject({action:"move",buttons:0});
   stop();
   pointer("pointerenter");
   pointer("pointerdown");
-  expect(forwarded).toHaveLength(9);
+  expect(forwarded).toHaveLength(14);
 });

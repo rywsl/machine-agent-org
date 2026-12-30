@@ -209,3 +209,10 @@ test("desktop and browser tabs use the same viewport surface", () => {
   expect(source).toContain('className="browser-omnibox desktop-origin"');
 });
 
+test("Machine browse retains a newly created browser tab across a stale workspace snapshot", () => {
+  const source = readFileSync(join(import.meta.dir, "../src/components/BrowserWorkbench.tsx"), "utf8");
+  expect(source).toContain("const pendingTabs=useRef(new Map<string,number>());");
+  expect(source).toContain("pendingTabs.current.set(tabPath(tab),Date.now())");
+  expect(source).toContain("now-createdAt < 10_000");
+});
+

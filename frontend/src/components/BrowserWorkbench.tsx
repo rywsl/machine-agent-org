@@ -593,6 +593,10 @@ export function ChromeWorkbench({authorizationId,onClose,onAskForeman}:{authoriz
   const [requesting,setRequesting]=useState<"cancel"|"open-verification"|"confirm-login">();
   const location=snapshot?.location;
   const [address,setAddress]=useState("");
+  // Chrome can acknowledge a newly opened tab before its next workspace
+  // snapshot includes it. Keep that optimistic tab through the short stale
+  // window so the active surface cannot jump back to the desktop tab.
+  const pendingTabs=useRef(new Map<string,number>());
   const input=useRef<HTMLInputElement>(null);
   const fileInput=useRef<HTMLInputElement>(null);
   const active=workspace.tabs.find(t=>tabPath(t)===selected) || workspace.tabs[0];
@@ -624,15 +628,23 @@ export function ChromeWorkbench({authorizationId,onClose,onAskForeman}:{authoriz
       // that transient frame so switching away and back never drops a
       // desktop surface or a normal page. The subsequent settled snapshot is
       // authoritative and replaces this temporary merge.
-      const retainedTabs = snapshot.workspacePending === true
-        ? previous.tabs.filter(tab => !incoming.tabs.some(next => tabPath(next) === tabPath(tab)))
-        : [];
+      const now=Date.now();
+      const incomingPaths=new Set(incoming.tabs.map(tabPath));
+      for (const path of incomingPaths) pendingTabs.current.delete(path);
+      const retainedTabs = previous.tabs.filter(tab => {
+        const path=tabPath(tab);
+        if (incomingPaths.has(path)) return false;
+        if (snapshot.workspacePending === true) return true;
+        const createdAt=pendingTabs.current.get(path);
+        return createdAt !== undefined && now-createdAt < 10_000;
+      });
       return { ...incoming, tabs: [...incoming.tabs, ...retainedTabs] };
     });
   },[snapshot]);
   useEffect(()=>{ if (location?.tabId) setSelected(tabPath({id:location.tabId,accountId:location.accountId})); },[location?.tabId,location?.accountId]);
   const create=async (url="about:blank")=>{
     const tab={...await act(tabsPath(browserAccount), "create", {url}) as Tab,accountId:browserAccount};
+    pendingTabs.current.set(tabPath(tab),Date.now());
     setWorkspace(w=>({...w,tabs:[...w.tabs.filter(t=>tabPath(t)!==tabPath(tab)),tab]}));
     setSelected(tabPath(tab));
     if (url==="about:blank") input.current?.focus();
@@ -640,6 +652,7 @@ export function ChromeWorkbench({authorizationId,onClose,onAskForeman}:{authoriz
   const close=async(tab:Tab)=>{
     const path=tabPath(tab);
     await act(path,"close",{});
+    pendingTabs.current.delete(path);
     const index=workspace.tabs.findIndex(t=>tabPath(t)===path);
     const rest=workspace.tabs.filter(t=>tabPath(t)!==path);
     if (activePath===path) {

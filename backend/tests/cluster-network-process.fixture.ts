@@ -32,6 +32,7 @@ function desktopControl(id: string) {
     matches: (account: string, current: string) => account === tab.accountId && current === tab.id,
     controlStatus: () => token ? "human" : "free",
     frame: async () => ({ width: 2, height: 1, frame: frame || 1, pixels: new Uint8Array([1, 2, 3, 0, 4, 5, 6, 0]), generation: id }),
+    currentFrame: () => frame || 1,
     checkHumanControl: (_account: string, _current: string, value: string) => { if (value !== token) throw new Error("stale human lease"); },
     claim: async (_account: string, _current: string, current: () => Promise<boolean>) => { if (!await current()) throw new Error("inactive"); token = `human-${nodeId}`; mode = "paused"; changed(); return { token }; },
     renew: (_account: string, _current: string, value: string) => { if (value !== token) throw new Error("stale human lease"); },

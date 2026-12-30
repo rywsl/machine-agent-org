@@ -16,7 +16,7 @@ function routeDesktop(id = "remote"): DesktopControl {
   return {
     onChange(callback) { changed = callback; }, status: () => mode, tab: () => mode === "off" ? undefined : tab,
     matches: (account, current) => account === tab.accountId && current === tab.id,
-    controlStatus: () => token ? "human" : "free", frame: async () => image(),
+    controlStatus: () => token ? "human" : "free", currentFrame: () => frame || undefined, frame: async () => image(),
     checkHumanControl(account, current, value) { if (account !== tab.accountId || current !== tab.id || value !== token) throw Error("stale"); },
     claim: async (_account, _current, active) => { if (!await active()) throw Error("inactive"); token = "token-" + id; mode = "paused"; changed(); return { token }; },
     renew(_account, _current, value) { if (value !== token) throw Error("stale"); },

@@ -578,6 +578,61 @@ test("desktop takeover keeps its lease while creating a normal browser tab", asy
   }
 });
 
+test("desktop takeover survives a temporary hidden viewport during tab switching", async () => {
+  const clock = new FakeClock();
+  const wire: Array<string | Uint8Array> = [];
+  const desktopTab = { accountId: "::mao-desktop", id: "surface-one", title: "Virtual display", url: "mao://desktop/surface-one", desktop: true } as const;
+  const desktop = {
+    onChange() {},
+    status: () => "watch",
+    tab: () => desktopTab,
+    tabs: () => [desktopTab],
+    matches: (account: string, tab: string) => account === desktopTab.accountId && tab === desktopTab.id,
+    controlStatus: () => "free",
+    frame: async () => ({ width: 2, height: 2, frame: 1, pixels: new Uint8Array(16), generation: desktopTab.id }),
+    checkHumanControl() {},
+    claim: async () => ({ token: "desktop-lease" }),
+    renew() {},
+    finishControl: async () => {},
+    input: async () => {},
+  } as any;
+  const chrome = {
+    status: () => ({ enabled: true, state: "ready" }),
+    workspaceTabs: async () => ({ tabs: [{ id: "browser-one", accountId: "account-one", url: "about:blank" }], defaultAccountId: "account-one" }),
+    openTab: async () => {},
+    subscribeFrames: async (_account: string, _tab: string, _viewport: unknown, consumer: { frame: (image: Uint8Array) => void }) => {
+      consumer.frame(new Uint8Array([1]));
+      return { pressure() {} };
+    },
+    currentDialog: async () => undefined,
+  } as unknown as ManagedBrowser;
+  const viewer = new WorkbenchViewer(chrome, {} as BrowserAuthorizations, async () => Response.json({ id: "browser-two", accountId: "account-one", url: "about:blank" }),
+    () => {}, clock, () => true, undefined, desktop);
+  const send = (value: unknown) => viewer.receive(JSON.stringify(value));
+  viewer.open({ data: { viewer }, send(value) { wire.push(value); return 1; }, close() {}, getBufferedAmount: () => 0 });
+  try {
+    send({ type: "watch", workspace: true });
+    await pause(12);
+    send({ type: "view", account: desktopTab.accountId, tab: desktopTab.id, generation: 1, width: 640, height: 480, scale: 1 });
+    await pause(120);
+    send({ type: "ack", generation: 1 });
+    await pause(12);
+    const offer = wire.map(value => typeof value === "string" ? JSON.parse(value) : undefined)
+      .find(value => value?.type === "control" && value.path === "/accounts/%3A%3Amao-desktop/tabs/surface-one");
+    expect(offer).toBeDefined();
+    send({ type: "command", id: 1, generation: 1, path: "/accounts/%3A%3Amao-desktop/tabs/surface-one/takeover", body: { challenge: offer.challenge } });
+    await pause(8);
+    send({ type: "hide", preserveDesktopLease: true });
+    await pause(8);
+    send({ type: "command", id: 2, generation: 1, path: "/accounts/%3A%3Amao-desktop/tabs/surface-one/heartbeat", body: { token: "desktop-lease" } });
+    await pause(8);
+    expect(wire.map(value => typeof value === "string" ? JSON.parse(value) : undefined)
+      .find(value => value?.type === "result" && value.id === 2)).toMatchObject({ ok: true });
+  } finally {
+    viewer.close();
+  }
+});
+
 test("stale desktop projection never falls through to a browser account and recovers after re-enable", async () => {
   const clock = new FakeClock();
   const desktopTab = { accountId: "::mao-desktop", id: "surface-one", title: "Virtual display", url: "mao://desktop/surface-one", desktop: true } as const;

@@ -43,6 +43,8 @@ export class WorkbenchConnection {
   private pending = new Map<number,{resolve:(data:any)=>void;reject:(error:Error)=>void}>();
   epoch = 0;
   onControl?: (offer?: ControlOffer) => void;
+  /** A desktop takeover may survive a visible projection switch. */
+  preserveControlOnViewChange?: () => boolean;
   get displayGeneration() { return this.generation; }
   connect(workspace:boolean, authorization:string|undefined, state:(value:Snapshot|undefined)=>void, connectionStatus:(value:string)=>void, onFinished?:()=>void) {
     this.scoped=!!authorization;
@@ -149,10 +151,11 @@ export class WorkbenchConnection {
   };
   private subscribe() {
     this.generation++;
-    this.onControl?.();
+    if (!this.preserveControlOnViewChange?.()) this.onControl?.();
     this.painted=-1;
     if (this.synchronized && this.socket?.readyState === WebSocket.OPEN) this.socket.send(JSON.stringify(this.view
-      ? {type:"view",generation:this.generation,...this.view.params} : {type:"hide"}));
+      ? {type:"view",generation:this.generation,...this.view.params}
+      : {type:"hide",preserveDesktopLease:this.preserveControlOnViewChange?.() === true}));
   }
   display(params:View, receive:FrameSink) { this.view={params,receive}; this.subscribe(); }
   hide() { this.view=undefined; this.subscribe(); }

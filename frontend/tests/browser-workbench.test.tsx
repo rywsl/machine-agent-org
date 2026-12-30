@@ -207,6 +207,10 @@ test("desktop and browser tabs use the same viewport surface", () => {
   expect(source).toContain("tab={active}");
   expect(source).toContain("active?.desktop ? desktopTabUrl(active)");
   expect(source).toContain('className="browser-omnibox desktop-origin"');
+  expect(source).toContain('const blank = !tab.desktop && tab.url === "about:blank";');
+  expect(source).toContain('data-blank={blank ? "true" : undefined}');
+  expect(source).toContain('hidden={!connected || blank}');
+  expect(source).toContain('data-blank={active && !active.desktop && active.url === "about:blank" ? "true" : undefined}');
 });
 
 test("Machine browse retains a newly created browser tab across a stale workspace snapshot", () => {
@@ -233,10 +237,19 @@ test("Machine browse drops a stale desktop surface after the Host goes offline",
 test("Machine browse keeps the desktop takeover lease available for new browser tabs", () => {
   const source = readFileSync(join(import.meta.dir, "../src/components/BrowserWorkbench.tsx"), "utf8");
   expect(source).toContain('const desktopLeasePrefix = tabsPath("::mao-desktop") + "/";');
+  expect(source).toContain('link.preserveControlOnViewChange = () => lease.current?.path.startsWith(desktopLeasePrefix) === true;');
   expect(source).toContain('const canCreate = phase === "control"');
   expect(source).toContain('lease.current.path.startsWith(desktopLeasePrefix)');
   expect(source).toContain('act(held.path,"heartbeat"');
   expect(source).toContain('disabled={!canCreate || !browserWorkspaceReady}');
+  expect(source).not.toContain('window.addEventListener("blur", clear);');
+});
+
+test("Machine browse only clears control when a view change is not covered by the desktop lease", () => {
+  const source = readFileSync(join(import.meta.dir, "../src/components/workbench-connection.ts"), "utf8");
+  expect(source).toContain("preserveControlOnViewChange?: () => boolean;");
+  expect(source).toContain("if (!this.preserveControlOnViewChange?.()) this.onControl?.();");
+  expect(source).toContain('preserveDesktopLease:this.preserveControlOnViewChange?.() === true');
 });
 
 test("Machine browse owns an independent page lifecycle", () => {

@@ -320,7 +320,12 @@ export class WorkbenchViewer {
       if (this.scope && m.authorization && m.authorization !== this.scope.id) return this.close(true);
       this.watch = {workspace:m.workspace === true, authorization:m.authorization}; this.last = ""; this.refresh(); return;
     }
-    if (m.type === "hide") { this.resetPreview(); this.refresh(); return; }
+    if (m.type === "hide") {
+      const preserveDesktopLease = m.preserveDesktopLease === true && this.control.isDesktopLease();
+      this.resetPreview(false, preserveDesktopLease);
+      this.refresh();
+      return;
+    }
     if (m.type === "view" && typeof m.account === "string" && safeId.test(m.account) && typeof m.tab === "string" && safeId.test(m.tab)
         && Number.isSafeInteger(m.generation) && Number.isInteger(m.width) && Number.isInteger(m.height)
         && m.width > 0 && m.height > 0 && m.width <= 8192 && m.height <= 8192 && Number.isFinite(m.scale)) {
@@ -392,8 +397,7 @@ export class WorkbenchViewer {
         if (!this.socket || !this.visible() || !this.watch?.workspace ||
             (!heldLeasePath && (m.generation !== generation || this.generation !== generation))) return false;
         if (!tab) return createFromView || (!scope && !this.view && this.emptyAccount === account);
-        const detachedDesktopLease = !scope && this.desktop?.matches(account, tab)
-          && this.control.ownedPath(generation, m.body?.token) === path;
+        const detachedDesktopLease = !scope && this.desktop?.matches(account, tab);
         if (detachedDesktopLease && ["heartbeat", "clear", "handback"].includes(operation)) {
           return this.desktop?.matches(account, tab) === true;
         }

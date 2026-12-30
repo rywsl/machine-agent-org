@@ -42,6 +42,7 @@ button.browser-switch:hover:enabled { box-shadow: var(--control-ring); }
   background: var(--bg-surface-strong); border: 1px solid var(--border-default); border-radius: 14px;
   overflow: hidden; box-shadow: var(--shadow-sm);
 }
+.browser-window[data-blank="true"] { background: transparent; }
 .browser-tabs { display: flex; flex: none; align-items: center; gap: 3px; height: 40px; padding: 5px 8px 0; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; background: color-mix(in srgb,var(--bg-canvas) 80%,var(--accent-primary) 20%); }
 .browser-tabs::-webkit-scrollbar { display: none; }
 .browser-tab { display: flex; align-items: center; position: relative; flex: 0 1 208px; min-width: 74px; height: 34px; padding: 0 5px 0 10px; border-radius: 11px 11px 0 0; }
@@ -69,6 +70,7 @@ button.browser-switch:hover:enabled { box-shadow: var(--control-ring); }
 .browser-upload-button { font-size: 16px !important; }
 .browser-file-input { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
 .browser-viewport, .browser-empty { position: relative; flex: 1; min-height: 0; min-width: 0; display: grid; place-items: center; overflow: hidden; background: var(--bg-surface-strong); }
+.browser-viewport[data-blank="true"] { background: transparent; }
 .browser-viewport canvas { position: absolute; inset: 0; margin: auto; touch-action: none; user-select: none; }
 .browser-keyboard { position: absolute; top: 0; left: 0; width: 1px; height: 1px; padding: 0; border: 0; opacity: 0; }
 .browser-auth-strip {

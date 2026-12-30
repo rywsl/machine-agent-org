@@ -381,6 +381,7 @@ function useTabInput(path: string, onError: (message: string) => void, link:Work
   const [offer, setOffer] = useState<ControlOffer>();
   const [phase, setPhase] = useState<"watch"|"taking"|"control"|"returning">("watch");
   const lease = useRef<{path:string; token:string; generation:number; epoch:number} | undefined>(undefined);
+  const desktopLeasePrefix = tabsPath("::mao-desktop") + "/";
   const changing = useRef(false);
   const [returnToAgent, setReturnToAgent] = useState(false);
   const invalidate = useCallback(() => {
@@ -394,7 +395,12 @@ function useTabInput(path: string, onError: (message: string) => void, link:Work
       if (!value) invalidate();
       else setOffer(value);
     };
-    return () => { link.onControl = undefined; lease.current = undefined; };
+    link.preserveControlOnViewChange = () => lease.current?.path.startsWith(desktopLeasePrefix) === true;
+    return () => {
+      link.onControl = undefined;
+      link.preserveControlOnViewChange = undefined;
+      lease.current = undefined;
+    };
   }, [link, invalidate]);
   const act = useCallback(async (target:string, action:string, payload:Record<string, unknown>) => {
     const held = lease.current;
@@ -443,15 +449,10 @@ function useTabInput(path: string, onError: (message: string) => void, link:Work
   // lease while it creates ordinary browser tabs, so switching the visible
   // tab must not disable the new-tab action or let the lease expire merely
   // because the selected path changed.
-  const desktopLeasePrefix = tabsPath("::mao-desktop") + "/";
   const canCreate = phase === "control" && lease.current?.epoch === link.epoch
     && (controlled || lease.current.path.startsWith(desktopLeasePrefix));
   useEffect(() => {
     if (phase !== "control" || lease.current?.epoch !== link.epoch) return;
-    const clear = () => {
-      const held = lease.current;
-      if (held) void act(held.path,"clear",{}).catch(() => {});
-    };
     const timer = window.setInterval(() => {
       if (document.hidden || changing.current) return;
       const held = lease.current;
@@ -460,19 +461,24 @@ function useTabInput(path: string, onError: (message: string) => void, link:Work
         if (held && held === lease.current) { invalidate(); onError(message(error)); }
       });
     }, 8000);
-    window.addEventListener("blur", clear);
-    return () => { clearInterval(timer); window.removeEventListener("blur", clear); };
+    return () => { clearInterval(timer); };
   }, [phase, path, link, act, invalidate, onError]);
   return { act, change, phase, controlled, canCreate, returnToAgent, offer: offer?.path === path ? offer : undefined };
 }
 
 function BrowserViewport({path,act,onError,link,tab,controlled}:{path:string;act:ReturnType<typeof useTabInput>["act"];onError:(err:string)=>void;link:WorkbenchConnection;tab:Tab;controlled:boolean}) {
   const locale = useLocale();
+  const blank = !tab.desktop && tab.url === "about:blank";
   const viewport = useRef<HTMLDivElement>(null);
   const keyboard = useRef<HTMLTextAreaElement>(null);
   const image = useRef<HTMLCanvasElement>(null);
   const [connected, setConnected] = useState(false);
   useEffect(() => {
+    if (blank) {
+      setConnected(false);
+      link.hide();
+      return;
+    }
     const box = viewport.current!;
     let key="";
     let painter:ReturnType<typeof displayChromeFrame>|undefined;
@@ -502,7 +508,7 @@ function BrowserViewport({path,act,onError,link,tab,controlled}:{path:string;act
     return () => { resize.disconnect(); document.removeEventListener("visibilitychange",connect);
       window.removeEventListener("resize",connect); window.removeEventListener("pagehide",suspend); window.removeEventListener("pageshow",connect);
       painter?.close(); link.hide(); };
-  },[link,tab.id,tab.accountId,onError]);
+  },[blank,link,tab.id,tab.accountId,onError]);
 
 
   const send = useCallback((input:unknown) => {
@@ -541,10 +547,10 @@ function BrowserViewport({path,act,onError,link,tab,controlled}:{path:string;act
     e.preventDefault();
     send({type:"key",action,key:e.key,code:e.code,keyCode:e.keyCode,modifiers:(e.altKey?1:0)|(e.ctrlKey?2:0)|(e.metaKey?4:0)|(e.shiftKey?8:0)});
   };
-  return <div ref={viewport} className="browser-viewport">
-    <canvas data-controlled={controlled} ref={image} role="img" aria-label={tab.desktop ? desktopTabTitle(tab, locale) : tr(locale, "Chrome 页面投影")} hidden={!connected} onContextMenu={e=>e.preventDefault()}
+  return <div ref={viewport} className="browser-viewport" data-blank={blank ? "true" : undefined}>
+    <canvas data-controlled={controlled} ref={image} role="img" aria-label={tab.desktop ? desktopTabTitle(tab, locale) : tr(locale, "Chrome 页面投影")} hidden={!connected || blank} onContextMenu={e=>e.preventDefault()}
       onPointerDown={e=>pointer(e,"down")} onPointerMove={e=>pointer(e,"move")} onPointerUp={e=>pointer(e,"up")} onPointerCancel={e=>pointer(e,"up")}/>
-    {!connected && <span>{tr(locale, "正在连接页面…")}</span>}
+    {!connected && !blank && <span>{tr(locale, "正在连接页面…")}</span>}
       <textarea disabled={!controlled} ref={keyboard} className="browser-keyboard" aria-label={tab.desktop ? tr(locale,"本机桌面控制") : tr(locale, "向当前页面输入")} autoComplete="off" spellCheck={false}
       onKeyDown={e=>key(e,"down")} onKeyUp={e=>key(e,"up")} onInput={e=>{
         if ((e.nativeEvent as InputEvent).isComposing) return;
@@ -765,7 +771,7 @@ export function ChromeWorkbench({authorizationId,onClose,onAskForeman}:{authoriz
         {controlled ? returnToAgent ? tr(locale,"交还 Agent") : tr(locale,"结束控制") : activePath ? tr(locale,"接管") : tr(locale,"接管设备")}
       </button>
     </div>}
-    {workbenchReady && <section className="browser-window">
+    {workbenchReady && <section className="browser-window" data-blank={active && !active.desktop && active.url === "about:blank" ? "true" : undefined}>
       <div className="browser-tabs" role="tablist" aria-label={tr(locale, "Machine页面")}>
         {workspace.tabs.map(t=>{
           const path=tabPath(t), title=t.desktop ? desktopTabTitle(t, locale) : browserTabTitle(t, Boolean(authorizationId), locale);

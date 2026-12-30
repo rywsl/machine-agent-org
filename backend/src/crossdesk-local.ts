@@ -79,6 +79,8 @@ export type DesktopControl = {
   controlStatus(account?:string,tab?:string):string;
   /** Pixel dimensions of the selected output from the last Host inventory. */
   nativeSize?():DesktopFrameSize|undefined;
+  /** Frame number of the most recently confirmed capture, without capturing. */
+  currentFrame?():number|undefined;
   frame(size?:DesktopFrameSize):Promise<DesktopFrame>;
   checkHumanControl(account:string,tab:string,token:string):void;
   claim(account:string,tab:string,current:()=>Promise<boolean>):Promise<{token:string}>;
@@ -336,6 +338,7 @@ export class LocalDesktop {
   private runtimeLifecycleHook?: RuntimeLifecycleHook;
   private runtimeLifecycleStarted = false;
   private deviceLease?: DeviceLease;
+  currentFrame() { return this.last?.frame; }
   private readonly applicationProviders = new Map<string,{provider:Provider;revision:string;generation:string}>();
   readonly applicationCatalog = new CrossDeskApplicationCatalog(async (op, args) => this.serial(async () => {
     if (this.mode !== "watch" || this.handoff || this.token || this.agent) throw unavailable();
@@ -1005,6 +1008,7 @@ export class LocalDesktopGroup implements DesktopControl {
     return target;
   }
   controlStatus(account?:string, tab?:string) { return this.target(account,tab)?.controlStatus() ?? "free"; }
+  currentFrame() { return this.target()?.currentFrame?.(); }
   frame(size?:DesktopFrameSize) { const target = this.target(); return target ? target.frame(size) : Promise.reject(unavailable()); }
   checkHumanControl(account:string,tab:string,token:string) { return this.selectTab(account,tab).checkHumanControl(account,tab,token); }
   claim(account:string,tab:string,current:()=>Promise<boolean>) { return this.selectTab(account,tab).claim(account,tab,current); }

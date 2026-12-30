@@ -382,9 +382,14 @@ export class DesktopSharingHub implements DesktopControl {
     if (op==="input") {
       const value=request.value;
       if (!value || typeof value!=="object" || Array.isArray(value)) throw new Error("桌面输入无效");
-      const frame=await desktop.frame();
-      if (request.frame!==undefined && Number(request.frame)!==frame.frame) throw new Error("桌面观察已过期");
-      try { renewClusterLease(); return {result:await desktop.input(tab.accountId,tab.id,String(request.token??""),value as BrowserInput,async()=>true)}; }
+      const token=String(request.token??"");
+      try {
+        desktop.checkHumanControl(tab.accountId,tab.id,token);
+        const frame=desktop.currentFrame?.();
+        if (request.frame!==undefined && (!Number.isSafeInteger(frame) || Number(request.frame)!==frame)) throw new Error("桌面观察已过期");
+        renewClusterLease();
+        return {result:await desktop.input(tab.accountId,tab.id,token,value as BrowserInput,async()=>true)};
+      }
       catch (error) { releaseOnFailure(); throw error; }
     }
     if (op==="close") { releaseOnFailure(); return {}; }
@@ -549,6 +554,7 @@ export class RemoteDesktop implements DesktopControl {
   tab():DesktopTab|undefined { return this.generation && this.mode!=="off" ? {accountId:this.descriptor.accountId,id:this.generation,title:this.descriptor.title,url:"",desktop:true} : undefined; }
   matches(account:string,tab:string) { return account===this.descriptor.accountId && tab===this.generation && !!this.tab(); }
   controlStatus() { return this.token ? "human" : this.mode==="paused" ? "paused" : "free"; }
+  currentFrame() { return this.frameCache?.frame; }
   async enable() {
     if (this.tab() || this.mode==="connecting") return;
     this.mode="connecting"; this.changed();

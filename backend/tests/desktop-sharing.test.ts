@@ -18,7 +18,7 @@ function fake(id:string):DesktopControl {
   return {
     onChange(callback){listener=callback;}, status:()=>mode, tab:()=>mode==="off"?undefined:tab,
     tabs:()=>[tab], matches:(account,current)=>account===tab.accountId&&current===tab.id,
-    controlStatus:()=>token?"human":"free", frame:async()=>image(), checkHumanControl:(a,t,v)=>{
+    controlStatus:()=>token?"human":"free", currentFrame:()=>frame || undefined, frame:async()=>image(), checkHumanControl:(a,t,v)=>{
       if(a!==tab.accountId||t!==tab.id||v!==token)throw Error("stale");
     }, claim:async(a,t,current)=>{if(!await current())throw Error("inactive");token="token-"+id;mode="paused";listener();return {token};},
     renew(a,t,v){if(v!==token)throw Error("stale");}, finishControl:async(a,t,v,kind,current)=>{
@@ -123,7 +123,8 @@ test("desktop relay exposes only the registered target and preserves frame fenci
   const capture=await hub.relay({desktopId:"node-a",op:"capture",generation:"win"});
   expect(capture).toMatchObject({width:1,height:1,frame:1});
   const lease=await hub.relay({desktopId:"node-a",op:"takeover",generation:"win"}) as {token:string};
-  await hub.relay({desktopId:"node-a",op:"input",generation:"win",token:lease.token,frame:2,value:{type:"text",text:"ok"}});
+  await hub.relay({desktopId:"node-a",op:"input",generation:"win",token:lease.token,frame:1,value:{type:"text",text:"ok"}});
+  await expect(hub.relay({desktopId:"node-a",op:"input",generation:"win",token:lease.token,frame:2,value:{type:"text",text:"stale"}})).rejects.toThrow("过期");
   await expect(hub.relay({desktopId:"missing",op:"bind"})).rejects.toThrow();
   await expect(hub.relay({desktopId:"node-a",op:"capture",generation:"old"})).rejects.toThrow();
 });
@@ -698,4 +699,37 @@ test("workbench state publishes every platform desktop and keeps the viewer read
   await new Promise(resolve=>setTimeout(resolve,5));
   expect(states.find(item=>item.type==="result"&&item.id===5)?.ok).toBe(false);
   viewer.close();
+});
+
+test("remote relay keeps the client frame stable across input batches", async () => {
+  const targetHub = new DesktopSharingHub();
+  const target = fake("win");
+  let captures = 0;
+  const frame = target.frame.bind(target);
+  target.frame = async size => { captures++; return frame(size); };
+  targetHub.add({id:"node-a", nodeId:"A", machineId:"machine.win", desktop:target});
+  const fetcher: typeof fetch = async (_input, init) => {
+    const request = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+    try { return new Response(JSON.stringify(await targetHub.relay(request)), {status:200, headers:{"content-type":"application/json"}}); }
+    catch (error) { return new Response(JSON.stringify({error:error instanceof Error ? error.message : "relay failed"}), {status:409, headers:{"content-type":"application/json"}}); }
+  };
+  const remote = new RemoteDesktop(remoteDesktopHttpCall("http://127.0.0.1/relay", "relay-token", fetcher), {
+    accountId:"::mao-desktop", surfaceId:"desktop.win", title:"Windows", platform:"win32", desktopId:"node-a",
+  });
+  await remote.enable();
+  expect(captures).toBe(1);
+  const tab = remote.tab()!;
+  const lease = await remote.claim(tab.accountId, tab.id, async () => true);
+  const inputs: BrowserInput[] = [
+    {type:"mouse", action:"down", x:0.2, y:0.3, normalized:true, button:"left", buttons:1, clickCount:1},
+    {type:"mouse", action:"move", x:0.4, y:0.5, normalized:true, button:"left", buttons:1, clickCount:1},
+    {type:"mouse", action:"up", x:0.4, y:0.5, normalized:true, button:"left", buttons:0, clickCount:1},
+    {type:"text", text:"hello"},
+    {type:"key", action:"down", key:"Enter", code:"Enter", keyCode:13, modifiers:0},
+  ];
+  for (const input of inputs) await expect(remote.input(tab.accountId, tab.id, lease.token, input, async () => true)).resolves.toBeDefined();
+  expect(captures).toBe(1);
+  await expect(targetHub.relay({desktopId:"node-a", op:"input", generation:"wrong", token:lease.token, frame:1, value:inputs[0]})).rejects.toThrow();
+  await expect(targetHub.relay({desktopId:"node-a", op:"input", generation:tab.id, token:"wrong-token", frame:1, value:inputs[0]})).rejects.toThrow();
+  await expect(targetHub.relay({desktopId:"node-a", op:"input", generation:tab.id, token:lease.token, frame:0, value:inputs[0]})).rejects.toThrow();
 });

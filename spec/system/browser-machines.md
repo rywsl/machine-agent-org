@@ -432,6 +432,7 @@ Web 回归由 `frontend/tests/browser-workbench.test.tsx` 中的 `desktop canvas
 - 验收：`backend/tests/managed-browser.test.ts#desktop topology snapshots remain marked pending while a surface is being attached`
 - 验收：`backend/tests/managed-browser.test.ts#desktop projection waits for acknowledgement and skips unchanged native callbacks`
 - 验收：`backend/tests/managed-browser.test.ts#desktop deltas restore exact pixels and reset on resize or generation change`
+- 验收：`backend/tests/browser-authorization.test.ts#blank navigation resolves encoded account and tab ids only for a live socket`
 - 验收：`backend/tests/managed-browser.test.ts#desktop projection retries a transient first-frame failure without reconnecting the workspace`
 - 验收：`backend/tests/browser-authorization.test.ts#desktop displays default to excluded and can be listed from the workbench`
 - 验收：`backend/tests/browser-authorization.test.ts#desktop display previews are bounded and read-only`

@@ -255,6 +255,16 @@ export class BrowserWorkbench {
   async handle(request: Request, access: Access, socketGuard?: () => Promise<boolean>): Promise<Response> {
     const url = new URL(request.url);
     const path = url.pathname.replace(/^\/api\/(?:v1|async)\/browser\/?/, "").split("/").filter(Boolean);
+    // controlPath encodes ':' in managed IDs. Decode the validated socket
+    // segments once, after splitting, without treating encoded '/' as a route.
+    if (socketGuard && path[0] === "accounts" && path[2] === "tabs") {
+      for (const index of [1,3]) {
+        if (!path[index]) continue;
+        try { path[index] = decodeURIComponent(path[index]); }
+        catch { return denied(); }
+        if (!/^[A-Za-z0-9][\w.:-]{0,127}$/.test(path[index])) return denied();
+      }
+    }
     const [op,id,sub,tabId,action] = path;
     const method = request.method;
     if (op === "desktop" && id === "relay") {

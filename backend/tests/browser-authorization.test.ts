@@ -145,6 +145,27 @@ function fixture(send?: typeof fetch) {
   return { store, vault, tabs, dialogs, create, applied, base, native, chrome, closedTabs };
 }
 
+test("blank navigation resolves encoded account and tab ids only for a live socket", async () => {
+  const f = fixture();
+  const calls:string[][]=[];
+  f.chrome.navigateBlank=async (account,tab,url,current)=>{
+    if (!await current()) throw Error("expired");
+    calls.push([account,tab,url]);
+    return {url,title:""};
+  };
+  const workbench = new BrowserWorkbench(f.chrome,f.store,f.vault,()=>{}, {localTest:true});
+  const access: Parameters<BrowserWorkbench["handle"]>[1] = {admin:true,mailbox:false,canProject:()=>true};
+  const request = () => new Request(origin+"/api/v1/browser/accounts/account%3Aone/tabs/tab%3Aone/navigate",{
+    method:"POST",headers:{origin,"content-type":"application/json"},body:JSON.stringify({url:"https://example.org/"}),
+  });
+  try {
+    expect((await workbench.handle(request(),access)).status).toBe(403);
+    expect((await workbench.handle(request(),access,async()=>false)).status).toBe(403);
+    expect((await workbench.handle(request(),access,async()=>true)).status).toBe(200);
+    expect(calls).toEqual([["account:one","tab:one","https://example.org/"]]);
+  } finally { await workbench.close(); f.store.close(); }
+});
+
 function displayDesktop(inventory: DesktopDisplayInventory, withPreview = false, withVirtual = false) {
   return {
     onChange() {}, status: () => "watch", tab: () => undefined, tabs: () => [], matches: () => false,

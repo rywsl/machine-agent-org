@@ -87,12 +87,32 @@ export class BrowserControl {
 
   owns(path: string, generation: number, token: unknown) {
     const writer = this.writer;
-    if (!writer || controlPath(writer.target) !== path || writer.generation !== generation || token !== writer.token
+    const desktopLease = !!writer?.target.tab && !!this.desktop?.matches(writer.target.account, writer.target.tab);
+    if (!writer || controlPath(writer.target) !== path || (!desktopLease && writer.generation !== generation) || token !== writer.token
         || writer.expires <= this.clock.monotonic()) return false;
     const {account, tab} = writer.target;
     if (tab) this.source(writer.target).checkHumanControl(account, tab, writer.token);
     else if (emptyWorkspaces.get(this.chrome)?.client !== this.client) return false;
     return true;
+  }
+
+  /** Return the path held by a valid writer lease. This lets workspace-level
+   * create operations keep using a desktop lease after the visible projection
+   * has switched to an ordinary browser tab. */
+  ownedPath(generation: number, token: unknown) {
+    const writer = this.writer;
+    if (!writer) return;
+    const path = controlPath(writer.target);
+    return this.owns(path, generation, token) ? path : undefined;
+  }
+
+  isDesktopLease() {
+    return !!this.writer?.target.tab && !!this.desktop?.matches(this.writer.target.account, this.writer.target.tab);
+  }
+
+  rebindDesktopGeneration(generation: number) {
+    if (!this.writer || this.writer.target.account !== "::mao-desktop") return;
+    this.writer.generation = generation;
   }
 
   async change(action: "heartbeat" | "handback" | "clear", current: () => Promise<boolean>) {

@@ -519,14 +519,23 @@ test("desktop takeover keeps its lease while creating a normal browser tab", asy
     finishControl: async () => {},
     input: async () => {},
   } as any;
+  const browserTabs = [{ id: "browser-one", accountId: "account-one", url: "about:blank" }];
   const chrome = {
     status: () => ({ enabled: true, state: "ready" }),
-    workspaceTabs: async () => ({ tabs: [{ id: "browser-one", accountId: "account-one", url: "about:blank" }], defaultAccountId: "account-one" }),
+    workspaceTabs: async () => ({ tabs: browserTabs, defaultAccountId: "account-one" }),
+    openTab: async () => {},
+    subscribeFrames: async (_account: string, _tab: string, _viewport: unknown, consumer: { frame: (image: Uint8Array) => void }) => {
+      consumer.frame(new Uint8Array([1]));
+      return { pressure() {} };
+    },
+    currentDialog: async () => undefined,
   } as unknown as ManagedBrowser;
   const viewer = new WorkbenchViewer(chrome, {} as BrowserAuthorizations, async (path, _body, guard) => {
     if (guard && !await guard()) return Response.json({ ok: false }, { status: 403 });
     calls.push(path);
-    return Response.json({ id: "browser-two", accountId: "account-one", url: "about:blank" });
+    const id = calls.length === 1 ? "browser-two" : "browser-three";
+    browserTabs.push({ id, accountId: "account-one", url: "about:blank" });
+    return Response.json({ id, accountId: "account-one", url: "about:blank" });
   }, () => {}, clock, () => true, undefined, desktop);
   const send = (value: unknown) => viewer.receive(JSON.stringify(value));
   viewer.open({ data: { viewer }, send(value) { wire.push(value); return 1; }, close() {}, getBufferedAmount: () => 0 });
@@ -548,10 +557,22 @@ test("desktop takeover keeps its lease while creating a normal browser tab", asy
     const result = wire.map(value => typeof value === "string" ? JSON.parse(value) : undefined)
       .find(value => value?.type === "result" && value.id === 2);
     expect(result).toMatchObject({ ok: true });
-    send({ type: "command", id: 3, generation: 1, path: "/accounts/%3A%3Amao-desktop/tabs/surface-one/heartbeat", body: { token: "desktop-lease" } });
+    // The first create selects the ordinary browser tab. The lease still
+    // belongs to the desktop surface, so a second create must use that
+    // workspace lease even though the visible projection has changed.
+    send({ type: "view", account: "account-one", tab: "browser-two", generation: 2, width: 640, height: 480, scale: 1 });
+    await pause(12);
+    send({ type: "ack", generation: 2 });
+    await pause(4);
+    send({ type: "command", id: 4, generation: 2, path: "/accounts/account-one/tabs/create", body: { token: "desktop-lease", url: "about:blank" } });
+    await pause(8);
+    expect(calls).toEqual(["/accounts/account-one/tabs", "/accounts/account-one/tabs"]);
+    expect(wire.map(value => typeof value === "string" ? JSON.parse(value) : undefined)
+      .find(value => value?.type === "result" && value.id === 4)).toMatchObject({ ok: true });
+    send({ type: "command", id: 5, generation: 2, path: "/accounts/%3A%3Amao-desktop/tabs/surface-one/heartbeat", body: { token: "desktop-lease" } });
     await pause(4);
     expect(wire.map(value => typeof value === "string" ? JSON.parse(value) : undefined)
-      .find(value => value?.type === "result" && value.id === 3)).toMatchObject({ ok: true });
+      .find(value => value?.type === "result" && value.id === 5)).toMatchObject({ ok: true });
   } finally {
     viewer.close();
   }

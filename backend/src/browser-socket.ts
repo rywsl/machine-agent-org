@@ -286,7 +286,8 @@ export class WorkbenchViewer {
             this.emptyAccount = workspace.tabs.length ? undefined : workspace.defaultAccountId;
           }
           const view = this.view;
-          if (view && !workspace?.tabs.some(tab => tab.accountId === view.account && tab.id === view.tab)) this.resetPreview();
+          if (view && !workspace?.tabs.some(tab => tab.accountId === view.account && tab.id === view.tab))
+            this.resetPreview(false, this.control.isDesktopLease());
           if (view && view === this.view && !this.desktop?.matches(view.account,view.tab)) dialog = await this.chrome.currentDialog?.(view.account, view.tab);
           if (!this.socket || view !== this.view || this.dirty) { this.dirty = true; continue; }
           if (dialog && this.viewDialog?.id !== dialog.id) {
@@ -327,7 +328,12 @@ export class WorkbenchViewer {
       if ((this.scope && m.account !== this.scope.accountId) || m.generation <= this.generation || m.generation > 0xffffffff) {
         return this.close(true);
       }
-      this.resetPreview(this.privateView?.account === m.account && this.privateView?.tab === m.tab);
+      const switchingFromDesktop = !!this.view && !!this.desktop?.matches(this.view.account, this.view.tab)
+        && !this.desktop?.matches(m.account, m.tab);
+      const preserveDesktopLease = switchingFromDesktop && this.control.isDesktopLease();
+      this.resetPreview(this.privateView?.account === m.account && this.privateView?.tab === m.tab, preserveDesktopLease);
+      this.generation = m.generation;
+      if (preserveDesktopLease) this.control.rebindDesktopGeneration(m.generation);
       const controller = this.projection = new AbortController();
       this.view = {account:m.account, tab:m.tab};
       const scale = Math.min(3, Math.max(1,m.scale), Math.sqrt(16777216 / (m.width*m.height)));
@@ -372,10 +378,24 @@ export class WorkbenchViewer {
       // while the create command is routed to the browser account path.
       const createFromView = !scope && operation === "create" && !tab && !!this.view;
       const desktopCreate = createFromView && !!this.desktop?.matches(this.view!.account, this.view!.tab);
-      const leasePath = createFromView && this.view ? controlPath(this.view) : path;
+      // After the first create the visible projection can already be the new
+      // browser tab while the writer lease still belongs to the desktop
+      // surface. Resolve the lease from the token before falling back to the
+      // currently visible path so repeated creates keep using that lease.
+      const heldLeasePath = !scope && operation === "create" && !tab
+        ? this.control.ownedPath(generation, m.body?.token) : undefined;
+      const leasePath = heldLeasePath ?? (createFromView && this.view ? controlPath(this.view) : path);
+      const desktopLeaseHeld = !!heldLeasePath && (this.desktop?.tabs?.() ?? []).some(surface =>
+        controlPath({account:surface.accountId,tab:surface.id}) === heldLeasePath);
       const current = async () => {
-        if (!this.socket || !this.visible() || !this.watch?.workspace || m.generation !== generation || this.generation !== generation) return false;
+        if (!this.socket || !this.visible() || !this.watch?.workspace ||
+            (!heldLeasePath && (m.generation !== generation || this.generation !== generation))) return false;
         if (!tab) return createFromView || (!scope && !this.view && this.emptyAccount === account);
+        const detachedDesktopLease = !scope && this.desktop?.matches(account, tab)
+          && this.control.ownedPath(generation, m.body?.token) === path;
+        if (detachedDesktopLease && ["heartbeat", "clear", "handback"].includes(operation)) {
+          return this.desktop?.matches(account, tab) === true;
+        }
         if (!projection || projection.signal.aborted || this.view?.account !== account || this.view.tab !== tab) return false;
         if (!["clear","heartbeat","handback"].includes(operation)) {
           if (this.viewDialog ? !["takeover","dialog"].includes(operation) || this.viewDialog.id !== m.body?.dialogId
@@ -405,7 +425,7 @@ export class WorkbenchViewer {
         // Creating a browser tab while the desktop surface is active reuses
         // the desktop lease. Keep that lease so the user can continue
         // controlling the desktop after the new tab is created.
-        if (response.ok && !desktopCreate) this.control.reset();
+        if (response.ok && !desktopCreate && !desktopLeaseHeld) this.control.reset();
         return this.send({type:"result", id:m.id, ok:response.ok, result:await response.json()});
       }
       if (!tab) return this.rejectCommand(m.id);
@@ -424,7 +444,7 @@ export class WorkbenchViewer {
   private rejectCommand(id: number) {
     this.send({type:"result",id,ok:false,result:{error:"请等待当前授权页面显示后再操作"}});
   }
-  private resetPreview(keepPrivateView = false) {
+  private resetPreview(keepPrivateView = false, preserveDesktopLease = false) {
     this.projection?.abort();
     if (!keepPrivateView && this.privateView) {
       this.chrome.endAuthorizationProjection(this.privateView.account,this.privateView.tab,this.projectionOwner);
@@ -438,7 +458,7 @@ export class WorkbenchViewer {
     this.acknowledged=false;
     clearTimeout(this.frameTimer);
     this.frameTimer=undefined; this.latest=undefined; this.inFlight=0; this.pressure=undefined;
-    this.control.reset();
+    if (!preserveDesktopLease) this.control.reset();
   }
   private flush() {
     const ws=this.socket;

@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { bindDesktopEvents } from "../src/components/desktop-events";
 import { ApiError } from "../src/api";
 import { desktopFailure } from "../src/components/BrowserWorkbench";
 import { readFileSync } from "node:fs";
@@ -295,3 +296,55 @@ test("Machine browse owns an independent page lifecycle", () => {
   expect(source).not.toContain('!(browserAuthorization ? browserPreferences.status.enabled : showBrowserWorkbench)');
 });
 
+test("desktop canvas forwards local events only inside and releases held input on exit", () => {
+  let pending:FrameRequestCallback|undefined;
+  const win = Object.assign(new EventTarget(),{
+    requestAnimationFrame(callback:FrameRequestCallback){pending=callback;return 1;},
+    cancelAnimationFrame(){pending=undefined;},
+  });
+  const page = Object.assign(new EventTarget(), {defaultView:win,hidden:false,activeElement:null as EventTarget|null});
+  const canvas = Object.assign(new EventTarget(), {
+    ownerDocument:page, getBoundingClientRect:()=>({left:10,top:40,width:400,height:200}),
+  });
+  const keyboard = Object.assign(new EventTarget(), {value:"",
+    focus(){page.activeElement=this;},blur(){page.activeElement=null;}});
+  const forwarded:any[]=[];
+  const stop = bindDesktopEvents(canvas as unknown as HTMLCanvasElement,keyboard as unknown as HTMLTextAreaElement,
+    value=>forwarded.push(value));
+  const pointer=(type:string,x=110,y=140) => canvas.dispatchEvent(Object.assign(new Event(type),{
+    clientX:x,clientY:y,isPrimary:true,button:0,buttons:0,deltaX:0,deltaY:1}));
+  const key=(type:string) => keyboard.dispatchEvent(Object.assign(new Event(type),{key:"Shift",code:"ShiftLeft",keyCode:16}));
+  key("keydown");
+  pointer("pointermove",8,140);
+  expect(forwarded).toHaveLength(0);
+  pointer("pointerenter");
+  pointer("pointermove",310,90);
+  pending?.(0);
+  expect(forwarded[0]).toMatchObject({type:"mouse",action:"move",normalized:true,x:0.75,y:0.25});
+  expect(page.activeElement).toBe(keyboard);
+  pointer("wheel");
+  pointer("pointerdown");
+  key("keydown");
+  keyboard.value = "text";
+  keyboard.dispatchEvent(new Event("input"));
+  expect(forwarded.slice(1).map(event=>event.action??event.text)).toEqual(["wheel","down","down","text"]);
+  pointer("pointermove");
+  pointer("pointerleave");
+  pending?.(0);
+  expect(forwarded.slice(5)).toMatchObject([{type:"mouse",action:"up",buttons:0},{type:"key",action:"up",keyCode:16}]);
+  expect(page.activeElement).toBeNull();
+  key("keyup");
+  key("keydown");
+  pointer("pointerup");
+  keyboard.value = "outside";
+  keyboard.dispatchEvent(new Event("input"));
+  expect(forwarded).toHaveLength(7);
+  pointer("pointerenter");
+  pointer("pointerdown");
+  win.dispatchEvent(new Event("blur"));
+  expect(forwarded.slice(-2).map(event=>event.action)).toEqual(["down","up"]);
+  stop();
+  pointer("pointerenter");
+  pointer("pointerdown");
+  expect(forwarded).toHaveLength(9);
+});

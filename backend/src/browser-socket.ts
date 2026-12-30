@@ -489,7 +489,11 @@ export class WorkbenchViewer {
       const response = await this.command(m.path, m.body, guarded, scope ? this.projectionOwner : undefined);
       if (operation === "close" && response.ok) this.control.reset();
       this.send({type:"result",id:m.id,ok:response.ok,result:await response.json()});
-    }).catch(() => this.send({type:"result",id:m.id,ok:false,result:{error:"浏览器操作未完成"}}));
+    }).catch(reason => {
+      const error = reason?.code === "CROSSDESK_INPUT_TARGET_UNAVAILABLE" ? "请点击虚拟显示器内支持输入的窗口后重试"
+        : reason?.code === "CROSSDESK_DISPLAY_EVENTS_REQUIRED" ? "请更新桌面组件后再接管虚拟显示器" : "浏览器操作未完成";
+      this.send({type:"result",id:m.id,ok:false,result:{error}});
+    });
   }
   private rejectCommand(id: number) {
     this.send({type:"result",id,ok:false,result:{error:"请等待当前授权页面显示后再操作"}});
@@ -568,10 +572,8 @@ export class WorkbenchViewer {
       };
       // Pace capture start-to-start. A late ACK wakes this loop directly,
       // so neither capture time nor a full polling tick is added to each frame.
-      let due = performance.now();
-      const stats = process.env.MAO_DESKTOP_FRAME_STATS === "1";
-      let start = due, lastDelivery = -Infinity, frames = 0, unique = 0, callbacks = 0, lastSource:number|undefined;
-      let captureMs = 0, sendMs = 0, attempts = 0;
+      let due = this.clock.monotonic();
+      let lastDelivery = -Infinity, lastSource:number|undefined;
       while (!controller.signal.aborted && surface.matches(account,tab)) {
         if (this.inFlight) {
           await new Promise<void>(resolve => { this.resumeDesktop=resolve; });
@@ -584,7 +586,6 @@ export class WorkbenchViewer {
           continue;
         }
         let image;
-        const beforeCapture = performance.now();
         try {
           image = await surface.frame(size);
           captureRetryDelay = 80;
@@ -604,38 +605,20 @@ export class WorkbenchViewer {
         }
         if (controller.signal.aborted || !surface.matches(account,tab) || image.generation !== tab) return;
         if (ws !== this.socket || !this.visible() || this.viewDialog) return;
-        const ready = performance.now();
+        const ready = this.clock.monotonic();
         // DXGI can retain the last image on an idle desktop. Session.frame is
         // an authorization counter, not proof that a new image was produced.
         const changed = image.sourceSequence === undefined || image.sourceSequence !== lastSource;
-        const deliver = changed || ready-lastDelivery >= 1000;
+        const deliver = changed || ready-lastDelivery >= 1;
         if (deliver) {
           this.writeFrame(ws,desktopBitmap(image,size.width,size.height,generation));
           lastDelivery = ready;
         }
-        const rate = workbenchProjectionFrameRate(surface,{account,tab},this.clock.monotonic(),this.interactingUntil);
-        const now = performance.now();
-        if (stats) {
-          attempts++;
-          captureMs += ready-beforeCapture;
-          sendMs += now-ready;
-          if (deliver) frames++;
-          if (image.sourceSequence !== undefined && changed) {
-            unique++;
-            if (lastSource !== undefined) callbacks += Math.max(0,image.sourceSequence-lastSource);
-          }
-          if (now-start >= 3000) {
-            const fps = (count:number) => Math.round(count*10000/(now-start))/10;
-            console.debug("Desktop projection", {width:image.width,height:image.height,rate,
-              captureMs:Math.round(captureMs*10/attempts)/10,sendMs:Math.round(sendMs*10/attempts)/10,
-              sampledFps:fps(attempts),sentFps:fps(frames),
-              ...(image.sourceSequence !== undefined && {distinctFps:fps(unique),sourceFps:fps(callbacks)})});
-            start=now; frames=unique=callbacks=attempts=captureMs=sendMs=0;
-          }
-        }
         lastSource = image.sourceSequence;
-        due = Math.max(due + 1000/rate, now);
-        if (due>now) await new Promise(resolve=>setTimeout(resolve,Math.round(due-now)));
+        const now = this.clock.monotonic();
+        const rate = workbenchProjectionFrameRate(surface,{account,tab},now,this.interactingUntil);
+        due = Math.min(now + 1/rate, Math.max(due + 1/rate, now));
+        if (due>now) await new Promise(resolve=>setTimeout(resolve,Math.round((due-now)*1000)));
       }
       return;
     }

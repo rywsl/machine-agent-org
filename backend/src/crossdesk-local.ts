@@ -32,7 +32,7 @@ export function normalizeControlGeometry(elements: unknown, width: number, heigh
   return controls;
 }
 export type CheckboxEnable={type:"enable_checkbox";box:[number,number,number,number]};
-type Reply = { status?:string; mode?:string; targetScope?:string; displayKey?:unknown; displayRevision?:unknown; displays?:unknown;
+type Reply = { status?:string; mode?:string; targetScope?:string; displayKey?:unknown; displayRevision?:unknown; displays?:unknown; displayEvents?:boolean;
   code?:string; error?:string;
   elements?:unknown; ok:boolean; epoch:number; writer?:string; frame?:number; format?:string; width?:number; height?:number; pixels?:string|Uint8Array; sourceSequence?:number };
 export type DesktopFrame = { elements?:ControlGeometry[]; width:number; height:number; frame:number; sourceSequence?:number; pixels:Uint8Array; generation:string };
@@ -318,6 +318,7 @@ export class LocalDesktop {
   private agent?:Agent;
   private agentAllowed = false;
   private previewActive = false;
+  private requireDisplayEvents = false;
   private handoff = false;
   private authority = 0;
   private sourceSequence = 0;
@@ -602,6 +603,7 @@ export class LocalDesktop {
       void pipe.exited.finally(() => { if (this.pipe === pipe) void this.disable(true); });
       const bound = await pipe.send("bind",{protocol:crossDeskProtocol,human:true,agent:this.agentAllowed});
       if (this.pipe !== pipe || bound.epoch !== 1) throw unavailable();
+      this.requireDisplayEvents = process.platform === "win32" && this.release.kind?.() === "library" && bound.displayEvents !== true;
       this.epoch = 1;
       this.seq = 0;
       if (bound.mode === "display_inventory" && bound.targetScope === "display") {
@@ -671,6 +673,12 @@ export class LocalDesktop {
   private async send(op:string, args:Record<string,unknown> = {}) {
     const pipe = this.pipe;
     if (!pipe) throw unavailable();
+    // Older DLLs promote synthetic touch into the system mouse. Keep their
+    // read-only projection available without granting a virtual input writer.
+    if (op === "grant" && this.requireDisplayEvents &&
+        this.displayInventory?.displays.find(display=>display.key===this.displayKey)?.kind !== "physical") {
+      throw new FactoryError("CROSSDESK_DISPLAY_EVENTS_REQUIRED","请更新桌面组件后再接管虚拟显示器");
+    }
     try {
       const reply = await pipe.send(op,{...args,epoch:this.epoch});
       if (this.pipe !== pipe || !reply.ok || reply.epoch !== this.epoch + (op === "grant" || op === "pause" ? 1 : 0)) throw unavailable();
@@ -680,7 +688,7 @@ export class LocalDesktop {
       const displayFailure = error instanceof FactoryError &&
         (error.code.startsWith("CROSSDESK_DISPLAY_") || error.code.startsWith("CROSSDESK_VIRTUAL_DISPLAY_") ||
           error.code.startsWith("CROSSDESK_VDD_") || error.code === "CROSSDESK_CAPTURE_TIMEOUT" ||
-          error.code === "CROSSDESK_CAPTURE_DISPLAY_MISMATCH");
+          error.code === "CROSSDESK_CAPTURE_DISPLAY_MISMATCH" || error.code === "CROSSDESK_INPUT_TARGET_UNAVAILABLE");
       if (pipe === this.pipe && !displayFailure) void this.disable(true);
       throw error instanceof FactoryError ? error : unavailable();
     }

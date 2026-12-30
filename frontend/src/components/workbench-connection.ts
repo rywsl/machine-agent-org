@@ -12,7 +12,8 @@ export function browserTabTitle(tab: Pick<Tab, "title" | "url">, authorization: 
 }
 
 export function workbenchError(error: string | undefined, locale = documentLocale()) {
-  if (error === "浏览器操作未完成" || error === "请等待当前授权页面显示后再操作") return tr(locale, error);
+  if (error === "浏览器操作未完成" || error === "请等待当前授权页面显示后再操作" ||
+      error === "请点击虚拟显示器内支持输入的窗口后重试" || error === "请更新桌面组件后再接管虚拟显示器") return tr(locale, error);
   return error ?? tr(locale, "操作未完成");
 }
 

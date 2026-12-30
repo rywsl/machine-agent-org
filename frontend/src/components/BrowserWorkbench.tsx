@@ -4,6 +4,7 @@ import { documentLocale, useLocale } from "../locale";
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
 import { WorkbenchConnection, browserTabTitle, verificationLabel, type ControlOffer, type BrowserDialog, type Snapshot, type Tab, type Status, type DesktopDisplay } from "./workbench-connection";
 import { api, ApiError } from "../api";
+import { bindDesktopEvents } from "./desktop-events";
 import { chromeFramePoint, displayChromeFrame, fitChromeFrame } from "./chrome-projection";
 import { AskForemanButton } from "./ReferenceChipBar";
 import type { ContextReference } from "../types";
@@ -524,9 +525,13 @@ function BrowserViewport({path,act,onError,link,tab,controlled}:{path:string;act
       if (controlRef.current) onError(message(error));
     });
   },[path,act,controlled,onError]);
+  useEffect(() => {
+    if (tab.desktop && controlled && connected && image.current && keyboard.current)
+      return bindDesktopEvents(image.current,keyboard.current,send);
+  },[tab.desktop,controlled,connected,send]);
   const lastMove = useRef(0);
   const pointer = (event:PointerEvent<HTMLCanvasElement>,action:"down"|"move"|"up") => {
-    if (!controlled) return;
+    if (!controlled || tab.desktop) return;
     if (action==="move" && performance.now()-lastMove.current<16) return;
     const point=chromeFramePoint(event.currentTarget,event.clientX,event.clientY);
     if (!point) return;
@@ -566,6 +571,7 @@ function BrowserViewport({path,act,onError,link,tab,controlled}:{path:string;act
     }
   },[controlled]);
   useEffect(() => {
+    if (tab.desktop) return;
     const canvas=image.current!;
     const wheel = (event:WheelEvent) => {
       if (!controlled) return;
@@ -577,9 +583,9 @@ function BrowserViewport({path,act,onError,link,tab,controlled}:{path:string;act
     };
     canvas.addEventListener("wheel",wheel,{passive:false});
     return () => canvas.removeEventListener("wheel",wheel);
-  },[send,controlled]);
+  },[send,controlled,tab.desktop]);
   const key = (e:KeyboardEvent<HTMLTextAreaElement>,action:"down"|"up") => {
-    if (e.nativeEvent.isComposing || e.keyCode===229 || e.key==="Process") return;
+    if (tab.desktop || e.nativeEvent.isComposing || e.keyCode===229 || e.key==="Process") return;
     if (e.key.length===1 && !e.ctrlKey && !e.metaKey && !e.altKey) return;
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase()==="v") return;
     e.preventDefault();
@@ -591,10 +597,11 @@ function BrowserViewport({path,act,onError,link,tab,controlled}:{path:string;act
     {!connected && !blank && <span>{tr(locale, "正在连接页面…")}</span>}
       <textarea disabled={!controlled} ref={keyboard} className="browser-keyboard" aria-label={tab.desktop ? tr(locale,"本机桌面控制") : tr(locale, "向当前页面输入")} autoComplete="off" spellCheck={false}
       onKeyDown={e=>key(e,"down")} onKeyUp={e=>key(e,"up")} onInput={e=>{
-        if ((e.nativeEvent as InputEvent).isComposing) return;
+        if (tab.desktop || (e.nativeEvent as InputEvent).isComposing) return;
         if (e.currentTarget.value) send({type:"text",text:e.currentTarget.value});
         e.currentTarget.value="";
       }} onPaste={e=>{
+        if (tab.desktop) return;
         const text=e.clipboardData.getData("text/plain");
         if (text) { e.preventDefault(); send({type:"clipboard",action:"paste",text}); }
       }}/>

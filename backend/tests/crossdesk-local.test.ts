@@ -583,6 +583,7 @@ test("a desktop-only workbench streams a real frame format, gates input on sourc
     expect(args.epoch).toBe(epoch);
     if(op==="grant"||op==="pause"){epoch++;frame=0;}
     if(op==="capture")return {ok:true,epoch,width:2,height:1,pixels:"AAAAAP///wA=",frame:++frame,format:"bgrx32"};
+    if (op==="input" && args.seq===2) throw new FactoryError("CROSSDESK_INPUT_TARGET_UNAVAILABLE","no target");
     return {ok:true,epoch};
   };
   const desktop = new LocalDesktop({enable:async()=>"signed",disable(){}},()=>{
@@ -622,6 +623,13 @@ test("a desktop-only workbench streams a real frame format, gates input on sourc
     command(3,"input",{token,input:{type:"text",text:"中文"}});
     await wait(10);
     expect(wire.filter(item=>item.op==="input")).toEqual([{op:"input",epoch:2,actor:"human",seq:1,frame:1,packet:{type:13,text:"中文"}}]);
+    command(4,"input",{token,input:{type:"key",action:"down",key:"Enter",keyCode:13}});
+    command(5,"input",{token,input:{type:"mouse",action:"move",normalized:true,x:0.25,y:0.75}});
+    await wait(15);
+    expect(states.find(row=>row.type==="result"&&row.id===4)).toMatchObject({ok:false});
+    expect(states.find(row=>row.type==="result"&&row.id===5)).toMatchObject({ok:true});
+    expect(desktop.controlStatus()).toBe("human");
+    expect(wire.filter(item=>item.op==="input").at(-1)).toMatchObject({seq:3,packet:{type:0,mouse:{flag:0,x:0.25,y:0.75}}});
     viewer.close();
     await wait(10);
     expect(desktop.controlStatus()).toBe("paused");

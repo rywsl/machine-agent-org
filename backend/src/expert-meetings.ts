@@ -19,6 +19,11 @@ export type ProfessorForkInput = {
   effort: string;
   permissionDigest: string;
   repositoryRevisions: Readonly<Record<string, string>>;
+  /** Frozen host-observed runtime details. These fields are optional for compatibility with v1 forks. */
+  grantDigest?: string;
+  subagentConfig?: Readonly<Record<string, unknown>>;
+  workItemRevision?: string;
+  environmentRevision?: string;
   artifactRefs?: readonly string[];
   createdAt: string;
 };
@@ -42,6 +47,7 @@ export type ExpertMeetingMessage = {
   meetingId: string;
   authorProfessorId: string;
   forkId: string;
+  sequence: number;
   body: string;
   evidenceRefs: readonly string[];
   createdAt: string;
@@ -161,6 +167,10 @@ function normalizeFork(input: ProfessorForkInput): ProfessorForkInput {
     effort: text(input.effort, "effort", 64),
     permissionDigest: assertDigest(input.permissionDigest, "permission_digest"),
     repositoryRevisions,
+    ...(input.grantDigest === undefined ? {} : { grantDigest: assertDigest(input.grantDigest, "grant_digest") }),
+    ...(input.subagentConfig === undefined ? {} : { subagentConfig: deepFreeze({ ...input.subagentConfig }) }),
+    ...(input.workItemRevision === undefined ? {} : { workItemRevision: text(input.workItemRevision, "work_item_revision", 128) }),
+    ...(input.environmentRevision === undefined ? {} : { environmentRevision: text(input.environmentRevision, "environment_revision", 128) }),
     artifactRefs: assertList(input.artifactRefs, "artifact_refs", 256),
     createdAt: text(input.createdAt, "created_at", 64),
   };
@@ -255,14 +265,17 @@ export function appendExpertMeetingMessage(meeting: ExpertMeeting, input: {
   authorProfessorId: string;
   body: string;
   evidenceRefs?: readonly string[];
+  expectedSequence?: number;
   createdAt: string;
 }): ExpertMeeting {
   if (!["active", "deliberating", "decision_pending"].includes(meeting.status)) throw new Error("EXPERT_MEETING_MESSAGES_CLOSED");
   const author = text(input.authorProfessorId, "author_professor_id", 256);
   const participant = participantFor(meeting, author);
+  const sequence = meeting.messages.length + 1;
+  if (input.expectedSequence !== undefined && input.expectedSequence !== sequence) throw new Error("EXPERT_MEETING_SEQUENCE_CONFLICT");
   const message: ExpertMeetingMessage = deepFreeze({
     id: text(input.id, "message_id", 256), meetingId: meeting.id, authorProfessorId: author,
-    forkId: participant.fork.id, body: text(input.body, "message_body", 32_000),
+    forkId: participant.fork.id, sequence, body: text(input.body, "message_body", 32_000),
     evidenceRefs: assertList(input.evidenceRefs, "evidence_refs", 256), createdAt: text(input.createdAt, "created_at", 64),
   });
   if (meeting.messages.some(item => item.id === message.id)) throw new Error("EXPERT_MEETING_MESSAGE_DUPLICATE");

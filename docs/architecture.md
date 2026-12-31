@@ -4,7 +4,7 @@
 
 从一次实际运行出发，可以沿着请求、持久化记录、执行证据和交付记录定位问题。用户操作见[首次运行](zh-CN/getting-started.md)，部署参数见[运行与维护](zh-CN/runtime.md)。
 
-[公开技术记录](inventions/README.md)按固定版本列出计划审批、业务迁移、恢复接管等机制及对应的源码和测试。
+[公开技术记录](inventions/README.md)按固定版本列出计划审批、业务迁移、恢复接管等机制及对应的源码和测试。Professor、项目研发编排和 Operator 脚本化链路的设计记录见[Professor 设计文档](inventions/professor-development-orchestration.md)。
 
 ## 服务与存储
 

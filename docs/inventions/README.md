@@ -2,15 +2,21 @@
 
 [架构 / Architecture](../architecture.md) · [公开版本 / Source snapshot](https://github.com/rywsl/machine-agent-org/tree/36239c0e88094429408ab9b99697e027b677468d) · [SHA-256](36239c0e.sha256)
 
-这些记录把七项已公开实现与测试放在一起，方便检索、复现和比对。每篇都列出发生故障时的处理方式，并链接到固定版本的代码行。
+这些记录把已公开实现、测试和设计记录放在一起，方便检索、复现和比对。实现记录列出发生故障时的处理方式，并链接到固定版本的代码行。设计记录会明确区分已实现能力、已确认决策、外部参考和待实现部分。
 
-These notes document seven public mechanisms, including failure cases and links to the exact lines of implementation and tests.
+These notes document public implementations, tests and design records. Implementation notes include failure cases and links to exact source and test lines. Design records separate implemented behavior, confirmed decisions, external references and future work.
 
 | 记录 / Note | 可核对的问题 / Questions to verify |
 | --- | --- |
 | [计划与执行 / Coordination](coordination.md) | 哪一轮能写入获批计划？资源换绑后能否继续？启动失败会不会重复提交？ / Which turn may execute a plan? Can a run resume after rebinding? Can a failed launch duplicate work? |
 | [迁移与验收 / Portability](portability.md) | 如何跨业务重绑同一凭据？如何避免只启用半个包？ / How are shared credentials rebound? How does a bundle avoid partial activation? |
 | [调度与接管 / Recovery](recovery.md) | 恢复后如何跳过错过的定时任务？如何处理跨主机任务的未知结果？ / How are missed timer slots skipped? How does takeover handle an uncertain outcome? |
+
+## 设计记录 / Design record
+
+| 记录 / Note | 范围 / Scope |
+| --- | --- |
+| [Professor、项目研发编排与 Operator 脚本化链路设计](professor-development-orchestration.md) | Professor 角色、pstack 参考、项目看板、多仓库、环境和 MAO Action、Operator script-primary、MCU 感知转化、人类阻塞和形式化晋升门槛 |
 
 ## 复核记录 / Verification record
 

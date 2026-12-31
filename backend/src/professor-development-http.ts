@@ -337,11 +337,21 @@ export async function handleProfessorDevelopmentHttp(
   if (developmentProject && method === "GET") {
     const projectId = idOf(developmentProject[1]);
     if (!projectAllowed(principal, projectId)) return respond({ code: "FORBIDDEN_SCOPE" }, 403);
-    const [workItems, repositories, environments, actions, meetings] = await Promise.all([
+    const [workItems, repositories, environments, actions, meetings, allSkills] = await Promise.all([
       repository.list("development_work_items", "project_id=?", [projectId]), repository.list("project_repositories", "project_id=?", [projectId]),
       repository.list("project_environments", "project_id=?", [projectId]), repository.list("mao_action_definitions", "project_id=?", [projectId]), repository.list("expert_meetings", "project_id=?", [projectId]),
+      // professor_skills stores project ownership in payload and has no
+      // project_id column. Query it without a SQL predicate and filter the
+      // projection by the canonical payload scope.
+      repository.list("professor_skills"),
     ]);
-    return respond({ projectId, workItems, repositories, environments, actions, meetings });
+    const skills = allSkills.filter((skill) => {
+      const payload = skill.payload ?? {};
+      const ownerProject = payload.projectId ?? payload.project_id;
+      const scope = String(payload.scope ?? "");
+      return ownerProject === undefined || ownerProject === null || ownerProject === projectId || scope === "platform" || scope === "group";
+    });
+    return respond({ projectId, workItems, repositories, environments, actions, meetings, skills });
   }
   if (subscriptions) {
     const projectId = idOf(subscriptions[1]); if (!projectAllowed(principal, projectId)) return respond({ code: "FORBIDDEN_SCOPE" }, 403);

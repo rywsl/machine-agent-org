@@ -75,6 +75,7 @@ import { professorProductionWriteForbidden } from "./professor-auth";
 import { handleProfessorDevelopmentHttp } from "./professor-development-http";
 import { professorSubscriptionDispatcher } from "./development-subscription-dispatcher";
 import { ProfessorRuntime, ProfessorRuntimeWorker, type ProfessorExecutor, type ProfessorExecutorResolver } from "./professor-runtime";
+import { ProfessorClaimWorker } from "./professor-claim-worker";
 import { professorHarnessExecutor, type ProfessorHarnessExecutorOptions } from "./professor-harness";
 import { MaoActionRuntime } from "./mao-action-runtime";
 import type { RuntimeHealth } from "../runtime/podman";
@@ -704,6 +705,9 @@ export function createApp(options: BackendAppOptions = {}): BackendApp {
   const professorRuntimeWorker = professorExecutor || options.professor?.resolveExecutor
     ? new ProfessorRuntimeWorker(professorRuntime, { executor: professorExecutor, resolveExecutor: options.professor?.resolveExecutor, maxConcurrent: options.professor?.maxConcurrent })
     : undefined;
+  const professorClaimWorker = professorRuntimeWorker
+    ? new ProfessorClaimWorker(store.professorDevelopment, professorRuntime, professorRuntimeWorker, { clock: store.clock, uuid: store.uuid })
+    : undefined;
   const maoActionRuntime = new MaoActionRuntime(store.db, { clock: store.clock, uuid: store.uuid });
   const readPlatformSettings = () => {
     const saved = store.getPlatformRecord("platform_settings");
@@ -790,6 +794,10 @@ export function createApp(options: BackendAppOptions = {}): BackendApp {
     });
     return runtimeProbeNotification;
   };
+  // Start one non-blocking passive probe at startup. Route handlers can then
+  // share the same promise immediately, including before the first request's
+  // async dispatch yields to the event loop.
+  void warmRuntime();
   let runtimeReadyPromise: Promise<RuntimeHealth> | undefined;
   const ensureRuntimeHealth = async (): Promise<RuntimeHealth> => {
     if (!runtime.ensureReady) return runtimeHealth(true);
@@ -1472,6 +1480,7 @@ export function createApp(options: BackendAppOptions = {}): BackendApp {
   const recoverQueuedWork = () => {
     if (stopped || !writable()) return;
     if (professorRuntimeWorker) runInBackground(professorRuntimeWorker.recover().then(() => undefined).catch(() => undefined));
+    if (professorClaimWorker) runInBackground(professorClaimWorker.recover().then(() => undefined).catch(() => undefined));
     runInBackground(professorSubscriptionDispatcher(store.professorDevelopment, { clock: store.clock, uuid: store.uuid }).recover().catch(() => {
       // Expired Professor claims remain persisted and will be retried on the next recovery pass.
     }));
@@ -1542,7 +1551,7 @@ export function createApp(options: BackendAppOptions = {}): BackendApp {
     const machineCallback = Boolean(interactiveInterfaceReceiptPath && machineCallbackToken && request.headers.get("x-mao-machine-callback-token") === machineCallbackToken);
     if (url.pathname.startsWith("/api/") && !publicIngress && !crossdeskRegistration && !trustedMailbox && !machineCallback && (!principal || !authorizedRequest(request))) return response({ code: "AUTH_REQUIRED", message: "需要本地身份或 Bearer token" }, 401);
     if (principal) {
-      const professorRoute = await handleProfessorDevelopmentHttp(request, url.pathname, principal, store.professorDevelopment, response, "/api/v1", professorRuntime, { clock: store.clock, uuid: store.uuid, runtimeWorker: professorRuntimeWorker }, maoActionRuntime);
+      const professorRoute = await handleProfessorDevelopmentHttp(request, url.pathname, principal, store.professorDevelopment, response, "/api/v1", professorRuntime, { clock: store.clock, uuid: store.uuid, runtimeWorker: professorRuntimeWorker, claimWorker: professorClaimWorker }, maoActionRuntime);
       if (professorRoute) return professorRoute;
     }
     if (a2aAdminRoute(url.pathname)) return a2aAdmin(request, a2a, !foremanMailboxRequests.has(request) && principal?.role === "admin");

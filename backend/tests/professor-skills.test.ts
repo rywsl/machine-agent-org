@@ -32,6 +32,7 @@ test("shared skills cannot be personally trashed and personal skills can", () =>
   expect(() => assertProfessorSkillCanDelete(personal, "prof-2")).toThrow("PROFESSOR_SKILL_DELETE_FORBIDDEN");
   const shared = createProfessorSkill({ id: "skill-shared", name: "Shared", scope: "group", ownerGroupId: "frontend", sourceKind: "pstack", status: "active", createdBy: "admin", createdAt: "2027-01-01T00:00:00Z", version: "1", content: "# Shared" });
   expect(() => assertProfessorSkillCanDelete(shared, "prof-1")).toThrow("PROFESSOR_SKILL_DELETE_FORBIDDEN");
+  expect(() => transitionProfessorSkillStatus(shared, "trash", "prof-1")).toThrow("PROFESSOR_SKILL_DELETE_FORBIDDEN");
   expect(transitionProfessorSkillStatus(personal, "trash", "prof-1").status).toBe("trash");
   expect(transitionProfessorSkillStatus(transitionProfessorSkillStatus(personal, "trash", "prof-1"), "draft", "prof-1").status).toBe("draft");
 });

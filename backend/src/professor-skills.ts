@@ -120,7 +120,11 @@ export function transitionProfessorSkillStatus(skill: ProfessorSkill, next: Prof
   validateProfessorSkill(skill);
   if (!statusSet.has(next)) throw new Error("PROFESSOR_SKILL_STATUS_INVALID");
   if (skill.status === next) return skill;
-  if (skill.scope === "personal" && skill.ownerProfessorId && actorProfessorId !== skill.ownerProfessorId && (next === "trash" || next === "blocked")) {
+  if (next === "trash") {
+    if (skill.scope !== "personal") throw new Error("PROFESSOR_SKILL_DELETE_FORBIDDEN");
+    if (skill.ownerProfessorId && actorProfessorId !== skill.ownerProfessorId) throw new Error("PROFESSOR_SKILL_OWNER_REQUIRED");
+  }
+  if (skill.scope === "personal" && skill.ownerProfessorId && actorProfessorId !== skill.ownerProfessorId && next === "blocked") {
     throw new Error("PROFESSOR_SKILL_OWNER_REQUIRED");
   }
   const allowed: Record<ProfessorSkillStatus, readonly ProfessorSkillStatus[]> = {

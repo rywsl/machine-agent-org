@@ -1,4 +1,4 @@
-import { canonicalBytes, canonicalJson, digestBytes } from "./legacy/foundation";
+import { canonicalBytes, canonicalJson, clockTimestamp, digestBytes, SystemClock } from "./legacy/foundation";
 
 export const professorAgentKinds = ["developer", "researcher", "architect", "specialist", "custom"] as const;
 export type ProfessorAgentKind = typeof professorAgentKinds[number];
@@ -6,6 +6,7 @@ export const professorScopes = ["platform", "organization", "project"] as const;
 export type ProfessorScope = typeof professorScopes[number];
 export const professorStatuses = ["provisioned", "active", "paused", "disabled", "retired"] as const;
 export type ProfessorStatus = typeof professorStatuses[number];
+const professorClock = new SystemClock();
 
 export const professorCapabilities = [
   "platform.read",
@@ -171,7 +172,7 @@ export function transitionProfessorStatus(current: ProfessorStatus, next: Profes
   return next;
 }
 
-export function resolveProfessorPrompt(layers: readonly PromptLayer[], now = new Date().toISOString()): { body: string; digest: string; layers: PromptLayer[] } {
+export function resolveProfessorPrompt(layers: readonly PromptLayer[], now = clockTimestamp(professorClock)): { body: string; digest: string; layers: PromptLayer[] } {
   const selected = layers.filter(layer => layer.enabled).map(layer => ({
     ...layer,
     body: nonEmpty(layer.body, "prompt_body", 200_000),
@@ -209,3 +210,4 @@ export function createProfessorRunSnapshot(input: Omit<ProfessorRunSnapshot, "sn
 export function snapshotMatches(left: ProfessorRunSnapshot, right: ProfessorRunSnapshot): boolean {
   return left.snapshotDigest === right.snapshotDigest && canonicalJson(left) === canonicalJson(right);
 }
+

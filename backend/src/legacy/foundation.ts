@@ -51,6 +51,7 @@ export function parseDuration(value: string): number {
   return seconds;
 }
 export interface Clock { now(): Date; monotonic(): number; sleep(seconds: number): Promise<void>; }
+export function clockTimestamp(clock: Clock): string { return clock.now().toISOString(); }
 export class SystemClock implements Clock {
   now(): Date { return new Date(); }
   monotonic(): number { return performance.now() / 1000; }
@@ -88,3 +89,5 @@ export class CounterIds implements IdSource {
 export class RandomIds implements IdSource {
   new(prefix: string): string { checkPrefix(prefix); return `${prefix}-${randomBytes(8).toString("hex")}`; }
 }
+
+

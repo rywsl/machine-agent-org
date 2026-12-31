@@ -1,4 +1,4 @@
-import { canonicalBytes, digestBytes, randomUuid } from "./legacy/foundation";
+import { canonicalBytes, clockTimestamp, digestBytes, randomUuid, SystemClock } from "./legacy/foundation";
 import { createProfessorRunSnapshot, resolveProfessorPrompt, snapshotMatches, type ProfessorRunSnapshot, type PromptLayer } from "./professor-domain";
 import { professorDevelopmentRepository, type PersistedEntity } from "./professor-development-store";
 import type { AsyncStateDatabase, StateDatabase } from "./state-database";
@@ -53,7 +53,8 @@ export type ProfessorRun = {
 type RuntimeDatabase = StateDatabase | AsyncStateDatabase;
 const terminal = new Set<ProfessorRunStatus>(["completed", "failed", "cancelled"]);
 const active = new Set<ProfessorRunStatus>(["queued", "running", "paused"]);
-const atNow = () => new Date().toISOString();
+const runtimeClock = new SystemClock();
+const atNow = () => clockTimestamp(runtimeClock);
 const asObject = (value: unknown): Record<string, unknown> => value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
 
 function parseRun(entity: PersistedEntity): ProfessorRun {
@@ -173,3 +174,4 @@ export class ProfessorRuntime {
 }
 
 export function professorRunSnapshotStable(before: ProfessorRunSnapshot, after: ProfessorRunSnapshot): boolean { return snapshotMatches(before, after); }
+

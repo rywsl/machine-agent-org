@@ -25,7 +25,7 @@ export type ActionRuntimeDatabase = StateDatabase | AsyncStateDatabase;
 const clockDefault = new SystemClock();
 const nowIso = (clock: Clock) => clock.now().toISOString();
 const inputDigest = (value: unknown) => digestBytes(canonicalBytes(value ?? {}));
-const receiptId = () => `action-receipt-${randomUuid()}`;
+const receiptId = (uuid: () => string) => `action-receipt-${uuid()}`;
 
 function parseRun(entity: PersistedEntity): ActionRun {
   const payload = entity.payload as unknown as Partial<ActionRun>;
@@ -49,17 +49,19 @@ function parseRun(entity: PersistedEntity): ActionRun {
 export class MaoActionRuntime {
   private readonly repository: ProfessorDevelopmentRepository;
   private readonly clock: Clock;
+  private readonly uuid: () => string;
   private readonly runner: ActionStepRunner;
   constructor(private readonly db: ActionRuntimeDatabase, options: { clock?: Clock; uuid?: () => string; runner?: ActionStepRunner; workRoot?: string } = {}) {
     this.repository = professorDevelopmentRepository(db, { clock: options.clock, uuid: options.uuid });
     this.clock = options.clock ?? clockDefault;
+    this.uuid = options.uuid ?? randomUuid;
     this.runner = options.runner ?? defaultActionStepRunner(options.workRoot);
   }
 
   async start(definitionInput: MaoActionDefinition, options: ActionStartOptions): Promise<ActionRun> {
     const definition = validateActionDefinition(definitionInput);
     assertActionPermission(options.actor, definition.environment, options);
-    const id = options.runId ?? `action-run-${randomUuid()}`;
+    const id = options.runId ?? `action-run-${this.uuid()}`;
     const run: ActionRun = {
       id,
       definitionId: definition.id,
@@ -103,12 +105,12 @@ export class MaoActionRuntime {
         outputs.push(result);
         await this.recordEvent(runId, "step", { stepId: step.id, exitCode: result.exitCode, stdout: result.stdout, stderr: result.stderr });
         if (result.exitCode !== 0 && !step.allowFailure) {
-          const failed = transitionActionRun(started, { type: "fail", error: `step ${step.id} exited with ${result.exitCode}`, receiptId: receiptId() });
+          const failed = transitionActionRun(started, { type: "fail", error: `step ${step.id} exited with ${result.exitCode}`, receiptId: receiptId(this.uuid) });
           await this.persist(failed); await this.recordEvent(runId, "failed", { receiptId: failed.receiptId, outputs }); return failed;
         }
       }
       const outputDigest = digestBytes(canonicalBytes(outputs));
-      const succeeded = transitionActionRun(started, { type: "succeed", outputDigest, receiptId: receiptId() });
+      const succeeded = transitionActionRun(started, { type: "succeed", outputDigest, receiptId: receiptId(this.uuid) });
       await this.persist(succeeded); await this.recordEvent(runId, "succeeded", { receiptId: succeeded.receiptId, outputDigest, outputs }); return succeeded;
     } catch (error) {
       const unknown = Boolean(error && typeof error === "object" && (error as { unknownEffect?: unknown }).unknownEffect);
@@ -116,7 +118,7 @@ export class MaoActionRuntime {
         const next = transitionActionRun(started, { type: "unknown", error: error instanceof Error ? error.message : String(error) });
         await this.persist(next); await this.recordEvent(runId, "unknown", { error: next.error, outputs }); return next;
       }
-      const next = transitionActionRun(started, { type: "fail", error: error instanceof Error ? error.message : String(error), receiptId: receiptId() });
+      const next = transitionActionRun(started, { type: "fail", error: error instanceof Error ? error.message : String(error), receiptId: receiptId(this.uuid) });
       await this.persist(next); await this.recordEvent(runId, "failed", { error: next.error, receiptId: next.receiptId, outputs }); return next;
     }
   }
@@ -134,10 +136,19 @@ export class MaoActionRuntime {
   }
 
   private async persist(run: ActionRun) {
-    await this.repository.saveActionRun({ id: run.id, status: run.status, revision: 1, payload: run as unknown as Record<string, unknown>, updatedAt: nowIso(this.clock) });
+    const previous = await this.repository.get("mao_action_runs", run.id);
+    const at = nowIso(this.clock);
+    await this.repository.saveActionRun({
+      id: run.id,
+      status: run.status,
+      revision: Number(previous?.revision ?? 0) + 1,
+      payload: run as unknown as Record<string, unknown>,
+      ...(previous?.createdAt ? { createdAt: previous.createdAt } : {}),
+      updatedAt: at,
+    });
   }
   private async recordEvent(runId: string, eventType: string, payload: Record<string, unknown>) {
-    await this.repository.saveActionEvent({ id: `action-event-${randomUuid()}`, payload: { runId, eventType, ...payload }, createdAt: nowIso(this.clock) });
+    await this.repository.saveActionEvent({ id: `action-event-${this.uuid()}`, payload: { runId, eventType, ...payload }, createdAt: nowIso(this.clock) });
   }
 }
 

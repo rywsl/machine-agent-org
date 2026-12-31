@@ -1340,6 +1340,10 @@ export class AsyncOperatorCoordinator {
             return;
           }
         }
+        if (!managed) {
+          await store.completeUnitRun(unitRunId, "failed", [], reason, claimId);
+          return;
+        }
         await this.reportSignal(unit, claimed, {
           kind: "blocked", severity: "blocking", reason: "script_failed",
           summary: "脚本执行失败，等待维护 Agent 修复",

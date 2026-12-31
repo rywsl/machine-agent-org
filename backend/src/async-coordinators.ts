@@ -18,7 +18,7 @@ import type { AuthoredMachineRuntime } from "./authored-machine";
 import { machineWorkspaceTarget, type MachineDevelopment } from "./machine-development";
 import { openOperatorMailbox, operatorMailboxEnv, operatorMailboxTarget, platformContractEnv, platformContractTarget, writePlatformContract, type OperatorMailbox } from "./platform-contract";
 import { createOperatorTools } from "./operator-tools";
-import { managedScriptFromMetadata, type OperatorSkills } from "./operator-skills";
+import { managedScriptFromMetadata, type OperatorScriptBundle, type OperatorSkills } from "./operator-skills";
 import { FactoryError } from "./legacy/errors";
 import { operatorStartupPermission } from "./harness-sandbox";
 import type { AcpSpawn } from "./acp";
@@ -1165,13 +1165,14 @@ export class AsyncOperatorCoordinator {
   private async executeScript(claimed: UnitRun, unit: BusinessUnit, claimId: string, signal: AbortSignal, verifyOwnership: () => Promise<void>, revision?: UnitExecution["revision"]) {
     const { store } = this.options;
     const script = unit.metadata.script as { source?: unknown } | undefined;
-    if (typeof script?.source !== "string" || !script.source.trim()) throw new Error("operator-script-not-configured");
+    const managed = managedScriptFromMetadata(unit.metadata);
     const provider = this.options.scriptProvider?.();
     if (!provider) throw new Error("operator-script-runtime-unavailable");
     const local = provider.name === "local";
     try { await this.options.ensureRuntime?.(); }
     catch { throw new Error("operator-script-runtime-unavailable"); }
     const { runId, id: unitRunId } = claimed;
+    const skillScope = { runId, unitRunId, attempt: claimed.attempt, unitId: unit.id, businessSystemId: unit.businessSystemId };
     // A script execution keeps one stable request identity across worker
     // recovery and any later maintenance handoff. Machine adapters use this
     // value for idempotency and reconciliation instead of deriving a new id
@@ -1194,6 +1195,8 @@ export class AsyncOperatorCoordinator {
     let inside: InsideSession | undefined;
     let machineWorkspace: string | undefined;
     const machineOutputs = new Set(claimed.outputs);
+    let scriptSource: string | OperatorScriptBundle | undefined = typeof script?.source === "string" && script.source.trim()
+      ? script.source : undefined;
     const tools = createOperatorTools({
       clock: store.clock, ...this.options.chrome, container: !local, managedImage: !local,
       outputDirectory: () => undefined, verify: verifyOwnership,
@@ -1202,6 +1205,10 @@ export class AsyncOperatorCoordinator {
     const stop = () => tools.close();
     signal.addEventListener("abort", stop, { once: true });
     try {
+      if (!scriptSource && managed && this.options.skills) {
+        scriptSource = await this.options.skills.scriptBundle(skillScope, managed.versionId, managed.entry);
+      }
+      if (!scriptSource) throw new Error("operator-script-not-configured");
       if (project && sources.length) {
         prepared = await this.options.prepareSources?.({ ...project, sources }, { strict: true, cloneRepositories: false, native: local });
         if (!prepared) throw new Error("project-source-unavailable");
@@ -1270,7 +1277,7 @@ export class AsyncOperatorCoordinator {
         } })),
       };
       await verifyOwnership();
-      const output = await runOperatorScript(provider, script.source, input, {
+      const output = await runOperatorScript(provider, scriptSource, input, {
         MAO_OPERATOR_MODE: "script", MAO_BUSINESS_SYSTEM_ID: businessSystemId,
         MAO_SCRIPT_REQUEST_ID: scriptRequestId,
         MAO_SCRIPT_INPUT_FILE: operatorScriptInputPath,
@@ -1321,9 +1328,8 @@ export class AsyncOperatorCoordinator {
         const skills = this.options.skills;
         const managed = managedScriptFromMetadata(unit.metadata);
         if (skills && managed) {
-          const scope = { runId, unitRunId, attempt: claimed.attempt, unitId, businessSystemId };
           const program = new OperatorProgram({
-            scope, claim: { session: claimId }, skills, db: store.db,
+            scope: skillScope, claim: { session: claimId }, skills, db: store.db,
             now: () => store.clock.now(), verify: verifyOwnership,
             event: (type, data) => store.appendEvent(type, data), redact: value => value,
           });

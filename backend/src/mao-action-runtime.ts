@@ -55,7 +55,7 @@ export class MaoActionRuntime {
     this.repository = professorDevelopmentRepository(db, { clock: options.clock, uuid: options.uuid });
     this.clock = options.clock ?? clockDefault;
     this.uuid = options.uuid ?? randomUuid;
-    this.runner = options.runner ?? defaultActionStepRunner(options.workRoot);
+    this.runner = options.runner ?? defaultActionStepRunner(options.workRoot, this.clock);
   }
 
   async start(definitionInput: MaoActionDefinition, options: ActionStartOptions): Promise<ActionRun> {
@@ -152,13 +152,13 @@ export class MaoActionRuntime {
   }
 }
 
-function defaultActionStepRunner(workRoot = process.cwd()): ActionStepRunner {
+function defaultActionStepRunner(workRoot = import.meta.dir, clock: Clock = clockDefault): ActionStepRunner {
   return async (step, context) => {
-    const started = Date.now();
+    const started = clock.now().getTime();
     const child = Bun.spawn(step.argv, { cwd: step.cwd ? `${workRoot}/${step.cwd}` : workRoot, env: { ...process.env, ...(step.env ?? {}) }, stdin: "ignore", stdout: "pipe", stderr: "pipe", timeout: step.timeoutMs });
     const [exitCode, stdout, stderr] = await Promise.all([child.exited, new Response(child.stdout).text(), new Response(child.stderr).text()]);
     if (context.signal?.aborted) throw Object.assign(new Error("MAO_ACTION_CANCELLED"), { unknownEffect: true });
-    return { stepId: step.id, exitCode, stdout: stdout.slice(0, 1_000_000), stderr: stderr.slice(0, 1_000_000), durationMs: Date.now() - started };
+    return { stepId: step.id, exitCode, stdout: stdout.slice(0, 1_000_000), stderr: stderr.slice(0, 1_000_000), durationMs: clock.now().getTime() - started };
   };
 }
 

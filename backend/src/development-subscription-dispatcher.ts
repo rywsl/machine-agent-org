@@ -24,8 +24,31 @@ export type SubscriptionDispatchResult = {
 };
 
 type StoredClaim = PersistedEntity & {
-  payload: Partial<DevelopmentWorkItemClaim> & { claimKey?: string; leaseUntil?: string };
+  payload: Partial<DevelopmentWorkItemClaim> & { claimKey?: string; leaseUntil?: string; eventType?: string };
 };
+
+/** Rehydrates a work item stored by ProfessorDevelopmentRepository. */
+export function persistedDevelopmentWorkItem(entity: PersistedEntity): DevelopmentWorkItem {
+  const value = entity.payload;
+  return {
+    id: entity.id,
+    projectId: String(value.projectId ?? value.project_id ?? ""),
+    ...(value.parentId || value.parent_id ? { parentId: String(value.parentId ?? value.parent_id) } : {}),
+    type: (String(value.type ?? value.item_type ?? "task") as DevelopmentWorkItem["type"]),
+    title: String(value.title ?? ""),
+    description: String(value.description ?? ""),
+    status: String(value.status ?? entity.status ?? "suspend") as DevelopmentWorkItem["status"],
+    labels: Array.isArray(value.labels) ? value.labels.map(String) : [],
+    priority: Number.isFinite(Number(value.priority)) ? Number(value.priority) : 0,
+    repositoryIds: Array.isArray(value.repositoryIds) ? value.repositoryIds.map(String) : [],
+    ...(value.assigneeProfessorId ? { assigneeProfessorId: String(value.assigneeProfessorId) } : {}),
+    ...(value.assigneeGroupId ? { assigneeGroupId: String(value.assigneeGroupId) } : {}),
+    revision: Number(value.revision ?? entity.revision ?? 1),
+    createdBy: String(value.createdBy ?? "system"),
+    createdAt: String(value.createdAt ?? entity.createdAt ?? ""),
+    updatedAt: String(value.updatedAt ?? entity.updatedAt ?? entity.createdAt ?? ""),
+  };
+}
 
 function asSubscription(entity: PersistedEntity): ProfessorSubscription {
   return { id: entity.id, ...(entity.payload as Omit<ProfessorSubscription, "id">) };
@@ -120,6 +143,33 @@ export class DevelopmentSubscriptionDispatcher {
     return count;
   }
 
+  /** Reclaims expired leases and immediately requeues their matching work item. */
+  async recover(at = this.options.clock.now().toISOString()): Promise<{ reclaimed: number; redispatched: number }> {
+    const rows = await this.repository.list<StoredClaim>("development_work_item_claims", "status=?", ["claimed"]);
+    let reclaimed = 0;
+    let redispatched = 0;
+    for (const row of rows) {
+      const claim = asClaim(row);
+      if (claimLeaseActive(claim, at)) continue;
+      row.status = "expired";
+      row.revision = Number(row.revision ?? 1) + 1;
+      row.updatedAt = at;
+      row.payload = { ...row.payload, status: "expired", expiredAt: at };
+      await this.repository.saveClaim(row);
+      reclaimed++;
+      const workItem = await this.repository.get("development_work_items", claim.workItemId);
+      const subscription = await this.repository.get("professor_subscriptions", claim.subscriptionId);
+      if (!workItem || !subscription) continue;
+      const result = await this.dispatch({
+        type: String(row.payload.eventType ?? "work_item.todo"),
+        workItem: persistedDevelopmentWorkItem(workItem),
+        at,
+      }, [asSubscription(subscription)]);
+      if (result.claims.length) redispatched += result.claims.length;
+    }
+    return { reclaimed, redispatched };
+  }
+
   private async persistClaim(
     previous: PersistedEntity | undefined,
     item: DevelopmentWorkItem,
@@ -139,7 +189,7 @@ export class DevelopmentSubscriptionDispatcher {
       revision,
       createdAt: previous?.createdAt ?? claimedAt,
       updatedAt: claimedAt,
-      payload: { ...claim, claimKey: claim.idempotencyKey, status: "claimed", projectId: item.projectId },
+      payload: { ...claim, claimKey: claim.idempotencyKey, status: "claimed", projectId: item.projectId, eventType },
     };
     await this.repository.saveClaim(entity);
     return claim;

@@ -276,9 +276,12 @@
 | `backend/tests/professor-skills.test.ts` | skill 版本 digest、个人 hide/restore、共享 skill 删除边界与指定 pstack 导入 |
 | `backend/tests/development-work-items.test.ts` | Epic 到 Sub-task 层级、suspend/todo 审批、订阅匹配、claim 幂等与 lease |
 | `backend/tests/development-environments-actions.test.ts` | development/test/production 环境、MAO Action typed argv、unknown reconcile 和 production 权限 |
+| `backend/tests/development-subscriptions.test.ts` | Professor 订阅筛选、标签匹配、todo 接收、suspend 审核和组/个体订阅开关 |
+| `backend/tests/development-subscription-http-integration.test.ts` | HTTP work-item todo 写入触发 durable subscription claim，并在重复写入后保持幂等 |
+| `backend/tests/mao-action-runtime.test.ts` | MAO Action 定义与运行持久化、typed argv 执行、输入/输出摘要、unknown effect 对账以及同步/异步存储一致性 |
 | `backend/tests/project-repositories.test.ts` | 多仓库、OAuth2 PKCE、token 兼容、private 默认、Foreman grant 和写权限 |
 | `backend/tests/expert-meetings.test.ts` | Professor 状态 fork、专家会议生命周期、消息绑定和 suspend/todo 授权 |
-| `backend/tests/professor-development-store.test.ts` | Professor 研发域持久化、同步异步存储和重启恢复合同 |
+| `backend/tests/professor-development-store.test.ts` | Professor 研发域持久化、同步异步存储、归档凭据脱敏、digest 校验、project ID 重写和恢复合同 |
 | `backend/tests/professor-runtime.test.ts` | Professor 常驻 turn、effort、subagent、暂停恢复和 durable run 合同 |
 | `backend/tests/operator-promotion-gate.test.ts` | MCU 感知结构修订与脚本绑定、输出后置条件、作者上下文覆盖证明和 script-primary 晋升门槛 |
 | `backend/tests/bun-runtime.test.ts` | 验证启动与前端构建不安装浏览器驱动、驱动按需安装与重试、外置固定版 CloakBrowser 可由 Bun 加载，核对 Web 构建内的许可证和第三方声明。核对根包、前端和全部受管 Harness 的清单、锁定依赖及候选发布文件，防止重新附带 Node 运行程序 |

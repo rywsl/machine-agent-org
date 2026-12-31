@@ -63,3 +63,18 @@ test("async storage exposes the same subscription claim contract", async () => {
   expect((await store.professorDevelopment.list("development_work_item_claims")).length).toBe(1);
   await db.close();
 });
+
+test("recovery reclaims an expired claim and immediately redispatches its work item", async () => {
+  const clock = new FakeClock(); const ids = new CounterIds();
+  const store = new SqliteStore(":memory:", ":memory:", { clock, uuid: () => ids.new("claim") });
+  await store.professorDevelopment.saveSubscription({ id: subscription.id, status: "active", payload: subscription });
+  const dispatcher = professorSubscriptionDispatcher(store.professorDevelopment, { clock, uuid: () => ids.new("claim"), leaseSeconds: 60 });
+  await store.professorDevelopment.saveWorkItem({ id: "task-1", status: "todo", payload: workItem() });
+  const first = (await dispatcher.dispatch({ type: "work_item.todo", workItem: workItem() })).claims[0]!;
+  clock.advance(61);
+  const recovered = await dispatcher.recover();
+  expect(recovered).toEqual({ reclaimed: 1, redispatched: 1 });
+  const claims = await store.professorDevelopment.list("development_work_item_claims");
+  expect(claims).toHaveLength(1);
+  expect(claims[0]?.payload.leaseToken).not.toBe(first.leaseToken);
+});

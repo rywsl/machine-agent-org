@@ -75,6 +75,7 @@ import { professorProductionWriteForbidden } from "./professor-auth";
 import { handleProfessorDevelopmentHttp } from "./professor-development-http";
 import { professorSubscriptionDispatcher } from "./development-subscription-dispatcher";
 import { ProfessorRuntime, ProfessorRuntimeWorker, type ProfessorExecutor, type ProfessorExecutorResolver } from "./professor-runtime";
+import { professorHarnessExecutor, type ProfessorHarnessExecutorOptions } from "./professor-harness";
 import { MaoActionRuntime } from "./mao-action-runtime";
 import type { RuntimeHealth } from "../runtime/podman";
 import { selectedContainerProvider } from "../runtime/selected";
@@ -535,7 +536,7 @@ interface BackendAppOptions {
   foreman?: { cwd?: string; spawn?: OfficialSpawn; acpSpawn?: AcpSpawn; prepareSources?: PrepareProjectSources };
   operator?: Pick<OperatorCoordinatorOptions, "cwd" | "spawn" | "acpSpawn" | "materialStage" | "prepareSources" | "platformContractRoot" | "operatorMailbox">;
   /** Host-owned Professor Harness execution. The control plane never calls an LLM directly. */
-  professor?: { executor?: ProfessorExecutor; resolveExecutor?: ProfessorExecutorResolver; maxConcurrent?: number };
+  professor?: { executor?: ProfessorExecutor; resolveExecutor?: ProfessorExecutorResolver; harness?: ProfessorHarnessExecutorOptions; maxConcurrent?: number };
   harnessVerificationTimeoutMs?: number;
   buildHarnessImage?: HarnessImageBuilder;
   dispatchWork?: boolean;
@@ -698,8 +699,10 @@ export function createApp(options: BackendAppOptions = {}): BackendApp {
   const runtimeRevisions = new RuntimeRevisionStore(store);
   const operatorSkills = new OperatorSkills(store.db, storage.blob, () => store.clock.now().toISOString());
   const professorRuntime = new ProfessorRuntime(store.db, { now: () => store.timestamp() });
-  const professorRuntimeWorker = options.professor?.executor || options.professor?.resolveExecutor
-    ? new ProfessorRuntimeWorker(professorRuntime, { executor: options.professor.executor, resolveExecutor: options.professor.resolveExecutor, maxConcurrent: options.professor.maxConcurrent })
+  const professorExecutor = options.professor?.executor
+    ?? (options.professor?.harness ? professorHarnessExecutor(options.professor.harness) : undefined);
+  const professorRuntimeWorker = professorExecutor || options.professor?.resolveExecutor
+    ? new ProfessorRuntimeWorker(professorRuntime, { executor: professorExecutor, resolveExecutor: options.professor?.resolveExecutor, maxConcurrent: options.professor?.maxConcurrent })
     : undefined;
   const maoActionRuntime = new MaoActionRuntime(store.db, { clock: store.clock, uuid: store.uuid });
   const readPlatformSettings = () => {

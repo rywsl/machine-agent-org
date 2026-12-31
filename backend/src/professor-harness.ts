@@ -1,0 +1,135 @@
+import { AcpTransport, acpSpawnForRoot, type AcpSpawn } from "./acp";
+import {
+  OfficialCliTransport,
+  harnessControlPlaneRoot,
+  harnessEndpointEnv,
+  harnessEventOfficialFailure,
+  harnessEventTerminal,
+  harnessEventTransportFailure,
+  harnessFailureReason,
+  resolveOfficialHarness,
+  useAcpProcess,
+  type HarnessEvent,
+  type OfficialSpawn,
+  type HarnessSessionRequest,
+} from "./harness";
+import { HarnessTurn } from "./harness-turn";
+import type { ProfessorExecutor, ProfessorTurnContext, ProfessorTurnResult } from "./professor-runtime";
+
+/** Host-owned profile for a Professor Harness turn. Credentials must be
+ * supplied by the host through `env` or a secret resolver. The control plane
+ * never resolves provider credentials or calls a model API directly. */
+export type ProfessorHarnessProfile = {
+  runtime: string;
+  model?: string;
+  baseUrl?: string;
+  image?: string;
+  network?: "none" | "egress" | "bridge";
+  interfaceType?: "acp" | "official-cli";
+  cwd?: string;
+  env?: Record<string, string>;
+  thinkingEffort?: string;
+  contextTokens?: number;
+  maxTurns?: number;
+};
+
+export type ProfessorHarnessExecutorOptions = {
+  profile: ProfessorHarnessProfile;
+  spawn?: OfficialSpawn;
+  acpSpawn?: AcpSpawn;
+  factoryRoot?: string;
+  contract?: string;
+  /** Optional stable session prefix. It prevents Professor sessions from
+   * sharing state with Foreman or Operator sessions. */
+  sessionNamespace?: string;
+};
+
+function asRecord(value: unknown): Record<string, unknown> | undefined {
+  return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
+}
+
+function collectArtifacts(event: HarnessEvent, output: string, artifacts: Set<string>): void {
+  const metadata = asRecord(event.metadata);
+  const candidates: unknown[] = [metadata?.artifact, metadata?.artifactRef, metadata?.artifact_ref, metadata?.ref];
+  const record = asRecord(metadata?.record);
+  if (record) candidates.push(record.ref, record.artifact_ref, record.artifactRef);
+  for (const candidate of candidates) {
+    if (typeof candidate === "string" && /^(?:artifact|record|material):\/\//.test(candidate)) artifacts.add(candidate);
+  }
+  if (event.type === "record" && typeof event.text === "string" && /^(?:artifact|record|material):\/\//.test(event.text.trim())) artifacts.add(event.text.trim());
+  if (output.length > 256 * 1024) throw new Error("professor-harness-output-too-large");
+}
+
+function parseOutput(text: string): unknown {
+  const value = text.trim();
+  if (!value) return "";
+  try { return JSON.parse(value); } catch { return value; }
+}
+
+/** Build a ProfessorExecutor backed by the same official Harness transports
+ * used by Foreman and Operator. Every invocation gets a private HarnessTurn,
+ * and the immutable Professor snapshot is copied into the task. */
+export function professorHarnessExecutor(options: ProfessorHarnessExecutorOptions): ProfessorExecutor {
+  const runtime = options.profile.runtime?.trim();
+  if (!runtime) throw new Error("PROFESSOR_HARNESS_RUNTIME_REQUIRED");
+  const definition = resolveOfficialHarness(runtime);
+  if (!definition) throw new Error(`unknown official Harness: ${runtime}`);
+  const namespace = options.sessionNamespace?.trim() || "professor";
+  return async (context: ProfessorTurnContext): Promise<ProfessorTurnResult> => {
+    const turn = new HarnessTurn();
+    const abort = () => { void turn.close(); };
+    if (context.signal.aborted) context.signal.throwIfAborted();
+    context.signal.addEventListener("abort", abort, { once: true });
+    try {
+      const acp = options.profile.interfaceType === "acp" || options.profile.interfaceType === undefined
+        ? useAcpProcess(options.spawn, options.acpSpawn)
+        : false;
+      const transport = acp
+        ? new AcpTransport(definition, turn.ownProcess(options.acpSpawn ?? acpSpawnForRoot(options.factoryRoot)))
+        : new OfficialCliTransport(definition, turn.ownCliProcess(options.spawn));
+      const input = JSON.stringify({ runId: context.runId, generation: context.generation, snapshot: context.snapshot, input: context.input });
+      const request: HarnessSessionRequest = {
+        task: `${context.prompt}\n\n[MAO_PROFESSOR_RUN]\n${input}\n[/MAO_PROFESSOR_RUN]`,
+        contract: options.contract ?? "Professor must return a concise structured result. Do not write production configuration or data. Report blockers and unknown effects explicitly.",
+        model: options.profile.model ?? "default",
+        requireModelSelection: Boolean(options.profile.model),
+        thinkingEffort: options.profile.thinkingEffort ?? context.snapshot.effort,
+        contextTokens: options.profile.contextTokens,
+        maxTurns: options.profile.maxTurns,
+        cwd: options.profile.cwd ?? options.factoryRoot ?? harnessControlPlaneRoot,
+        env: {
+          ...(options.profile.env ?? {}),
+          ...(options.profile.baseUrl ? harnessEndpointEnv(definition, options.profile.baseUrl) : {}),
+          MAO_PROFESSOR_SESSION_NAMESPACE: namespace,
+          MAO_PROFESSOR_RUN_ID: context.runId,
+        },
+        containerImage: options.profile.image,
+        network: options.profile.network ?? (options.profile.image ? "egress" : "none"),
+        egressBaseUrl: options.profile.baseUrl,
+        onOfficialSession: async (sessionId) => { void sessionId; },
+      };
+      const session = await turn.start(transport, request);
+      const output: string[] = [];
+      const artifacts = new Set<string>();
+      let terminal = false;
+      for await (const event of turn.events(session)) {
+        context.signal.throwIfAborted();
+        collectArtifacts(event, output.join(""), artifacts);
+        if (harnessEventOfficialFailure(event) || harnessEventTransportFailure(event) || event.type === "session.failed") {
+          throw new Error(harnessFailureReason(event));
+        }
+        if (event.type === "text.delta" && event.text) output.push(event.text);
+        if (harnessEventTerminal(event)) terminal = true;
+      }
+      if (!terminal) throw new Error("professor-harness-did-not-finish");
+      return { output: parseOutput(output.join("")), artifacts: [...artifacts] };
+    } finally {
+      context.signal.removeEventListener("abort", abort);
+      await turn.close().catch(() => undefined);
+    }
+  };
+}
+
+export function professorHarnessExecutorFromProfile(profile: ProfessorHarnessProfile, options: Omit<ProfessorHarnessExecutorOptions, "profile"> = {}): ProfessorExecutor {
+  return professorHarnessExecutor({ ...options, profile });
+}

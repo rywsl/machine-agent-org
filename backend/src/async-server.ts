@@ -74,6 +74,7 @@ import { professorProductionWriteForbidden } from "./professor-auth";
 import { handleProfessorDevelopmentHttp } from "./professor-development-http";
 import { professorSubscriptionDispatcher } from "./development-subscription-dispatcher";
 import { ProfessorRuntime, ProfessorRuntimeWorker, type ProfessorExecutor, type ProfessorExecutorResolver } from "./professor-runtime";
+import { professorHarnessExecutor, type ProfessorHarnessExecutorOptions } from "./professor-harness";
 import { MaoActionRuntime } from "./mao-action-runtime";
 import { foremanContainerNetwork, harnessControlPlaneRoot, harnessEndpointEnv, harnessCatalog, officialHarness } from "./harness";
 import { harnessConfigurationProfileId, harnessProfileDirectory, operatorBindingRequestFailure, operatorBindingView, operatorConfigurationImpact, operatorConfigurationState, operatorConfigurationTasks, operatorContainerNetwork, operatorProfileImpact, parseDeveloperOperator, parseOperatorBinding } from "./operator-binding";
@@ -341,7 +342,7 @@ export interface AsyncDispatchers {
   operator?: (runId: string, store: AsyncBusinessStore) => Promise<void> | void;
   machine?: AsyncCoordinatorOptions["machine"];
   /** Host-owned Professor Harness execution. The control plane never calls an LLM directly. */
-  professor?: { executor?: ProfessorExecutor; resolveExecutor?: ProfessorExecutorResolver; maxConcurrent?: number };
+  professor?: { executor?: ProfessorExecutor; resolveExecutor?: ProfessorExecutorResolver; harness?: ProfessorHarnessExecutorOptions; maxConcurrent?: number };
   cancelRun?: (runId: string) => Promise<void> | void;
   cancelUnitRun?: (claim: RuntimeControlEffects["interrupted"][number]) => Promise<void> | void;
   cancelForeman?: (inboxId: string) => Promise<void> | void;
@@ -349,6 +350,8 @@ export interface AsyncDispatchers {
 }
 
 export type AsyncBusinessAppOptions = AsyncStorageFactoryOptions & Pick<ArchiveReviewContext, "archiveHarnessProfiles" | "archiveHarnessSecretRef"> & {
+  /** Host-owned Professor Harness execution. The control plane never calls an LLM directly. */
+  professor?: { executor?: ProfessorExecutor; resolveExecutor?: ProfessorExecutorResolver; harness?: ProfessorHarnessExecutorOptions; maxConcurrent?: number };
   browser?: { executable?: string; allowLoopback?: boolean };
   uiExperience?: UiExperienceHooks & { matcher?: UiExperienceMatcher };
   browserPerception?: import("./browser-perception").BrowserPerceptionHost;
@@ -578,9 +581,14 @@ export function createAsyncApp(options: AsyncBusinessAppOptions = {}): AsyncBusi
     return store;
   })();
   const professorRuntimePromise = storePromise.then(store => new ProfessorRuntime(store.db, { now: () => store.timestamp() }));
-  const professorRuntimeWorkerPromise = professorRuntimePromise.then(runtime => options.professor?.executor || options.professor?.resolveExecutor
-    ? new ProfessorRuntimeWorker(runtime, { executor: options.professor.executor, resolveExecutor: options.professor.resolveExecutor, maxConcurrent: options.professor.maxConcurrent })
-    : undefined);
+  const professorRuntimeWorkerPromise = professorRuntimePromise.then(runtime => {
+    const configured = options.professor ?? options.dispatchers?.professor;
+    const executor = configured?.executor ?? (configured?.harness ? professorHarnessExecutor(configured.harness) : undefined);
+    const hasExecutor = Boolean(executor || configured?.resolveExecutor);
+    return hasExecutor
+      ? new ProfessorRuntimeWorker(runtime, { executor, resolveExecutor: configured?.resolveExecutor, maxConcurrent: configured?.maxConcurrent })
+      : undefined;
+  });
   const maoActionRuntimePromise = storePromise.then(store => new MaoActionRuntime(store.db, { clock: store.clock, uuid: store.uuid }));
   let machineWeb!:Promise<MachineWebPlatform>;
   const onMachineHostFailure = async (machineId:string, reason:string) => {

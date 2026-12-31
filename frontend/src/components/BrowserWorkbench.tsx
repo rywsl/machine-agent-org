@@ -656,7 +656,14 @@ function BrowserViewport({path,act,onError,onDesktopNotice,link,tab,controlled,z
     let painter:ReturnType<typeof displayChromeFrame>|undefined;
     const connect=() => {
       const width=box.clientWidth,height=box.clientHeight,scale=window.devicePixelRatio || 1;
-      const next=width && height && !document.hidden ? [width,height,scale].join("/") : "";
+      // A viewport can briefly report zero dimensions while the workbench is
+      // being moved between layouts, and browsers may mark it hidden while
+      // entering or leaving the back-forward cache. Keep the current painter
+      // and subscription alive through that transient state. Calling hide()
+      // here clears the canvas and makes the whole virtual screen visibly
+      // blink before the next frame arrives.
+      if (!width || !height || document.hidden) return;
+      const next=[width,height,scale].join("/");
       if (key===next) return;
       if (key && next && image.current) {
         key=next;
@@ -672,7 +679,7 @@ function BrowserViewport({path,act,onError,onDesktopNotice,link,tab,controlled,z
     };
     const resize=new ResizeObserver(connect);
     resize.observe(box);
-    const suspend=()=>{ key=""; painter?.close(); link.hide(); };
+    const suspend=()=>{ key=""; painter?.close(); painter=undefined; };
     document.addEventListener("visibilitychange",connect);
     window.addEventListener("pagehide",suspend);
     window.addEventListener("pageshow",connect);

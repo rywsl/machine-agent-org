@@ -339,6 +339,14 @@ test("desktop projections request source pixels independently of viewport size a
     .toEqual({account:"browser",tab:"page",width:993,height:559,scale:1.25});
 });
 
+test("desktop viewport keeps the last frame through transient layout and page-cache states", () => {
+  const source=readFileSync(join(import.meta.dir,"../src/components/BrowserWorkbench.tsx"),"utf8");
+  expect(source).toContain("if (!width || !height || document.hidden) return;");
+  expect(source).toContain("painter?.close(); painter=undefined;");
+  expect(source).not.toContain('const next=width && height && !document.hidden ? [width,height,scale].join("/") : "";');
+  expect(source).not.toContain('const suspend=()=>{ key=""; painter?.close(); link.hide(); };');
+});
+
 test("desktop zoom fits and resizes without changing source pixels", () => {
   const canvas={width:1920,height:1080,style:{}} as HTMLCanvasElement;
   fitChromeFrame(canvas,993,559);

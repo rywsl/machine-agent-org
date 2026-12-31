@@ -176,7 +176,7 @@ export function DevelopmentPage({
     proofs: promotionProofs.length,
     blockers: blockers.length + rebindTasks.length,
     audit: audit.length,
-  }), [actions.length, audit.length, environments.length, meetings.length, professors.length, repositories.length, workItems.length]);
+  }), [actions.length, audit.length, blockers.length, environments.length, groups.length, meetings.length, professors.length, promotionProofs.length, prompts.length, rebindTasks.length, repositories.length, skills.length, subscriptions.length, workItems.length]);
   const sectionLabel: Record<Section, string> = {
     overview: "概览",
     "work-items": "工作项",
@@ -298,7 +298,7 @@ export function DevelopmentPage({
     {section === "proofs" && <section className="development-panel development-single-panel"><SectionHeader title={local("晋升证明") } count={promotionProofs.length}/>{renderProofs()}</section>}
     {section === "blockers" && <section className="development-panel development-single-panel"><SectionHeader title={local("阻塞与待处理") } count={blockers.length + rebindTasks.length}/>{renderBlockers()}</section>}
     {section === "audit" && <section className="development-panel development-single-panel"><SectionHeader title={local("审计记录") } count={audit.length}/>{renderAudit()}</section>}
-    {!workItems.length && !repositories.length && !environments.length && !professors.length && !skills.length && !subscriptions.length && !actions.length && !meetings.length && !audit.length && <div className="development-first-run" role="status"><strong>{local("项目开发视图已准备就绪")}</strong><span>{empty} · {local("连接项目数据后，这里会显示工作项、仓库、环境和 Agent 活动")}</span></div>}
+    {!workItems.length && !repositories.length && !environments.length && !professors.length && !groups.length && !prompts.length && !skills.length && !subscriptions.length && !actions.length && !meetings.length && !promotionProofs.length && !blockers.length && !rebindTasks.length && !audit.length && <div className="development-first-run" role="status"><strong>{local("项目开发视图已准备就绪")}</strong><span>{empty} · {local("连接项目数据后，这里会显示工作项、仓库、环境和 Agent 活动")}</span></div>}
   </section>;
 }
 

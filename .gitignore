@@ -30,3 +30,15 @@ node_modules/
 apps/interactive-interface/.next/
 apps/interactive-interface/tsconfig.tsbuildinfo
 
+# Local screenshots and recordings
+/*.png
+/*.jpg
+/*.jpeg
+/*.webp
+_recording_all/
+_recording_frames/
+
+# Local build and runtime output
+.xmake/
+logs/
+

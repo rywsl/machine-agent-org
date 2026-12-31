@@ -13,6 +13,7 @@ test("sync routes enforce Professor production write denial while preserving sco
     const project = app.store.createIntake({ business_system_id: system.id, name: "Project", skip_default_units: true });
     process.env.MAO_AUTH_SCOPES_JSON = JSON.stringify({
       professor: { role: "professor", professor_id: "professor:one", business_systems: [system.id], projects: [project.id] },
+      projectOnly: { role: "professor", professor_id: "professor:one", projects: [project.id] },
       foreman: { role: "foreman", business_systems: [system.id] },
       admin: { role: "admin" },
     });
@@ -22,6 +23,9 @@ test("sync routes enforce Professor production write denial while preserving sco
     expect(read.status).toBe(200);
     const projectRead = await app.fetch(new Request(`http://remote.example/api/v1/projects/${project.id}`, { headers: professorHeaders }));
     expect(projectRead.status).toBe(200);
+    const projectScopedSystemRead = await app.fetch(new Request(`http://remote.example/api/v1/business-systems/${system.id}`, { headers: { ...professorHeaders, authorization: "Bearer projectOnly" } }));
+    expect(projectScopedSystemRead.status).toBe(200);
+    expect((await projectScopedSystemRead.json()).projects.map((item: { id: string }) => item.id)).toEqual([project.id]);
     const write = await app.fetch(new Request(`http://remote.example/api/v1/business-systems/${system.id}`, { method: "PATCH", headers: { ...professorHeaders, "content-type": "application/json" }, body: JSON.stringify({ hidden: true }) }));
     expect(write.status).toBe(403);
     expect(await write.json()).toMatchObject({ code: "PROFESSOR_PRODUCTION_WRITE_FORBIDDEN" });

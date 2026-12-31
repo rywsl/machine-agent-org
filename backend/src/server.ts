@@ -261,7 +261,8 @@ function projectAssignments(store: Pick<SqliteStore, "db">, systemId?: string) {
 
 function canViewBusinessSystemProjection(principal: AuthPrincipal, store: ProjectLookup & Pick<SqliteStore, "db">, businessSystemId: string): boolean {
   return canAccessBusinessSystem(principal, store, businessSystemId)
-    || projectAssignments(store, businessSystemId).some(project => principal.projects?.has("*") || principal.projects?.has(project.id));
+    || store.db.query<{ id: string }>("SELECT id FROM projects WHERE business_system_id=? ORDER BY created_at,id").all(businessSystemId)
+      .some(project => principal.projects?.has("*") || principal.projects?.has(project.id));
 }
 
 function canMutate(principal: AuthPrincipal, role: "foreman" | "operator" = "operator"): boolean {
@@ -1720,7 +1721,8 @@ export function createApp(options: BackendAppOptions = {}): BackendApp {
       if (systemId && !cancelFaultWaitPath && !canAccessSystem(principal, systemId)) {
         const scopedProject = scopedProjectId && store.getProject(scopedProjectId)?.businessSystemId === systemId && canAccessProject(principal, store, scopedProjectId);
         const scopedDiagnosis = runDiagnosis?.[3] === "diagnosis" && request.method === "GET" && canViewBusinessSystemProjection(principal, store, systemId);
-        if (!scopedProject && !scopedDiagnosis) return response({ code: "FORBIDDEN_SCOPE", message: "当前凭据没有该业务系统权限" }, 403);
+        const scopedSystemProjection = request.method === "GET" && canViewBusinessSystemProjection(principal, store, systemId);
+        if (!scopedProject && !scopedDiagnosis && !scopedSystemProjection) return response({ code: "FORBIDDEN_SCOPE", message: "当前凭据没有该业务系统权限" }, 403);
       }
       if (projectId && !canAccessProject(principal, store, projectId)) return response({ code: "FORBIDDEN_SCOPE", message: "当前凭据没有该项目权限" }, 403);
       if (runPath) {
@@ -1747,7 +1749,7 @@ export function createApp(options: BackendAppOptions = {}): BackendApp {
     if (principal && (url.pathname === "/api/v1/recycle-bin" || url.pathname.startsWith("/api/v1/business-systems/"))) {
       const result = await handleRecycleRequest(request, url.pathname, {
         store, response, canManage: !trustedMailbox && canMutate(principal, "foreman"),
-        allowed: id => canAccessSystem(principal, id),
+        allowed: id => request.method === 'GET' ? canViewBusinessSystemProjection(principal, store, id) : canAccessSystem(principal, id),
         resumeSource: options.dispatchWork === false ? undefined : dispatchFactoryContinuations,
         notify: event => events.notifyCommitted(event),
         stopTurn: id => foreman.stopCancelledTurn(id),
@@ -1886,11 +1888,12 @@ export function createApp(options: BackendAppOptions = {}): BackendApp {
       return response(publicBusinessSystem(updated));
     }
     if (businessSystemMatch && request.method === "GET") {
-      if (principal?.scoped && !canAccessBusinessSystem(principal, store, businessSystemMatch[1])) return response({ code: "FORBIDDEN_SCOPE", message: "当前凭据没有该业务系统权限" }, 403);
       const system = store.getBusinessSystem(businessSystemMatch[1]);
       if (!system) return response({ error: "business system was not found" }, 404);
-      const projects = store.listProjects(system.id);
-      const artifacts = store.listBusinessSystemArtifacts(system.id);
+      if (principal?.scoped && !canViewBusinessSystemProjection(principal, store, system.id)) return response({ code: "FORBIDDEN_SCOPE", message: "当前凭据没有该业务系统权限" }, 403);
+      const projects = store.listProjects(system.id).filter((project) => !principal?.scoped || principal.role === "admin" || canAccessProject(principal, store, project.id));
+      const visibleProjectIds = new Set(projects.map((project) => project.id));
+      const artifacts = store.listBusinessSystemArtifacts(system.id).filter((artifact) => visibleProjectIds.has(artifact.projectId));
       return response({ ...publicBusinessSystem(system), projects: projects.map(publicProject), artifacts: artifacts.map(publicArtifact), materials: artifacts.filter((item) => item.recordType === "material").map(publicArtifact) });
     }
     const integrationWriteDenied = (systemId: string, role: "foreman" | "operator", message: string) => {
@@ -5812,4 +5815,5 @@ export function startServer(options: BackendAppOptions & { port?: number; hostna
     throw error;
   }
 }
+
 

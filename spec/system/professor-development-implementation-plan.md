@@ -49,6 +49,8 @@ Foreman 负责一次性判断、生产治理、人工阻塞、付款、登录、
 
 ### 2.2 当前缺口基线
 
+本计划以仓库提交 `3751825c` 为基线。该提交已经接入 Professor runtime worker 的同步和异步生命周期、订阅 todo 分发的幂等 claim 与 lease fencing、typed MAO Action 的 receipt 和 revision fencing、Git OAuth/token 路由、归档脱敏与项目 ID 重写，以及 Operator managed script 的唯一 promotion gate。下表中的“未闭环”表示仍缺跨入口、跨进程、恢复、真实 provider 或用户界面的证据，不能因为领域单测通过而标记完成。
+
 | 领域 | 当前状态 | 必须补齐 |
 |---|---|---|
 | Principal 和 grant | 有领域校验，HTTP 仍有宽泛写入分支 | 所有同步、异步、worker 和 action 都使用 host 注入的 principal，调用方不能提交自由 capabilities |
@@ -63,6 +65,25 @@ Foreman 负责一次性判断、生产治理、人工阻塞、付款、登录、
 | 人工阻塞 | 既有 Operator/Foreman 信号 | 统一 `resource_required`、human action receipt 和 reconcile |
 | UI | API 和部分路由存在 | 前端编排下的完整开发页面、只读生产视图、离线和空状态 |
 | Archive | Professor/development 归档已接入 sync/async 业务系统和平台备份，固定 schema、canonical digest、secret 脱敏、project ID 重写与 rebind 清单已实现 | 将 promotion proof、perception structure、blocker、receipt 纳入后续 schema 版本，并补齐跨版本迁移、恢复后的 rebind task UI 与全量端到端验收 |
+
+### 2.3 缺口登记册
+
+缺口使用稳定编号，实施、测试、审计和发布记录都必须引用编号。每个缺口关闭时要保存代码提交、迁移版本、定向测试输出和仍未执行的外部验收。
+
+| 编号 | 当前旁路或缺失证据 | 实现边界 | 关闭证据 |
+|---|---|---|---|
+| G-01 | `professor-development-http.ts` 的 legacy `/projects/:id/work-items` 写入仍可直接保存 payload，`status: todo` 可绕过 `transitionDevelopmentWorkItem` | legacy 与 canonical 路由统一调用一个 `DevelopmentWorkItemService`。服务先读取当前 revision，再执行图校验、状态机、actor scope、meeting/manual receipt 校验、审计和 outbox。请求体中的 `status` 只能作为期望值，不能强制状态 | sync/async 对同一 item 得到相同 revision、receipt 和错误码。直接提交 todo、旧 revision、越权 project 和缺少批准 receipt 的请求均拒绝 |
+| G-02 | Expert meeting HTTP 接受调用方给出的 `professorId`、`forkDigest`，approve 只检查存在 fork | host 根据 principal 解析真实 Professor，冻结 prompt、skills、grant、effort、subagent、代码 revision 和 artifact digest。消息写入 `expert_meeting_messages`，带单调 sequence 和 fork 绑定。approve 必须校验 decision sequence、消息 receipt、批准 receipt、绑定 work item 和 expected revision | 伪造 professor、fork、消息顺序、批准对象和重复 approve 均拒绝。批准只把指定 work item 从 suspend 转为 todo |
+| G-03 | `canWrite` 是宽泛角色判断，缺少统一 host principal、scope、grant、revision CAS 和审计事件 | 新增 `resolveProfessorHostPrincipal` 与 `assertDevelopmentCommand`，所有写命令由同一 command service 调用。production 只读在领域层、HTTP 层和 action runner 三层拒绝 | Professor 不能扩大 project、group 或 production scope。Foreman/Admin 的治理写入有 grant 和 audit receipt。同步、异步、内部 worker 共用同一授权结果 |
+| G-04 | Professor worker 只有注入 `executor` 或 `resolveExecutor` 才运行，默认 HTTP 创建的 run 会停在 queued | 增加 host-owned Harness/ACP adapter。adapter 只接收 immutable run snapshot，使用独立 Professor owner/session namespace，返回结构化 output、artifact、blocker 或 unknown effect。控制面不得直接调用模型 API | 默认应用创建的 run 能被 worker 领取并产生 terminal receipt。进程重启、取消、过期 lease、重复 terminal 回执不重复执行 |
+| G-05 | subscription claim 创建后没有统一 worker 绑定 Professor runtime，也没有完成、失败和唤醒回执 | 增加 `ProfessorClaimWorker`。它按 claim lease 读取 run snapshot，创建或复用 Professor run，保存 claim-to-run receipt，消费 terminal receipt，再原子更新 claim、work item、outbox 和 audit。内部领域状态变更必须写入同一 outbox，不依赖 HTTP 触发 | todo 事件、meeting approve 和人工 override 都能触发一次 claim。成功、失败、blocked、unknown 和过期重派都有可追溯链路，重启不重复领取 |
+| G-06 | MAO Action output schema 尚未真正验证，artifact digest、rollback、promotion order 和 HTTP background execution 证据不足 | `ActionRunner` 在每个 step 校验 typed output schema，持久化 stdout/stderr artifact digest，不把原文 secret 写入 event。实现 queued/running/terminal/unknown 的 durable worker、cancel/drain、reconcile、rollback 和 environment tag order | output schema 错误进入 failed 或 schema_drift。unknown 必须有 reconcile receipt。development/test/production 的 tag 顺序和 Foreman approval 在 sync/async、重启和取消演练中保持一致 |
+| G-07 | `OperatorSkills.publish()` 仍信任调用方提交的 outputContract、output.value 以及部分 proof 字段 | promotion service 从 durable trial 的 `accepted_output_contract`、`outputs`、真实 artifact、author run snapshot、MCU structure registry 和 script binding 重新构建 proof。调用方只能提交引用和 expected revision | 修改任何 proof 字段、结构 revision、author generation、output postcondition、trial receipt 或 head 后均拒绝。proof 可由独立 checker 重算，publication 只在 gate 通过后产生 |
+| G-08 | `operator_perception_structures`、`operator_script_bindings`、blocker、receipt 相关 registry 和 HTTP 读取不完整 | 建立结构化 registry、版本索引和只读投影。每次 capture、binding、trial、promotion、resource blocker 和 reconcile 都写 receipt。结构漂移必须阻止 script publication | 结构 revision、binding digest、promotion proof 和 production publication 可由 ID 逐边导航。旧 revision 不能更新新代次 |
+| G-09 | archive 缺少 audit、blocker、meeting message、MAO receipt、provider session、perception/binding 和 rebind task 的完整 schema | 扩展 archive schema version，定义每张表的 redaction、foreign-key 重写、canonical digest、restore order 和 rebind task 状态机。恢复只写元数据，不自动执行 run 或 provider callback | 归档不含 secret。恢复后旧 run 不重放，外部 Git、付款、登录和设备凭据生成明确的 pending rebind task，并可在 UI 完成、失败、撤销和重试 |
+| G-10 | Git OAuth flow 主要在内存 `oauthFlows` 中，callback 缺 durable receipt、重启恢复和跨进程幂等。provider verify/create remote 仍是 stub | `git_provider_sessions` 持久化 state hash、PKCE verifier reference、expiry、callback receipt 和 provider identity。实现 GitHub/GitLab adapter、verify、默认 private create、旧 token identity 迁移和 Foreman grant | callback 重放返回原 receipt。重启后仍可完成或过期。创建仓库返回 provider receipt、remote ID、default private 设置和审计记录，secret 只保存在 Vault reference |
+| G-11 | DevelopmentPage 只展示部分 Professor、skills、subscriptions，缺 groups、prompt revisions、meetings、Action receipt/reconcile、promotion proof、audit、blocker 和 rebind task | 前端编排页按 project 聚合后端投影，所有卡片显示稳定 ID、revision、digest、receipt 和状态。生产配置与数据为只读，offline、empty、blocked、unknown、pending 和 stale 明确区分 | `frontend/dist` 由 served build 验证。sync/async 数据一致，桌面和普通浏览器布局均可导航到看板、仓库、环境、Professor、会议、证明、回执和审计 |
+| G-12 | 全链路缺少形式化的异常覆盖证明与可保存 proof artifact | 定义异常全集、动作集合、责任人、重试条件、终态和 receipt 要求。proof checker 检查穷举、互斥、未知落点、output contract、结构绑定、责任归属和 generation fencing。Lean 或等价 checker 作为可选加强层，基础 checker 必须在生产 gate 中运行 | 缺一类异常、错误动作、无责任人、无验证用例或 proof digest 漂移均进入 blocked，不能发布。proof artifact 与 scriptVersion、boundaryRevision、author run 和 trial receipt 绑定 |
 
 ## 3. 接口
 
@@ -167,6 +188,88 @@ MRL 负责责任人、备用责任人、lease、generation、unknown effect 和�
 
 每阶段都要先更新规格和测试映射，再提交代码和定向测试。阶段未满足退出条件时不得宣称闭环完成。
 
+### 6.1 统一 command 执行骨架
+
+所有写入命令，无论来自同步 HTTP、异步 HTTP、Professor worker、订阅 worker、Action worker 还是前端操作，都遵循同一顺序。实现时禁止在路由中复制其中任一步骤。
+
+1. Host 根据认证上下文解析 principal、Professor ID、project scope、group scope、grant、production read-only 标志和当前 generation。
+2. Command service 读取目标实体和 expected revision。请求体中的 actor、capabilities、grant、fork、perception structure 和 output proof 只作为引用，不能覆盖 host 事实。
+3. 领域校验器检查状态机、项目层级、环境权限、资源绑定、幂等键和 revision CAS。
+4. 在同一事务中写入实体、receipt、audit event 和 outbox event。外部副作用只记录 queued intent，不在事务内假定成功。
+5. worker 领取 outbox 或 run claim 时使用 lease token 和 generation。执行完成后用 token 和 expected revision 提交 terminal receipt。
+6. 发生 `resource_required`、`unknown_effect` 或 provider 断开时保留原状态，创建 blocker 或 reconcile task，禁止自动把结果改成成功。
+7. response projector 根据 durable 状态返回实体、revision、receipt、next action 和错误码。异步入口额外返回 operationId，但不得改变领域结果。
+
+### 6.2 关键表与索引实施细节
+
+新增表应采用 additive migration。SQLite 与异步数据库必须使用同一逻辑 schema version，并在启动时执行索引和 foreign-key 检查。以下字段是最小可查询合同，其他扩展字段可以放在受 digest 保护的 payload 中。
+
+| 表 | 最小字段 | 必须索引或唯一约束 |
+|---|---|---|
+| `professor_audit_events` | `id`, `actor_kind`, `actor_id`, `action`, `target_kind`, `target_id`, `before_revision`, `after_revision`, `receipt_id`, `digest`, `created_at` | `(target_kind,target_id,created_at)`, `(receipt_id)`, `(actor_id,created_at)` |
+| `professor_run_claims` | `run_id`, `generation`, `lease_token`, `worker_id`, `lease_until`, `status`, `terminal_receipt_id` | unique `(run_id,generation)`, active lease lookup `(status,lease_until)` |
+| `development_subscription_deliveries` | `claim_key`, `subscription_id`, `work_item_id`, `event_id`, `attempt`, `status`, `lease_token`, `lease_until`, `run_id`, `receipt_id` | unique `claim_key`, `(status,lease_until)`, `(work_item_id,subscription_id)` |
+| `expert_meeting_messages` | `id`, `meeting_id`, `fork_id`, `author_professor_id`, `sequence`, `body_digest`, `receipt_id`, `created_at` | unique `(meeting_id,sequence)`, `(meeting_id,fork_id)` |
+| `mao_action_receipts` | `id`, `run_id`, `step`, `attempt`, `effect_state`, `output_digest`, `artifact_digest`, `error_class`, `reconcile_receipt_id` | unique `(run_id,step,attempt)`, `(effect_state,created_at)` |
+| `git_provider_sessions` | `id`, `provider`, `remote`, `state_hash`, `verifier_ref`, `expires_at`, `callback_receipt_id`, `status` | unique `state_hash`, `(status,expires_at)` |
+| `human_action_blockers` | `id`, `business_id`, `project_id`, `machine_id`, `run_id`, `attempt`, `resource_kind`, `message_digest`, `state`, `foreman_receipt_id`, `user_receipt_id` | `(state,created_at)`, `(run_id,attempt)`, `(project_id,state)` |
+| `operator_perception_structures` | `id`, `machine_id`, `source_generation`, `schema_version`, `structure_revision_id`, `structure_digest`, `capture_receipt_id` | unique `(machine_id,source_generation,structure_revision_id)`, `(machine_id,structure_revision_id)` |
+| `operator_script_bindings` | `id`, `script_version_id`, `entry`, `structure_revision_id`, `compatibility_digest`, `verified_by`, `verified_at` | unique `(script_version_id,structure_revision_id)`, `(entry,structure_revision_id)` |
+| `operator_skill_promotion_proofs` | existing proof fields plus `checker_version`, `source_trial_id`, `recomputed_at`, `decision_receipt_id` | unique `(script_version_id,target_system_id,boundary_revision)`, `(decision,created_at)` |
+
+Migrations must expose a dry-run report, a rollback marker and a post-migration digest. A failed migration blocks startup of the affected development worker while read-only project inspection remains available.
+
+### 6.3 Professor runtime 与 claim worker 合同
+
+`ProfessorExecutor` is a host-owned adapter with the following logical input and output. The concrete Harness or ACP implementation can vary by deployment, but it must not call an LLM from the control plane.
+
+```ts
+type ProfessorExecutionInput = {
+  runId: string;
+  generation: number;
+  owner: { professorId: string; sessionNamespace: string };
+  snapshotDigest: string;
+  task: unknown;
+  cancellation: AbortSignal;
+};
+
+type ProfessorExecutionResult =
+  | { kind: "completed"; output: unknown; outputDigest: string; artifacts: string[] }
+  | { kind: "blocked"; blockerId: string; reason: string }
+  | { kind: "unknown"; effectId: string; evidenceDigest: string };
+```
+
+The worker must claim the run before adapter invocation, renew the lease while the adapter is alive, and commit only when `runId`, `generation` and `leaseToken` still match. A terminal receipt is written before the lease is released. Recovery changes a stale running row to a new generation and records the prior generation as `recovered`, never as a second active execution.
+
+`ProfessorClaimWorker` uses the same contract for subscription claims. Its state transitions are `pending → leased → dispatched → completed`, with `failed`, `blocked`, `unknown` and `expired` side states. The worker stores `claim_to_run`, `run_to_terminal_receipt` and `claim_to_work_item` links. A claim may be retried only after an expired lease or an explicit reconcile result.
+
+### 6.4 Work item and meeting HTTP closure
+
+The legacy and canonical routes must call the same service methods.
+
+| Operation | Canonical command | Required input | Forbidden caller input |
+|---|---|---|---|
+| create work item | `createDevelopmentWorkItem` | project, parent, type, title, labels, expected parent revision | `status=todo`, arbitrary creator identity, direct claim |
+| transition status | `transitionDevelopmentWorkItem` | item ID, target status, expected revision, meeting/manual receipt reference | direct status mutation, missing reason for override |
+| create meeting | `createExpertMeeting` | project, work item, proposer Professor ID resolved by host, participant IDs | caller-supplied fork digest or grant |
+| post message | `appendExpertMeetingMessage` | meeting ID, body, expected sequence | caller-supplied author fork, sequence overwrite |
+| approve meeting | `approveExpertMeeting` | meeting ID, expected meeting revision, work item ID, rationale | approving unbound item, approving without decision sequence |
+
+The approve command must create an approval receipt and the work-item transition in one transaction. If either write fails, neither status nor meeting decision changes.
+
+### 6.5 Action and provider recovery drills
+
+Each Action and Git provider integration needs a deterministic failure fixture in addition to its happy path.
+
+- Action process exits after external side effect and before receipt. Expected result is `unknown`, followed by reconcile before retry.
+- Action output violates schema. Expected result is `schema_drift` or `failed`, with no promotion.
+- Action cancellation arrives during drain. Expected result is a terminal cancelled receipt or unknown if effect status cannot be proven.
+- OAuth callback is replayed after restart. Expected result is the original callback receipt with no second token exchange.
+- Provider create-remote succeeds but response is lost. Expected result is provider reconcile by idempotency key before another create attempt.
+- Vault reference is revoked during a run. Expected result is blocked with a human or Foreman action task, not credential text in the event stream.
+
+Each drill must run against sync HTTP, async HTTP, direct worker invocation and a restart boundary. The saved evidence includes request ID, durable row IDs, receipt digests, generation changes and final state.
+
 ### Phase 0  基线和迁移
 
 盘点所有 sync、async、HTTP、worker、前端和备份入口。新增 proof、structure、blocker、receipt 表和索引，建立 revision CAS、foreign-key 检查和 outbox。退出条件是旧数据可读、迁移可回滚、`bun run docs:check` 通过。
@@ -215,6 +318,19 @@ MRL 负责责任人、备用责任人、lease、generation、unknown effect 和�
 
 扩展 archive schema 覆盖新表和 proof。恢复只写元数据，不含 secret，不自动执行 run，生成 credential rebind task，重建索引和 generation。运行 sync、async、HTTP、worker、前端和外部 provider 验收矩阵。
 
+### Phase 12  交付编排和回归证据
+
+Phase 12 是发布阶段，不增加新的产品功能。它负责在全部实现阶段完成后闭合证据链。
+
+1. Run `bun run docs:check` after every specification or test-map change.
+2. Run focused backend suites for the phase and save their output under the phase evidence directory.
+3. Run `bun run check:web` and the frontend DevelopmentPage tests. Build the served frontend and verify the served `frontend/dist` against the same source revision.
+4. Run `bun run verify:bun`. If a named existing flaky test fails, rerun that file in isolation, record the failure classification and do not call the full suite green unless the full command passes.
+5. Run restart, cancel, provider, archive restore and unknown-effect drills. These are required evidence, not optional smoke tests.
+6. Review `git status`, restore unrelated generated artifacts, commit each phase with a Conventional Commit title and push the complete series only after the final validation succeeds.
+
+The release record must list every G-01 through G-12 result as `closed`, `blocked` or `external-pending`. A result of `external-pending` is allowed only for explicitly unavailable CrossDesk, provider, Lean or production infrastructure and must include the exact missing prerequisite and a replay command.
+
 ## 7. 验收测试
 
 ### 7.1 定向验收
@@ -248,7 +364,28 @@ MRL 负责责任人、备用责任人、lease、generation、unknown effect 和�
 - 后续新增 Operator promotion integration、Professor development end-to-end 和前端开发页验收。
 新增集成测试必须证明直接调用 `OperatorSkills.publish()` 缺 proof 会拒绝，完整 proof 可以发布，结构 revision 改变、author context 改变、output postcondition 失败、unknown/resource 动作错误和 legacy inline source 都会拒绝。同步与异步入口必须得到同一 gate 结果。
 
-### 7.2 完成定义
+### 7.2 缺口到验收矩阵
+
+下表是实现阶段必须新增或扩展的测试族。测试名称可以按仓库现有命名调整，但每个缺口都必须保留对应的可执行证据，不得只写静态断言。
+
+| 缺口 | 测试族 | 最小场景 |
+|---|---|---|
+| G-01 | `professor-development-http.test.ts`, `development-work-items.test.ts` | legacy/canonical 同语义、todo 绕过拒绝、manual/meeting receipt、revision CAS、sync/async parity |
+| G-02 | `expert-meetings.test.ts`, `professor-development-http.test.ts` | host snapshot、伪造 fork 拒绝、消息 sequence、重复 approve、绑定 work item 原子转换 |
+| G-03 | `professor-auth-routes.test.ts`, `professor-development-http.test.ts` | project/group scope、production write 三层拒绝、worker principal、audit receipt |
+| G-04 | `professor-runtime.test.ts`, `professor-runtime-http-integration.test.ts` | 默认 Harness adapter、独立 session namespace、重启恢复、取消、terminal receipt 幂等 |
+| G-05 | `development-subscriptions.test.ts`, `professor-claim-worker.test.ts` | outbox 触发、claim-to-run receipt、完成/失败/blocked/unknown、lease 过期重派 |
+| G-06 | `development-environments-actions.test.ts`, `mao-action-runtime.test.ts` | output schema、artifact digest、unknown reconcile、rollback、tag order、cancel/drain |
+| G-07 | `operator-skills.test.ts`, `operator-promotion-integration.test.ts` | 独立重算 proof、篡改 output/author/trial/structure 拒绝、publication 原子性 |
+| G-08 | `operator-perception-registry.test.ts`, `operator-promotion-integration.test.ts` | structure capture、binding digest、结构漂移、HTTP receipt 查询 |
+| G-09 | `professor-development-store.test.ts`, `professor-archive-rebind.test.ts` | 新表归档、secret redaction、ID remap、restore order、rebind task 状态机 |
+| G-10 | `project-repositories.test.ts`, `git-provider-integration.test.ts` | callback 重放、重启、verify、private create、provider reconcile、Vault revoke |
+| G-11 | `development-page.test.tsx`, `development-page-browser.test.tsx` | 完整聚合投影、生产只读、offline/empty/blocked/unknown/pending、served dist |
+| G-12 | `operator-promotion-proof.test.ts`, `formalization-fixtures.test.ts` | 异常全集穷举、未知落点、责任归属、output contract、generation fencing、proof digest |
+
+每个测试族都应同时覆盖正常路径和至少一个中断点。涉及外部系统的场景使用可重放 fake provider 或记录型 fixture，并明确标注未执行的真实 provider 验收。
+
+### 7.3 完成定义
 
 只有同时满足以下条件才算闭环完成。
 

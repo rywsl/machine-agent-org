@@ -1,7 +1,7 @@
 import { validateOperatorSandboxGrant } from "./runtime-revisions";
 import { getActivePlatformSettings } from "./platform-settings";
 
-export type HumanActionCardKind = "secret_request" | "browser_authorization" | "foreman_unavailable" | "foreman_failed" | "foreman_question" | "capability_resolution" | "constitution_request" | "harness_credential" | "constitution_proposal";
+export type HumanActionCardKind = "secret_request" | "browser_authorization" | "foreman_unavailable" | "foreman_failed" | "foreman_question" | "capability_resolution" | "constitution_request" | "harness_credential" | "constitution_proposal" | "resource_required";
 export type HumanActionCardStatus = "open" | "claimed" | "answered" | "validated" | "applied" | "cancelled" | "expired" | "rejected";
 
 export interface HumanActionCard {
@@ -103,7 +103,8 @@ export function validateHumanActionAnswer(card: Pick<HumanActionCard, "kind" | "
     if (selected.length > 4000) throw new Error("HUMAN_ACTION_OPTION_INVALID");
     return { action: "select", value: selected };
   }
-  const allowed = card.kind === "foreman_unavailable" ? ["configure", "acknowledge", "defer"]
+  const allowed = card.kind === "resource_required" ? ["provide_resource", "defer", "cancel"]
+    : card.kind === "foreman_unavailable" ? ["configure", "acknowledge", "defer"]
     : card.kind === "foreman_failed" ? ["retry", "acknowledge", "defer"]
       : card.kind === "capability_resolution" ? ["provision_trusted_image", "narrow_grant", "deny_and_adapt_operator", "human_policy_change", "defer"]
         : card.kind === "constitution_request" ? ["submit", "defer"] : [];

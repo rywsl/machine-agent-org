@@ -1,4 +1,5 @@
 import type { ProfessorDevelopmentRepository, PersistedEntity } from "./professor-development-store";
+import type { ProfessorRuntime, ProfessorRunInput } from "./professor-runtime";
 
 type Principal = { role?: string; professorId?: string; projects?: ReadonlySet<string>; scoped?: boolean };
 type Respond = (body: unknown, status?: number) => Response;
@@ -33,16 +34,33 @@ export async function handleProfessorDevelopmentHttp(
   repository: ProfessorDevelopmentRepository,
   respond: Respond,
   prefix: "/api/v1" | "/api/async",
+  runtime?: ProfessorRuntime,
 ): Promise<Response | undefined> {
   if (!pathname.startsWith(`${prefix}/`)) return undefined;
   const relative = pathname.slice(prefix.length);
   const method = request.method.toUpperCase();
   const professors = new RegExp("^/professors(?:/([^/]+))?(?:/(messages))?$").exec(relative);
+  const runs = new RegExp("^/professors/([^/]+)/runs(?:/([^/]+)(?:/(pause|resume|cancel))?)?$").exec(relative);
   const skills = new RegExp("^/professor-skills(?:/([^/]+))?$").exec(relative);
   const workItems = new RegExp("^/projects/([^/]+)/work-items(?:/([^/]+))?$").exec(relative);
   const projectResource = new RegExp("^/projects/([^/]+)/(repositories|environments|actions)$").exec(relative);
   const meetings = new RegExp("^/expert-meetings(?:/([^/]+))?$").exec(relative);
   const forbidden = () => respond({ code: "FORBIDDEN_ROLE" }, 403);
+  if (runs) {
+    if (!runtime) return respond({ code: "PROFESSOR_RUNTIME_UNAVAILABLE" }, 503);
+    const professorId = idOf(runs[1]); const runId = idOf(runs[2]); const action = runs[3];
+    if (principal.role === "professor" && principal.professorId !== professorId) return respond({ code: "PROFESSOR_ID_MISMATCH" }, 403);
+    if (method === "GET" && !runId) return respond(await runtime.list(professorId));
+    if (method === "GET" && runId) { const run = await runtime.get(runId); return run ? respond(run) : respond({ code: "PROFESSOR_RUN_NOT_FOUND" }, 404); }
+    if (action) {
+      if (method !== "POST" || !canWrite(principal)) return method === "POST" ? forbidden() : respond({ code: "METHOD_NOT_ALLOWED" }, 405);
+      const run = action === "pause" ? await runtime.pause(runId) : action === "resume" ? await runtime.resume(runId) : await runtime.cancel(runId);
+      return respond(run);
+    }
+    if (method !== "POST" || !canWrite(principal)) return method === "POST" ? forbidden() : respond({ code: "METHOD_NOT_ALLOWED" }, 405);
+    const body = await readBody(request); const input = { ...body, professorId } as unknown as ProfessorRunInput;
+    const run = await runtime.start(input); return respond(run, 201);
+  }
   if (professors) {
     const professorId = idOf(professors[1]);
     if (professors[2] === "messages") {

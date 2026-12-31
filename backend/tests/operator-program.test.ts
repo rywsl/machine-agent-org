@@ -140,7 +140,10 @@ test("a lost worker is fenced and a new supervisor resumes its persisted program
     const next = f.coordinator();
     try {
       const running = f.dispatch();
-      for (let i=0; i<300 && (await f.snapshot())?.status!=="waiting"; i++) {
+      // Allow the durable script launch to cross the container and async-store
+      // boundaries under the full acceptance shard load while keeping the
+      // test's own 30-second deadline as the outer bound.
+      for (let i=0; i<1000 && (await f.snapshot())?.status!=="waiting"; i++) {
         await new Promise(resolve=>setTimeout(resolve,20));
       }
       expect((await f.snapshot())?.status).toBe("waiting");

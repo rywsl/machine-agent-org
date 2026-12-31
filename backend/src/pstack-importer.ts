@@ -77,6 +77,28 @@ export async function importPstack(root: string): Promise<PstackImport> {
   return { root, pluginName, pluginVersion, sourceDigest, files, externalDependencies: [...dependencySet].sort(), excludedPaths: [...new Set(excludedPaths)].sort() };
 }
 
+export type PstackSkillCandidate = {
+  name: string;
+  version: string;
+  sourceRef: string;
+  sourceDigest: string;
+  content: string;
+  scope: "platform";
+};
+
+export function pstackSkillCandidates(pack: PstackImport): PstackSkillCandidate[] {
+  return pack.files.filter(file => /^skills\/[^/]+\/SKILL\.md$/i.test(file.path) || /^skills\/poteto-mode\/playbooks\/[^/]+\.md$/i.test(file.path))
+    .map(file => ({
+      name: file.path.replace(/^skills\//, "").replace(/\/SKILL\.md$/i, "").replace(/\.md$/i, "").replaceAll("/", "."),
+      version: pack.pluginVersion,
+      sourceRef: `${pack.root}#${file.path}`,
+      sourceDigest: file.digest,
+      content: file.content,
+      scope: "platform" as const,
+    }))
+    .sort((left, right) => left.name.localeCompare(right.name));
+}
+
 export function pstackImportSummary(pack: PstackImport) {
   return { pluginName: pack.pluginName, pluginVersion: pack.pluginVersion, sourceDigest: pack.sourceDigest, fileCount: pack.files.length,
     skillFiles: pack.files.filter(file => file.path.startsWith("skills/") && file.path.endsWith("SKILL.md")).map(file => file.path),

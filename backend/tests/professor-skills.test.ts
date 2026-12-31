@@ -3,7 +3,7 @@ import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { addProfessorSkillVersion, assertProfessorSkillCanDelete, bindProfessorSkill, createProfessorSkill, hideProfessorSkill, restoreProfessorSkill, transitionProfessorSkillStatus, validateProfessorSkillVersion } from "../src/professor-skills";
-import { importPstack, pstackImportSummary } from "../src/pstack-importer";
+import { importPstack, pstackImportSummary, pstackSkillCandidates } from "../src/pstack-importer";
 
 const base = () => createProfessorSkill({ id: "skill-1", name: "Review", scope: "personal", ownerProfessorId: "prof-1", sourceKind: "professor", status: "draft", createdBy: "prof-1", createdAt: "2027-01-01T00:00:00Z", version: "1", content: "# Review" });
 
@@ -53,5 +53,6 @@ test("pstack importer records provenance, excludes node_modules and marks extern
   expect(imported.files.some(file => file.path.includes("node_modules"))).toBe(false);
   expect(imported.externalDependencies).toEqual(["cursor-create-skill", "cursor-team-kit"]);
   expect(pstackImportSummary(imported).skillFiles).toEqual(["skills/example/SKILL.md"]);
+  expect(pstackSkillCandidates(imported)).toMatchObject([{ name: "example", version: "0.15.51", scope: "platform" }]);
   expect(imported.sourceDigest).toMatch(/^sha256:/);
 });

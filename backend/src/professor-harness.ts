@@ -142,3 +142,5 @@ export function professorHarnessExecutor(options: ProfessorHarnessExecutorOption
 export function professorHarnessExecutorFromProfile(profile: ProfessorHarnessProfile, options: Omit<ProfessorHarnessExecutorOptions, "profile"> = {}): ProfessorExecutor {
   return professorHarnessExecutor({ ...options, profile });
 }
+
+export const createProfessorHarnessExecutor = professorHarnessExecutor;

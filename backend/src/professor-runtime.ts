@@ -1,5 +1,5 @@
 import { canonicalBytes, digestBytes, randomUuid } from "./legacy/foundation";
-import { createProfessorRunSnapshot, snapshotMatches, type ProfessorRunSnapshot, type PromptLayer } from "./professor-domain";
+import { createProfessorRunSnapshot, resolveProfessorPrompt, snapshotMatches, type ProfessorRunSnapshot, type PromptLayer } from "./professor-domain";
 import { professorDevelopmentRepository, type PersistedEntity } from "./professor-development-store";
 import type { AsyncStateDatabase, StateDatabase } from "./state-database";
 
@@ -82,7 +82,7 @@ export class ProfessorRuntime {
       if (parent.snapshot.professorId !== input.professorId) throw new Error("PROFESSOR_SUBAGENT_OWNER_MISMATCH");
       if (parent.status === "cancelled" || parent.status === "failed") throw new Error("PROFESSOR_PARENT_RUN_NOT_ACTIVE");
     }
-    const resolved = resolvePrompt(input.promptLayers);
+    const resolved = resolveProfessorPrompt(input.promptLayers, this.now());
     const snapshot = createProfessorRunSnapshot({
       professorId: input.professorId,
       ...(input.taskId ? { taskId: input.taskId } : {}),
@@ -169,14 +169,6 @@ export class ProfessorRuntime {
 
   private async require(id: string) { const run = await this.get(id); if (!run) throw new Error("PROFESSOR_RUN_NOT_FOUND"); return run; }
   private async persist(id: string, run: StoredRun) { await this.repository.saveProfessorRun({ id, status: run.status, revision: run.generation, payload: run as unknown as Record<string, unknown>, updatedAt: this.now() }); }
-}
-
-function resolvePrompt(layers: readonly PromptLayer[]) {
-  // Keep the resolver local to the runtime so the exact prompt used by the
-  // Harness is persisted beside the immutable digest.
-  const selected = layers.filter(layer => layer.enabled).sort((a, b) => a.revision - b.revision || a.id.localeCompare(b.id));
-  const body = selected.map(layer => layer.body).join("\n\n");
-  return { body, digest: digestBytes(canonicalBytes({ layers: selected.map(layer => ({ id: layer.id, digest: layer.digest, revision: layer.revision })), body })) };
 }
 
 export function professorRunSnapshotStable(before: ProfessorRunSnapshot, after: ProfessorRunSnapshot): boolean { return snapshotMatches(before, after); }

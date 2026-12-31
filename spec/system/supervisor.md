@@ -54,7 +54,7 @@
 - 验收：`backend/tests/server-recovery.test.ts#serving resumes queued work from SQLite without replaying unresolved work`
 - 验收：`backend/tests/server-recovery.test.ts#recovers only authorized resource waiters with fully available project requests`
 - 验收：`backend/tests/operator-recovery.test.ts#startup settles only Operator claims whose local owner has exited`
-- 验收：`backend/tests/async-coordinators.test.ts#an async script Operator runs the pinned source after recovery and the current source after explicit retry`
+- 验收：`backend/tests/async-coordinators.test.ts#an async script Operator preserves its request identity and queues maintenance after failure`
 
 检查重启后队列推进、资源不足时继续等待、活跃领取不被抢占，并区分恢复使用的固定源码与显式重试采用的当前源码。
 

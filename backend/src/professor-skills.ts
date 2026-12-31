@@ -72,6 +72,7 @@ export function validateProfessorSkill(skill: ProfessorSkill): ProfessorSkill {
   nonEmpty(skill.createdAt, "created_at", 64);
   nonEmpty(skill.updatedAt, "updated_at", 64);
   if (!Array.isArray(skill.versions) || !skill.versions.length) throw new Error("PROFESSOR_SKILL_VERSIONS_REQUIRED");
+  for (const version of skill.versions) validateProfessorSkillVersion(version);
   if (!skill.versions.some(version => version.version === skill.currentVersion)) throw new Error("PROFESSOR_SKILL_CURRENT_VERSION_MISSING");
   return skill;
 }

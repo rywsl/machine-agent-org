@@ -37,7 +37,7 @@ function fail(code: string, message: string, detail: Record<string, unknown> = {
 
 function validTag(value: unknown): value is string {
   return typeof value === "string" && value.length > 0 && value.length <= 255
-    && !/[\x00-\x20\x7f~^:?*\\[\\]\\]/.test(value) && !value.endsWith(".") && !value.endsWith("/")
+    && !/[\x00-\x20\x7f~^:?*\[\]\\]/.test(value) && !value.endsWith(".") && !value.endsWith("/")
     && !value.includes("..") && !value.includes("@");
 }
 

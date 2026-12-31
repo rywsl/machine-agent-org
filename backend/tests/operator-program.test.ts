@@ -7,7 +7,8 @@ import { AsyncBusinessStore } from "../src/async-db";
 import { AsyncProviderStateDatabase } from "../src/state-database";
 import { BunSqliteStateProvider } from "../src/storage-bun-sql";
 import { LocalBlobProvider } from "../src/providers";
-import { OperatorSkills } from "../src/operator-skills";
+import { OperatorSkills, scriptExceptionCoverageProof } from "../src/operator-skills";
+import { scriptBoundary } from "../src/script-boundary";
 import { OperatorCoordinator } from "../src/operator";
 import { AsyncOperatorCoordinator } from "../src/async-coordinators";
 import { EventBus } from "../src/event-bus";
@@ -25,6 +26,12 @@ const {input,checkpoint,task} = await script.readInput();
 const files = (code: string) => ({
   key: "workflow", applicability: "versioned work", summary: "Run the saved program",
   files: [{path:"main.ts",content:imports + code}, {path:"lib/format.ts",content:"export const format = n => n + 1;"}],
+  exceptionCoverage: (() => {
+    const cases = { transient: "repair", timeout: "repair", unknown_effect: "reconcile", delivery_incomplete: "repair",
+      machine_failure: "repair", application_failure: "repair", schema_drift: "repair", resource_required: "foreman" };
+    const value = { revision: scriptBoundary.revision, agent: "operator-program-test", cases };
+    return { ...value, proof: scriptExceptionCoverageProof(value) };
+  })(),
 });
 
 async function setup(mode: "sync" | "async", scripts: string[]) {

@@ -187,8 +187,9 @@ export function evaluateScriptPromotion(candidate: ScriptPromotionCandidate): Sc
       && authorBoundCoverageProof(coverage, candidate.authorContext) === (candidate.exceptionCoverage as Record<string, unknown>).authorProof;
   } catch { exceptionCoverage = false; }
   if (!exceptionCoverage) reasons.push("author-bound exception coverage is invalid");
-  const authorContext = Boolean(candidate.authorContext.agentId && candidate.authorContext.contextRef && candidate.authorContext.role === "operator");
-  if (!authorContext) reasons.push("managed script must be authored by an Operator context");
+  const authorContext = Boolean(candidate.authorContext.agentId && candidate.authorContext.contextRef
+    && (candidate.authorContext.role === "operator" || candidate.authorContext.role === "foreman"));
+  if (!authorContext) reasons.push("managed script must be authored by a recognized Agent context");
   let bundle = false;
   try {
     const files = [...candidate.bundleFiles].sort((a, b) => a.path.localeCompare(b.path));

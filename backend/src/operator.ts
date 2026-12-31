@@ -83,7 +83,7 @@ export interface OperatorCoordinatorOptions extends RemoteHarnessOptions {
 type MaterialRecord = ReturnType<SqliteStore["resolveBusinessRunMaterialRefs"]>[number];
 type MountedFile = ArtifactFileGrant & { containerPath: string; localPath?: string };
 
-type ScriptOperator = { source: string; language: "javascript" };
+type ScriptOperator = { source: string; language: "javascript"; versionId?: string; entry?: string };
 
 async function* scriptLines(stdout: ReadableStream<Uint8Array>) {
   const decoder = new TextDecoder();
@@ -102,7 +102,12 @@ function scriptOperator(unit: BusinessUnit): ScriptOperator | undefined {
   const script = unit.metadata.script && typeof unit.metadata.script === "object" && !Array.isArray(unit.metadata.script)
     ? unit.metadata.script as Record<string, unknown> : {};
   return typeof script.source === "string" && script.source.trim()
-    ? { source: script.source, language: "javascript" }
+    ? {
+      source: script.source,
+      language: "javascript",
+      ...(typeof script.versionId === "string" && /^sha256:[a-f0-9]{64}$/.test(script.versionId) ? { versionId: script.versionId } : {}),
+      ...(typeof script.entry === "string" && /^[a-z0-9][a-z0-9_.\/-]{0,191}$/i.test(script.entry) ? { entry: script.entry } : {}),
+    }
     : undefined;
 }
 
@@ -353,6 +358,50 @@ export class OperatorCoordinator {
       }, this.options.researchBrowser, task, this.options.a2a);
   }
 
+  /**
+   * A script published with a managed skill identity can reuse the durable
+   * OperatorProgram repair lane. Legacy source-only scripts keep their old
+   * compatibility path and are reported as ordinary script failures.
+   */
+  private async offerManagedScriptRepair(unit: BusinessUnit, claimed: UnitRun, script: ScriptOperator,
+    ownerToken: string, outputs: Set<string>): Promise<boolean> {
+    const skills = this.options.skills;
+    if (!skills || !script.versionId) return false;
+    const scope = { runId: claimed.runId, unitRunId: claimed.id, attempt: claimed.attempt,
+      unitId: unit.id, businessSystemId: unit.businessSystemId };
+    const row = this.options.store.db.query<{ status: string }>(
+      "SELECT status FROM operator_programs WHERE unit_run_id=? AND attempt=?",
+    ).get(claimed.id, claimed.attempt);
+    if (!row || row.status !== "needs_agent") return false;
+    const controller = new AbortController();
+    const program = new OperatorProgram({
+      scope, claim: { owner: ownerToken }, skills, db: this.options.store.db,
+      now: () => this.options.store.clock.now(),
+      verify: async () => {
+        if (this.closed || this.cancelledRuns.has(claimed.runId)
+          || !this.options.store.ownsRunningUnitRun(claimed.id, ownerToken)) {
+          throw new FactoryError("OPERATOR_SCRIPT_CLAIM_LOST", "本次脚本执行已结束");
+        }
+      },
+      event: (type, data) => this.options.events.publish(type, data),
+      redact: value => value,
+    });
+    try {
+      await program.restore();
+      const job = program.authorJob(controller.signal);
+      if (!job) return false;
+      const result = await dispatchAuthorRepair(this.options, job);
+      if (result !== "waiting") return false;
+      this.options.store.completeUnitRun(claimed.id, "waiting_resources", [...outputs], "waiting-script-repair", ownerToken);
+      return true;
+    } catch {
+      // A legacy or partially migrated script may carry a version hint before
+      // its durable program snapshot exists. Keep the source-compatible path
+      // alive and let the caller emit the maintenance-required signal.
+      return false;
+    }
+  }
+
   private async runScript(runId: string, unitRun: UnitRun, unit: BusinessUnit, script: ScriptOperator): Promise<string | null | undefined> {
     const projectId = unit.projectId;
     const sessionId = `bun-script:${unitRun.id}`;
@@ -489,6 +538,21 @@ export class OperatorCoordinator {
       return null;
     } catch (error) {
       const message = error instanceof Error ? error.message : "脚本 Operator 执行失败";
+      if (await this.offerManagedScriptRepair(unit, claimed, script, owner.token, outputIds)) return null;
+      if (script.versionId && this.options.skills) {
+        const waiting = this.options.store.completeUnitRun(unitRun.id, "waiting_resources", [...outputIds], "waiting-script-repair", owner.token);
+        if (waiting) {
+          this.options.events.publish("operator.script.maintenance_required", {
+            runId, unitRunId: unitRun.id, unitId: unit.id, attempt: claimed.attempt,
+            scriptVersion: script.versionId, entry: script.entry, reason: message,
+          });
+          this.signal(unit, unitRun, "blocked", "blocking", "脚本需要维护 Agent 修复", {
+            detail: JSON.stringify({ reason: message, scriptVersion: script.versionId, entry: script.entry }),
+            requiresAction: true, source: "script",
+          });
+          return null;
+        }
+      }
       const completed = this.options.store.completeUnitRun(unitRun.id, "failed", [], message, owner.token);
       if (completed) {
         this.options.events.publish("operator.run.failed", completed);

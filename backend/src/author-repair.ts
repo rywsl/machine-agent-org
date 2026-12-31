@@ -36,15 +36,26 @@ async function authorBinding(host:Host, origin:ScriptOrigin) {
   const unit=await store.getBusinessUnit(unitId);
   const prior=await store.getUnitRun(runId,unitRunId);
   if (!unit || unit.businessSystemId!==businessSystemId || unit.kind!=="operator" || unit.status==="archived" ||
-      unit.metadata.operator_mode==="script" || prior?.unitId!==unitId || prior.attempt!==attempt) unavailable();
+      prior?.unitId!==unitId || prior.attempt!==attempt) unavailable();
+  const scriptOperator = unit.metadata.operator_mode === "script";
   let pinned:Profile|undefined, ref:string|undefined;
-  if ("getUnitExecution" in store) {
+  if (scriptOperator) {
+    // Script Operators do not create a consumer Harness binding. Their
+    // maintenance Agent still needs a fresh, current Operator profile,
+    // fenced to the script's owning unit and rechecked before each write.
+    const active = resolveOperatorBinding<Profile>(unit, await store.listHarnessProfiles());
+    if ("reason" in active) unavailable();
+    pinned = active.profile;
+    ref = "getHarnessProfileSecretRef" in store
+      ? await store.getHarnessProfileSecretRef(pinned.id)
+      : pinned.secretRef;
+  } else if ("getUnitExecution" in store) {
     const old=await store.getUnitExecution(unitRunId);
     if (store.harnessHost || old?.origin || old?.unit.id!==unitId || old.unit.businessSystemId!==businessSystemId) unavailable();
     pinned=old.profile;
     if (pinned) ref=await store.getHarnessProfileSecretRef(pinned.id);
     if (ref!==old.credentialRef) unavailable();
-  } else {
+  } else if (!scriptOperator) {
     const resourceId=`harness:operator:${unitId}`;
     if (hasTable(store.db,"execution_bindings") &&
       store.db.query("SELECT 1 FROM execution_bindings WHERE resource_id=?").get(resourceId)) unavailable();

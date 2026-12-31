@@ -85,6 +85,25 @@ Foreman 负责一次性判断、生产治理、人工阻塞、付款、登录、
 | G-11 | DevelopmentPage 只展示部分 Professor、skills、subscriptions，缺 groups、prompt revisions、meetings、Action receipt/reconcile、promotion proof、audit、blocker 和 rebind task | 前端编排页按 project 聚合后端投影，所有卡片显示稳定 ID、revision、digest、receipt 和状态。生产配置与数据为只读，offline、empty、blocked、unknown、pending 和 stale 明确区分 | `frontend/dist` 由 served build 验证。sync/async 数据一致，桌面和普通浏览器布局均可导航到看板、仓库、环境、Professor、会议、证明、回执和审计 |
 | G-12 | 全链路缺少形式化的异常覆盖证明与可保存 proof artifact | 定义异常全集、动作集合、责任人、重试条件、终态和 receipt 要求。proof checker 检查穷举、互斥、未知落点、output contract、结构绑定、责任归属和 generation fencing。Lean 或等价 checker 作为可选加强层，基础 checker 必须在生产 gate 中运行 | 缺一类异常、错误动作、无责任人、无验证用例或 proof digest 漂移均进入 blocked，不能发布。proof artifact 与 scriptVersion、boundaryRevision、author run 和 trial receipt 绑定 |
 
+### 2.4 当前集成状态
+
+以下状态是在提交 `d015ed62` 之后、完成本计划新增定向验收前记录的。`closed-code` 表示实现和本地定向测试已闭合，仍需按 Phase 12 保存发布证据。`external-pending` 只用于需要真实第三方凭据或在线环境的验收。
+
+| 缺口 | 状态 | 已落地实现 | 仍需的发布证据 |
+|---|---|---|---|
+| G-01 | closed-code | legacy/canonical work-item command、状态机、项目范围和 revision CAS 共用收口 | sync/async 跨进程回放记录 |
+| G-02 | closed-code | host Professor fork、消息 sequence、decision receipt、绑定 work item 批准和重复批准幂等 | 多表事务故障注入记录 |
+| G-03 | closed-code | host body sanitizer、Professor scope、production 三层只读和 worker principal | 真实多 principal 部署验收 |
+| G-04 | closed-code | Host Harness/ACP adapter、同步/异步 worker、恢复和 terminal receipt | 真实 Harness/ACP 进程重启演练 |
+| G-05 | closed-code | `ProfessorClaimWorker` 将 claim 绑定 runtime run，保存 claim-to-run delivery，处理 completed/failed/blocked/unknown 并接入 sync/async recovery | 真实跨进程 lease 过期演练 |
+| G-06 | partial | typed Action、unknown reconcile、revision fencing 和环境顺序已在领域与 HTTP 接入 | stdout/stderr artifact、rollback 和 background worker 完整演练 |
+| G-07 | closed-code | promotion 从 durable trial 重建 output contract、output 和 receipt，拒绝 forged proof | 生产 trial 数据回放 |
+| G-08 | partial | perception/binding/promotion 表和投影已接入 | MCU 实机 structure capture 与漂移回放 |
+| G-09 | closed-code | archive v2、secret redaction、旧 schema restore 和 durable rebind task | 备份介质恢复演练 |
+| G-10 | partial | OAuth session、token identity、provider receipt 和 GitHub/GitLab fetch adapter 已接入 | 真实 GitHub/GitLab OAuth、创建仓库和 provider reconcile |
+| G-11 | partial | 开发看板覆盖 groups、prompts、skills、meetings、proofs、blockers、rebind 和 audit | served dist、浏览器移动详情和离线状态验收 |
+| G-12 | partial | 异常覆盖字段、promotion checker 和 generation fencing 已接入 | 全异常全集的独立 proof artifact 与反例演练 |
+
 ## 3. 接口
 
 ### 3.1 角色约束

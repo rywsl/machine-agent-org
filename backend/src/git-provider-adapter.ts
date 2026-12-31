@@ -1,0 +1,64 @@
+import type { ProjectRepository, RepositoryCreateRequest } from "./project-repositories";
+
+export type GitProviderFetch = typeof fetch;
+export type GitProviderCredentialReader = (identityId: string) => Promise<string | undefined>;
+export type GitProviderRemoteResult = { remoteId: string; remoteUrl: string; private: boolean; providerReceiptId: string; defaultBranch?: string };
+
+const providerApi = (repository: ProjectRepository): string => repository.provider === "github"
+  ? "https://api.github.com"
+  : `https://${repository.host}/api/v4`;
+
+const providerToken = (headers: Headers): string | undefined => headers.get("x-github-request-id") ?? headers.get("x-request-id") ?? undefined;
+
+async function providerRequest(fetcher: GitProviderFetch, url: string, token: string, init: RequestInit): Promise<{ response: Response; body: Record<string, unknown> }> {
+  const response = await fetcher(url, {
+    ...init,
+    headers: { accept: "application/json", authorization: `Bearer ${token}`, "content-type": "application/json", ...(init.headers ?? {}) },
+  });
+  const parsed = await response.json().catch(() => ({}));
+  const body = parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed as Record<string, unknown> : {};
+  if (!response.ok) throw new Error(`GIT_PROVIDER_${response.status}`);
+  return { response, body };
+}
+
+export function createGitProviderAdapter(input: { fetch?: GitProviderFetch; readCredential: GitProviderCredentialReader }) {
+  const fetcher = input.fetch ?? globalThis.fetch;
+  const tokenFor = async (repository: ProjectRepository) => {
+    if (!repository.identityId) throw new Error("PROJECT_REPOSITORY_PROVIDER_CREDENTIAL_UNAVAILABLE");
+    const token = await input.readCredential(repository.identityId);
+    if (!token) throw new Error("PROJECT_REPOSITORY_PROVIDER_CREDENTIAL_UNAVAILABLE");
+    return token;
+  };
+  return {
+    verifyRepository: async (repository: ProjectRepository) => {
+      const token = await tokenFor(repository);
+      const path = repository.provider === "github"
+        ? `/repos/${encodeURIComponent(repository.owner)}/${encodeURIComponent(repository.name)}`
+        : `/projects/${encodeURIComponent(`${repository.owner}/${repository.name}`)}`;
+      const { body } = await providerRequest(fetcher, `${providerApi(repository)}${path}`, token, { method: "GET" });
+      const fullName = typeof body.full_name === "string" ? body.full_name : typeof body.path_with_namespace === "string" ? body.path_with_namespace : `${repository.owner}/${repository.name}`;
+      if (fullName.toLowerCase() !== `${repository.owner}/${repository.name}`.toLowerCase()) return { verified: false, reason: "PROJECT_REPOSITORY_PROVIDER_SCOPE_MISMATCH" };
+      return { verified: true };
+    },
+    createRemote: async (repository: ProjectRepository, request: RepositoryCreateRequest, requestId: string): Promise<GitProviderRemoteResult> => {
+      const token = await tokenFor(repository);
+      const path = repository.provider === "github"
+        ? "/user/repos"
+        : "/projects";
+      const payload = repository.provider === "github"
+        ? { name: request.name, ...(request.description ? { description: request.description } : {}), private: request.private !== false }
+        : { name: request.name, ...(request.description ? { description: request.description } : {}), visibility: request.private === false ? "public" : "private", namespace_id: undefined };
+      const { response, body } = await providerRequest(fetcher, `${providerApi(repository)}${path}`, token, { method: "POST", headers: { "idempotency-key": requestId }, body: JSON.stringify(payload) });
+      const remoteUrl = typeof body.clone_url === "string" ? body.clone_url : typeof body.http_url_to_repo === "string" ? body.http_url_to_repo : `https://${repository.host}/${request.owner}/${request.name}.git`;
+      const fullName = typeof body.full_name === "string" ? body.full_name : typeof body.path_with_namespace === "string" ? body.path_with_namespace : `${request.owner}/${request.name}`;
+      if (fullName.toLowerCase() !== `${request.owner}/${request.name}`.toLowerCase()) throw new Error("PROJECT_REPOSITORY_PROVIDER_SCOPE_MISMATCH");
+      return {
+        remoteId: String(body.id ?? `${request.owner}/${request.name}`),
+        remoteUrl,
+        private: body.private === true || body.visibility === "private" || request.private !== false,
+        providerReceiptId: providerToken(response.headers) ?? `provider:${requestId}`,
+        ...(typeof body.default_branch === "string" ? { defaultBranch: body.default_branch } : {}),
+      };
+    },
+  };
+}

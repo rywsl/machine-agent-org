@@ -282,10 +282,12 @@
 | `backend/tests/development-subscription-http-integration.test.ts` | HTTP work-item todo 写入触发 durable subscription claim，并在重复写入后保持幂等 |
 | `backend/tests/mao-action-runtime.test.ts` | MAO Action 定义与运行持久化、typed argv 执行、输入/输出摘要、unknown effect 对账以及同步/异步存储一致性 |
 | `backend/tests/project-repositories.test.ts` | 多仓库、OAuth2 PKCE、token 兼容、private 默认、Foreman grant 和写权限 |
+| `backend/tests/git-provider-adapter.test.ts` | GitHub/GitLab provider 适配器的 scope 校验、private remote、幂等键和 provider receipt |
 | `backend/tests/expert-meetings.test.ts` | Professor 状态 fork、专家会议生命周期、消息绑定和 suspend/todo 授权 |
 | `backend/tests/expert-meetings-http.test.ts` | 专家会议 HTTP 的 host fork、消息序列、批准回执、工作项 revision fencing 与同步/异步入口 |
 | `backend/tests/professor-development-store.test.ts` | Professor 研发域持久化、同步异步存储、归档凭据脱敏、digest 校验、project ID 重写、schema v1/v2 兼容、运营证明表覆盖和 durable rebind task |
 | `backend/tests/professor-runtime.test.ts` | Professor 常驻 turn、effort、subagent、暂停恢复和 durable run 合同 |
+| `backend/tests/professor-claim-worker.test.ts` | subscription claim 到 Professor runtime 的绑定、claim-to-run receipt、完成/blocked/unknown 终态和恢复边界 |
 | `backend/tests/professor-harness.test.ts` | Host 注入的 Professor Harness executor 会话命名空间、结构化完成/阻塞/未知回执与控制面无模型调用 |
 | `backend/tests/operator-promotion-gate.test.ts` | MCU 感知结构修订与脚本绑定、输出后置条件、作者上下文覆盖证明和 script-primary 晋升门槛 |
 | `backend/tests/bun-runtime.test.ts` | 验证启动与前端构建不安装浏览器驱动、驱动按需安装与重试、外置固定版 CloakBrowser 可由 Bun 加载，核对 Web 构建内的许可证和第三方声明。核对根包、前端和全部受管 Harness 的清单、锁定依赖及候选发布文件，防止重新附带 Node 运行程序 |

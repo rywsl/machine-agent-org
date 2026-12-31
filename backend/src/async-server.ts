@@ -74,6 +74,7 @@ import { professorProductionWriteForbidden } from "./professor-auth";
 import { handleProfessorDevelopmentHttp } from "./professor-development-http";
 import { professorSubscriptionDispatcher } from "./development-subscription-dispatcher";
 import { ProfessorRuntime, ProfessorRuntimeWorker, type ProfessorExecutor, type ProfessorExecutorResolver } from "./professor-runtime";
+import { ProfessorClaimWorker } from "./professor-claim-worker";
 import { professorHarnessExecutor, type ProfessorHarnessExecutorOptions } from "./professor-harness";
 import { MaoActionRuntime } from "./mao-action-runtime";
 import { foremanContainerNetwork, harnessControlPlaneRoot, harnessEndpointEnv, harnessCatalog, officialHarness } from "./harness";
@@ -589,6 +590,9 @@ export function createAsyncApp(options: AsyncBusinessAppOptions = {}): AsyncBusi
       ? new ProfessorRuntimeWorker(runtime, { executor, resolveExecutor: configured?.resolveExecutor, maxConcurrent: configured?.maxConcurrent })
       : undefined;
   });
+  const professorClaimWorkerPromise = Promise.all([storePromise, professorRuntimePromise, professorRuntimeWorkerPromise]).then(([store, runtime, worker]) => worker
+    ? new ProfessorClaimWorker(store.professorDevelopment, runtime, worker, { clock: store.clock, uuid: store.uuid })
+    : undefined);
   const maoActionRuntimePromise = storePromise.then(store => new MaoActionRuntime(store.db, { clock: store.clock, uuid: store.uuid }));
   let machineWeb!:Promise<MachineWebPlatform>;
   const onMachineHostFailure = async (machineId:string, reason:string) => {
@@ -972,6 +976,8 @@ export function createAsyncApp(options: AsyncBusinessAppOptions = {}): AsyncBusi
     const [business, dispatchers] = await Promise.all([storePromise, dispatchersPromise]);
     const professorWorker = await professorRuntimeWorkerPromise;
     if (professorWorker) await professorWorker.recover().catch(() => undefined);
+    const professorClaimWorker = await professorClaimWorkerPromise;
+    if (professorClaimWorker) await professorClaimWorker.recover().catch(() => undefined);
     if(!(await authority.status()).writer)return;
     await professorSubscriptionDispatcher(business.professorDevelopment, { clock: business.clock, uuid: business.uuid }).recover().catch(() => {
       // Expired Professor claims remain persisted and will be retried on the next recovery pass.
@@ -1141,7 +1147,7 @@ export function createAsyncApp(options: AsyncBusinessAppOptions = {}): AsyncBusi
           return response({ code: "AUTH_REQUIRED", message: "需要本地身份或 Bearer token" }, 401);
         }
         if (principal) {
-          const professorRoute = await handleProfessorDevelopmentHttp(request, url.pathname, principal, business.professorDevelopment, response, "/api/async", await professorRuntimePromise, { clock: business.clock, uuid: business.uuid, runtimeWorker: await professorRuntimeWorkerPromise }, await maoActionRuntimePromise);
+          const professorRoute = await handleProfessorDevelopmentHttp(request, url.pathname, principal, business.professorDevelopment, response, "/api/async", await professorRuntimePromise, { clock: business.clock, uuid: business.uuid, runtimeWorker: await professorRuntimeWorkerPromise, claimWorker: await professorClaimWorkerPromise }, await maoActionRuntimePromise);
           if (professorRoute) return professorRoute;
         }
         if (a2aAdminRoute(originalPath)) return a2aAdmin(request, a2a, !mailboxRequest && principal?.role === "admin");

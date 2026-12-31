@@ -1,6 +1,7 @@
 import type { ProfessorDevelopmentRepository, PersistedEntity } from "./professor-development-store";
 import type { ProfessorRuntime, ProfessorRunInput } from "./professor-runtime";
 import type { ProfessorRuntimeWorker } from "./professor-runtime";
+import type { ProfessorClaimWorker } from "./professor-claim-worker";
 import type { MaoActionRuntime } from "./mao-action-runtime";
 import { createHash } from "node:crypto";
 import {
@@ -22,6 +23,7 @@ import { assertEnvironmentPromotionOrder, transitionEnvironment, type Environmen
 import { randomUuid, SystemClock, type Clock } from "./legacy/foundation";
 import { addProfessorSkillVersion, assertProfessorSkillCanTrash, createProfessorSkill, createProfessorSkillFromPstackCandidate, hideProfessorSkill, restoreProfessorSkill, transitionProfessorSkillStatus, validateProfessorSkill, type ProfessorSkill } from "./professor-skills";
 import { importPstack, pstackSkillCandidates, PROFESSOR_PSTACK_ROOT } from "./pstack-importer";
+import { createGitProviderAdapter } from "./git-provider-adapter";
 import {
   assertExternalGitGrant,
   createGitOAuthPkceStart,
@@ -87,6 +89,7 @@ type GitRepositoryHttpOptions = {
     get: (reference: string) => Promise<string | undefined>;
     delete?: (reference: string) => Promise<void>;
   };
+  providerFetch?: typeof fetch;
   exchangeOAuthCode?: (input: { start: OAuthPkceStart; code: string; repository: ProjectRepository }) => Promise<{ identityId: string; verified?: boolean }>;
   storeTokenCredential?: (input: { credential: ReturnType<typeof parseGitTokenCredential>; repository: ProjectRepository }) => Promise<{ identityId: string }>;
   verifyRepository?: (input: { repository: ProjectRepository; identityId?: string }) => Promise<{ verified: boolean; reason?: string }>;
@@ -96,7 +99,7 @@ type GitRepositoryHttpOptions = {
   createRemote?: (input: { repository: ProjectRepository; request: ReturnType<typeof repositoryCreateRequest>; requestId: string; identityId?: string }) => Promise<{ remoteId: string; remoteUrl: string; private: boolean; providerReceiptId: string; defaultBranch?: string }>;
   foremanGrant?: (input: { repository: ProjectRepository; action: "read" | "write" | "create"; principal: Principal }) => Promise<ExternalGitGrant | undefined>;
 };
-type ProfessorDevelopmentHttpOptions = { clock?: Clock; uuid?: () => string; subscriptionDispatcher?: DevelopmentSubscriptionDispatcher; runtimeWorker?: ProfessorRuntimeWorker } & GitRepositoryHttpOptions;
+type ProfessorDevelopmentHttpOptions = { clock?: Clock; uuid?: () => string; subscriptionDispatcher?: DevelopmentSubscriptionDispatcher; runtimeWorker?: ProfessorRuntimeWorker; claimWorker?: ProfessorClaimWorker } & GitRepositoryHttpOptions;
 
 type OAuthFlow = { id: string; repositoryId: string; projectId: string; start: OAuthPkceStart; consumed?: { identityId?: string; verified: boolean; repositoryId: string }; failed?: { code: string } };
 const oauthFlows = new Map<string, OAuthFlow>();
@@ -133,6 +136,7 @@ export async function handleProfessorDevelopmentHttp(
     if (options.gitCredentialVault?.delete) await options.gitCredentialVault.delete(reference);
     else fallbackOAuthVault.delete(reference);
   };
+  const providerAdapter = createGitProviderAdapter({ fetch: options.providerFetch, readCredential: vaultGet });
   const saveRepositoryAuth = async (record: PersistedEntity) => {
     const save = (repository as unknown as { saveRepositoryAuth?: (value: PersistedEntity) => Promise<unknown> }).saveRepositoryAuth;
     if (typeof save === "function") await save.call(repository, record);
@@ -155,7 +159,10 @@ export async function handleProfessorDevelopmentHttp(
   const dispatchWorkItemEvent = async (record: PersistedEntity, previousStatus?: string) => {
     const item = persistedDevelopmentWorkItem(record);
     const eventType = item.status === "todo" && previousStatus !== "todo" ? "work_item.todo" : previousStatus === undefined ? "work_item.created" : "work_item.updated";
-    await subscriptionDispatcher.dispatch({ type: eventType, workItem: item, at: now() });
+    const dispatched = await subscriptionDispatcher.dispatch({ type: eventType, workItem: item, at: now() });
+    if (options.claimWorker) {
+      for (const claim of dispatched.claims) void options.claimWorker.dispatchClaim(claim.id).catch(() => undefined);
+    }
   };
   const professors = new RegExp("^/professors(?:/([^/]+))?(?:/(messages))?$").exec(relative);
   const runs = new RegExp("^/professors/([^/]+)/runs(?:/([^/]+)(?:/(pause|resume|cancel))?)?$").exec(relative);
@@ -771,9 +778,12 @@ export async function handleProfessorDevelopmentHttp(
     if (action === "verify") {
       try { await requireExternalGitGrant(repo, "read"); }
       catch (error) { return respond({ code: error instanceof Error ? error.message : "PROJECT_REPOSITORY_FOREMAN_GRANT_REQUIRED" }, 403); }
-      if (!options.verifyRepository) return respond({ code: "PROJECT_REPOSITORY_VERIFIER_UNAVAILABLE" }, 503);
+      const verifyRepository = options.verifyRepository
+        ? () => options.verifyRepository!({ repository: repo, ...(repo.identityId ? { identityId: repo.identityId } : {}) })
+        : repo.identityId && options.gitCredentialVault ? () => providerAdapter.verifyRepository(repo) : undefined;
+      if (!verifyRepository) return respond({ code: "PROJECT_REPOSITORY_VERIFIER_UNAVAILABLE" }, 503);
       try {
-        const result = await options.verifyRepository({ repository: repo, ...(repo.identityId ? { identityId: repo.identityId } : {}) });
+        const result = await verifyRepository();
         const receiptId = `git-verify:${nextId({})}`;
         current.payload = { ...current.payload, verificationStatus: result.verified ? "verified" : "failed", ...(result.verified ? { verifiedAt: now() } : {}), ...(result.reason ? { verificationReason: result.reason } : {}), receiptId };
         current.status = String(current.payload.verificationStatus); current.revision = Number(current.revision ?? 0) + 1; current.updatedAt = now(); await repository.saveRepository(current);
@@ -824,10 +834,13 @@ export async function handleProfessorDevelopmentHttp(
         const grant = await options.foremanGrant({ repository: repo, action: "create", principal });
         assertExternalGitGrant({ grant, repository: repo, action: "create", now: clock.now().getTime() });
         const requestId = nextId(body);
-        if (options.createRemote) {
+        const createRemote = options.createRemote ?? (repo.identityId && options.gitCredentialVault
+          ? ({ repository, request, requestId }: { repository: ProjectRepository; request: ReturnType<typeof repositoryCreateRequest>; requestId: string }) => providerAdapter.createRemote(repository, request, requestId)
+          : undefined);
+        if (createRemote) {
           const receiptId = `git-create-remote:${requestId}`;
           try {
-            const result = await options.createRemote({ repository: repo, request: requestInput, requestId, ...(repo.identityId ? { identityId: repo.identityId } : {}) });
+            const result = await createRemote({ repository: repo, request: requestInput, requestId, ...(repo.identityId ? { identityId: repo.identityId } : {}) });
             await repositoryReceipt({ id: receiptId, repositoryId, projectId: repo.projectId, action: "create-remote", status: "succeeded", payload: { requestId, remoteId: result.remoteId, remoteUrl: result.remoteUrl, private: result.private, providerReceiptId: result.providerReceiptId, ...(result.defaultBranch ? { defaultBranch: result.defaultBranch } : {}) } });
             return respond({ repositoryId, action, requestId, receiptId, status: "succeeded", remoteId: result.remoteId, remoteUrl: result.remoteUrl, private: result.private, providerReceiptId: result.providerReceiptId, ...(result.defaultBranch ? { defaultBranch: result.defaultBranch } : {}) }, 201);
           } catch (error) {

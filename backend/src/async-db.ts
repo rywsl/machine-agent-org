@@ -71,7 +71,7 @@ import { dispatchBindingEvidence } from "./operator-dispatch-evidence";
 import { activeForemanProfileKey } from "./harness-verification";
 import { operatorBindingFaultReasons, operatorFaultEnvelopes, operatorFaultSchema, operatorFaultSignal, operatorFaultSignals, operatorFaultSource, recoverableOperatorFaults, verifiedOperatorFaults, type OperatorFaultDetails } from "./operator-faults";
 import { recoverProviderRepairs } from "./machine-supervision";
-import { operatorSkillSchema, type ManagedScriptBinding } from "./operator-skills";
+import { managedScriptBinding, operatorSkillSchema, type ManagedScriptBinding } from "./operator-skills";
 import { activeForemanPatrol, cancellablePatrolId, consumeExperienceChanges, duePatrol, experienceReviewStateKey,
   foremanPatrolCancelledEvent, foremanPatrolMessage, foremanPatrolScheduledEvent, foremanPatrolSchema, foremanPatrolSkippedEvent, foremanPatrolWork,
   futurePatrolStart, initialPatrolSchedule, insertPatrolCancellation, lastSkippedExperienceReview, legacyExperienceReviewOccurrence,
@@ -1731,6 +1731,9 @@ export class AsyncBusinessStore {
    * updateBusinessUnitScript. */
   async updateBusinessUnitManagedScript(businessSystemId: string, id: string, binding: ManagedScriptBinding, updatedBy = "foreman", guard?: ScriptGuard): Promise<BusinessUnit | undefined> {
     return this.atomic(async (db) => {
+      const normalized = managedScriptBinding(binding);
+      if (!normalized || normalized.versionId !== binding.versionId || normalized.entry !== binding.entry)
+        throw new FactoryError("BUSINESS_SCRIPT_BINDING_INVALID", "脚本版本或入口无效");
       if (!await this.lockAvailableBusinessSystem(db, businessSystemId)) return undefined;
       const current = await db.query("SELECT * FROM business_units WHERE id=? AND business_system_id=? AND kind='operator'" + (this.dbDialect === "sqlite" ? "" : " FOR UPDATE")).get(id, businessSystemId) as any;
       if (!current) return undefined;
@@ -1745,7 +1748,7 @@ export class AsyncBusinessStore {
       }
       const timestamp = this.timestamp();
       const metadata = redactStoredValue({ ...parseJson(current.metadata), operator_mode: "script",
-        script: { language: "javascript", versionId: binding.versionId, entry: binding.entry, updated_at: timestamp, updated_by: updatedBy },
+        script: { language: "javascript", versionId: normalized.versionId, entry: normalized.entry, updated_at: timestamp, updated_by: updatedBy },
       }) as Record<string, unknown>;
       await db.query("UPDATE business_units SET metadata=?, updated_at=? WHERE id=? AND business_system_id=? AND kind='operator'")
         .run(json(metadata), timestamp, id, businessSystemId);

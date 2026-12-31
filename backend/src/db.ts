@@ -29,7 +29,7 @@ import { operatorBindingFaultReasons, operatorFaultEnvelopes, operatorFaultSchem
 import { checkFaultRetryBinding, checkRebuiltUnits, rebuildLink, rebuildOwner, rebuildPlan, rebuildReceipt, rebuildUnits, rebuildWrites, replayRisk, retryRisk,
   recordedUnitEffects, RunRebuildError, verifiedRebuild, type RebuildLink, type RebuildOwner, type RebuildSource, type RebuildUnit } from "./operator-run-rebuild";
 import { hasMatchingOperatorFaultContract, insertOperatorFaultVerification, linkedVerifiedOperatorFaults, markOperatorFaultVerification, operatorFaultContract, operatorFaultVerificationSource, operatorFaultVerificationUnavailable, type OperatorFaultVerification } from "./operator-faults";
-import { operatorSkillSchema, type ManagedScriptBinding } from "./operator-skills";
+import { managedScriptBinding, operatorSkillSchema, type ManagedScriptBinding } from "./operator-skills";
 import { activeForemanPatrol, cancellablePatrolId, consumeExperienceChanges, duePatrol, experienceReviewStateKey,
   foremanPatrolCancelledEvent, foremanPatrolMessage, foremanPatrolScheduledEvent, foremanPatrolSchema, foremanPatrolSkippedEvent, foremanPatrolWork,
   futurePatrolStart, initialPatrolSchedule, insertPatrolCancellation, lastSkippedExperienceReview, legacyExperienceReviewOccurrence,
@@ -1587,6 +1587,9 @@ export class SqliteStore {
    * updateBusinessUnitScript. */
   updateBusinessUnitManagedScript(businessSystemId: string, id: string, binding: ManagedScriptBinding, updatedBy = "foreman", guard?: ScriptGuard): BusinessUnit | undefined {
     return this.db.transaction(() => {
+      const normalized = managedScriptBinding(binding);
+      if (!normalized || normalized.versionId !== binding.versionId || normalized.entry !== binding.entry)
+        throw new FactoryError("BUSINESS_SCRIPT_BINDING_INVALID", "脚本版本或入口无效");
       if (!this.getBusinessSystem(businessSystemId)) return undefined;
       const current = this.db.query("SELECT * FROM business_units WHERE id=? AND business_system_id=? AND kind='operator'").get(id, businessSystemId) as any;
       if (!current) return undefined;
@@ -1601,7 +1604,7 @@ export class SqliteStore {
       }
       const timestamp = this.timestamp();
       const metadata = redactStoredValue({ ...parseJson(current.metadata), operator_mode: "script",
-        script: { language: "javascript", versionId: binding.versionId, entry: binding.entry, updated_at: timestamp, updated_by: updatedBy },
+        script: { language: "javascript", versionId: normalized.versionId, entry: normalized.entry, updated_at: timestamp, updated_by: updatedBy },
       }) as Record<string, unknown>;
       this.db.query("UPDATE business_units SET metadata=?, updated_at=? WHERE id=? AND business_system_id=? AND kind='operator'")
         .run(json(metadata), timestamp, id, businessSystemId);

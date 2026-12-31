@@ -1,4 +1,5 @@
 import type { AsyncStateDatabase, StateDatabase } from "./state-database";
+import { randomUuid, SystemClock, type Clock } from "./legacy/foundation";
 
 /** Additive persistence schema for Professor and development orchestration. */
 export const professorDevelopmentSchema = `
@@ -32,7 +33,7 @@ export const professorDevelopmentSchema = `
 type Row = { id?: string; payload: string; revision?: number; status?: string; created_at?: string; updated_at?: string; [key: string]: unknown };
 const encode = (value: unknown) => JSON.stringify(value ?? {});
 const decode = <T>(value: string): T => JSON.parse(value) as T;
-const now = () => new Date().toISOString();
+const defaultClock = new SystemClock();
 
 const tableConfigs = {
   professor_agents: { columns: ["id", "scope", "project_id", "status", "revision", "payload", "created_at", "updated_at"], keys: ["id"], sort: "updated_at" },
@@ -66,13 +67,13 @@ function isPromiseLike(value: unknown): value is PromiseLike<unknown> {
 }
 
 export class ProfessorDevelopmentRepository {
-  constructor(private readonly db: StateDatabase | AsyncStateDatabase) {}
+  constructor(private readonly db: StateDatabase | AsyncStateDatabase, private readonly options: { clock?: Clock; uuid?: () => string } = {}) {}
   /** Explicitly supports both legacy sync providers and Promise-only providers. */
   private async resolve<T>(value: T | Promise<T>): Promise<T> {
     return isPromiseLike(value) ? await value : value;
   }
   private rowValues(table: TableName, input: PersistedEntity, extra: Record<string, unknown>) {
-    const at = input.updatedAt ?? now();
+    const at = input.updatedAt ?? (this.options.clock ?? defaultClock).now().toISOString();
     const created = input.createdAt ?? at;
     const row: Record<string, unknown> = {
       id: input.id,
@@ -89,12 +90,13 @@ export class ProfessorDevelopmentRepository {
     return { config, row };
   }
   async save(table: string, input: PersistedEntity, extra: Record<string, unknown> = {}): Promise<PersistedEntity> {
-    const name = tableName(table); const { config, row } = this.rowValues(name, input, extra);
+    const safeTable = tableName(table); const { config, row } = this.rowValues(safeTable, input, extra);
     const columns = config.columns;
     const placeholders = columns.map(() => "?").join(",");
-    const updates = columns.filter(column => !config.keys.includes(column) && column !== "created_at").map(column => `${column}=excluded.${column}`).join(",");
+    const keyColumns = config.keys as readonly string[];
+    const updates = columns.filter(column => !keyColumns.includes(column) && column !== "created_at").map(column => `${column}=excluded.${column}`).join(",");
     const conflict = config.keys.join(",");
-    const sql = `INSERT INTO ${name} (${columns.join(",")}) VALUES (${placeholders}) ON CONFLICT(${conflict}) DO UPDATE SET ${updates}`;
+    const sql = `INSERT INTO ${safeTable} (${columns.join(",")}) VALUES (${placeholders}) ON CONFLICT(${conflict}) DO UPDATE SET ${updates}`;
     await this.resolve(this.db.query(sql).run(...columns.map(column => row[column])) as any);
     return input;
   }
@@ -102,20 +104,24 @@ export class ProfessorDevelopmentRepository {
     return { id: row.id ?? "", status: row.status, revision: row.revision, payload: decode<T>(row.payload), createdAt: row.created_at, updatedAt: row.updated_at } as PersistedEntity & T;
   }
   async get<T extends Record<string, unknown> = Record<string, unknown>>(table: string, id: string): Promise<(PersistedEntity & T) | undefined> {
-    const name = tableName(table); const config = tableConfigs[name];
-    if (config.keys.length !== 1) throw new Error(`PROFESSOR_DEVELOPMENT_COMPOSITE_KEY_REQUIRED:${name}`);
-    const row = await this.resolve(this.db.query<Row>(`SELECT * FROM ${name} WHERE ${config.keys[0]}=?`).get(id) as any);
+    const safeTable = tableName(table); const config = tableConfigs[safeTable];
+    if (config.keys.length !== 1) throw new Error(`PROFESSOR_DEVELOPMENT_COMPOSITE_KEY_REQUIRED:${safeTable}`);
+    const safeColumn = identifier(config.keys[0]);
+    const row = await this.resolve(this.db.query<Row>(`SELECT * FROM ${safeTable} WHERE ${safeColumn}=?`).get(id) as any);
     return row ? this.mapRow<T>(row) : undefined;
   }
   async list<T extends Record<string, unknown> = Record<string, unknown>>(table: string, where = "1=1", params: readonly unknown[] = []): Promise<Array<PersistedEntity & T>> {
-    const name = tableName(table); const config = tableConfigs[name];
-    const rows = await this.resolve(this.db.query<Row>(`SELECT * FROM ${name} WHERE ${where} ORDER BY ${config.sort} DESC,${config.keys.map(key => `${key} DESC`).join(",")}`).all(...params) as any);
+    const safeTable = tableName(table); const config = tableConfigs[safeTable];
+    const safeSort = identifier(config.sort);
+    const safeKeys = config.keys.map(key => `${identifier(key)} DESC`).join(",");
+    const rows = await this.resolve(this.db.query<Row>(`SELECT * FROM ${safeTable} WHERE ${where} ORDER BY ${safeSort} DESC,${safeKeys}`).all(...params) as any) as Row[];
     return rows.map(row => this.mapRow<T>(row));
   }
   async remove(table: string, id: string): Promise<boolean> {
-    const name = tableName(table); const config = tableConfigs[name];
-    if (config.keys.length !== 1) throw new Error(`PROFESSOR_DEVELOPMENT_COMPOSITE_KEY_REQUIRED:${name}`);
-    const result = await this.resolve(this.db.query(`DELETE FROM ${name} WHERE ${config.keys[0]}=?`).run(id) as any);
+    const safeTable = tableName(table); const config = tableConfigs[safeTable];
+    if (config.keys.length !== 1) throw new Error(`PROFESSOR_DEVELOPMENT_COMPOSITE_KEY_REQUIRED:${safeTable}`);
+    const safeColumn = identifier(config.keys[0]);
+    const result = await this.resolve(this.db.query(`DELETE FROM ${safeTable} WHERE ${safeColumn}=?`).run(id) as any);
     return Number(result?.changes ?? 0) > 0;
   }
   async saveProfessorAgent(entity: PersistedEntity) { return this.save("professor_agents", entity, { scope: String(entity.payload.scope ?? "platform"), project_id: entity.payload.projectId ?? null }); }
@@ -140,5 +146,12 @@ export class ProfessorDevelopmentRepository {
   async saveExpertMeetingFork(entity: PersistedEntity) { return this.save("expert_meeting_forks", entity, { meeting_id: String(entity.payload.meetingId ?? ""), professor_id: String(entity.payload.professorId ?? ""), fork_digest: String(entity.payload.forkDigest ?? "") }); }
 }
 
-export function professorDevelopmentRepository(db: StateDatabase | AsyncStateDatabase) { return new ProfessorDevelopmentRepository(db); }
+function identifier(value: string): string {
+  if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(value)) throw new Error("PROFESSOR_DEVELOPMENT_IDENTIFIER_INVALID");
+  return value;
+}
+
+export function professorDevelopmentRepository(db: StateDatabase | AsyncStateDatabase, options: { clock?: Clock; uuid?: () => string } = {}) {
+  return new ProfessorDevelopmentRepository(db, { clock: options.clock ?? defaultClock, uuid: options.uuid ?? randomUuid });
+}
 

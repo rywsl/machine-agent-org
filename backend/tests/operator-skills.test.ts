@@ -658,8 +658,14 @@ test("managed publication uses the promotion gate and persists its proof", async
     await expect(skills.publish(author, versionId, "business")).rejects.toThrow("OPERATOR_SKILL_PROMOTION_PROOF_REQUIRED");
     const proof = await promotionProof(skills, store, author, versionId, "main.ts");
     await expect(skills.publish(author, versionId, "business", { ...proof, currentStructure: { ...proof.currentStructure, labels: ["different"] } })).rejects.toThrow();
-    expect(await skills.publish(author, versionId, "business", proof)).toMatchObject({ published: true });
+    // The caller cannot forge the durable trial output. Publication must
+    // rebuild it from unit_runs even when the envelope contains false values.
+    const forged = { ...proof, output: { status: "completed", value: { forged: true }, evidenceDigest: "sha256:" + "0".repeat(64) },
+      trial: { passed: false, receiptDigest: proof.trial.receiptDigest } };
+    expect(await skills.publish(author, versionId, "business", forged)).toMatchObject({ published: true });
     const stored = store.db.query<{ decision: string }>("SELECT decision FROM operator_skill_promotion_proofs WHERE business_system_id=? AND version_id=? AND target_system_id=?").get("business", versionId, "business");
     expect(stored?.decision).toContain('"promoted":true');
+    expect(JSON.parse(stored!.decision).candidate.output.value).toMatchObject({ outputs: ["artifact://accepted"], acceptedOutputContract: "accepted" });
+    expect(JSON.parse(stored!.decision).candidate.output.value.forged).toBeUndefined();
   } finally { close(); }
 });

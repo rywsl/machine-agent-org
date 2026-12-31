@@ -8,7 +8,7 @@ import type { AsyncStateDatabase, StateDatabase } from "./state-database";
 import { executionFaultReason } from "./operator-faults";
 import { operatorProgramSchema } from "./operator-program-schema";
 import { publishedRun, runReceiptQuery, type RunReceipt } from "./production-releases";
-import type { ScriptPromotionCandidate } from "./operator-promotion-gate";
+import { outputPostconditionContract, type ScriptPromotionCandidate, type ScriptOutput, type OutputPostconditionContract } from "./operator-promotion-gate";
 
 export const operatorSkillSchema = `
   ${operatorProgramSchema}
@@ -59,6 +59,53 @@ const windowsDevice = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/;
 const digest = (data: string | Uint8Array) => "sha256:" + createHash("sha256").update(data).digest("hex");
 export function operatorSkillTrialReceiptDigest(input: { versionId: string; unitRunId: string; attempt: number; outcome: string; evidence: string | null }): string {
   return digest(JSON.stringify(input));
+}
+
+type DurableTrialOutput = {
+  contract: OutputPostconditionContract;
+  output: ScriptOutput;
+};
+
+/**
+ * Rebuild promotion output exclusively from the durable trial row.  The
+ * caller may supply a promotion envelope for the author, bundle and MCU
+ * binding, but output values and postconditions are owned by the completed
+ * trial.  This prevents a caller from replacing a failed or empty trial with
+ * an invented successful output during publication.
+ */
+function durableTrialOutput(row: {
+  status: string;
+  outputs: string;
+  accepted_output_contract: string | null;
+  production_receipt: string | null;
+  evidence: string | null;
+}): DurableTrialOutput {
+  if (row.status !== "completed" || !row.accepted_output_contract) throw new Error("OPERATOR_SKILL_OUTPUT_EVIDENCE_UNAVAILABLE");
+  let outputs: unknown;
+  try { outputs = JSON.parse(row.outputs); } catch { throw new Error("OPERATOR_SKILL_OUTPUT_EVIDENCE_UNAVAILABLE"); }
+  if (!Array.isArray(outputs) || outputs.length === 0 || outputs.some(value => typeof value !== "string" || !value.trim())) {
+    throw new Error("OPERATOR_SKILL_OUTPUT_EVIDENCE_UNAVAILABLE");
+  }
+  let productionReceipt: unknown = null;
+  if (row.production_receipt) {
+    try { productionReceipt = JSON.parse(row.production_receipt); }
+    catch { throw new Error("OPERATOR_SKILL_OUTPUT_EVIDENCE_UNAVAILABLE"); }
+  }
+  const acceptedOutputContract = row.accepted_output_contract;
+  const contract = outputPostconditionContract({
+    revision: digest(acceptedOutputContract),
+    conditions: [
+      { id: "status", kind: "status", path: "status", expected: "completed", description: "the durable trial completed" },
+      { id: "outputs", kind: "field_present", path: "outputs", description: "the durable trial produced outputs" },
+      { id: "accepted-output-contract", kind: "field_equals", path: "acceptedOutputContract", expected: acceptedOutputContract, description: "the durable output contract is bound to the trial" },
+    ],
+  });
+  const output: ScriptOutput = {
+    status: row.status,
+    value: { outputs, acceptedOutputContract, productionReceipt },
+    evidenceDigest: digest(row.evidence ?? ""),
+  };
+  return { contract, output };
 }
 
 type Database = StateDatabase | AsyncStateDatabase;
@@ -319,8 +366,13 @@ export class OperatorSkills {
       const expectedContext = contextRef(author);
       if (promotion.authorContext.role !== "operator" || promotion.authorContext.contextRef !== expectedContext) throw new Error("OPERATOR_SKILL_PROMOTION_AUTHOR_MISMATCH");
       if (promotion.authorContext.agentId !== String(selectedCoverage.agent)) throw new Error("OPERATOR_SKILL_PROMOTION_AUTHOR_MISMATCH");
-      const trials = await this.db.query<{ unit_run_id: string; attempt: number; evidence: string | null; outcome: string }>(
-        "SELECT unit_run_id,attempt,evidence,outcome FROM operator_skill_attempts WHERE trial_version_id=? AND outcome='promoted' ORDER BY unit_run_id,attempt",
+      const trials = await this.db.query<{
+        unit_run_id: string; attempt: number; evidence: string | null; outcome: string;
+        status: string; outputs: string; accepted_output_contract: string | null; production_receipt: string | null;
+      }>(
+        `SELECT a.unit_run_id,a.attempt,a.evidence,a.outcome,r.status,r.outputs,r.accepted_output_contract,r.production_receipt
+           FROM operator_skill_attempts AS a JOIN unit_runs AS r ON r.id=a.unit_run_id AND r.attempt=a.attempt
+          WHERE a.trial_version_id=? AND a.outcome='promoted' ORDER BY a.unit_run_id,a.attempt`,
       ).all(selected.id);
       const trial = trials.find(row => operatorSkillTrialReceiptDigest({
         versionId: selected.id,
@@ -334,10 +386,13 @@ export class OperatorSkills {
       const trialOutcome = String(trial.outcome ?? "promoted");
       const trialUnitRunId = String(trial.unit_run_id ?? selected.unitRunId);
       const trialReceiptDigest = operatorSkillTrialReceiptDigest({ versionId: selected.id, unitRunId: trialUnitRunId, attempt: trialAttempt, outcome: trialOutcome, evidence: trial.evidence ?? null });
-      const evidenceDigest = digest(trial.evidence ?? "");
-      if (promotion.output.evidenceDigest !== evidenceDigest) throw new Error("OPERATOR_SKILL_OUTPUT_EVIDENCE_MISMATCH");
+      const durable = durableTrialOutput(trial);
       const { authorBoundCoverageProof, evaluateScriptPromotion } = await import("./operator-promotion-gate");
-      const candidate = { ...promotion, exceptionCoverage: {
+      // Output contract, values and trial status are rebuilt from the durable
+      // run.  Fields supplied by the caller are intentionally ignored here.
+      const candidate = { ...promotion, outputContract: durable.contract, output: durable.output, trial: {
+        passed: true, receiptDigest: trialReceiptDigest,
+      }, exceptionCoverage: {
         ...selectedCoverage,
         authorProof: authorBoundCoverageProof({ revision: String(selectedCoverage.revision), agent: String(selectedCoverage.agent), cases: selectedCoverage.cases as Record<string, string>, proof: String(selectedCoverage.proof) }, promotion.authorContext),
       } } as ScriptPromotionCandidate;

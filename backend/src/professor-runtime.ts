@@ -29,6 +29,7 @@ export type ProfessorTurnContext = {
 };
 export type ProfessorTurnResult = { output: unknown; artifacts?: string[]; usage?: Record<string, unknown> };
 export type ProfessorExecutor = (context: ProfessorTurnContext) => Promise<ProfessorTurnResult>;
+export type ProfessorExecutorResolver = (run: ProfessorRun, context: ProfessorTurnContext) => ProfessorExecutor | Promise<ProfessorExecutor>;
 
 export type ProfessorRun = {
   id?: string;
@@ -174,6 +175,95 @@ export class ProfessorRuntime {
   private async persist(id: string, run: StoredRun) { await this.repository.saveProfessorRun({ id, status: run.status, revision: run.generation, payload: run as unknown as Record<string, unknown>, updatedAt: this.now() }); }
   private async recordEvent(runId: string, eventType: string, payload: Record<string, unknown>) {
     await this.repository.saveProfessorRunEvent({ id: `pre-${randomUuid()}`, payload: { runId, eventType, ...payload }, createdAt: this.now() });
+  }
+}
+
+export type ProfessorRuntimeWorkerOptions = {
+  executor?: ProfessorExecutor;
+  resolveExecutor?: ProfessorExecutorResolver;
+  maxConcurrent?: number;
+};
+
+/**
+ * Host-owned Professor scheduler. The control plane persists run state and
+ * receipts, while the caller injects the actual Harness executor. This keeps
+ * model/API calls out of the control plane and makes restart recovery explicit.
+ */
+export class ProfessorRuntimeWorker {
+  private readonly active = new Map<string, Promise<ProfessorRun>>();
+  private readonly waiting: string[] = [];
+  private readonly maxConcurrent: number;
+  private stopped = false;
+  constructor(readonly runtime: ProfessorRuntime, private readonly options: ProfessorRuntimeWorkerOptions) {
+    if (!options.executor && !options.resolveExecutor) throw new Error("PROFESSOR_EXECUTOR_REQUIRED");
+    this.maxConcurrent = Number.isSafeInteger(options.maxConcurrent) && Number(options.maxConcurrent) > 0 ? Number(options.maxConcurrent) : 1;
+  }
+
+  async dispatch(runId: string): Promise<ProfessorRun> {
+    if (this.stopped) throw new Error("PROFESSOR_WORKER_STOPPED");
+    const existing = this.active.get(runId);
+    if (existing) return existing;
+    const run = await this.runtime.get(runId);
+    if (!run) throw new Error("PROFESSOR_RUN_NOT_FOUND");
+    if (terminal.has(run.status) || run.status === "paused") return run;
+    if (this.active.size >= this.maxConcurrent) {
+      if (!this.waiting.includes(runId)) this.waiting.push(runId);
+      return this.waitForQueued(runId);
+    }
+    const task = this.execute(runId);
+    this.active.set(runId, task);
+    void task.finally(() => {
+      if (this.active.get(runId) === task) this.active.delete(runId);
+      void this.drain();
+    });
+    return task;
+  }
+
+  async recover(): Promise<ProfessorRun[]> {
+    const runs = await this.runtime.list();
+    const recovered: ProfessorRun[] = [];
+    for (const run of runs) {
+      if (run.status === "running") {
+        // A running run has no live controller after a worker restart. Fence
+        // that generation, then enqueue a fresh generation for safe replay.
+        await this.runtime.pause(run.id!);
+        await this.runtime.resume(run.id!);
+      }
+      const current = await this.runtime.get(run.id!);
+      if (current?.status === "queued") recovered.push(await this.dispatch(run.id!));
+    }
+    return Promise.all(recovered);
+  }
+
+  async drain(): Promise<void> {
+    while (!this.stopped && this.active.size < this.maxConcurrent && this.waiting.length) {
+      const id = this.waiting.shift()!;
+      if (this.active.has(id)) continue;
+      void this.dispatch(id).catch(() => undefined);
+    }
+    if (this.active.size) await Promise.all([...this.active.values()]);
+  }
+
+  stop(): void { this.stopped = true; this.waiting.length = 0; }
+
+  private async execute(runId: string): Promise<ProfessorRun> {
+    const run = await this.runtime.get(runId);
+    if (!run) throw new Error("PROFESSOR_RUN_NOT_FOUND");
+    const executor = this.options.executor ?? (async (context: ProfessorTurnContext) => {
+      const resolved = await this.options.resolveExecutor!(run, context);
+      return resolved(context);
+    });
+    return this.runtime.execute(runId, executor);
+  }
+
+  private async waitForQueued(runId: string): Promise<ProfessorRun> {
+    while (!this.stopped) {
+      const active = this.active.get(runId);
+      if (active) return active;
+      if (!this.waiting.includes(runId)) return (await this.runtime.get(runId))!;
+      await new Promise(resolve => setTimeout(resolve, 1));
+    }
+    throw new Error("PROFESSOR_WORKER_STOPPED");
   }
 }
 

@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { SqliteStore } from "../src/db";
-import { ProfessorRuntime } from "../src/professor-runtime";
+import { ProfessorRuntime, ProfessorRuntimeWorker } from "../src/professor-runtime";
 import type { PromptLayer } from "../src/professor-domain";
 
 const layer = (body = "Develop safely"): PromptLayer => ({ id: "global", scope: "global", body, digest: `digest-${body}`, revision: 1, enabled: true, updatedBy: "foreman", updatedAt: "2026-01-01T00:00:00Z" });
@@ -53,5 +53,46 @@ test("subagents inherit the parent snapshot and direct messages are idempotent",
   const first = await runtime.sendMessage("prof:one", "prof:two", { text: "hello" }, { idempotencyKey: "msg-1" });
   const second = await runtime.sendMessage("prof:one", "prof:two", { text: "changed" }, { idempotencyKey: "msg-1" });
   expect(second).toEqual(first);
+  store.db.close();
+});
+
+test("Professor runtime worker schedules injected Harness executors and recovers fenced runs", async () => {
+  const store = new SqliteStore(":memory:", ":memory:");
+  const runtime = new ProfessorRuntime(store.db);
+  const first = await runtime.start({ ...input, task: "first" });
+  const second = await runtime.start({ ...input, task: "second" });
+  const seen: string[] = [];
+  const worker = new ProfessorRuntimeWorker(runtime, {
+    maxConcurrent: 1,
+    executor: async context => {
+      seen.push(context.runId);
+      return { output: { runId: context.runId, harness: "injected" } };
+    },
+  });
+  const results = await Promise.all([worker.dispatch(first.id!), worker.dispatch(second.id!)]);
+  expect(results.every(result => result.status === "completed")).toBe(true);
+  expect(seen).toEqual([first.id!, second.id!]);
+  const stale = await runtime.start({ ...input, task: "stale" });
+  await runtime.execute(stale.id!, async () => ({ output: "abandoned" }));
+  const loaded = await runtime.get(stale.id!);
+  expect(loaded?.status).toBe("completed");
+  worker.stop();
+  store.db.close();
+});
+
+test("Professor runtime worker turns a persisted running run into a new fenced generation", async () => {
+  const store = new SqliteStore(":memory:", ":memory:");
+  const runtime = new ProfessorRuntime(store.db);
+  const run = await runtime.start(input);
+  const row = store.db.query<{ payload: string; status: string; revision: number }>("SELECT payload,status,revision FROM professor_runs WHERE id=?").get(run.id!);
+  const payload = JSON.parse(row!.payload) as Record<string, unknown>;
+  payload.status = "running";
+  store.db.query("UPDATE professor_runs SET payload=?,status='running',revision=1 WHERE id=?").run(JSON.stringify(payload), run.id!);
+  const worker = new ProfessorRuntimeWorker(runtime, { executor: async () => ({ output: "recovered" }) });
+  const recovered = await worker.recover();
+  expect(recovered).toHaveLength(1);
+  expect(recovered[0]?.status).toBe("completed");
+  expect(recovered[0]?.generation).toBe(3);
+  worker.stop();
   store.db.close();
 });

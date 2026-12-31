@@ -27,6 +27,12 @@
 - 实现：`backend/src/operator-skills.ts#operatorSkillCandidate`
 - 实现：`backend/src/operator-skills.ts#validateScriptExceptionCoverage`
 - 实现：`backend/src/operator-skills.ts#scriptExceptionCoverageProof`
+- 实现：`backend/src/operator-promotion-gate.ts#perceptionStructureRevision`
+- 实现：`backend/src/operator-promotion-gate.ts#bindScriptPerception`
+- 实现：`backend/src/operator-promotion-gate.ts#assertPerceptionCompatible`
+- 实现：`backend/src/operator-promotion-gate.ts#authorBoundCoverageProof`
+- 实现：`backend/src/operator-promotion-gate.ts#evaluateOutputPostconditions`
+- 实现：`backend/src/operator-promotion-gate.ts#evaluateScriptPromotion`
 
 - 实现：`backend/src/prompt-composition.ts#operatorContract`
 - 实现：`backend/src/prompt-composition.ts#composeOperatorTask`
@@ -265,6 +271,9 @@ Agent 在程序负责交付时直调主 Machine 返回 `OPERATOR_SCRIPT_REQUIRED
 - 验收：`backend/tests/operator-tools.test.ts#Operator tooling is discoverable through its real Bun client and fenced to one active claim`
 - 验收：`backend/tests/operator-skills.test.ts#Operator guidance accepts SKILL.md and rejects colliding paths`
 - 验收：`backend/tests/operator-skills.test.ts#script promotion exception coverage is formally complete and proof-bound`
+- 验收：`backend/tests/operator-promotion-gate.test.ts#perception revisions and script bindings reject structure drift`
+- 验收：`backend/tests/operator-promotion-gate.test.ts#output postconditions are deterministic and report failed condition ids`
+- 验收：`backend/tests/operator-promotion-gate.test.ts#script promotion requires author-bound coverage, immutable bundle, MCU binding, output proof and trial receipt`
 - 验收：`backend/tests/operator-skills.test.ts#skill save rejects double-encoded programs with localized repair advice and preserves valid escapes`
 - 验收：`backend/tests/operator-skills.test.ts#a read-only helper can earn promotion through the mounted Bun entry but its tests cannot`
 - 验收：`backend/tests/operator-skills.test.ts#legacy malformed scripts are mounted for repair once and cannot be promoted by another entry`

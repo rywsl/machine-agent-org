@@ -1,6 +1,17 @@
 import type { ProfessorDevelopmentRepository, PersistedEntity } from "./professor-development-store";
 import type { ProfessorRuntime, ProfessorRunInput } from "./professor-runtime";
 import { randomUuid, SystemClock, type Clock } from "./legacy/foundation";
+import {
+  assertExternalGitGrant,
+  createGitOAuthPkceStart,
+  oauthCallbackExpectation,
+  parseGitTokenCredential,
+  repositoryCreateRequest,
+  validateGitOAuthCallback,
+  type ExternalGitGrant,
+  type OAuthPkceStart,
+  type ProjectRepository,
+} from "./project-repositories";
 
 type Principal = { role?: string; professorId?: string; projects?: ReadonlySet<string>; scoped?: boolean };
 type Respond = (body: unknown, status?: number) => Response;
@@ -26,7 +37,17 @@ const toEntity = (id: string, body: Record<string, unknown>, defaults: Record<st
   return { id, status: typeof payload.status === "string" ? payload.status : "active", revision: 1, payload, createdAt: at, updatedAt: at };
 };
 const defaultClock = new SystemClock();
-type ProfessorDevelopmentHttpOptions = { clock?: Clock; uuid?: () => string };
+type GitRepositoryHttpOptions = {
+  oauth?: Partial<Record<"github" | "gitlab", { clientId: string; authorizationUrl: string }>> & { redirectUri?: string; scopes?: string[]; ttlMs?: number };
+  exchangeOAuthCode?: (input: { start: OAuthPkceStart; code: string; repository: ProjectRepository }) => Promise<{ identityId: string; verified?: boolean }>;
+  storeTokenCredential?: (input: { credential: ReturnType<typeof parseGitTokenCredential>; repository: ProjectRepository }) => Promise<{ identityId: string }>;
+  verifyRepository?: (input: { repository: ProjectRepository; identityId?: string }) => Promise<{ verified: boolean; reason?: string }>;
+  foremanGrant?: (input: { repository: ProjectRepository; action: "read" | "write" | "create"; principal: Principal }) => Promise<ExternalGitGrant | undefined>;
+};
+type ProfessorDevelopmentHttpOptions = { clock?: Clock; uuid?: () => string } & GitRepositoryHttpOptions;
+
+type OAuthFlow = { id: string; repositoryId: string; projectId: string; start: OAuthPkceStart; consumed?: { identityId?: string; verified: boolean; repositoryId: string } };
+const oauthFlows = new Map<string, OAuthFlow>();
 
 /** Minimal HTTP adapter for the Professor/development persistence boundary. */
 export async function handleProfessorDevelopmentHttp(
@@ -71,8 +92,89 @@ export async function handleProfessorDevelopmentHttp(
   const developmentActionRun = new RegExp("^/development/actions/([^/]+)/run$").exec(relative);
   const developmentActionRunById = new RegExp("^/development/action-runs/([^/]+)(?:/(reconcile))?$").exec(relative);
   const developmentRepositoryAction = new RegExp("^/development/repositories/([^/]+)/(verify|token|request-external-access|create-remote)$").exec(relative);
+  const developmentRepositoryOAuthStart = new RegExp("^/development/repositories/([^/]+)/oauth/start$").exec(relative);
+  const gitOAuthCallback = new RegExp("^/git/oauth/([^/]+)/callback$").exec(relative);
   const developmentEnvironmentAction = new RegExp("^/development/environments/([^/]+)/(verify|promote|rollback)$").exec(relative);
   const forbidden = () => respond({ code: "FORBIDDEN_ROLE" }, 403);
+  const jsonWithHeaders = (body: unknown, status = 200, headers: Record<string, string> = {}) => new Response(JSON.stringify(body), {
+    status,
+    headers: { "content-type": "application/json; charset=utf-8", ...headers },
+  });
+  const repositoryFromEntity = (current: PersistedEntity): ProjectRepository => {
+    const payload = current.payload;
+    return {
+      id: current.id,
+      projectId: String(payload.projectId ?? payload.project_id ?? ""),
+      provider: String(payload.provider ?? "github") as "github" | "gitlab",
+      host: String(payload.host ?? (String(payload.provider ?? "github") === "github" ? "github.com" : "gitlab.com")),
+      owner: String(payload.owner ?? ""),
+      name: String(payload.name ?? ""),
+      remoteUrl: String(payload.remoteUrl ?? payload.remote_url ?? ""),
+      purpose: String(payload.purpose ?? "other") as ProjectRepository["purpose"],
+      defaultBranch: String(payload.defaultBranch ?? payload.default_branch ?? "main"),
+      ...(typeof payload.currentRevision === "string" ? { currentRevision: payload.currentRevision } : {}),
+      private: payload.private !== false,
+      ...(typeof payload.identityId === "string" ? { identityId: payload.identityId } : {}),
+      writeAllowed: payload.writeAllowed === true,
+      verificationStatus: String(payload.verificationStatus ?? current.status ?? "unverified") as ProjectRepository["verificationStatus"],
+      ...(typeof payload.verifiedAt === "string" ? { verifiedAt: payload.verifiedAt } : {}),
+    };
+  };
+  if (gitOAuthCallback) {
+    if (method !== "GET") return respond({ code: "METHOD_NOT_ALLOWED" }, 405);
+    const flow = oauthFlows.get(idOf(gitOAuthCallback[1]));
+    if (!flow) return respond({ code: "PROJECT_REPOSITORY_OAUTH_FLOW_NOT_FOUND" }, 404);
+    if (!projectAllowed(principal, flow.projectId)) return respond({ code: "FORBIDDEN_SCOPE" }, 403);
+    if (flow.consumed) return respond(flow.consumed, 200);
+    const current = await repository.get("project_repositories", flow.repositoryId);
+    if (!current) return respond({ code: "PROJECT_REPOSITORY_NOT_FOUND" }, 404);
+    const url = new URL(request.url);
+    const cookieHeader = request.headers.get("cookie") ?? "";
+    const cookie = url.searchParams.get("cookie") ?? cookieHeader.match(/(?:^|;\\s*)mao_git_oauth=([^;]+)/)?.[1] ?? "";
+    try {
+      validateGitOAuthCallback({ state: url.searchParams.get("state"), code: url.searchParams.get("code"), cookieValue: cookie, now: clock.now().getTime() }, oauthCallbackExpectation(flow.start));
+    } catch (error) {
+      return respond({ code: error instanceof Error ? error.message : "PROJECT_REPOSITORY_OAUTH_CALLBACK_INVALID" }, 400);
+    }
+    const repo = repositoryFromEntity(current);
+    try {
+      const exchanged = options.exchangeOAuthCode ? await options.exchangeOAuthCode({ start: flow.start, code: url.searchParams.get("code")!, repository: repo }) : { identityId: `vault://git/oauth/${flow.id}`, verified: false };
+      current.payload = { ...current.payload, identityId: exchanged.identityId, credentialKind: "oauth2", verificationStatus: exchanged.verified ? "verified" : "unverified", ...(exchanged.verified ? { verifiedAt: now() } : {}) };
+      current.status = String(current.payload.verificationStatus);
+      current.revision = Number(current.revision ?? 0) + 1;
+      current.updatedAt = now();
+      await repository.saveRepository(current);
+      flow.consumed = { repositoryId: flow.repositoryId, identityId: exchanged.identityId, verified: exchanged.verified === true };
+      return respond(flow.consumed, 200);
+    } catch (error) {
+      return respond({ code: error instanceof Error ? error.message : "PROJECT_REPOSITORY_OAUTH_EXCHANGE_FAILED" }, 400);
+    }
+  }
+  if (developmentRepositoryOAuthStart) {
+    const repositoryId = idOf(developmentRepositoryOAuthStart[1]);
+    if (method !== "POST") return respond({ code: "METHOD_NOT_ALLOWED" }, 405);
+    if (!canWrite(principal)) return forbidden();
+    const current = await repository.get("project_repositories", repositoryId);
+    if (!current) return respond({ code: "PROJECT_REPOSITORY_NOT_FOUND" }, 404);
+    const repo = repositoryFromEntity(current);
+    if (!projectAllowed(principal, repo.projectId)) return respond({ code: "FORBIDDEN_SCOPE" }, 403);
+    const body = await readBody(request);
+    const configured = options.oauth?.[repo.provider];
+    const clientId = String(body.clientId ?? configured?.clientId ?? "");
+    const authorizationUrl = String(body.authorizationUrl ?? configured?.authorizationUrl ?? "");
+    const redirectUri = String(body.redirectUri ?? options.oauth?.redirectUri ?? "");
+    if (!clientId || !authorizationUrl || !redirectUri) return respond({ code: "PROJECT_REPOSITORY_OAUTH_CONFIG_REQUIRED" }, 503);
+    try {
+      const start = createGitOAuthPkceStart({ provider: repo.provider, clientId, authorizationUrl, redirectUri, scopes: Array.isArray(body.scopes) ? body.scopes.filter((scope): scope is string => typeof scope === "string") : options.oauth?.scopes, now: clock.now().getTime(), ttlMs: typeof body.ttlMs === "number" ? body.ttlMs : options.oauth?.ttlMs });
+      const flowId = nextId(body);
+      oauthFlows.set(flowId, { id: flowId, repositoryId, projectId: repo.projectId, start });
+      return jsonWithHeaders({ flowId, repositoryId, provider: repo.provider, authorizationUrl: start.authorizationUrl, state: start.state, expiresAt: start.expiresAt }, 201, {
+        "set-cookie": `mao_git_oauth=${start.cookieValue}; HttpOnly; SameSite=Lax; Path=${prefix}/git/oauth/${encodeURIComponent(flowId)}`,
+      });
+    } catch (error) {
+      return respond({ code: error instanceof Error ? error.message : "PROJECT_REPOSITORY_OAUTH_START_FAILED" }, 400);
+    }
+  }
   if (professorGroups) {
     const groupId = idOf(professorGroups[1]);
     if (method === "GET") {
@@ -177,7 +279,9 @@ export async function handleProfessorDevelopmentHttp(
     const definitionId = idOf(developmentActionRun[1]); const definition = await repository.get("mao_action_definitions", definitionId);
     if (!definition) return respond({ code: "MAO_ACTION_NOT_FOUND" }, 404);
     const environment = String(definition.payload.environment ?? definition.payload.kind ?? "development"); if (principal.role === "professor" && environment === "production") return respond({ code: "MAO_ACTION_PRODUCTION_READ_ONLY" }, 403);
-    if (!canWrite(principal)) return forbidden(); const body = await readBody(request); const run = entity(nextId(body), { ...body, definitionId, projectId: definition.payload.projectId, environment }, { definitionId, projectId: definition.payload.projectId, environment, status: "queued", definitionRevision: definition.payload.revision ?? "1" }); await repository.saveActionRun(run); return respond(run, 202);
+    if (!canWrite(principal)) return forbidden(); const body = await readBody(request);
+    const run = entity(nextId(body), { ...body, definitionId, projectId: definition.payload.projectId, environment }, { definitionId, projectId: definition.payload.projectId, environment, status: "queued", definitionRevision: definition.payload.revision ?? "1" });
+    await repository.saveActionRun(run); return respond(run, 202);
   }
   if (developmentActionRunById) {
     const runId = idOf(developmentActionRunById[1]); const run = await repository.get("mao_action_runs", runId); if (!run) return respond({ code: "MAO_ACTION_RUN_NOT_FOUND" }, 404);
@@ -191,8 +295,43 @@ export async function handleProfessorDevelopmentHttp(
   }
   if (developmentRepositoryAction) {
     const repositoryId = idOf(developmentRepositoryAction[1]); const action = developmentRepositoryAction[2]; const current = await repository.get("project_repositories", repositoryId); if (!current) return respond({ code: "PROJECT_REPOSITORY_NOT_FOUND" }, 404);
-    if (action === "verify" && method === "POST") { if (!canWrite(principal)) return forbidden(); current.payload = { ...current.payload, verificationStatus: "verified" }; current.status = "verified"; current.revision = Number(current.revision ?? 0) + 1; current.updatedAt = now(); await repository.saveRepository(current); return respond(current); }
-    if (["token", "request-external-access", "create-remote"].includes(action) && method === "POST") { if (!canWrite(principal)) return forbidden(); return respond({ repositoryId, action, status: "queued", requestId: nextId(await readBody(request)) }, 202); }
+    const repo = repositoryFromEntity(current);
+    if (!projectAllowed(principal, repo.projectId)) return respond({ code: "FORBIDDEN_SCOPE" }, 403);
+    if (method !== "POST") return respond({ code: "METHOD_NOT_ALLOWED" }, 405);
+    if (!canWrite(principal)) return forbidden();
+    if (action === "verify") {
+      if (!options.verifyRepository) return respond({ code: "PROJECT_REPOSITORY_VERIFIER_UNAVAILABLE" }, 503);
+      try {
+        const result = await options.verifyRepository({ repository: repo, ...(repo.identityId ? { identityId: repo.identityId } : {}) });
+        current.payload = { ...current.payload, verificationStatus: result.verified ? "verified" : "failed", ...(result.verified ? { verifiedAt: now() } : {}), ...(result.reason ? { verificationReason: result.reason } : {}) };
+        current.status = String(current.payload.verificationStatus); current.revision = Number(current.revision ?? 0) + 1; current.updatedAt = now(); await repository.saveRepository(current);
+        return respond(current, result.verified ? 200 : 422);
+      } catch (error) { return respond({ code: error instanceof Error ? error.message : "PROJECT_REPOSITORY_VERIFY_FAILED" }, 400); }
+    }
+    const body = await readBody(request);
+    if (action === "token") {
+      try {
+        const credential = parseGitTokenCredential({ ...body, provider: body.provider ?? repo.provider, host: body.host ?? repo.host });
+        if (credential.provider !== repo.provider || credential.host !== repo.host) return respond({ code: "PROJECT_REPOSITORY_CREDENTIAL_SCOPE_MISMATCH" }, 400);
+        const stored = options.storeTokenCredential ? await options.storeTokenCredential({ credential, repository: repo }) : { identityId: `vault://git/token/${repositoryId}` };
+        current.payload = { ...current.payload, identityId: stored.identityId, credentialKind: "token", credentialAccount: credential.account, verificationStatus: "unverified" };
+        current.status = "unverified"; current.revision = Number(current.revision ?? 0) + 1; current.updatedAt = now(); await repository.saveRepository(current);
+        return respond({ repositoryId, identityId: stored.identityId, verificationStatus: "unverified" }, 202);
+      } catch (error) { return respond({ code: error instanceof Error ? error.message : "PROJECT_REPOSITORY_TOKEN_INVALID" }, 400); }
+    }
+    if (action === "request-external-access") {
+      const requestedAction = body.action === "write" || body.action === "create" ? body.action : "read";
+      return respond({ repositoryId, action, requestedAction, status: "queued", requestId: nextId(body), requires: "foreman_grant" }, 202);
+    }
+    if (action === "create-remote") {
+      if (principal.role !== "foreman" && principal.role !== "admin") return respond({ code: "PROJECT_REPOSITORY_FOREMAN_GRANT_REQUIRED" }, 403);
+      try {
+        const requestInput = repositoryCreateRequest({ ...body, provider: body.provider ?? repo.provider, host: body.host ?? repo.host, owner: body.owner ?? repo.owner });
+        const grant = options.foremanGrant ? await options.foremanGrant({ repository: repo, action: "create", principal }) : undefined;
+        if (options.foremanGrant) assertExternalGitGrant({ grant, repository: repo, action: "create", now: clock.now().getTime() });
+        return respond({ repositoryId, action, requestId: nextId(body), status: "queued", private: requestInput.private !== false, request: requestInput }, 202);
+      } catch (error) { return respond({ code: error instanceof Error ? error.message : "PROJECT_REPOSITORY_CREATE_REMOTE_INVALID" }, 400); }
+    }
     return respond({ code: "METHOD_NOT_ALLOWED" }, 405);
   }
   if (developmentProject && method === "GET") {

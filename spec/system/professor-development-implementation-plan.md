@@ -10,16 +10,12 @@ Foreman 负责一次性判断、生产治理、人工阻塞、付款、登录、
 
 ## 2. 依赖
 
-### 2.1 已存在的领域合同
-
 - 实现：`backend/src/professor-domain.ts#validateProfessorAgent`
-- 实现：`backend/src/professor-auth.ts#resolveProfessorAuthorization`
-- 实现：`backend/src/professor-development-store.ts#professorDevelopmentRepository`
 - 实现：`backend/src/professor-runtime.ts#ProfessorRuntime`
-- 实现：`backend/src/operator-skills.ts#OperatorSkills`
 - 实现：`backend/src/operator-promotion-gate.ts#evaluateScriptPromotion`
 - 实现：`backend/src/professor-development-archive.ts#captureProfessorDevelopmentArchive`
 
+### 2.1 已存在的领域合同
 
 - `backend/src/professor-domain.ts#validateProfessorAgent`
 - `backend/src/professor-domain.ts#resolveProfessorPrompt`
@@ -48,6 +44,8 @@ Foreman 负责一次性判断、生产治理、人工阻塞、付款、登录、
 - `backend/src/professor-development-archive.ts#restoreProfessorDevelopmentArchiveSync`
 
 这些模块提供领域校验和部分 SQLite 持久化，但不能单独证明 HTTP、worker、前端、真实 provider 或生产执行已闭环。
+
+- 实现：`backend/src/development-subscription-dispatcher.ts#professorSubscriptionDispatcher`
 
 ### 2.2 当前缺口基线
 
@@ -221,6 +219,8 @@ MRL 负责责任人、备用责任人、lease、generation、unknown effect 和�
 
 ### 7.1 定向验收
 
+- 验收：`backend/tests/professor-development-http.test.ts#todo work-item writes dispatch one durable Professor subscription claim`
+
 - 验收：`backend/tests/professor-domain.test.ts#creates immutable run snapshots and detects drift`
 - 验收：`backend/tests/professor-auth.test.ts#narrows Professor grants to the principal scope`
 - 验收：`backend/tests/professor-skills.test.ts#Professor skill versions are immutable and digest-bound`
@@ -244,9 +244,9 @@ MRL 负责责任人、备用责任人、lease、generation、unknown effect 和�
 - `backend/tests/operator-promotion-gate.test.ts`
 - `backend/tests/operator-skills.test.ts`
 - `backend/tests/professor-development-http.test.ts`
-- `backend/tests/professor-development-store.test.ts#development archive redacts credentials, validates its digest and remaps project IDs`
-- `backend/tests/professor-development-store.test.ts#async archive capture and restore share the same contract`
-- 后续新增 Operator promotion integration、Professor development end-to-end 和前端开发页验收。`n
+- 验收：`backend/tests/professor-development-store.test.ts#development archive redacts credentials, validates its digest and remaps project IDs`
+- 验收：`backend/tests/professor-development-store.test.ts#async archive capture and restore share the same contract`
+- 后续新增 Operator promotion integration、Professor development end-to-end 和前端开发页验收。
 新增集成测试必须证明直接调用 `OperatorSkills.publish()` 缺 proof 会拒绝，完整 proof 可以发布，结构 revision 改变、author context 改变、output postcondition 失败、unknown/resource 动作错误和 legacy inline source 都会拒绝。同步与异步入口必须得到同一 gate 结果。
 
 ### 7.2 完成定义

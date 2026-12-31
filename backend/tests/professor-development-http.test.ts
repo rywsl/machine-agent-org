@@ -54,3 +54,49 @@ test("Professor cannot write production environment", async () => {
   const result = await handleProfessorDevelopmentHttp(new Request("http://localhost/api/v1/projects/x/environments", { method: "POST", body: JSON.stringify({ kind: "production" }) }), "/api/v1/projects/x/environments", { role: "professor", professorId: "p1" }, repo(), respond, "/api/v1");
   expect(result?.status).toBe(403);
 });
+
+test("repository OAuth PKCE callback stores only a vault identity", async () => {
+  const store = repo();
+  await store.saveRepository({ id: "repo-1", payload: {
+    id: "repo-1", projectId: "project-1", provider: "github", host: "github.com", owner: "acme", name: "video",
+    remoteUrl: "https://github.com/acme/video.git", purpose: "main", defaultBranch: "main", private: true, writeAllowed: true, verificationStatus: "unverified",
+  }, status: "unverified", revision: 1, createdAt: "2026-01-01T00:00:00.000Z", updatedAt: "2026-01-01T00:00:00.000Z" });
+  const start = await handleProfessorDevelopmentHttp(new Request("http://localhost/api/v1/development/repositories/repo-1/oauth/start", {
+    method: "POST", body: JSON.stringify({}),
+  }), "/api/v1/development/repositories/repo-1/oauth/start", { role: "foreman" }, store, respond, "/api/v1", undefined, {
+    oauth: { github: { clientId: "client", authorizationUrl: "https://github.com/login/oauth/authorize" }, redirectUri: "https://mao.example/git/oauth/callback" },
+    clock: { now: () => new Date("2026-01-01T00:00:00.000Z"), monotonic: () => 0, sleep: async () => {} },
+    uuid: () => "flow-1",
+  });
+  expect(start?.status).toBe(201);
+  const flow = await parse(start!);
+  const cookie = start!.headers.get("set-cookie")!.match(/mao_git_oauth=([^;]+)/)![1]!;
+  const callbackUrl = new URL(`http://localhost/api/v1/git/oauth/${flow.flowId}/callback`);
+  callbackUrl.searchParams.set("state", flow.state);
+  callbackUrl.searchParams.set("code", "code-1");
+  const callback = await handleProfessorDevelopmentHttp(new Request(callbackUrl, { headers: { cookie: `mao_git_oauth=${cookie}` } }), callbackUrl.pathname, { role: "foreman" }, store, respond, "/api/v1", undefined, {
+    clock: { now: () => new Date("2026-01-01T00:00:01.000Z"), monotonic: () => 0, sleep: async () => {} },
+    uuid: () => "flow-2",
+  });
+  expect(callback?.status).toBe(200);
+  const saved = await store.get("project_repositories", "repo-1");
+  expect(saved?.payload.identityId).toBe("vault://git/oauth/flow-1");
+  expect(JSON.stringify(saved?.payload)).not.toContain("code-1");
+});
+
+test("repository token login never persists the raw token and verify needs a verifier", async () => {
+  const store = repo();
+  await store.saveRepository({ id: "repo-2", payload: {
+    id: "repo-2", projectId: "project-1", provider: "gitlab", host: "gitlab.example", owner: "acme", name: "video",
+    remoteUrl: "https://gitlab.example/acme/video.git", purpose: "backend", defaultBranch: "main", private: true, writeAllowed: true, verificationStatus: "unverified",
+  }, status: "unverified", revision: 1, createdAt: "2026-01-01T00:00:00.000Z", updatedAt: "2026-01-01T00:00:00.000Z" });
+  const result = await handleProfessorDevelopmentHttp(new Request("http://localhost/api/v1/development/repositories/repo-2/token", {
+    method: "POST", body: JSON.stringify({ token: "glpat-secret", account: "" }),
+  }), "/api/v1/development/repositories/repo-2/token", { role: "professor", professorId: "p1" }, store, respond, "/api/v1");
+  expect(result?.status).toBe(202);
+  const saved = await store.get("project_repositories", "repo-2");
+  expect(JSON.stringify(saved?.payload)).not.toContain("glpat-secret");
+  const verify = await handleProfessorDevelopmentHttp(new Request("http://localhost/api/v1/development/repositories/repo-2/verify", { method: "POST" }), "/api/v1/development/repositories/repo-2/verify", { role: "professor", professorId: "p1" }, store, respond, "/api/v1");
+  expect(verify?.status).toBe(503);
+});
+

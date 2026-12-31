@@ -192,6 +192,8 @@ export type ProfessorRuntimeWorkerOptions = {
 export class ProfessorRuntimeWorker {
   private readonly active = new Map<string, Promise<ProfessorRun>>();
   private readonly waiting: string[] = [];
+  private readonly queued = new Map<string, { promise: Promise<ProfessorRun>; resolve: (run: ProfessorRun) => void; reject: (error: unknown) => void }>();
+  private readonly dispatching = new Map<string, Promise<ProfessorRun>>();
   private readonly maxConcurrent: number;
   private stopped = false;
   constructor(readonly runtime: ProfessorRuntime, private readonly options: ProfessorRuntimeWorkerOptions) {
@@ -200,23 +202,32 @@ export class ProfessorRuntimeWorker {
   }
 
   async dispatch(runId: string): Promise<ProfessorRun> {
+    const dispatching = this.dispatching.get(runId);
+    if (dispatching) return dispatching;
+    const task = this.dispatchInternal(runId);
+    this.dispatching.set(runId, task);
+    void task.finally(() => { if (this.dispatching.get(runId) === task) this.dispatching.delete(runId); });
+    return task;
+  }
+
+  private async dispatchInternal(runId: string): Promise<ProfessorRun> {
     if (this.stopped) throw new Error("PROFESSOR_WORKER_STOPPED");
     const existing = this.active.get(runId);
     if (existing) return existing;
+    const queued = this.queued.get(runId);
+    if (queued) return queued.promise;
     const run = await this.runtime.get(runId);
     if (!run) throw new Error("PROFESSOR_RUN_NOT_FOUND");
     if (terminal.has(run.status) || run.status === "paused") return run;
     if (this.active.size >= this.maxConcurrent) {
-      if (!this.waiting.includes(runId)) this.waiting.push(runId);
-      return this.waitForQueued(runId);
+      let resolve!: (value: ProfessorRun) => void;
+      let reject!: (error: unknown) => void;
+      const promise = new Promise<ProfessorRun>((res, rej) => { resolve = res; reject = rej; });
+      this.queued.set(runId, { promise, resolve, reject });
+      this.waiting.push(runId);
+      return promise;
     }
-    const task = this.execute(runId);
-    this.active.set(runId, task);
-    void task.finally(() => {
-      if (this.active.get(runId) === task) this.active.delete(runId);
-      void this.drain();
-    });
-    return task;
+    return this.start(run);
   }
 
   async recover(): Promise<ProfessorRun[]> {
@@ -238,32 +249,43 @@ export class ProfessorRuntimeWorker {
   async drain(): Promise<void> {
     while (!this.stopped && this.active.size < this.maxConcurrent && this.waiting.length) {
       const id = this.waiting.shift()!;
-      if (this.active.has(id)) continue;
-      void this.dispatch(id).catch(() => undefined);
+      const queued = this.queued.get(id);
+      if (!queued) continue;
+      this.queued.delete(id);
+      try {
+        const run = await this.runtime.get(id);
+        if (!run) throw new Error("PROFESSOR_RUN_NOT_FOUND");
+        if (terminal.has(run.status) || run.status === "paused") queued.resolve(run);
+        else this.start(run).then(queued.resolve, queued.reject);
+      } catch (error) { queued.reject(error); }
     }
     if (this.active.size) await Promise.all([...this.active.values()]);
   }
 
-  stop(): void { this.stopped = true; this.waiting.length = 0; }
+  stop(): void {
+    this.stopped = true;
+    this.waiting.length = 0;
+    for (const queued of this.queued.values()) queued.reject(new Error("PROFESSOR_WORKER_STOPPED"));
+    this.queued.clear();
+  }
 
-  private async execute(runId: string): Promise<ProfessorRun> {
-    const run = await this.runtime.get(runId);
-    if (!run) throw new Error("PROFESSOR_RUN_NOT_FOUND");
+  private start(run: ProfessorRun): Promise<ProfessorRun> {
+    const runId = run.id!;
+    const task = this.execute(run);
+    this.active.set(runId, task);
+    void task.finally(() => {
+      if (this.active.get(runId) === task) this.active.delete(runId);
+      void this.drain();
+    });
+    return task;
+  }
+
+  private async execute(run: ProfessorRun): Promise<ProfessorRun> {
     const executor = this.options.executor ?? (async (context: ProfessorTurnContext) => {
       const resolved = await this.options.resolveExecutor!(run, context);
       return resolved(context);
     });
-    return this.runtime.execute(runId, executor);
-  }
-
-  private async waitForQueued(runId: string): Promise<ProfessorRun> {
-    while (!this.stopped) {
-      const active = this.active.get(runId);
-      if (active) return active;
-      if (!this.waiting.includes(runId)) return (await this.runtime.get(runId))!;
-      await new Promise(resolve => setTimeout(resolve, 1));
-    }
-    throw new Error("PROFESSOR_WORKER_STOPPED");
+    return this.runtime.execute(run.id!, executor);
   }
 }
 

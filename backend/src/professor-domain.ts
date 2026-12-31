@@ -1,0 +1,211 @@
+import { canonicalBytes, canonicalJson, digestBytes } from "./legacy/foundation";
+
+export const professorAgentKinds = ["developer", "researcher", "architect", "specialist", "custom"] as const;
+export type ProfessorAgentKind = typeof professorAgentKinds[number];
+export const professorScopes = ["platform", "organization", "project"] as const;
+export type ProfessorScope = typeof professorScopes[number];
+export const professorStatuses = ["provisioned", "active", "paused", "disabled", "retired"] as const;
+export type ProfessorStatus = typeof professorStatuses[number];
+
+export const professorCapabilities = [
+  "platform.read",
+  "production.read",
+  "project.read",
+  "project.write",
+  "repository.read",
+  "repository.write",
+  "development.execute",
+  "test.execute",
+  "production.propose",
+  "professor.message",
+  "professor.meeting",
+  "skill.manage",
+  "prompt.manage",
+  "subagent.spawn",
+] as const;
+export type ProfessorCapability = typeof professorCapabilities[number];
+
+export type ProfessorAgent = {
+  id: string;
+  name: string;
+  kind: ProfessorAgentKind;
+  status: ProfessorStatus;
+  scope: ProfessorScope;
+  projectId?: string;
+  groupIds: string[];
+  defaultPromptRevision: string;
+  defaultSkillPackRevision: string;
+  effort: string;
+  subagentsEnabled: boolean;
+  permissionTemplate: string;
+  createdBy: string;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type ProfessorGrant = {
+  professorId: string;
+  businessSystemIds: string[] | "*";
+  projectIds: string[] | "*";
+  capabilities: ProfessorCapability[];
+  productionRead: boolean;
+  productionWrite: false;
+  externalGit: "bound-only" | "foreman-approved";
+  revision: string;
+  grantedBy: string;
+  expiresAt?: string;
+};
+
+export type PromptLayerScope = "global" | "group" | "professor" | "project" | "repository" | "work-item";
+export type PromptLayer = {
+  id: string;
+  scope: PromptLayerScope;
+  scopeId?: string;
+  body: string;
+  digest: string;
+  revision: number;
+  enabled: boolean;
+  updatedBy: string;
+  updatedAt: string;
+};
+
+export type ProfessorRunSnapshot = {
+  professorId: string;
+  taskId?: string;
+  promptDigest: string;
+  skillDigests: string[];
+  permissionDigest: string;
+  effort: string;
+  codeRevisions: Record<string, string>;
+  workItemRevision?: string;
+  environmentRevision?: string;
+  createdAt: string;
+  snapshotDigest: string;
+};
+
+const kindSet = new Set<string>(professorAgentKinds);
+const scopeSet = new Set<string>(professorScopes);
+const statusSet = new Set<string>(professorStatuses);
+const capabilitySet = new Set<string>(professorCapabilities);
+const promptRanks: Record<PromptLayerScope, number> = {
+  global: 0,
+  group: 1,
+  professor: 2,
+  project: 3,
+  repository: 4,
+  "work-item": 5,
+};
+
+function nonEmpty(value: unknown, field: string, max = 512): string {
+  if (typeof value !== "string" || value.trim().length === 0 || value.length > max) throw new Error(`PROFESSOR_${field.toUpperCase()}_INVALID`);
+  return value.trim();
+}
+
+function stringList(value: unknown, field: string): string[] {
+  if (!Array.isArray(value) || value.some(item => typeof item !== "string" || !item.trim())) throw new Error(`PROFESSOR_${field.toUpperCase()}_INVALID`);
+  return [...new Set(value.map(item => String(item).trim()))].sort();
+}
+
+export function validateProfessorAgent(agent: ProfessorAgent): ProfessorAgent {
+  nonEmpty(agent.id, "id");
+  nonEmpty(agent.name, "name");
+  if (!kindSet.has(agent.kind) || !scopeSet.has(agent.scope) || !statusSet.has(agent.status)) throw new Error("PROFESSOR_AGENT_INVALID");
+  if (agent.scope === "project" && !agent.projectId) throw new Error("PROFESSOR_PROJECT_SCOPE_REQUIRED");
+  if (agent.scope !== "project" && agent.projectId !== undefined) throw new Error("PROFESSOR_PROJECT_SCOPE_INVALID");
+  stringList(agent.groupIds, "groups");
+  nonEmpty(agent.defaultPromptRevision, "prompt_revision");
+  nonEmpty(agent.defaultSkillPackRevision, "skill_pack_revision");
+  nonEmpty(agent.effort, "effort", 128);
+  nonEmpty(agent.permissionTemplate, "permission_template");
+  nonEmpty(agent.createdBy, "created_by");
+  nonEmpty(agent.createdAt, "created_at", 64);
+  nonEmpty(agent.updatedAt, "updated_at", 64);
+  if (typeof agent.subagentsEnabled !== "boolean") throw new Error("PROFESSOR_SUBAGENTS_INVALID");
+  return { ...agent, groupIds: stringList(agent.groupIds, "groups") };
+}
+
+export function validateProfessorGrant(grant: ProfessorGrant): ProfessorGrant {
+  nonEmpty(grant.professorId, "professor_id");
+  if (grant.businessSystemIds !== "*") stringList(grant.businessSystemIds, "business_systems");
+  if (grant.projectIds !== "*") stringList(grant.projectIds, "projects");
+  if (!Array.isArray(grant.capabilities) || grant.capabilities.some(capability => !capabilitySet.has(capability))) throw new Error("PROFESSOR_CAPABILITIES_INVALID");
+  if (grant.productionWrite !== false || typeof grant.productionRead !== "boolean") throw new Error("PROFESSOR_PRODUCTION_WRITE_FORBIDDEN");
+  if (grant.externalGit !== "bound-only" && grant.externalGit !== "foreman-approved") throw new Error("PROFESSOR_EXTERNAL_GIT_INVALID");
+  nonEmpty(grant.revision, "revision");
+  nonEmpty(grant.grantedBy, "granted_by");
+  if (grant.expiresAt !== undefined) nonEmpty(grant.expiresAt, "expires_at", 64);
+  return {
+    ...grant,
+    businessSystemIds: grant.businessSystemIds === "*" ? "*" : stringList(grant.businessSystemIds, "business_systems"),
+    projectIds: grant.projectIds === "*" ? "*" : stringList(grant.projectIds, "projects"),
+    capabilities: [...new Set(grant.capabilities)].sort() as ProfessorCapability[],
+  };
+}
+
+export function professorCan(grant: ProfessorGrant, capability: ProfessorCapability, scope: { businessSystemId?: string; projectId?: string } = {}): boolean {
+  validateProfessorGrant(grant);
+  if (!grant.capabilities.includes(capability)) return false;
+  if (capability === "production.read" && !grant.productionRead) return false;
+  if (capability === "repository.write" && grant.externalGit === "bound-only" && !scope.projectId) return false;
+  if (grant.businessSystemIds !== "*" && scope.businessSystemId && !grant.businessSystemIds.includes(scope.businessSystemId)) return false;
+  if (grant.projectIds !== "*" && scope.projectId && !grant.projectIds.includes(scope.projectId)) return false;
+  return true;
+}
+
+export function assertProfessorProductionWriteDenied(grant: ProfessorGrant): never {
+  validateProfessorGrant(grant);
+  throw new Error("PROFESSOR_PRODUCTION_WRITE_FORBIDDEN");
+}
+
+export function transitionProfessorStatus(current: ProfessorStatus, next: ProfessorStatus): ProfessorStatus {
+  if (!statusSet.has(current) || !statusSet.has(next)) throw new Error("PROFESSOR_STATUS_INVALID");
+  if (current === next) return current;
+  const allowed: Record<ProfessorStatus, readonly ProfessorStatus[]> = {
+    provisioned: ["active", "disabled", "retired"],
+    active: ["paused", "disabled", "retired"],
+    paused: ["active", "disabled", "retired"],
+    disabled: ["active", "retired"],
+    retired: [],
+  };
+  if (!allowed[current].includes(next)) throw new Error("PROFESSOR_STATUS_TRANSITION_INVALID");
+  return next;
+}
+
+export function resolveProfessorPrompt(layers: readonly PromptLayer[], now = new Date().toISOString()): { body: string; digest: string; layers: PromptLayer[] } {
+  const selected = layers.filter(layer => layer.enabled).map(layer => ({
+    ...layer,
+    body: nonEmpty(layer.body, "prompt_body", 200_000),
+    digest: nonEmpty(layer.digest, "prompt_digest", 128),
+    updatedBy: nonEmpty(layer.updatedBy, "prompt_updated_by"),
+    updatedAt: nonEmpty(layer.updatedAt || now, "prompt_updated_at", 64),
+    revision: Number.isSafeInteger(layer.revision) && layer.revision >= 0 ? layer.revision : (() => { throw new Error("PROFESSOR_PROMPT_REVISION_INVALID"); })(),
+  })).sort((a, b) => promptRanks[a.scope] - promptRanks[b.scope] || a.id.localeCompare(b.id) || a.revision - b.revision);
+  const body = selected.map(layer => layer.body).join("\n\n");
+  return { body, digest: digestBytes(canonicalBytes({ layers: selected.map(layer => ({ id: layer.id, scope: layer.scope, ...(layer.scopeId ? { scopeId: layer.scopeId } : {}), digest: layer.digest, revision: layer.revision })), body })), layers: selected };
+}
+
+export function createProfessorRunSnapshot(input: Omit<ProfessorRunSnapshot, "snapshotDigest">): ProfessorRunSnapshot {
+  const professorId = nonEmpty(input.professorId, "professor_id");
+  const promptDigest = nonEmpty(input.promptDigest, "prompt_digest", 128);
+  const permissionDigest = nonEmpty(input.permissionDigest, "permission_digest", 128);
+  const effort = nonEmpty(input.effort, "effort", 128);
+  const skillDigests = stringList(input.skillDigests, "skill_digests");
+  const codeRevisions = Object.fromEntries(Object.entries(input.codeRevisions).sort(([a], [b]) => a.localeCompare(b)));
+  const snapshot = {
+    professorId,
+    ...(input.taskId ? { taskId: input.taskId } : {}),
+    promptDigest,
+    skillDigests,
+    permissionDigest,
+    effort,
+    codeRevisions,
+    ...(input.workItemRevision ? { workItemRevision: input.workItemRevision } : {}),
+    ...(input.environmentRevision ? { environmentRevision: input.environmentRevision } : {}),
+    createdAt: input.createdAt,
+  };
+  return { ...snapshot, snapshotDigest: digestBytes(canonicalBytes(snapshot)) };
+}
+
+export function snapshotMatches(left: ProfessorRunSnapshot, right: ProfessorRunSnapshot): boolean {
+  return left.snapshotDigest === right.snapshotDigest && canonicalJson(left) === canonicalJson(right);
+}

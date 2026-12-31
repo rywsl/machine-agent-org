@@ -28,6 +28,8 @@ Professor 负责持续研究、开发、验证、文档和技能维护。Operato
 - 实现：`backend/src/expert-meetings.ts#authorizeSuspendToTodo`
 - 实现：`backend/src/operator-promotion-gate.ts#evaluateScriptPromotion`
 - 实现：`backend/src/operator-promotion-gate.ts#assertPerceptionCompatible`
+- 实现：`backend/src/professor-development-archive.ts#captureProfessorDevelopmentArchive`
+- 实现：`backend/src/professor-development-archive.ts#restoreProfessorDevelopmentArchive`
 
 同步和异步数据库、HTTP 路由、Professor 常驻运行时、订阅分发、Git 凭据保管、Action 执行器和前端页面必须复用这些领域合同。尚未接入的部分不能被视为生产闭环。
 
@@ -104,7 +106,7 @@ Foreman 介入新外部 Git、生产发布、生产变更、人工阻塞、权�
 
 
 
-持久化接入必须为同步和异步数据库提供 additive migration、索引、revision fencing、幂等键、事件审计和重启恢复。备份不得包含 Git secret，只保留仓库 binding、环境、Action、skill metadata、work item lineage、专家 fork digest、promotion proof 和 receipt。恢复后必须重新绑定 Git credentials 与外部 provider。
+持久化接入必须为同步和异步数据库提供 additive migration、索引、revision fencing、幂等键、事件审计和重启恢复。Professor/development 归档已经接入同步、异步业务系统导出和导入，并覆盖 Professor、skill、work item、repository、environment、MAO Action、meeting 和 fork 表。归档使用固定 schema 与 canonical digest，递归清理 secret、token、password、private key、authorization、cookie、credential 和 Vault/secret 引用，只保留 `requiredCredentialRebinds`。恢复只插入元数据、重写 project ID、验证 digest，不重放 run，且返回凭据重新绑定清单。平台备份通过业务系统导出自动携带这部分归档。备份不得包含 Git secret，只保留仓库 binding、环境、Action、skill metadata、work item lineage、专家 fork digest、promotion proof 和 receipt。恢复后必须重新绑定 Git credentials 与外部 provider。
 
 领域测试通过只代表合同有效，不能证明 HTTP、数据库、worker、真实 Git provider、CrossDesk、浏览器或生产发布已经闭环。完成声明必须同时有同步/异步端到端测试、前端 served dist 验证、`bun run docs:check` 和 `bun run verify:bun` 结果。
 
@@ -119,3 +121,5 @@ Foreman 介入新外部 Git、生产发布、生产变更、人工阻塞、权�
 
 
 
+
+完整缺口、数据合同、唯一晋升门和分阶段实施计划见[Professor 实现计划](professor-development-implementation-plan.md)。

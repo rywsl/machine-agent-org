@@ -43,6 +43,8 @@ Professor 身份包含稳定 ID、kind、scope、状态和治理 grant。默认 
 
 Professor skill 具有 scope、版本、digest、来源、状态和 binding。版本不可变。Professor 可以隐藏自己的 binding，也可以把自己拥有的 skill 移入回收站并恢复。共享 skill 不能被个人删除。pstack 只允许从 `D:\Desktop\pstack-reference\pstack` 读取，排除 `.git`、`node_modules`、scripts 和 assets，并记录 provenance、digest 与外部依赖。
 
+每个 skill version 的 provenance 至少包含 `sourceKind`、`sourceRef`、`sourceDigest`、`originalPath`、`fileDigest`、`manifestVersion`、`excludedPaths`、`externalDependencies`、`importer` 和 `importedAt`。review 或批准后补充 `reviewedBy`、`reviewedAt` 与 `reviewReceiptId`。pstack 导入只能创建 `draft`，重复的 source digest 与原始路径必须幂等复用已有版本。存在 active binding、run snapshot 或专家会议 fork 引用时，trash 必须拒绝并返回可审计的引用冲突。
+
 每个项目可以声明 development、可选 test、production 三种环境，并为每种环境指定 MAO tag。MAO Action 使用 typed argv step，禁止任意 shell 字符串。development/test 可由 Professor 运行，production candidate 需要 Foreman 治理并绑定 Operator。未知效果必须先 reconcile，不能盲目重试。
 
 专家会议冻结提出者和参与者的 prompt、skills、权限、effort、代码 revision、产物引用和 digest。Professor 可以直接互联和临时组成专家组，消息必须绑定参与者 fork。批准的会议只授权其绑定工作项从 `suspend` 转 `todo`。
@@ -50,6 +52,8 @@ Professor skill 具有 scope、版本、digest、来源、状态和 binding。�
 ## 4. 数据格式
 
 Professor、skill、work item、repository、environment、Action、meeting、fork 和 promotion proof 都必须使用稳定 ID、revision、digest、createdAt/updatedAt 与审计事件。跨服务传输只允许结构化 JSON，Git secret 只以 Vault 引用出现，脚本和感知绑定必须保存不可变 digest。
+
+Skill registry 除 `professor_skills` 外必须保留 `professor_skill_versions`、`professor_skill_trash`、`professor_skill_reviews` 和 `professor_skill_dependencies`。版本内容只能追加，状态变化写入 review 或 trash receipt。binding 的 hide/restore 只改变个人 binding，不改变共享 skill 本体。所有引用使用稳定 ID，不能通过时间窗口、相邻序号或内容哈希推断关联。
 
 ## 5. 行为与生命周期
 

@@ -137,6 +137,17 @@ function projection(binding: Binding, plan: Obj, native: boolean) {
   return sources;
 }
 
+/** Reviewed CrossDesk application sources are reserved for the script
+ * execution path. A native Harness turn must not redispatch the same desktop
+ * work on every LLM turn. */
+export function hasCrossDeskApplicationSource(sources: readonly Source[]) {
+  return sources.some(source => source.application !== undefined);
+}
+
+function scriptOnlySource(source: Source) {
+  return source.scriptOnly === true;
+}
+
 function bindingDigest(binding: Binding, plan: Obj) {
   return digest([binding.businessSystemId,binding.operatorId,binding.machineId,binding.machineRef,binding.sources,plan]);
 }
@@ -164,7 +175,11 @@ export async function prepareInside(options: Options) {
     const binding = loadBinding(options);
     const revision = bindingDigest(binding, plan);
     await verify(options, revision);
-    const sources = projection(binding, foremanProjection(plan, options.operator.id), options.native && !options.script);
+    const projected = projection(binding, foremanProjection(plan, options.operator.id), options.native && !options.script);
+    // The explicit flag lets reviewed application and non-desktop Machine
+    // capabilities adopt the same script-only execution boundary.
+    const sources = projected.map(source => scriptOnlySource(source) ? { ...source, scriptOnly: true } : source);
+    const crossDeskApplication = hasCrossDeskApplicationSource(sources);
     const ledger = await new Mcp2CliLedger(options.store.db, undefined, undefined, {
       machine: context => { check(context.machineId === binding.machineId, "MCP2CLI_MACHINE_SCOPE"); },
       operator: context => { check(context.principalId === operator.id, "MCP2CLI_OPERATOR_SCOPE"); },
@@ -219,12 +234,12 @@ export async function prepareInside(options: Options) {
       role: "operator",
       sourceGeneration: entry => `${entry.source.id}:inside:${revision}`,
       shouldLedger: entry => !entry.source.application,
-    }, options.clusterResolver).open();
+    }, options.clusterResolver, Boolean(options.script)).open();
     try {
       await verify(options, revision);
       if (runtimeLease) await runtimeLease.ready();
       else if (runtimeStarted) await options.runtime!.transition("ready", { configurationRef: revision, bindingDigest: revision });
-      return new InsideSession(options, revision, catalog, runtimeStarted, runtimeLease);
+      return new InsideSession(options, revision, catalog, runtimeStarted, runtimeLease, crossDeskApplication);
     } catch (error) {
       await catalog.close();
       if (runtimeLease) await runtimeLease.stop().catch(() => undefined);
@@ -240,7 +255,8 @@ export class InsideSession {
   private tail = Promise.resolve();
   private readonly activeCalls = new Map<string, ActiveCall>();
   constructor(private options: Options, readonly revision: string, private catalog: Catalog, private runtimeStarted = false,
-    private runtimeLease?: { ready: () => Promise<void>; stop: () => Promise<void>; generation: number; configurationRef: string }) {}
+    private runtimeLease?: { ready: () => Promise<void>; stop: () => Promise<void>; generation: number; configurationRef: string },
+    readonly crossDeskApplication = false) {}
 
   summary() {
     return { revision:this.revision, native:this.catalog.list("native").map(t => t.id), cli:this.catalog.list("cli").map(t => t.id),

@@ -39,7 +39,8 @@ export class Catalog{
   private handshakeEpoch=0;
   private reconnecting?:Promise<void>;
   constructor(private readonly sources:Source[],private load:Loader=loadSource,
-    private readonly execution?: CatalogExecutionBoundary, private readonly clusterResolver?: ClusterCapabilityProjectionResolver){
+    private readonly execution?: CatalogExecutionBoundary, private readonly clusterResolver?: ClusterCapabilityProjectionResolver,
+    private readonly scriptMode = false){
     validateSources(sources);
   }
   async open(only?:Surface){
@@ -47,6 +48,10 @@ export class Catalog{
     this.lifecycle="opening";
     try{
       for(const s of this.sources){
+        // Script-only capabilities remain part of the frozen projection, but
+        // are not even connected during a normal Agent turn. This keeps the
+        // application or service from observing an unauthorized session.
+        if (s.scriptOnly === true && !this.scriptMode) continue;
         const grants=Object.entries(s.allow).filter(([,g])=>!only||g.surface===only);
         const surfaceResources = s.surfaces?.resources !== undefined && (only === undefined || routeSurface(s.surfaces.resources) === only);
         const surfacePrompts = s.surfaces?.prompts !== undefined && (only === undefined || routeSurface(s.surfaces.prompts) === only);

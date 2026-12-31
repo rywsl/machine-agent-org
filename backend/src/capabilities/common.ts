@@ -13,6 +13,8 @@ export type ClusterCapabilityProjectionRef = {
 };
 export type Source = {
   id:string; machine:string; protocol:"mcp"|"openapi"|"graphql";
+  /** Capability is available only to the promoted script execution path. */
+  scriptOnly?: boolean;
   /** Resource and prompt surfaces are independently granted from tools. This
    * permits a trusted MCP source with no actions at all. */
   surfaces?:{resources?:SurfaceRoute;prompts?:SurfaceRoute};
@@ -95,6 +97,7 @@ export function validateSources(list:Source[]){
     for(const [name,g] of Object.entries(s.allow)){
       check(safeName(name)&&obj(g)&&["read","write"].includes(g.effect)&&["native","cli"].includes(g.surface),"BAD_GRANT");
     }
+    if(s.scriptOnly!==undefined) check(typeof s.scriptOnly === "boolean", "BAD_SOURCE");
     if(s.application!==undefined) check(s.protocol==="mcp" && obj(s.application) && s.application.mode==="custom" &&
       s.application.template==="crossdesk_app_mcp" && safeName(s.application.recipeRef) &&
       /^sha256:[0-9a-f]{64}$/.test(s.application.revision) && Object.keys(s.application).length===4,"BAD_APPLICATION_BINDING");

@@ -88,6 +88,27 @@ test("native MCP exposes only the frozen projection and rejects a guest-selected
   } finally { await mailbox.stop(); mailbox.remove(); await f.close(); }
 });
 
+test("script-only Machine capabilities stay hidden from Agent turns and are exposed to scripts", async () => {
+  const f = await fixture(true);
+  try {
+    const source = { ...f.api.sources[0], allow: { inspect: { surface: "native" as const, effect: "read" as const } }, scriptOnly: true };
+    const load = async () => ({ actions: [{ name: "inspect", description: "inspect", input: { type: "object", properties: {}, additionalProperties: false },
+      invoke: async () => ({ ok: true }) }] });
+    const agent = await new Catalog([source], load, undefined, undefined, false).open();
+    expect(agent.list("native")).toEqual([]);
+    await expect(agent.invoke("inside.inspect", "native", {}, "unused"))
+      .rejects.toMatchObject({ code: "ACTION_NOT_AVAILABLE" });
+    await agent.close();
+    const script = await new Catalog([source], load, undefined, undefined, true).open();
+    expect(script.list("native").map(item => item.id)).toEqual(["inside.inspect"]);
+    expect(await script.invoke("inside.inspect", "native", {}, script.describe("inside.inspect", "native").revision))
+      .toMatchObject({ ok: true });
+    await script.close();
+  } finally {
+    await f.close();
+  }
+});
+
 test("Inside capability sessions bind the shared Machine runtime lifecycle when configured", async () => {
   const f = await fixture(true);
   const events: string[] = [];

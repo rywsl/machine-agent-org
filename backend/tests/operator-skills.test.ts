@@ -35,6 +35,10 @@ test("script promotion exception coverage is formally complete and proof-bound",
   expect(validateScriptExceptionCoverage(complete, scriptBoundary.revision)).toMatchObject({ revision: scriptBoundary.revision, agent: "operator-agent" });
   expect(() => validateScriptExceptionCoverage({ ...complete, cases: { ...complete.cases, schema_drift: undefined } }, scriptBoundary.revision))
     .toThrow("OPERATOR_SKILL_EXCEPTION_COVERAGE_INCOMPLETE");
+  expect(() => validateScriptExceptionCoverage({ ...complete, cases: { ...complete.cases, unknown_effect: "repair" } }, scriptBoundary.revision))
+    .toThrow("OPERATOR_SKILL_EXCEPTION_COVERAGE_ACTION_INVALID");
+  expect(() => validateScriptExceptionCoverage({ ...complete, cases: { ...complete.cases, resource_required: "repair" } }, scriptBoundary.revision))
+    .toThrow("OPERATOR_SKILL_EXCEPTION_COVERAGE_ACTION_INVALID");
   expect(() => validateScriptExceptionCoverage({ ...complete, proof: "sha256:" + "0".repeat(64) }, scriptBoundary.revision))
     .toThrow("OPERATOR_SKILL_EXCEPTION_COVERAGE_UNPROVEN");
 });

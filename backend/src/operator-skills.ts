@@ -152,7 +152,23 @@ function checkSkillFiles(files: SkillFile[]) {
 
 const requiredExceptionCases = ["transient", "timeout", "unknown_effect", "delivery_incomplete",
   "machine_failure", "application_failure", "schema_drift", "resource_required"] as const;
-const allowedExceptionActions = new Set(["repair", "reconcile", "foreman"]);
+/**
+ * The fallback owner is part of the promotion proof.  In particular, an
+ * unresolved effect must be reconciled before any retry, while a resource
+ * request must remain with Foreman for a human action.  Keeping this table
+ * category-specific prevents a script from declaring every fault as a repair
+ * even when the runtime cannot safely infer the outcome.
+ */
+const exceptionActions: Record<typeof requiredExceptionCases[number], ReadonlySet<string>> = {
+  transient: new Set(["repair", "reconcile", "foreman"]),
+  timeout: new Set(["repair", "reconcile", "foreman"]),
+  unknown_effect: new Set(["reconcile", "foreman"]),
+  delivery_incomplete: new Set(["repair", "reconcile", "foreman"]),
+  machine_failure: new Set(["repair", "foreman"]),
+  application_failure: new Set(["repair", "foreman"]),
+  schema_drift: new Set(["repair", "foreman"]),
+  resource_required: new Set(["foreman"]),
+};
 const coverageDigest = (value: unknown) => digest(JSON.stringify(["mao.script-exception-coverage/1", value]));
 
 export function validateScriptExceptionCoverage(value: unknown, revision: string) {
@@ -165,9 +181,15 @@ export function validateScriptExceptionCoverage(value: unknown, revision: string
   const cases = row.cases as Record<string, unknown>;
   const keys = Object.keys(cases).sort();
   const expected = [...requiredExceptionCases].sort();
-  if (keys.length !== expected.length || keys.some((key, index) => key !== expected[index])
-    || Object.values(cases).some(action => typeof action !== "string" || !allowedExceptionActions.has(action))) {
+  if (keys.length !== expected.length || keys.some((key, index) => key !== expected[index])) {
     throw new Error("OPERATOR_SKILL_EXCEPTION_COVERAGE_INCOMPLETE");
+  }
+  for (const key of requiredExceptionCases) {
+    const action = cases[key];
+    if (action === undefined) throw new Error("OPERATOR_SKILL_EXCEPTION_COVERAGE_INCOMPLETE");
+    if (typeof action !== "string" || !exceptionActions[key].has(action)) {
+      throw new Error("OPERATOR_SKILL_EXCEPTION_COVERAGE_ACTION_INVALID");
+    }
   }
   const proof = coverageDigest({ revision: row.revision, agent: row.agent.trim(), cases });
   if (row.proof !== proof) throw new Error("OPERATOR_SKILL_EXCEPTION_COVERAGE_UNPROVEN");

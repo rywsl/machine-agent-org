@@ -157,7 +157,7 @@ Machine 回执的 `products` 每项须有 `kind`、`summary`。`record_type` 可
 
 工位保存技能前，平台对去除首尾空白后只有一行且包含多处字面量 `\n` 的 TS、JS、MJS 文件进行 Bun 静态语法检查。检查禁用宏，不执行脚本，不改写字符串。无法解析时返回 `OPERATOR_SKILL_SYNTAX_INVALID`。已有版本保留原文供修复，清单列出异常文件。托管程序拒绝装载该版本，试用结束记为 `unverified`，不晋升也不再自动试用。修复须在原工位以相同 key 保存完整新版本，再按独立试用及业务验收规则验证。
 
-托管脚本进入生产发布前必须提交与当前 `scriptBoundary` 修订绑定的异常覆盖证明。证明覆盖 `transient`、`timeout`、`unknown_effect`、`delivery_incomplete`、`machine_failure`、`application_failure`、`schema_drift` 和 `resource_required` 八类情况，每类只能指定 `repair`、`reconcile` 或 `foreman` 责任路径。平台枚举固定集合、复算覆盖摘要并拒绝缺失、重复、未知动作、修订不一致或摘要不匹配的证明。该门槛适用于 managed script 的生产发布，旧版 inline source 只保留历史兼容语义。证明属于有限覆盖和责任归属检查，仍需独立业务试用验证脚本的实际结果。
+托管脚本进入生产发布前必须提交与当前 `scriptBoundary` 修订绑定的异常覆盖证明。证明覆盖 `transient`、`timeout`、`unknown_effect`、`delivery_incomplete`、`machine_failure`、`application_failure`、`schema_drift` 和 `resource_required` 八类情况。责任路径按异常类别受限，`unknown_effect` 只能交给 `reconcile` 或 `foreman`，`resource_required` 只能交给 `foreman`，机器或应用故障只能由 `repair` 或 `foreman` 处理，其余可恢复类别才允许 `repair`、`reconcile` 或 `foreman`。平台枚举固定集合、复算覆盖摘要并拒绝缺失、重复、未知动作、类别不安全的动作、修订不一致或摘要不匹配的证明。该门槛适用于 managed script 的生产发布，旧版 inline source 只保留历史兼容语义。证明属于有限覆盖和责任归属检查，仍需独立业务试用验证脚本的实际结果。
 
 同一工位同时只能有一次候选技能试用。暂停、等待登录或其他可在原尝试中恢复的资源等待保留固定版本和试用资格。执行故障（`waiting_resources` 且 `error=operator-execution-fault`）的重试会建立新尝试，故障诊断期间原试用不再占用名额。工位结束执行或下次选择版本时结算原试用，无使用证据的记为 `skipped`，保留再次试用的机会。有使用证据的保留证据并记为 `unverified`。两者均不晋升，也不改变原运行的故障状态。
 

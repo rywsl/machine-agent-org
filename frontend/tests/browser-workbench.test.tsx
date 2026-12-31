@@ -187,11 +187,14 @@ test("desktop display inventory invalidates cache and aborts obsolete discovery"
   expect(source).toContain("generation: displayInventoryGeneration");
 });
 
-test("desktop display previews cancel old image requests and fence failed frames", () => {
+test("desktop display previews cancel old image requests without blinking between frames", () => {
   const source = readFileSync(join(import.meta.dir, "../src/components/BrowserWorkbench.tsx"), "utf8");
   expect(source).toContain("const controller = new AbortController()");
   expect(source).toContain("controller.abort()");
-  expect(source).toContain("URL.revokeObjectURL(objectUrl)");
+  expect(source).toContain("const currentUrl = useRef<string>()");
+  expect(source).toContain("URL.revokeObjectURL(previous)");
+  expect(source).toContain("Keep the last successfully decoded frame visible");
+  expect(source).not.toContain("setSrc(undefined);\n    void fetch(display.previewUrl");
   expect(source).toContain("revision=${encodeURIComponent(displayRevision ?? \"\")}&frame=${previewTick}");
   expect(source).toContain("setFailedPreviews(current =>");
 });

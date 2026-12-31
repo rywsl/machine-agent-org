@@ -59,17 +59,21 @@ export function BrowserActionIcon({kind}: {kind: "open" | "confirm"}) {
 }
 function DisplayPreview({display, large, broken, onError, refreshToken}:{display:DesktopDisplay; large?:boolean; broken:boolean; onError:()=>void; refreshToken?:string}) {
   const [src,setSrc] = useState<string>();
+  const currentUrl = useRef<string>();
   const onErrorRef = useRef(onError);
   onErrorRef.current = onError;
   useEffect(() => {
     if (!display.previewUrl || broken) {
+      const previous = currentUrl.current;
+      currentUrl.current = undefined;
       setSrc(undefined);
+      if (previous) URL.revokeObjectURL(previous);
       return;
     }
     const controller = new AbortController();
-    let objectUrl: string | undefined;
     let cancelled = false;
-    setSrc(undefined);
+    // Keep the last successfully decoded frame visible while the next frame is
+    // fetched. Clearing src here makes the 500 ms refresh look like a blink.
     void fetch(display.previewUrl, {cache:"no-store", signal:controller.signal})
       .then(response => {
         if (!response.ok) throw new Error(`preview_${response.status}`);
@@ -77,8 +81,11 @@ function DisplayPreview({display, large, broken, onError, refreshToken}:{display
       })
       .then(blob => {
         if (cancelled) return;
-        objectUrl = URL.createObjectURL(blob);
-        setSrc(objectUrl);
+        const next = URL.createObjectURL(blob);
+        const previous = currentUrl.current;
+        currentUrl.current = next;
+        setSrc(next);
+        if (previous && previous !== next) URL.revokeObjectURL(previous);
       })
       .catch(error => {
         if (!cancelled && !(error instanceof DOMException && error.name === "AbortError")) onErrorRef.current();
@@ -86,9 +93,13 @@ function DisplayPreview({display, large, broken, onError, refreshToken}:{display
     return () => {
       cancelled = true;
       controller.abort();
-      if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
   }, [display.previewUrl, broken, refreshToken]);
+  useEffect(() => () => {
+    const previous = currentUrl.current;
+    currentUrl.current = undefined;
+    if (previous) URL.revokeObjectURL(previous);
+  }, []);
   if (!display.previewUrl || broken || !src) return <DesktopIcon/>;
   return <img src={src} alt={large ? display.label : ""} loading={large ? "eager" : "lazy"} onError={onError}/>;
 }

@@ -78,6 +78,8 @@ export function managedScriptFromMetadata(metadata: Record<string, unknown>): Ma
 type SkillFile = { path: string; digest: string; size: number };
 type SkillDocument = {
   summary: string; applicability: string; files: SkillFile[];
+  /** Formal coverage proof required before production publication. */
+  exceptionCoverage?: { revision: string; agent: string; cases: Record<string, string>; proof: string };
   // Only the verified mailbox scope can produce this binding. The digest is part
   // of the existing version seal, including in a frozen production release.
   authorship?: { context: string; adoptedFrom?: string; repair?: string };
@@ -148,6 +150,34 @@ function checkSkillFiles(files: SkillFile[]) {
   }
 }
 
+const requiredExceptionCases = ["transient", "timeout", "unknown_effect", "delivery_incomplete",
+  "machine_failure", "application_failure", "schema_drift", "resource_required"] as const;
+const allowedExceptionActions = new Set(["repair", "reconcile", "foreman"]);
+const coverageDigest = (value: unknown) => digest(JSON.stringify(["mao.script-exception-coverage/1", value]));
+
+export function validateScriptExceptionCoverage(value: unknown, revision: string) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("OPERATOR_SKILL_EXCEPTION_COVERAGE_REQUIRED");
+  const row = value as Record<string, unknown>;
+  if (row.revision !== revision || typeof row.agent !== "string" || !row.agent.trim() || row.agent.length > 192
+    || !row.cases || typeof row.cases !== "object" || Array.isArray(row.cases)) {
+    throw new Error("OPERATOR_SKILL_EXCEPTION_COVERAGE_INVALID");
+  }
+  const cases = row.cases as Record<string, unknown>;
+  const keys = Object.keys(cases).sort();
+  const expected = [...requiredExceptionCases].sort();
+  if (keys.length !== expected.length || keys.some((key, index) => key !== expected[index])
+    || Object.values(cases).some(action => typeof action !== "string" || !allowedExceptionActions.has(action))) {
+    throw new Error("OPERATOR_SKILL_EXCEPTION_COVERAGE_INCOMPLETE");
+  }
+  const proof = coverageDigest({ revision: row.revision, agent: row.agent.trim(), cases });
+  if (row.proof !== proof) throw new Error("OPERATOR_SKILL_EXCEPTION_COVERAGE_UNPROVEN");
+  return { revision: row.revision, agent: row.agent.trim(), cases: { ...cases } as Record<string, string>, proof };
+}
+
+export function scriptExceptionCoverageProof(input: { revision: string; agent: string; cases: Record<string, string> }) {
+  return coverageDigest({ revision: input.revision, agent: input.agent.trim(), cases: input.cases });
+}
+
 function checkVersion(selected: SkillVersion) {
   const { id, key, unitId, businessSystemId, document } = selected;
   if (document.authorship && document.authorship.context !== contextRef(selected)) {
@@ -183,7 +213,8 @@ export function operatorSkillCandidate(args: Record<string, unknown>, redact: (v
   const files = parsed.files.map(file => ({ path: file.path, digest: digest(file.bytes), size: file.bytes.length }));
   checkSkillFiles(files);
   if (parsed.files.some(brokenLineBreaks)) throw new Error(invalidSyntax);
-  const document: SkillDocument = { summary: parsed.summary, applicability: parsed.applicability, files };
+  const document: SkillDocument = { summary: parsed.summary, applicability: parsed.applicability, files,
+    ...(args.exceptionCoverage !== undefined && { exceptionCoverage: args.exceptionCoverage as SkillDocument["exceptionCoverage"] }) };
   return { key: parsed.key, document, parsed };
 }
 
@@ -237,6 +268,8 @@ export class OperatorSkills {
     if (!active) throw new Error("OPERATOR_SKILL_NOT_ACTIVE");
     const selected = version(active);
     checkVersion(selected);
+    const { scriptBoundary } = await import("./script-boundary");
+    validateScriptExceptionCoverage(selected.document.exceptionCoverage, scriptBoundary.revision);
     if (selected.document.files.some(f => executableFile(f.path)) && !await this.author(selected)) {
       throw new Error("OPERATOR_SKILL_ORIGIN_UNAVAILABLE");
     }
@@ -269,7 +302,7 @@ export class OperatorSkills {
 
   private async saveDocument(scope: Scope, key: string, candidate: SkillDocument, verifyOwnership: () => Promise<void>, adoptedFrom?: string) {
     const { summary, applicability, files } = candidate;
-    const document: SkillDocument = { summary, applicability, files, authorship: {
+    const document: SkillDocument = { summary, applicability, files, ...(candidate.exceptionCoverage && { exceptionCoverage: candidate.exceptionCoverage }), authorship: {
       context: contextRef(scope), ...(adoptedFrom && { adoptedFrom }),
     } };
     await verifyOwnership();

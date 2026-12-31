@@ -9,10 +9,18 @@ import { decodeAcpLine } from "../src/acp";
 import { SqliteStore } from "../src/db";
 import { request } from "../src/legacy/factoryctl";
 import { createMaterialFileStage } from "../src/material-files";
-import { managedScriptBinding, managedScriptFromMetadata, operatorSkillManifest, OperatorSkills, readOperatorSkillHistory } from "../src/operator-skills";
+import { managedScriptBinding, managedScriptFromMetadata, operatorSkillManifest, OperatorSkills, readOperatorSkillHistory, scriptExceptionCoverageProof, validateScriptExceptionCoverage } from "../src/operator-skills";
+import { scriptBoundary } from "../src/script-boundary";
 import { openOperatorMailbox, writePlatformContract } from "../src/platform-contract";
 import { operatorContract } from "../src/prompt-composition";
 import { LocalBlobProvider } from "../src/providers";
+
+const exceptionCoverage = (agent = "operator-agent") => {
+  const cases = { transient: "repair", timeout: "repair", unknown_effect: "reconcile", delivery_incomplete: "repair",
+    machine_failure: "repair", application_failure: "repair", schema_drift: "repair", resource_required: "foreman" };
+  const value = { revision: scriptBoundary.revision, agent, cases };
+  return { ...value, proof: scriptExceptionCoverageProof(value) };
+};
 
 test("managed script metadata accepts immutable version and entry while preserving legacy source compatibility", () => {
   expect(managedScriptBinding({ versionId: "sha256:abc", entry: "main.ts" })).toEqual({ versionId: "sha256:abc", entry: "main.ts" });
@@ -20,6 +28,15 @@ test("managed script metadata accepts immutable version and entry while preservi
   expect(managedScriptFromMetadata({ operator_mode: "script", script: { language: "javascript", source: "legacy" } })).toBeUndefined();
   expect(managedScriptBinding({ versionId: "version-1", entry: "../escape.ts" })).toBeUndefined();
   expect(managedScriptBinding({ versionId: "version-1", entry: "" })).toBeUndefined();
+});
+
+test("script promotion exception coverage is formally complete and proof-bound", () => {
+  const complete = exceptionCoverage();
+  expect(validateScriptExceptionCoverage(complete, scriptBoundary.revision)).toMatchObject({ revision: scriptBoundary.revision, agent: "operator-agent" });
+  expect(() => validateScriptExceptionCoverage({ ...complete, cases: { ...complete.cases, schema_drift: undefined } }, scriptBoundary.revision))
+    .toThrow("OPERATOR_SKILL_EXCEPTION_COVERAGE_INCOMPLETE");
+  expect(() => validateScriptExceptionCoverage({ ...complete, proof: "sha256:" + "0".repeat(64) }, scriptBoundary.revision))
+    .toThrow("OPERATOR_SKILL_EXCEPTION_COVERAGE_UNPROVEN");
 });
 
 test("an Operator writes independent skills, verifies Bun use on real business outputs, and offers a scoped copy", async () => {
@@ -44,7 +61,7 @@ test("an Operator writes independent skills, verifies Bun use on real business o
     seen.push(offered.map(skill => skill.key));
     if (count === 1) {
       const save = (key: string) => skillRequest("operator.skill.save", {
-        key, summary: "固定输入保留原文字", applicability: "Unicode 文本", files: [{ path: "render.ts", content: src }],
+        key, summary: "固定输入保留原文字", applicability: "Unicode 文本", files: [{ path: "render.ts", content: src }], exceptionCoverage: exceptionCoverage(),
       });
       const first = await save("name");
       expect(first).toMatchObject({ ok: true, result: { key: "name", saved: true } });
@@ -133,7 +150,7 @@ function programFixture() {
         { path: "SKILL.md", content: "Run main.ts with the supplied parameters" },
         { path: "main.ts", content: 'import { value } from "./lib/value.ts"; console.log(value);' },
         { path: "lib/value.ts", content: "export const value = " + value },
-      ],
+      ], exceptionCoverage: exceptionCoverage(),
     }, async () => {}, value => value);
     return (result as { versionId: string }).versionId;
   };
@@ -454,7 +471,7 @@ test("ACP trial completion needs the matching tool call and a successful busines
   const verify = async () => {};
   const redact = (value: string) => value;
   const save = (scope: typeof source, content: string) => skills.mailbox(scope, "operator.skill.save", {
-    key: "render", summary: "Rendered text", applicability: "Use for text", files: [{ path: "render.ts", content }],
+    key: "render", summary: "Rendered text", applicability: "Use for text", files: [{ path: "render.ts", content }], exceptionCoverage: exceptionCoverage(),
   }, verify, redact);
   const acp = (sessionId: string, update: Record<string, unknown>) => decodeAcpLine(JSON.stringify({
     jsonrpc: "2.0", method: "session/update", params: { sessionId, update },

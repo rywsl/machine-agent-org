@@ -70,6 +70,9 @@ import { enqueueInteractiveInterfaceAction, executeInteractiveInterfaceOperation
 import { businessSystemDisabled, businessSystemHidden, type Artifact, type BusinessConversion, type Event, type ForemanEnvelope, type HarnessProfile, type TalkMessage } from "./models";
 import { isMachineProducerProof } from "./machine-provenance";
 import { configurationTaskRef } from "./machine-lifecycle-contract";
+import { professorProductionWriteForbidden } from "./professor-auth";
+import { handleProfessorDevelopmentHttp } from "./professor-development-http";
+import { ProfessorRuntime } from "./professor-runtime";
 import { foremanContainerNetwork, harnessControlPlaneRoot, harnessEndpointEnv, harnessCatalog, officialHarness } from "./harness";
 import { harnessConfigurationProfileId, harnessProfileDirectory, operatorBindingRequestFailure, operatorBindingView, operatorConfigurationImpact, operatorConfigurationState, operatorConfigurationTasks, operatorContainerNetwork, operatorProfileImpact, parseDeveloperOperator, parseOperatorBinding } from "./operator-binding";
 import { modelCredentialEndpoint, operatorCredentialChange, operatorCredentialKey } from "./operator-credential-delegation";
@@ -223,9 +226,9 @@ function validateAsyncGraph(value: unknown): string | undefined {
   return ready.length === incoming.size ? undefined : "graph must be acyclic";
 }
 
-type AuthRole = "admin" | "foreman" | "operator" | "viewer";
-type AuthScope = { role?: AuthRole; business_systems?: string[]; projects?: string[] };
-type AuthPrincipal = { role: AuthRole; businessSystems?: ReadonlySet<string>; projects?: ReadonlySet<string>; scoped: boolean };
+type AuthRole = "admin" | "foreman" | "operator" | "professor" | "viewer";
+type AuthScope = { role?: AuthRole; professor_id?: string; business_systems?: string[]; projects?: string[] };
+type AuthPrincipal = { role: AuthRole; professorId?: string; businessSystems?: ReadonlySet<string>; projects?: ReadonlySet<string>; scoped: boolean };
 
 function isLoopbackHost(host: string): boolean {
   const value = host.replace(/^\[|\]$/g, "").split(":")[0].toLowerCase();
@@ -241,10 +244,11 @@ function configuredAuthScopes(): Record<string, AuthScope> | undefined {
     return Object.fromEntries(Object.entries(parsed).flatMap(([token, value]) => {
       if (!token || !value || typeof value !== "object" || Array.isArray(value)) return [];
       const scope = value as Record<string, unknown>;
-      const role = scope.role === "admin" || scope.role === "foreman" || scope.role === "operator" || scope.role === "viewer" ? scope.role : "viewer";
+      const role = scope.role === "admin" || scope.role === "foreman" || scope.role === "operator" || scope.role === "professor" || scope.role === "viewer" ? scope.role : "viewer";
+      const professorId = typeof scope.professor_id === "string" && scope.professor_id.length > 0 ? scope.professor_id : undefined;
       const systems = Array.isArray(scope.business_systems) ? scope.business_systems.filter((item): item is string => typeof item === "string" && item.length > 0) : [];
       const projects = Array.isArray(scope.projects) ? scope.projects.filter((item): item is string => typeof item === "string" && item.length > 0) : [];
-      return [[token, { role, business_systems: systems, projects }]];
+      return [[token, { role, ...(professorId ? { professor_id: professorId } : {}), business_systems: systems, projects }]];
     })) as Record<string, AuthScope>;
   } catch {
     return {};
@@ -259,7 +263,7 @@ function authenticateRequest(request: Request): AuthPrincipal | undefined {
   if (scopes !== undefined) {
     const scope = presented ? scopes[presented] : undefined;
     if (!scope) return undefined;
-    return { role: scope.role ?? "viewer", businessSystems: new Set(scope.business_systems ?? []), projects: new Set(scope.projects ?? []), scoped: true };
+    return { role: scope.role ?? "viewer", ...(scope.professor_id ? { professorId: scope.professor_id } : {}), businessSystems: new Set(scope.business_systems ?? []), projects: new Set(scope.projects ?? []), scoped: true };
   }
   if (configuredToken) return presented === configuredToken ? { role: "admin", scoped: false } : undefined;
   if (isLoopbackHost(new URL(request.url).hostname)) return { role: "admin", scoped: false };
@@ -1113,6 +1117,10 @@ export function createAsyncApp(options: AsyncBusinessAppOptions = {}): AsyncBusi
         const machineCallback = Boolean(interactiveInterfaceReceiptPath && machineCallbackToken && request.headers.get("x-mao-machine-callback-token") === machineCallbackToken);
         if (url.pathname.startsWith("/api/") && !publicIngress && !crossdeskRegistration && !mailboxRequest && !machineCallback && (!principal || !authorizedRequest(request))) {
           return response({ code: "AUTH_REQUIRED", message: "需要本地身份或 Bearer token" }, 401);
+        }
+        if (principal) {
+          const professorRoute = await handleProfessorDevelopmentHttp(request, url.pathname, principal, business.professorDevelopment, response, "/api/async", new ProfessorRuntime(business.db));
+          if (professorRoute) return professorRoute;
         }
         if (a2aAdminRoute(originalPath)) return a2aAdmin(request, a2a, !mailboxRequest && principal?.role === "admin");
         if (managementPath.test(new URL(request.url).pathname)) return management.admin(request, !mailboxRequest && principal?.role === "admin");
@@ -2589,6 +2597,7 @@ export function createAsyncApp(options: AsyncBusinessAppOptions = {}): AsyncBusi
         return response({ ...item, projects: visibleProjects, units: visibleUnits, artifacts: artifacts.filter((artifact) => visibleProjectIds.has(artifact.projectId)), materials: artifacts.filter((artifact) => visibleProjectIds.has(artifact.projectId) && artifact.recordType === "material"), conversions: visibleConversions, runs: visibleRuns });
       }
       if (systemMatch && method === "PATCH") {
+        if (principal && professorProductionWriteForbidden(principal)) return response({ code: "PROFESSOR_PRODUCTION_WRITE_FORBIDDEN" }, 403);
         const denied = roleDenied("foreman");
         if (denied) return denied;
          if (!hasWholeSystemScope(id(systemMatch[1]))) return response({ code: "FORBIDDEN_SCOPE", message: "只有业务系统范围凭据可以修改业务系统" }, 403);

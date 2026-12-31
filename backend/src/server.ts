@@ -71,6 +71,9 @@ import { fileDownloadName, mediaTypeFromBytes, mediaTypeOf, Warehouse } from "./
 import { businessSystemDisabled, businessSystemHidden, type Artifact, type BusinessConversion, type BusinessSystem, type Event, type HarnessProfile, type OperatorSignalKind, type OperatorSignalSeverity, type ProjectUpdate, type TalkMessage } from "./models";
 import { isMachineProducerProof } from "./machine-provenance";
 import { configurationTaskRef } from "./machine-lifecycle-contract";
+import { professorProductionWriteForbidden } from "./professor-auth";
+import { handleProfessorDevelopmentHttp } from "./professor-development-http";
+import { ProfessorRuntime } from "./professor-runtime";
 import type { RuntimeHealth } from "../runtime/podman";
 import { selectedContainerProvider } from "../runtime/selected";
 import { LocalSecretProvider, ProviderError, SqliteStateProvider, type StorageProviders } from "./storage";
@@ -170,13 +173,15 @@ function isLoopbackHost(host: string): boolean {
 }
 
 type AuthScope = {
-  role?: "admin" | "foreman" | "operator" | "viewer";
+  role?: "admin" | "foreman" | "operator" | "professor" | "viewer";
+  professor_id?: string;
   business_systems?: string[];
   projects?: string[];
 };
 
 type AuthPrincipal = {
-  role: "admin" | "foreman" | "operator" | "viewer";
+  role: "admin" | "foreman" | "operator" | "professor" | "viewer";
+  professorId?: string;
   businessSystems?: ReadonlySet<string>;
   projects?: ReadonlySet<string>;
   scoped: boolean;
@@ -191,10 +196,11 @@ function configuredAuthScopes(): Record<string, AuthScope> | undefined {
     return Object.fromEntries(Object.entries(parsed).flatMap(([token, value]) => {
       if (!token || !value || typeof value !== "object" || Array.isArray(value)) return [];
       const scope = value as Record<string, unknown>;
-      const role = scope.role === "admin" || scope.role === "foreman" || scope.role === "operator" || scope.role === "viewer" ? scope.role : "viewer";
+      const role = scope.role === "admin" || scope.role === "foreman" || scope.role === "operator" || scope.role === "professor" || scope.role === "viewer" ? scope.role : "viewer";
+      const professorId = typeof scope.professor_id === "string" && scope.professor_id.length > 0 ? scope.professor_id : undefined;
       const systems = Array.isArray(scope.business_systems) ? scope.business_systems.filter((item): item is string => typeof item === "string" && item.length > 0) : [];
       const projects = Array.isArray(scope.projects) ? scope.projects.filter((item): item is string => typeof item === "string" && item.length > 0) : [];
-      return [[token, { role, business_systems: systems, projects }]];
+      return [[token, { role, ...(professorId ? { professor_id: professorId } : {}), business_systems: systems, projects }]];
     })) as Record<string, AuthScope>;
   } catch {
     return {};
@@ -211,6 +217,7 @@ function authenticateRequest(request: Request): AuthPrincipal | undefined {
     if (!scope) return undefined;
     return {
       role: scope.role ?? "viewer",
+      ...(scope.professor_id ? { professorId: scope.professor_id } : {}),
       businessSystems: new Set(scope.business_systems ?? []),
       projects: new Set(scope.projects ?? []),
       scoped: true,
@@ -1518,6 +1525,10 @@ export function createApp(options: BackendAppOptions = {}): BackendApp {
     const machineCallbackToken = process.env.MAO_MACHINE_CALLBACK_TOKEN?.trim();
     const machineCallback = Boolean(interactiveInterfaceReceiptPath && machineCallbackToken && request.headers.get("x-mao-machine-callback-token") === machineCallbackToken);
     if (url.pathname.startsWith("/api/") && !publicIngress && !crossdeskRegistration && !trustedMailbox && !machineCallback && (!principal || !authorizedRequest(request))) return response({ code: "AUTH_REQUIRED", message: "需要本地身份或 Bearer token" }, 401);
+    if (principal) {
+      const professorRoute = await handleProfessorDevelopmentHttp(request, url.pathname, principal, store.professorDevelopment, response, "/api/v1", new ProfessorRuntime(store.db));
+      if (professorRoute) return professorRoute;
+    }
     if (a2aAdminRoute(url.pathname)) return a2aAdmin(request, a2a, !foremanMailboxRequests.has(request) && principal?.role === "admin");
     if (managementPath.test(new URL(request.url).pathname)) return management.admin(request, !foremanMailboxRequests.has(request) && principal?.role === "admin");
     if (principal && !foremanMailboxRequests.has(request) && machineWebApiPath.test(url.pathname)) {
@@ -1859,6 +1870,7 @@ export function createApp(options: BackendAppOptions = {}): BackendApp {
       return response({ operatorUnitId: unit?.id ?? null });
     }
     if (businessSystemMatch && request.method === "PATCH") {
+      if (principal && professorProductionWriteForbidden(principal)) return response({ code: "PROFESSOR_PRODUCTION_WRITE_FORBIDDEN" }, 403);
       if (principal?.scoped && !canMutate(principal, "foreman")) return response({ code: "FORBIDDEN_ROLE", message: "只有厂长或管理员可以管理生产单元状态" }, 403);
       const body = await readJson(request);
       const status = body.status === "active" || body.status === "disabled" || body.status === "archived" ? body.status : undefined;
@@ -5800,3 +5812,4 @@ export function startServer(options: BackendAppOptions & { port?: number; hostna
     throw error;
   }
 }
+

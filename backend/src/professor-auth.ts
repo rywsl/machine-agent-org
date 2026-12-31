@@ -8,6 +8,22 @@ export type ProfessorAuthPrincipalLike = {
   professorId?: string;
 };
 
+export function professorProductionReadAllowed(principal: ProfessorAuthPrincipalLike): boolean {
+  return principal.role === "professor";
+}
+
+/**
+ * Production writes are always denied for Professor principals. Other roles
+ * continue through their existing route-level governance checks.
+ */
+export function professorProductionWriteForbidden(principal: ProfessorAuthPrincipalLike): boolean {
+  return principal.role === "professor";
+}
+
+export function professorProductionWriteAllowed(principal: ProfessorAuthPrincipalLike): boolean {
+  return !professorProductionWriteForbidden(principal);
+}
+
 export type ProfessorAuthorization = {
   professorId: string;
   grant: ProfessorGrant;

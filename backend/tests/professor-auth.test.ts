@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { professorCapabilityAllowed, resolveProfessorAuthorization } from "../src/professor-auth";
+import { professorCapabilityAllowed, professorProductionReadAllowed, professorProductionWriteAllowed, professorProductionWriteForbidden, resolveProfessorAuthorization } from "../src/professor-auth";
 import type { ProfessorGrant } from "../src/professor-domain";
 
 const grant: ProfessorGrant = {
@@ -46,4 +46,14 @@ test("provides a compact capability predicate for route adapters", () => {
   expect(professorCapabilityAllowed(principal, grant, "production.read", { businessSystemId: "system:one" })).toBe(true);
   expect(professorCapabilityAllowed(principal, grant, "production.read", { businessSystemId: "system:two" })).toBe(false);
   expect(professorCapabilityAllowed(principal, grant, "test.execute", { businessSystemId: "system:one" })).toBe(false);
+});
+
+test("keeps production read open to Professor and production writes closed only to Professor", () => {
+  expect(professorProductionReadAllowed({ role: "professor" })).toBe(true);
+  expect(professorProductionReadAllowed({ role: "foreman" })).toBe(false);
+  expect(professorProductionWriteForbidden({ role: "professor" })).toBe(true);
+  expect(professorProductionWriteAllowed({ role: "professor" })).toBe(false);
+  expect(professorProductionWriteForbidden({ role: "foreman" })).toBe(false);
+  expect(professorProductionWriteAllowed({ role: "foreman" })).toBe(true);
+  expect(professorProductionWriteAllowed({ role: "admin" })).toBe(true);
 });

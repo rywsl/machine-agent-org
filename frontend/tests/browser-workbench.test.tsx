@@ -179,6 +179,23 @@ test("desktop display discovery reuses a shared inventory request and paints cac
   expect(source).toContain("displayLoad.current = pending;");
 });
 
+test("desktop display inventory invalidates cache and aborts obsolete discovery", () => {
+  const source = readFileSync(join(import.meta.dir, "../src/components/BrowserWorkbench.tsx"), "utf8");
+  expect(source).toContain("function invalidateDisplayInventoryCache()");
+  expect(source).toContain("displayLoadAbort.current?.abort()");
+  expect(source).toContain("generation !== displayInventoryGeneration || controller.signal.aborted");
+  expect(source).toContain("generation: displayInventoryGeneration");
+});
+
+test("desktop display previews cancel old image requests and fence failed frames", () => {
+  const source = readFileSync(join(import.meta.dir, "../src/components/BrowserWorkbench.tsx"), "utf8");
+  expect(source).toContain("const controller = new AbortController()");
+  expect(source).toContain("controller.abort()");
+  expect(source).toContain("URL.revokeObjectURL(objectUrl)");
+  expect(source).toContain("revision=${encodeURIComponent(displayRevision ?? \"\")}&frame=${previewTick}");
+  expect(source).toContain("setFailedPreviews(current =>");
+});
+
 test("desktop display permissions hide physical displays until explicitly revealed", () => {
   const source = readFileSync(join(import.meta.dir, "../src/components/BrowserWorkbench.tsx"), "utf8");
   const styles = readFileSync(join(import.meta.dir, "../src/components/browser-workbench.css"), "utf8");

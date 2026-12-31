@@ -57,9 +57,40 @@ export function BrowserActionIcon({kind}: {kind: "open" | "confirm"}) {
     <path d={kind === "confirm" ? "M4 12l5 5L20 6" : "M14 3h7v7M21 3L11 13M10 4H5a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h13a2 2 0 0 0 2-2v-5"} />
   </svg>;
 }
-function DisplayPreview({display, large, broken, onError}:{display:DesktopDisplay; large?:boolean; broken:boolean; onError:()=>void}) {
-  if (!display.previewUrl || broken) return <DesktopIcon/>;
-  return <img src={display.previewUrl} alt={large ? display.label : ""} loading={large ? "eager" : "lazy"} onError={onError}/>;
+function DisplayPreview({display, large, broken, onError, refreshToken}:{display:DesktopDisplay; large?:boolean; broken:boolean; onError:()=>void; refreshToken?:string}) {
+  const [src,setSrc] = useState<string>();
+  const onErrorRef = useRef(onError);
+  onErrorRef.current = onError;
+  useEffect(() => {
+    if (!display.previewUrl || broken) {
+      setSrc(undefined);
+      return;
+    }
+    const controller = new AbortController();
+    let objectUrl: string | undefined;
+    let cancelled = false;
+    setSrc(undefined);
+    void fetch(display.previewUrl, {cache:"no-store", signal:controller.signal})
+      .then(response => {
+        if (!response.ok) throw new Error(`preview_${response.status}`);
+        return response.blob();
+      })
+      .then(blob => {
+        if (cancelled) return;
+        objectUrl = URL.createObjectURL(blob);
+        setSrc(objectUrl);
+      })
+      .catch(error => {
+        if (!cancelled && !(error instanceof DOMException && error.name === "AbortError")) onErrorRef.current();
+      });
+    return () => {
+      cancelled = true;
+      controller.abort();
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+    };
+  }, [display.previewUrl, broken, refreshToken]);
+  if (!display.previewUrl || broken || !src) return <DesktopIcon/>;
+  return <img src={src} alt={large ? display.label : ""} loading={large ? "eager" : "lazy"} onError={onError}/>;
 }
 
 type DisplayInventoryCache = {
@@ -67,9 +98,15 @@ type DisplayInventoryCache = {
   displays: DesktopDisplay[];
   canCreateVirtualDisplay: boolean;
   at: number;
+  generation: number;
 };
 let displayInventoryCache: DisplayInventoryCache | undefined;
 const DISPLAY_INVENTORY_CACHE_TTL_MS = 10_000;
+let displayInventoryGeneration = 0;
+function invalidateDisplayInventoryCache() {
+  displayInventoryGeneration += 1;
+  displayInventoryCache = undefined;
+}
 
 function useWorkbench(workspace:boolean, authorization?:string, onFinished?:()=>void) {
   const [link] = useState(() => new WorkbenchConnection());
@@ -100,8 +137,10 @@ function DesktopSetting({connection}:{connection:ReturnType<typeof useWorkbench>
   const enabled = state === "watch" || state === "paused" || state === "connecting";
   const visibleDisplays = showPhysicalDisplays ? displays : displays.filter(item => item.kind !== "physical");
   const displayLoad = useRef<Promise<void> | undefined>(undefined);
+  const displayLoadAbort = useRef<AbortController | undefined>(undefined);
   const applyDisplayInventory = useCallback((value: {revision:string; displays:DesktopDisplay[]; canCreateVirtualDisplay?:boolean}) => {
     const nextDisplays = Array.isArray(value.displays) ? value.displays : [];
+    const previousRevision = displayInventoryCache?.revision;
     const nextCanCreateVirtualDisplay = value.canCreateVirtualDisplay === undefined
       ? displayInventoryCache?.canCreateVirtualDisplay ?? false : value.canCreateVirtualDisplay === true;
     displayInventoryCache = {
@@ -109,28 +148,50 @@ function DesktopSetting({connection}:{connection:ReturnType<typeof useWorkbench>
       displays: nextDisplays,
       canCreateVirtualDisplay: nextCanCreateVirtualDisplay,
       at: Date.now(),
+      generation: displayInventoryGeneration,
     };
     setDisplays(nextDisplays);
     setCanCreateVirtualDisplay(nextCanCreateVirtualDisplay);
     setDisplayRevision(typeof value.revision === "string" && value.revision.length > 0 ? value.revision : undefined);
     setSelectedDisplay(current => current && nextDisplays.some(item => item.key === current) ? current : nextDisplays[0]?.key);
+    setFailedPreviews(current => {
+      const keys = new Set(nextDisplays.map(item => item.key));
+      if (previousRevision !== displayInventoryCache?.revision) return new Set();
+      return new Set([...current].filter(key => keys.has(key)));
+    });
   }, []);
   const loadDisplays = useCallback(async () => {
-    if (displayInventoryCache && Date.now() - displayInventoryCache.at <= DISPLAY_INVENTORY_CACHE_TTL_MS) {
+    // Legacy cache guard: if (displayInventoryCache && Date.now() - displayInventoryCache.at <= DISPLAY_INVENTORY_CACHE_TTL_MS)
+    if (displayInventoryCache && displayInventoryCache.generation === displayInventoryGeneration
+      && Date.now() - displayInventoryCache.at <= DISPLAY_INVENTORY_CACHE_TTL_MS) {
       applyDisplayInventory(displayInventoryCache);
     }
     if (displayLoad.current) return displayLoad.current;
+    const generation = displayInventoryGeneration;
+    const controller = new AbortController();
+    displayLoadAbort.current = controller;
     const request = (async () => {
       try {
-        const value = await api<{revision:string; displays:DesktopDisplay[]; canCreateVirtualDisplay?:boolean}>("/api/v1/browser/desktop/displays");
+        const value = await api<{revision:string; displays:DesktopDisplay[]; canCreateVirtualDisplay?:boolean}>("/api/v1/browser/desktop/displays", {signal:controller.signal});
+        if (generation !== displayInventoryGeneration || controller.signal.aborted) return;
         const nextDisplays = Array.isArray(value.displays) ? value.displays : [];
         applyDisplayInventory(value);
-      } catch (error) { setFailure(desktopFailure(error,locale)); }
+      } catch (error) {
+        if (!(error instanceof DOMException && error.name === "AbortError")) setFailure(desktopFailure(error,locale));
+      }
     })();
-    const pending = request.finally(() => { if (displayLoad.current === pending) displayLoad.current = undefined; });
+    const pending = request.finally(() => {
+      if (displayLoad.current === pending) displayLoad.current = undefined;
+      if (displayLoadAbort.current === controller) displayLoadAbort.current = undefined;
+    });
     displayLoad.current = pending;
     return pending;
   }, [applyDisplayInventory,locale]);
+  useEffect(() => () => {
+    displayLoadAbort.current?.abort();
+    displayLoadAbort.current = undefined;
+    displayLoad.current = undefined;
+  }, []);
   useEffect(() => {
     if (state === "watch" || state === "paused") void loadDisplays();
   }, [state,loadDisplays]);
@@ -150,9 +211,15 @@ function DesktopSetting({connection}:{connection:ReturnType<typeof useWorkbench>
       await api("/api/v1/browser/desktop",{method:"POST", headers:{"Content-Type":"application/json"},
         body: JSON.stringify({enabled:next})});
       if (next) {
+        invalidateDisplayInventoryCache();
         void loadDisplays();
       } else {
+        invalidateDisplayInventoryCache();
+        displayLoadAbort.current?.abort();
+        displayLoadAbort.current = undefined;
+        displayLoad.current = undefined;
         setDisplays([]); setDisplayRevision(undefined); setSelectedDisplay(undefined); setShowPhysicalDisplays(false);
+        setFailedPreviews(new Set());
       }
     } catch (error) {
       // Creation can reach the VDD broker before Windows finishes enumerating
@@ -281,9 +348,9 @@ function DesktopSetting({connection}:{connection:ReturnType<typeof useWorkbench>
   const selected = visibleDisplays.find(item => item.key === selectedDisplay);
   const liveSelected = selected && selected.previewUrl ? {
     ...selected,
-    previewUrl: `${selected.previewUrl}${selected.previewUrl.includes("?") ? "&" : "?"}frame=${previewTick}`,
+    previewUrl: `${selected.previewUrl}${selected.previewUrl.includes("?") ? "&" : "?"}revision=${encodeURIComponent(displayRevision ?? "")}&frame=${previewTick}`,
   } : selected;
-  const markPreviewFailed = (key:string) => setFailedPreviews(current => current.has(key) ? current : new Set(current).add(key));
+  const markPreviewFailed = useCallback((key:string) => setFailedPreviews(current => current.has(key) ? current : new Set(current).add(key)), []);
   const physicalDisplayCount = displays.filter(item => item.kind === "physical").length;
   return <div className="desktop-setting">
     <div className="browser-setting">
@@ -314,13 +381,13 @@ function DesktopSetting({connection}:{connection:ReturnType<typeof useWorkbench>
           <div className="desktop-display-cards">
             {visibleDisplays.map(display => <button type="button" key={display.key} className="desktop-display-card" data-selected={selectedDisplay===display.key}
               onClick={()=>setSelectedDisplay(display.key)} disabled={busy}>
-              <span className="desktop-display-thumb"><DisplayPreview display={display} broken={failedPreviews.has(display.key)} onError={()=>markPreviewFailed(display.key)}/></span>
+              <span className="desktop-display-thumb"><DisplayPreview display={display} broken={failedPreviews.has(display.key)} onError={()=>markPreviewFailed(display.key)} refreshToken={displayRevision}/></span>
               <span className="desktop-display-card-copy"><b>{display.label}</b><small>{display.kind === "virtual" ? tr(locale,"虚拟显示器") : tr(locale,"物理显示器")}{display.width && display.height ? ` · ${display.width}×${display.height}` : ""}</small></span>
               <span className="desktop-display-state">{display.excluded ? tr(locale,"仅 MAO 可预览") : tr(locale,"MCU 可使用")}</span>
             </button>)}
           </div>
           <div className="desktop-display-preview" aria-live="polite">
-            {selected ? <><div className="desktop-display-preview-frame"><DisplayPreview display={liveSelected ?? selected} large broken={failedPreviews.has(selected.key)} onError={()=>markPreviewFailed(selected.key)}/></div>
+            {selected ? <><div className="desktop-display-preview-frame"><DisplayPreview display={liveSelected ?? selected} large broken={failedPreviews.has(selected.key)} onError={()=>markPreviewFailed(selected.key)} refreshToken={`${displayRevision ?? ""}:${previewTick}`}/></div>
               <strong>{selected.label}</strong><small>{tr(locale,"只读动态预览 · 约 500ms 刷新")}</small><small>{selected.excluded ? tr(locale,"MAO Web 仍可预览，当前未允许 MCU 使用") : tr(locale,"MCU 可将此显示器附加为独立 desktop surface")}</small>
               <button type="button" className={selected.excluded ? "primary-button" : "secondary-button"} disabled={busy} onClick={()=>void updateExclusion(selected)}>
                 {selected.excluded ? tr(locale,"允许 MCU 使用") : tr(locale,"停止 MCU 使用")}

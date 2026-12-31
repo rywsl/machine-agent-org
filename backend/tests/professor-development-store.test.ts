@@ -4,6 +4,7 @@ import { AsyncBusinessStore } from "../src/async-db";
 import { AsyncProviderStateDatabase } from "../src/state-database";
 import { BunSqliteStateProvider } from "../src/storage-bun-sql";
 import { professorDevelopmentRepository } from "../src/professor-development-store";
+import { captureProfessorDevelopmentArchiveSync, restoreProfessorDevelopmentArchiveSync, captureProfessorDevelopmentArchive, restoreProfessorDevelopmentArchive } from "../src/professor-development-archive";
 
 const entity = (id: string, payload: Record<string, unknown>, status = "active") => ({ id, status, payload });
 
@@ -71,5 +72,37 @@ describe("Professor development persistence", () => {
     const store = new SqliteStore(":memory:", ":memory:");
     await expect(store.professorDevelopment.list("not_a_table")).rejects.toThrow("PROFESSOR_DEVELOPMENT_TABLE_INVALID");
     await expect(store.professorDevelopment.get("professor_skill_bindings", "binding-1")).rejects.toThrow("COMPOSITE_KEY_REQUIRED");
+  });
+
+  test("development archive redacts credentials, validates its digest and remaps project IDs", async () => {
+    const source = new SqliteStore(":memory:", ":memory:");
+    await source.professorDevelopment.saveProfessorAgent(entity("prof-archive", { scope: "platform", apiToken: "do-not-export" }));
+    await source.professorDevelopment.saveWorkItem(entity("wi-archive", { projectId: "project-source", type: "task" }));
+    await source.professorDevelopment.saveRepositoryAuth(entity("auth-archive", {
+      repositoryId: "repo-archive", vaultRef: "vault://git/token", authKind: "oauth2", refreshSecret: "do-not-export",
+    }));
+    const archive = captureProfessorDevelopmentArchiveSync(source.db, ["project-source"], "2026-12-31T00:00:00.000Z");
+    expect(archive).toBeDefined();
+    expect(JSON.stringify(archive)).not.toContain("do-not-export");
+    expect(archive?.requiredCredentialRebinds.some(path => path.includes("vault_ref"))).toBe(true);
+    const target = new SqliteStore(":memory:", ":memory:");
+    const restored = restoreProfessorDevelopmentArchiveSync(target.db, archive, new Map([["project-source", "project-target"]]));
+    expect(restored.restored).toBeGreaterThan(0);
+    expect((target.db.query<{ project_id: string }>("SELECT project_id FROM development_work_items WHERE id=?").get("wi-archive"))?.project_id).toBe("project-target");
+    expect(() => restoreProfessorDevelopmentArchiveSync(target.db, { ...archive!, digest: "sha256:" + "0".repeat(64) }, new Map())).toThrow("digest mismatch");
+  });
+
+  test("async archive capture and restore share the same contract", async () => {
+    const sourceDb = AsyncProviderStateDatabase.from(new BunSqliteStateProvider({ dsn: "sqlite://:memory:" }));
+    const source = await AsyncBusinessStore.open(sourceDb);
+    await source.professorDevelopment.saveWorkItem(entity("async-wi-archive", { projectId: "async-project-source", type: "task" }));
+    const archive = await captureProfessorDevelopmentArchive(source.db, ["async-project-source"], "2026-12-31T00:00:00.000Z");
+    const targetDb = AsyncProviderStateDatabase.from(new BunSqliteStateProvider({ dsn: "sqlite://:memory:" }));
+    const target = await AsyncBusinessStore.open(targetDb);
+    const restored = await restoreProfessorDevelopmentArchive(target.db, archive, new Map([["async-project-source", "async-project-target"]]), "2026-12-31T00:00:00.000Z");
+    expect(restored.restored).toBe(1);
+    expect((await target.db.query<{ project_id: string }>("SELECT project_id FROM development_work_items WHERE id=?").get("async-wi-archive"))?.project_id).toBe("async-project-target");
+    await sourceDb.close();
+    await targetDb.close();
   });
 });

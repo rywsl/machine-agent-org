@@ -28,6 +28,7 @@ import { portableUri, sanitizePortableValue, sensitiveKey } from "./portable-san
 import { createImportedCredentialCards, requiredPackageCredential } from "./package-credentials";
 import { captureArchiveCredentialBindings, restoreArchiveCredentialBindings, validateArchiveCredentialBindings } from "./archive-credential-bindings";
 import type { ArchiveCredentials, CompositionCredentials } from "./archive-linked-credentials";
+import { captureProfessorDevelopmentArchive, restoreProfessorDevelopmentArchive } from "./professor-development-archive";
 
 type Json = Record<string, unknown>;
 const schema = "mao.business-system/1";
@@ -263,6 +264,7 @@ export async function exportAsyncBusinessSystem(
   const system = await store.getBusinessSystem(businessSystemId);
   if (!system) return undefined;
   const projects = await store.listProjects(businessSystemId);
+  const professorDevelopment = await captureProfessorDevelopmentArchive(store.db, projects.map(({ id }) => id), store.timestamp());
   const ingress = await store.listIngressRoutes(businessSystemId);
   const deliveries = await store.listDeliveryWebhooks(businessSystemId);
   const connectorRefs = new Set([
@@ -344,6 +346,7 @@ export async function exportAsyncBusinessSystem(
       harnessRuntime: bindings[index]?.definition.id ?? unit.harnessRuntime,
     })),
     projects: projectDocuments,
+    ...(professorDevelopment ? { professorDevelopment } : {}),
     records: artifacts.map((artifact) => ({ ...(object(projectValue(artifact)) ?? {}), id: artifact.id, projectId: artifact.projectId, sourceId: artifact.sourceId })),
     conversions: conversions.map((conversion) => projectValue(conversion)),
     runs: projectValue(runs),
@@ -554,6 +557,7 @@ export async function importAsyncBusinessSystem(
     }
     const machines = new Map(unitRows.filter(({unit}) => unit.kind === "machine").map(({unit,id}) => [String(unit.id), id]));
     await restoreArchiveStates(database, object(document.continuity)?.machineStates, machines);
+    await restoreProfessorDevelopmentArchive(database, document.professorDevelopment, projectIds, now);
     const authored = unitRows.filter(({ unit }) => unit.kind === "machine" && !Object.hasOwn(object(unit.metadata) ?? {}, "browserMachine"));
     await restoreMachineDevelopmentArchive(database, systemId, validateMachineDevelopmentArchive(object(document.continuity)?.machineDevelopment,
       authored.map(({ unit }) => ({ id: String(unit.id), projectId: typeof unit.projectId === "string" ? unit.projectId : undefined }))), machines, projectIds);

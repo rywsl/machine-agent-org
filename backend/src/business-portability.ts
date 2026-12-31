@@ -6,6 +6,7 @@ import { isMachineProducerProof } from "./machine-provenance";
 import { projectCredentialName } from "./operator";
 import { resolveOperatorBinding } from "./operator-binding";
 import { LOCAL_PATH, REDACTED, sanitizePortableText, sensitiveKey } from "./portable-sanitizer";
+import { captureProfessorDevelopmentArchiveSync, restoreProfessorDevelopmentArchiveSync } from "./professor-development-archive";
 
 type Json = Record<string, unknown>;
 type Rewrite = (value: unknown, literal?: boolean) => string | undefined;
@@ -159,6 +160,7 @@ export function exportBusinessSystem(
   const system = store.getBusinessSystem(id);
   if (!system) return undefined;
   const ownedProjects = store.listProjects(id);
+  const professorDevelopment = captureProfessorDevelopmentArchiveSync(store.db, ownedProjects.map(({ id }) => id), store.timestamp());
   const units = store.listBusinessUnits(id);
   const profiles = store.listHarnessProfiles();
   const bindings = units.map(unit => portableOperatorBinding(unit, profiles));
@@ -213,6 +215,7 @@ export function exportBusinessSystem(
       metadata: metadata(unit.metadata, clean),
     })),
     projects,
+    ...(professorDevelopment ? { professorDevelopment } : {}),
     records: records.map((record) => ({
       id: record.id, projectId: record.projectId, sourceId: record.sourceId, createdAt: record.createdAt,
       ...recordsFields(record as unknown as Json, clean, "artifact://" + record.id),
@@ -346,6 +349,7 @@ export function importBusinessSystem(store: SqliteStore, document: Json, validat
         });
       }
     }
+    restoreProfessorDevelopmentArchiveSync(store.db, document.professorDevelopment, projectIds);
     for (const { unit, id } of unitRows) {
       const projectId = typeof unit.projectId === "string" ? projectIds.get(unit.projectId) : undefined;
       if ((unit.kind !== "operator" && unit.kind !== "machine") || typeof unit.name !== "string"

@@ -1,0 +1,193 @@
+import type { AsyncStateDatabase, StateDatabase } from "./state-database";
+import { canonicalBytes, digestBytes } from "./legacy/foundation";
+
+export const PROFESSOR_DEVELOPMENT_ARCHIVE_SCHEMA = "mao.professor-development/1" as const;
+
+type Json = Record<string, unknown>;
+type ArchiveRow = { table: string; columns: Record<string, unknown> };
+export type ProfessorDevelopmentArchive = {
+  schema: typeof PROFESSOR_DEVELOPMENT_ARCHIVE_SCHEMA;
+  exportedAt: string;
+  projectIds: string[];
+  rows: ArchiveRow[];
+  requiredCredentialRebinds: string[];
+  digest: string;
+};
+
+const tables = [
+  "professor_agents", "professor_groups", "professor_grants", "professor_prompt_revisions", "professor_runs", "professor_run_events", "professor_messages",
+  "professor_skills", "professor_skill_bindings", "development_work_items", "development_work_item_events", "professor_subscriptions",
+  "development_work_item_claims", "project_repositories", "project_repository_auth", "project_environments", "mao_action_definitions", "mao_action_runs", "mao_action_events", "expert_meetings", "expert_meeting_forks",
+] as const;
+const secretKey = /(secret|token|password|private[_-]?key|authorization|cookie|credential|vault)/i;
+
+function sanitize(value: unknown, rebinds: Set<string>, path = ""): unknown {
+  if (Array.isArray(value)) return value.map((item, index) => sanitize(item, rebinds, `${path}[${index}]`));
+  if (!value || typeof value !== "object") {
+    if (typeof value === "string" && (value.startsWith("vault://") || value.startsWith("secret://"))) {
+      rebinds.add(path || "payload");
+      return "[REDACTED_CREDENTIAL_REF]";
+    }
+    return value;
+  }
+  const result: Json = {};
+  for (const [key, item] of Object.entries(value)) {
+    const child = path ? `${path}.${key}` : key;
+    if (secretKey.test(key)) {
+      rebinds.add(child);
+      result[key] = "[REDACTED_CREDENTIAL]";
+    } else result[key] = sanitize(item, rebinds, child);
+  }
+  return result;
+}
+
+function parsePayload(value: unknown): Json {
+  if (typeof value !== "string") return {};
+  try { const parsed = JSON.parse(value); return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed as Json : {}; }
+  catch { return {}; }
+}
+
+function related(row: Record<string, unknown>, projects: Set<string>): boolean {
+  if (typeof row.project_id === "string") return projects.has(row.project_id);
+  const payload = parsePayload(row.payload);
+  const project = payload.projectId ?? payload.project_id;
+  return typeof project !== "string" || projects.has(project);
+}
+
+/** Captures only Professor/development metadata. Secret-shaped fields become rebind markers. */
+export async function captureProfessorDevelopmentArchive(
+  db: AsyncStateDatabase,
+  projectIds: readonly string[],
+  exportedAt: string,
+): Promise<ProfessorDevelopmentArchive | undefined> {
+  const projects = new Set(projectIds);
+  const rebinds = new Set<string>();
+  const rows: ArchiveRow[] = [];
+  for (const table of tables) {
+    let result: Record<string, unknown>[];
+    try {
+      result = await db.query<Record<string, unknown>>(`SELECT * FROM ${table}`).all();
+    } catch {
+      // Professor/development tables are additive. A backup made before the
+      // migration must remain exportable and simply omit unavailable tables.
+      continue;
+    }
+    for (const raw of result) {
+      if (!related(raw, projects)) continue;
+      const columns: Record<string, unknown> = {};
+      for (const [key, value] of Object.entries(raw)) {
+        if (key === "payload") columns[key] = JSON.stringify(sanitize(parsePayload(value), rebinds, `${table}.${String(raw.id ?? "")}.payload`));
+        else if (secretKey.test(key)) { rebinds.add(`${table}.${String(raw.id ?? "")}.${key}`); columns[key] = null; }
+        else columns[key] = value;
+      }
+      rows.push({ table, columns });
+    }
+  }
+  if (!rows.length) return undefined;
+  const base = { schema: PROFESSOR_DEVELOPMENT_ARCHIVE_SCHEMA, exportedAt, projectIds: [...projectIds].sort(), rows, requiredCredentialRebinds: [...rebinds].sort() };
+  return { ...base, digest: digestBytes(canonicalBytes(base)) };
+}
+
+/** Synchronous counterpart used by the legacy SQLite portability path. */
+export function captureProfessorDevelopmentArchiveSync(
+  db: StateDatabase,
+  projectIds: readonly string[],
+  exportedAt: string,
+): ProfessorDevelopmentArchive | undefined {
+  const projects = new Set(projectIds);
+  const rebinds = new Set<string>();
+  const rows: ArchiveRow[] = [];
+  for (const table of tables) {
+    let result: Record<string, unknown>[];
+    try { result = db.query<Record<string, unknown>>(`SELECT * FROM ${table}`).all(); }
+    catch { continue; }
+    for (const raw of result) {
+      if (!related(raw, projects)) continue;
+      const columns: Record<string, unknown> = {};
+      for (const [key, value] of Object.entries(raw)) {
+        if (key === "payload") columns[key] = JSON.stringify(sanitize(parsePayload(value), rebinds, `${table}.${String(raw.id ?? "")}.payload`));
+        else if (secretKey.test(key)) { rebinds.add(`${table}.${String(raw.id ?? "")}.${key}`); columns[key] = null; }
+        else columns[key] = value;
+      }
+      rows.push({ table, columns });
+    }
+  }
+  if (!rows.length) return undefined;
+  const base = { schema: PROFESSOR_DEVELOPMENT_ARCHIVE_SCHEMA, exportedAt, projectIds: [...projectIds].sort(), rows, requiredCredentialRebinds: [...rebinds].sort() };
+  return { ...base, digest: digestBytes(canonicalBytes(base)) };
+}
+
+function rewrite(value: unknown, ids: ReadonlyMap<string, string>): unknown {
+  if (typeof value === "string") return ids.get(value) ?? value;
+  if (Array.isArray(value)) return value.map(item => rewrite(item, ids));
+  if (!value || typeof value !== "object") return value;
+  return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, rewrite(item, ids)]));
+}
+
+/** Restores metadata rows without secret values. Existing rows remain authoritative. */
+export async function restoreProfessorDevelopmentArchive(
+  db: AsyncStateDatabase,
+  archive: unknown,
+  projectIds: ReadonlyMap<string, string>,
+  now: string,
+): Promise<{ restored: number; requiredCredentialRebinds: string[] }> {
+  if (!archive || typeof archive !== "object" || Array.isArray(archive)) return { restored: 0, requiredCredentialRebinds: [] };
+  const input = archive as Partial<ProfessorDevelopmentArchive>;
+  if (input.schema !== PROFESSOR_DEVELOPMENT_ARCHIVE_SCHEMA || !Array.isArray(input.rows)) throw new Error("invalid Professor development archive");
+  const expected = digestBytes(canonicalBytes({ schema: input.schema, exportedAt: input.exportedAt, projectIds: input.projectIds, rows: input.rows, requiredCredentialRebinds: input.requiredCredentialRebinds }));
+  if (input.digest !== expected) throw new Error("Professor development archive digest mismatch");
+  const allowed = new Set(tables);
+  let restored = 0;
+  for (const row of input.rows) {
+    if (!row || typeof row !== "object" || !allowed.has(row.table as typeof tables[number]) || !row.columns || typeof row.columns !== "object") continue;
+    const columns = { ...(row.columns as Record<string, unknown>) };
+    if (typeof columns.project_id === "string") columns.project_id = projectIds.get(columns.project_id) ?? columns.project_id;
+    if (typeof columns.payload === "string") {
+      const payload = rewrite(parsePayload(columns.payload), projectIds);
+      columns.payload = JSON.stringify(payload);
+    }
+    const names = Object.keys(columns).filter(key => /^[A-Za-z_][A-Za-z0-9_]*$/.test(key));
+    if (!names.length) continue;
+    const placeholders = names.map(() => "?").join(",");
+    const values = names.map(name => columns[name]);
+    const table = row.table;
+    try {
+      await db.query(`INSERT OR IGNORE INTO ${table} (${names.join(",")}) VALUES (${placeholders})`).run(...values);
+      restored += 1;
+    } catch {
+      // Older installations may not have every optional table. The additive
+      // migration normally creates them, but restore remains best-effort per row.
+    }
+  }
+  return { restored, requiredCredentialRebinds: Array.isArray(input.requiredCredentialRebinds) ? input.requiredCredentialRebinds.filter(item => typeof item === "string") : [] };
+}
+
+/** Synchronous counterpart used by the legacy SQLite portability path. */
+export function restoreProfessorDevelopmentArchiveSync(
+  db: StateDatabase,
+  archive: unknown,
+  projectIds: ReadonlyMap<string, string>,
+): { restored: number; requiredCredentialRebinds: string[] } {
+  if (!archive || typeof archive !== "object" || Array.isArray(archive)) return { restored: 0, requiredCredentialRebinds: [] };
+  const input = archive as Partial<ProfessorDevelopmentArchive>;
+  if (input.schema !== PROFESSOR_DEVELOPMENT_ARCHIVE_SCHEMA || !Array.isArray(input.rows)) throw new Error("invalid Professor development archive");
+  const expected = digestBytes(canonicalBytes({ schema: input.schema, exportedAt: input.exportedAt, projectIds: input.projectIds, rows: input.rows, requiredCredentialRebinds: input.requiredCredentialRebinds }));
+  if (input.digest !== expected) throw new Error("Professor development archive digest mismatch");
+  const allowed = new Set(tables);
+  let restored = 0;
+  for (const row of input.rows) {
+    if (!row || typeof row !== "object" || !allowed.has(row.table as typeof tables[number]) || !row.columns || typeof row.columns !== "object") continue;
+    const columns = { ...(row.columns as Record<string, unknown>) };
+    if (typeof columns.project_id === "string") columns.project_id = projectIds.get(columns.project_id) ?? columns.project_id;
+    if (typeof columns.payload === "string") columns.payload = JSON.stringify(rewrite(parsePayload(columns.payload), projectIds));
+    const names = Object.keys(columns).filter(key => /^[A-Za-z_][A-Za-z0-9_]*$/.test(key));
+    if (!names.length) continue;
+    try {
+      db.query(`INSERT OR IGNORE INTO ${row.table} (${names.join(",")}) VALUES (${names.map(() => "?").join(",")})`).run(...names.map(name => columns[name]));
+      restored += 1;
+    } catch {
+      // Optional Professor tables may not exist on an older installation.
+    }
+  }
+  return { restored, requiredCredentialRebinds: Array.isArray(input.requiredCredentialRebinds) ? input.requiredCredentialRebinds.filter(item => typeof item === "string") : [] };
+}

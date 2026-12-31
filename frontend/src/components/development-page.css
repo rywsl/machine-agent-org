@@ -54,6 +54,12 @@
 .development-audit-dot { width: 9px; height: 9px; margin-top: 4px; border: 2px solid var(--border-strong); border-radius: 50%; background: var(--surface-raised); }
 .development-audit-success .development-audit-dot { border-color: #36ae70; }.development-audit-warning .development-audit-dot { border-color: #d09d3b; }.development-audit-danger .development-audit-dot { border-color: #d86363; }
 .development-audit-item > span:last-child { display: grid; gap: 3px; }.development-audit-item small, .development-audit-item time { color: var(--text-secondary); font-size: 11px; }.development-audit-item time { font-variant-numeric: tabular-nums; }
+.development-skill-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.development-skill-card { display: grid; gap: 5px; padding: 12px; border: 1px solid var(--border-default); border-radius: 10px; background: var(--surface-sunken); }
+.development-skill-card span, .development-skill-card small, .development-subscription-row small { color: var(--text-secondary); font-size: 11px; }
+.development-subscription-list { display: grid; gap: 8px; }
+.development-subscription-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 10px; padding: 11px 12px; border: 1px solid var(--border-default); border-radius: 10px; background: var(--surface-sunken); }
+.development-subscription-row small { grid-column: 1 / -1; }
 .development-first-run { display: grid; gap: 7px; margin-top: 14px; padding: 24px; border: 1px dashed var(--border-strong); border-radius: 14px; color: var(--text-secondary); text-align: center; }.development-first-run strong { color: var(--text-primary); }
 @media (max-width: 900px) { .development-stat-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }.development-overview-grid { grid-template-columns: 1fr; } }
 @media (max-width: 560px) { .development-heading { display: grid; }.development-heading-meta { padding-top: 0; }.development-stat-grid, .development-repository-grid, .development-environment-grid { grid-template-columns: 1fr; }.development-tabs button { padding-inline: 9px; font-size: 12px; } }

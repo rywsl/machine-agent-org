@@ -68,6 +68,8 @@ export type DevelopmentAuditEvent = {
   at?: string;
   tone?: "neutral" | "success" | "warning" | "danger";
 };
+export type DevelopmentSkillSummary = { id: string; name: string; scope: string; status: string; source?: string; version?: string };
+export type DevelopmentSubscriptionSummary = { id: string; professorId?: string; groupId?: string; status: string; labels?: string[]; event?: string };
 
 export type DevelopmentPageData = {
   projectName: string;
@@ -80,6 +82,8 @@ export type DevelopmentPageData = {
   actions?: DevelopmentActionSummary[];
   meetings?: DevelopmentMeetingSummary[];
   audit?: DevelopmentAuditEvent[];
+  skills?: DevelopmentSkillSummary[];
+  subscriptions?: DevelopmentSubscriptionSummary[];
 };
 
 export type DevelopmentPageProps = {
@@ -93,7 +97,7 @@ export type DevelopmentPageProps = {
   onOpenMeeting?: (meeting: DevelopmentMeetingSummary) => void;
 };
 
-type Section = "overview" | "work-items" | "repositories" | "environments" | "professors" | "actions" | "meetings" | "audit";
+type Section = "overview" | "work-items" | "repositories" | "environments" | "professors" | "skills" | "subscriptions" | "actions" | "meetings" | "audit";
 
 const workItemTypeLabel: Record<DevelopmentWorkItemSummary["type"], string> = {
   epic: "Epic",
@@ -141,11 +145,15 @@ export function DevelopmentPage({
   const actions = data.actions ?? [];
   const meetings = data.meetings ?? [];
   const audit = data.audit ?? [];
+  const skills = data.skills ?? [];
+  const subscriptions = data.subscriptions ?? [];
   const sectionCounts = useMemo(() => ({
     "work-items": workItems.length,
     repositories: repositories.length,
     environments: environments.length,
     professors: professors.length,
+    skills: skills.length,
+    subscriptions: subscriptions.length,
     actions: actions.length,
     meetings: meetings.length,
     audit: audit.length,
@@ -156,11 +164,13 @@ export function DevelopmentPage({
     repositories: "代码仓库",
     environments: "环境",
     professors: "Professor",
+    skills: "Skills",
+    subscriptions: "订阅",
     actions: "MAO Action",
     meetings: "专家会议",
     audit: "审计记录",
   };
-  const tabs: Section[] = ["overview", "work-items", "repositories", "environments", "professors", "actions", "meetings", "audit"];
+  const tabs: Section[] = ["overview", "work-items", "repositories", "environments", "professors", "skills", "subscriptions", "actions", "meetings", "audit"];
 
   const empty = local("暂无记录");
   const renderWorkItems = (limit?: number) => {
@@ -214,6 +224,8 @@ export function DevelopmentPage({
     if (!items.length) return <EmptyBlock>{local("暂无审计记录")}</EmptyBlock>;
     return <ol className="development-audit-list">{items.map(event => <li key={event.id} className={`development-audit-item development-audit-${event.tone || "neutral"}`}><span className="development-audit-dot"/><span><strong>{event.label}</strong><small>{event.detail}</small>{event.at && <time>{event.at}</time>}</span></li>)}</ol>;
   };
+  const renderSkills = () => skills.length ? <div className="development-skill-grid">{skills.map(skill => <article className="development-skill-card" key={skill.id}><strong>{skill.name}</strong><span>{skill.scope} · {skill.status}</span>{skill.version && <small>{skill.version}</small>}</article>)}</div> : <EmptyBlock>{local("当前项目还没有 Skill")}</EmptyBlock>;
+  const renderSubscriptions = () => subscriptions.length ? <div className="development-subscription-list">{subscriptions.map(subscription => <article className="development-subscription-row" key={subscription.id}><strong>{subscription.professorId || subscription.groupId || subscription.id}</strong><StatusBadge status={subscription.status}/><small>{subscription.event || subscription.labels?.join(" · ") || local("项目订阅")}</small></article>)}</div> : <EmptyBlock>{local("当前项目还没有 Professor 订阅")}</EmptyBlock>;
 
   return <section className="page development-page" aria-label={local("项目开发") } data-read-only={readOnly || undefined}>
     <header className="development-heading">
@@ -232,6 +244,8 @@ export function DevelopmentPage({
         <section className="development-panel"><SectionHeader title={local("代码仓库") } count={repositories.length} onView={() => setSection("repositories")}/>{renderRepositories(4)}</section>
         <section className="development-panel"><SectionHeader title={local("环境") } count={environments.length} onView={() => setSection("environments")}/>{renderEnvironments()}</section>
         <section className="development-panel"><SectionHeader title={local("Professor") } count={professors.length} onView={() => setSection("professors")}/>{renderProfessors(4)}</section>
+        <section className="development-panel"><SectionHeader title={local("Skills") } count={skills.length} onView={() => setSection("skills")}/>{renderSkills()}</section>
+        <section className="development-panel"><SectionHeader title={local("订阅") } count={subscriptions.length} onView={() => setSection("subscriptions")}/>{renderSubscriptions()}</section>
         <section className="development-panel"><SectionHeader title={local("MAO Action") } count={actions.length} onView={() => setSection("actions")}/>{renderActions(4)}</section>
         <section className="development-panel"><SectionHeader title={local("专家会议") } count={meetings.length} onView={() => setSection("meetings")}/>{renderMeetings(4)}</section>
       </div>
@@ -241,10 +255,12 @@ export function DevelopmentPage({
     {section === "repositories" && <section className="development-panel development-single-panel"><SectionHeader title={local("代码仓库") } count={repositories.length}/>{renderRepositories()}</section>}
     {section === "environments" && <section className="development-panel development-single-panel"><SectionHeader title={local("环境") } count={environments.length}/>{renderEnvironments()}</section>}
     {section === "professors" && <section className="development-panel development-single-panel"><SectionHeader title={local("Professor") } count={professors.length}/>{renderProfessors()}</section>}
+    {section === "skills" && <section className="development-panel development-single-panel"><SectionHeader title={local("Skills") } count={skills.length}/>{renderSkills()}</section>}
+    {section === "subscriptions" && <section className="development-panel development-single-panel"><SectionHeader title={local("订阅") } count={subscriptions.length}/>{renderSubscriptions()}</section>}
     {section === "actions" && <section className="development-panel development-single-panel"><SectionHeader title={local("MAO Action") } count={actions.length}/>{renderActions()}</section>}
     {section === "meetings" && <section className="development-panel development-single-panel"><SectionHeader title={local("专家会议") } count={meetings.length}/>{renderMeetings()}</section>}
     {section === "audit" && <section className="development-panel development-single-panel"><SectionHeader title={local("审计记录") } count={audit.length}/>{renderAudit()}</section>}
-    {!workItems.length && !repositories.length && !environments.length && !professors.length && !actions.length && !meetings.length && !audit.length && <div className="development-first-run" role="status"><strong>{local("项目开发视图已准备就绪")}</strong><span>{empty} · {local("连接项目数据后，这里会显示工作项、仓库、环境和 Agent 活动")}</span></div>}
+    {!workItems.length && !repositories.length && !environments.length && !professors.length && !skills.length && !subscriptions.length && !actions.length && !meetings.length && !audit.length && <div className="development-first-run" role="status"><strong>{local("项目开发视图已准备就绪")}</strong><span>{empty} · {local("连接项目数据后，这里会显示工作项、仓库、环境和 Agent 活动")}</span></div>}
   </section>;
 }
 

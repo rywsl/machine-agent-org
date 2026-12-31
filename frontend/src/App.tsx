@@ -202,19 +202,33 @@ function normalizeDevelopmentPage(payload: Record<string, unknown>, projectId: s
     : payload;
   const list = (key: string, alternate: string) => {
     const value = payload[key] ?? payload[alternate];
-    return Array.isArray(value) ? value : [];
+    return Array.isArray(value) ? value.map(item => {
+      if (!item || typeof item !== "object" || Array.isArray(item)) return item;
+      const row = item as Record<string, unknown>;
+      const nested = row.payload && typeof row.payload === "object" && !Array.isArray(row.payload) ? row.payload as Record<string, unknown> : {};
+      return { ...nested, ...row, ...(row.id ? { id: row.id } : {}) };
+    }) : [];
   };
+  const workItems = list("workItems", "work_items").map((item: any) => ({ ...item, title: String(item.title ?? item.name ?? item.id), type: item.type ?? item.itemType ?? "task" }));
+  const repositories = list("repositories", "project_repositories").map((item: any) => ({ ...item, name: String(item.name ?? item.repository ?? item.id), verification: item.verification ?? item.verificationStatus ?? item.status ?? "unverified" }));
+  const environments = list("environments", "project_environments").map((item: any) => ({ ...item, kind: item.kind ?? item.environmentKind ?? "development", tag: item.tag ?? item.tagName ?? "", status: item.status ?? "declared" }));
+  const professors = list("professors", "professor_agents").map((item: any) => ({ ...item, name: String(item.name ?? item.id), kind: item.kind ?? item.role ?? "specialist", status: item.status ?? "active" }));
+  const actionRows = list("actionRuns", "action_runs").length ? list("actionRuns", "action_runs") : list("actions", "mao_action_definitions");
+  const actions = actionRows.map((item: any) => ({ ...item, name: String(item.name ?? item.definitionId ?? item.id), environment: item.environment ?? item.environmentKind ?? "development", status: item.status ?? "queued" }));
+  const meetings = list("meetings", "expert_meetings").map((item: any) => ({ ...item, topic: String(item.topic ?? item.title ?? item.id), proposer: String(item.proposer ?? item.proposerId ?? "Professor"), participants: Number(item.participants ?? item.participantCount ?? 0), status: item.status ?? "draft" }));
   return {
     projectName: String(payload.projectName ?? payload.project_name ?? project.name ?? project.title ?? projectId),
     projectDescription: typeof (payload.projectDescription ?? payload.project_description ?? project.description) === "string"
       ? String(payload.projectDescription ?? payload.project_description ?? project.description) : undefined,
     stage: typeof payload.stage === "string" ? payload.stage : undefined,
-    workItems: list("workItems", "work_items") as DevelopmentPageData["workItems"],
-    repositories: list("repositories", "project_repositories") as DevelopmentPageData["repositories"],
-    environments: list("environments", "project_environments") as DevelopmentPageData["environments"],
-    professors: list("professors", "professor_agents") as DevelopmentPageData["professors"],
-    actions: list("actions", "action_runs") as DevelopmentPageData["actions"],
-    meetings: list("meetings", "expert_meetings") as DevelopmentPageData["meetings"],
+    workItems: workItems as DevelopmentPageData["workItems"],
+    repositories: repositories as DevelopmentPageData["repositories"],
+    environments: environments as DevelopmentPageData["environments"],
+    professors: professors as DevelopmentPageData["professors"],
+    skills: list("skills", "professor_skills") as DevelopmentPageData["skills"],
+    subscriptions: list("subscriptions", "professor_subscriptions") as DevelopmentPageData["subscriptions"],
+    actions: actions as DevelopmentPageData["actions"],
+    meetings: meetings as DevelopmentPageData["meetings"],
     audit: list("audit", "audit_events") as DevelopmentPageData["audit"],
   };
 }

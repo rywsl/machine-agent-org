@@ -18,7 +18,7 @@ import type { AuthoredMachineRuntime } from "./authored-machine";
 import { machineWorkspaceTarget, type MachineDevelopment } from "./machine-development";
 import { openOperatorMailbox, operatorMailboxEnv, operatorMailboxTarget, platformContractEnv, platformContractTarget, writePlatformContract, type OperatorMailbox } from "./platform-contract";
 import { createOperatorTools } from "./operator-tools";
-import { type OperatorSkills } from "./operator-skills";
+import { managedScriptFromMetadata, type OperatorSkills } from "./operator-skills";
 import { FactoryError } from "./legacy/errors";
 import { operatorStartupPermission } from "./harness-sandbox";
 import type { AcpSpawn } from "./acp";
@@ -1172,6 +1172,11 @@ export class AsyncOperatorCoordinator {
     try { await this.options.ensureRuntime?.(); }
     catch { throw new Error("operator-script-runtime-unavailable"); }
     const { runId, id: unitRunId } = claimed;
+    // A script execution keeps one stable request identity across worker
+    // recovery and any later maintenance handoff. Machine adapters use this
+    // value for idempotency and reconciliation instead of deriving a new id
+    // from each process invocation.
+    const scriptRequestId = `operator-script:${runId}:${unitRunId}:${claimed.attempt}`;
     const { projectId, businessSystemId, id: unitId } = unit;
     const project = projectId ? await store.getProject(projectId) : undefined;
     if (projectId && project?.businessSystemId !== businessSystemId) throw new Error("operator-project-unavailable");
@@ -1188,6 +1193,7 @@ export class AsyncOperatorCoordinator {
     let mailbox: OperatorMailbox | undefined;
     let inside: InsideSession | undefined;
     let machineWorkspace: string | undefined;
+    const machineOutputs = new Set(claimed.outputs);
     const tools = createOperatorTools({
       clock: store.clock, ...this.options.chrome, container: !local, managedImage: !local,
       outputDirectory: () => undefined, verify: verifyOwnership,
@@ -1213,7 +1219,6 @@ export class AsyncOperatorCoordinator {
         machineWorkspace = mkdtempSync(join(tmpdir(), "mao-machine-workspace-"));
         if (!local) chmodSync(machineWorkspace, 0o777);
       }
-      const machineOutputs = new Set(claimed.outputs);
       const taskContext: OperatorTaskContext = { files: mounted?.files, script:true };
       const assignment = await operatorDispatchTask(this.options.authoredMachines, store, unit, claimed, taskContext);
       inside = taskContext.inside = await prepareInside({ applications:this.options.applications, clusterResolver:this.options.clusterCapabilityResolver, synchronous:false, root:this.options.factoryRoot,store,operator:unit,
@@ -1249,7 +1254,8 @@ export class AsyncOperatorCoordinator {
       const permissionFeedback = await store.getOperatorPermissionFeedback(unitRunId);
       const questionAnswers = await store.getOperatorQuestionAnswers(claimed.id, claimed.attempt);
       const input = {
-        version: 1, runId, unit: { id: unitId, name: unit.name, projectId, businessSystemId },
+        version: 1, runId, requestId: scriptRequestId,
+        unit: { id: unitId, name: unit.name, projectId, businessSystemId },
         ...(project ? { project: { id: project.id, name: project.name, requirements: effectiveOperatorRequirements(project.metadata.requirements, revision),
           sources: prepared?.facts ?? projectSourceFacts({ ...project, sources }, false) } } : { requirements: unit.metadata.requirements }),
         productionTask: { ...assignment, ...(inside && {capabilities:inside.summary()}) },
@@ -1266,6 +1272,7 @@ export class AsyncOperatorCoordinator {
       await verifyOwnership();
       const output = await runOperatorScript(provider, script.source, input, {
         MAO_OPERATOR_MODE: "script", MAO_BUSINESS_SYSTEM_ID: businessSystemId,
+        MAO_SCRIPT_REQUEST_ID: scriptRequestId,
         MAO_SCRIPT_INPUT_FILE: operatorScriptInputPath,
         [operatorMailboxEnv]: local ? mailbox.root : operatorMailboxTarget, [platformContractEnv]: local ? contractRoot : platformContractTarget,
         ...(projectId ? { MAO_PROJECT_ID: projectId } : {}),
@@ -1297,6 +1304,45 @@ export class AsyncOperatorCoordinator {
       }
       await verifyOwnership();
       await store.completeUnitRun(unitRunId, "completed", [...machineOutputs], undefined, claimId);
+    } catch (error) {
+      // Feed script failures into the existing durable Operator fault
+      // lifecycle. The coordinator will create one deduplicated Foreman
+      // signal and preserve the attempt for repair or reconciliation.
+      if (!signal.aborted) {
+        const reason = error instanceof Error ? error.message : "operator-script-execution-failed";
+        await store.appendEvent("operator.script.failed", {
+          runId, unitRunId, unitId, businessSystemId, projectId,
+          attempt: claimed.attempt, requestId: scriptRequestId,
+          reason: reason.slice(0, 512), source: "script",
+        });
+        // A managed script may already have a durable OperatorProgram state
+        // from a prior run. Give the existing author-repair path first claim
+        // over that state before creating a new external wait.
+        const skills = this.options.skills;
+        const managed = managedScriptFromMetadata(unit.metadata);
+        if (skills && managed) {
+          const scope = { runId, unitRunId, attempt: claimed.attempt, unitId, businessSystemId };
+          const program = new OperatorProgram({
+            scope, claim: { session: claimId }, skills, db: store.db,
+            now: () => store.clock.now(), verify: verifyOwnership,
+            event: (type, data) => store.appendEvent(type, data), redact: value => value,
+          });
+          await program.restore().catch(() => undefined);
+          const job = program.authorJob(signal);
+          if (job && await dispatchAuthorRepair(this.options, job) === "waiting") {
+            await store.completeUnitRun(unitRunId, "waiting_resources", [...machineOutputs], "waiting-script-repair", claimId);
+            return;
+          }
+        }
+        await this.reportSignal(unit, claimed, {
+          kind: "blocked", severity: "blocking", reason: "script_failed",
+          summary: "脚本执行失败，等待维护 Agent 修复",
+          detail: reason.slice(0, 512), requestId: scriptRequestId,
+          refs: [`script-request:${scriptRequestId}`], requiresAction: true,
+        }, "script", claimId, machineOutputs);
+        return;
+      }
+      throw error;
     } finally {
       signal.removeEventListener("abort", stop);
       tools.close();

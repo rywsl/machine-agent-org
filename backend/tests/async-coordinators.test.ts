@@ -34,19 +34,23 @@ function deferred() {
   return { promise, resolve };
 }
 
-test("an async script Operator runs the pinned source after recovery and the current source after explicit retry", async () => {
+test("an async script Operator preserves its request identity and queues maintenance after failure", async () => {
   const clock = new FakeClock();
   const store = await AsyncBusinessStore.open(AsyncProviderStateDatabase.from(new BunSqliteStateProvider({ dsn: "sqlite://:memory:" })), { clock });
   const sources: string[] = [];
+  const requestIds: string[] = [];
+  const inputs: Array<Record<string, unknown>> = [];
   const exits: number[] = [];
   const open = async (spec: SandboxSpec) => {
     expect(spec.network).toBe("none");
     expect(spec.env).not.toHaveProperty("OPENAI_API_KEY");
     expect(spec.env).toHaveProperty("MAO_SCRIPT_INPUT_FILE", "/mao/operator-script/input.json");
+    requestIds.push(spec.env.MAO_SCRIPT_REQUEST_ID!);
     const runner = spec.mounts.find(({ target }) => target === "/mao/operator-script")!;
     expect(runner.readonly).toBe(true);
     const source = readFileSync(join(runner.source, "operator.mjs"), "utf8");
     sources.push(source);
+    inputs.push(JSON.parse(readFileSync(join(runner.source, "input.json"), "utf8")) as Record<string, unknown>);
     return {
       name: spec.name,
       async exec(argv: string[], options: { stdout: string }) {
@@ -80,12 +84,12 @@ test("an async script Operator runs the pinned source after recovery and the cur
     exits.push(17);
     await Promise.all([first.dispatch(run.id), second.dispatch(run.id)]);
     expect(sources).toEqual(["oldSource"]);
-    expect(await store.listUnitRuns(run.id)).toMatchObject([{ attempt: 1, status: "failed", error: "operator-script-execution-failed", outputs: [] }]);
-    expect(await store.retryBusinessRun(run.id)).toBeDefined();
-    await first.dispatch(run.id);
-    expect(sources).toEqual(["oldSource", "newSource"]);
-    expect(await store.listUnitRuns(run.id)).toMatchObject([{ attempt: 2, status: "completed", outputs: [] }]);
-    expect((await store.getBusinessRun(run.id))?.status).toBe("completed");
+    expect(requestIds).toEqual([`operator-script:${run.id}:${initial.id}:1`]);
+    expect(inputs[0]).toMatchObject({ requestId: `operator-script:${run.id}:${initial.id}:1` });
+    expect(await store.listUnitRuns(run.id)).toMatchObject([{ attempt: 1, status: "waiting_resources", error: "operator-execution-fault", outputs: [] }]);
+    expect(sources).toEqual(["oldSource"]);
+    expect(await store.db.query("SELECT 1 FROM operator_foreman_signals WHERE unit_run_id=?").get(initial.id)).toBeDefined();
+    expect((await store.getBusinessRun(run.id))?.status).toBe("running");
   } finally {
     await Promise.all([first.close(), second.close()]);
     await store.close();

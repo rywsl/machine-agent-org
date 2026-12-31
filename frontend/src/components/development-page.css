@@ -5,6 +5,8 @@
 .development-eyebrow { color: var(--accent-primary) !important; font-size: 12px; letter-spacing: .08em; text-transform: uppercase; }
 .development-heading-meta { display: flex; align-items: center; gap: 10px; padding-top: 8px; }
 .development-readonly-note { color: var(--text-secondary); font-size: 12px; }
+.development-notice { margin: -8px 0 16px; padding: 10px 12px; border: 1px solid var(--border-default); border-radius: 10px; color: var(--text-secondary); background: var(--surface-sunken); font-size: 12px; }
+.development-notice-warning { border-color: color-mix(in srgb, #d09d3b 55%, var(--border-default)); color: #986215; background: color-mix(in srgb, #e3ad42 12%, transparent); }
 .development-tabs { display: flex; gap: 4px; overflow: auto; padding: 5px; margin-bottom: 18px; border: 1px solid var(--border-default); border-radius: 12px; background: color-mix(in srgb, var(--surface-raised) 85%, transparent); }
 .development-tabs button { display: inline-flex; align-items: center; gap: 7px; flex: none; border: 0; border-radius: 8px; padding: 9px 12px; color: var(--text-secondary); background: transparent; cursor: pointer; font: inherit; }
 .development-tabs button:hover, .development-tabs button.active { color: var(--text-primary); background: var(--surface-hover); }

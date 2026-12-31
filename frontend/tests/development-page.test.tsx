@@ -38,3 +38,16 @@ test("application exposes the development navigation and project projection endp
   expect(app).toContain('<DevelopmentPage');
   expect(api).toContain("/api/v1/development/projects/");
 });
+
+test("development page exposes professor governance, proof and blocker surfaces", () => {
+  const html = renderToStaticMarkup(<DevelopmentPage data={{
+    projectName: "Example",
+    stage: "offline",
+    groups: [{ id: "g1", name: "Architecture", memberCount: 2 }],
+    prompts: [{ id: "p1", scope: "group", revision: 3, digest: "sha256:p" }],
+    promotionProofs: [{ id: "proof-1", skill: "deploy", decision: "approved", receiptId: "receipt-1" }],
+    blockers: [{ id: "b1", kind: "resource_required", status: "pending", summary: "扫码支付" }],
+    rebindTasks: [{ id: "r1", kind: "git", status: "pending", summary: "重新绑定 Git" }],
+  }} readOnly />);
+  for (const text of ["Professor 组", "提示词", "晋升证明", "阻塞与待处理", "扫码支付", "重新绑定 Git", "离线或不可用", "生产配置和生产数据仅可查看"]) expect(html).toContain(text);
+});

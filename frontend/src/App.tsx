@@ -216,6 +216,11 @@ function normalizeDevelopmentPage(payload: Record<string, unknown>, projectId: s
   const actionRows = list("actionRuns", "action_runs").length ? list("actionRuns", "action_runs") : list("actions", "mao_action_definitions");
   const actions = actionRows.map((item: any) => ({ ...item, name: String(item.name ?? item.definitionId ?? item.id), environment: item.environment ?? item.environmentKind ?? "development", status: item.status ?? "queued" }));
   const meetings = list("meetings", "expert_meetings").map((item: any) => ({ ...item, topic: String(item.topic ?? item.title ?? item.id), proposer: String(item.proposer ?? item.proposerId ?? "Professor"), participants: Number(item.participants ?? item.participantCount ?? 0), status: item.status ?? "draft" }));
+  const groups = list("groups", "professor_groups").map((item: any) => ({ ...item, name: String(item.name ?? item.title ?? item.id), memberCount: Number(item.memberCount ?? item.members?.length ?? 0), status: item.status ?? "active" }));
+  const prompts = list("prompts", "professor_prompt_revisions").map((item: any) => ({ ...item, scope: String(item.scope ?? "global"), revision: Number(item.revision ?? 0), status: item.status ?? "active" }));
+  const promotionProofs = list("promotionProofs", "operator_skill_promotion_proofs").map((item: any) => ({ ...item, skill: item.skill ?? item.skillId, decision: String(item.decision ?? item.status ?? "pending"), revision: item.revision ?? item.boundaryRevision, receiptId: item.receiptId ?? item.decisionReceiptId }));
+  const blockers = list("blockers", "human_action_blockers").map((item: any) => ({ ...item, kind: String(item.kind ?? item.type ?? "resource_required"), summary: String(item.summary ?? item.message ?? item.id), status: item.status ?? "pending" }));
+  const rebindTasks = list("rebindTasks", "credential_rebind_tasks").map((item: any) => ({ ...item, kind: String(item.kind ?? item.provider ?? "credential"), summary: String(item.summary ?? item.message ?? item.id), status: item.status ?? "pending" }));
   return {
     projectName: String(payload.projectName ?? payload.project_name ?? project.name ?? project.title ?? projectId),
     projectDescription: typeof (payload.projectDescription ?? payload.project_description ?? project.description) === "string"
@@ -225,10 +230,15 @@ function normalizeDevelopmentPage(payload: Record<string, unknown>, projectId: s
     repositories: repositories as DevelopmentPageData["repositories"],
     environments: environments as DevelopmentPageData["environments"],
     professors: professors as DevelopmentPageData["professors"],
+    groups: groups as DevelopmentPageData["groups"],
+    prompts: prompts as DevelopmentPageData["prompts"],
     skills: list("skills", "professor_skills") as DevelopmentPageData["skills"],
     subscriptions: list("subscriptions", "professor_subscriptions") as DevelopmentPageData["subscriptions"],
     actions: actions as DevelopmentPageData["actions"],
     meetings: meetings as DevelopmentPageData["meetings"],
+    promotionProofs: promotionProofs as DevelopmentPageData["promotionProofs"],
+    blockers: blockers as DevelopmentPageData["blockers"],
+    rebindTasks: rebindTasks as DevelopmentPageData["rebindTasks"],
     audit: list("audit", "audit_events") as DevelopmentPageData["audit"],
   };
 }

@@ -1,6 +1,6 @@
 import type { AsyncStateDatabase, StateDatabase } from "./state-database";
 
-/** Additive persistence schema for the Professor and development orchestration domains. */
+/** Additive persistence schema for Professor and development orchestration. */
 export const professorDevelopmentSchema = `
   CREATE TABLE IF NOT EXISTS professor_agents (id TEXT PRIMARY KEY, scope TEXT NOT NULL, project_id TEXT, status TEXT NOT NULL, revision INTEGER NOT NULL DEFAULT 1, payload TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS professor_groups (id TEXT PRIMARY KEY, scope TEXT NOT NULL, project_id TEXT, status TEXT NOT NULL, revision INTEGER NOT NULL DEFAULT 1, payload TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
@@ -29,60 +29,116 @@ export const professorDevelopmentSchema = `
   CREATE INDEX IF NOT EXISTS expert_meetings_work_item ON expert_meetings(work_item_id, status);
 `;
 
-type Row = { id: string; payload: string; revision?: number; status?: string; created_at?: string; updated_at?: string; [key: string]: unknown };
+type Row = { id?: string; payload: string; revision?: number; status?: string; created_at?: string; updated_at?: string; [key: string]: unknown };
 const encode = (value: unknown) => JSON.stringify(value ?? {});
 const decode = <T>(value: string): T => JSON.parse(value) as T;
 const now = () => new Date().toISOString();
-const tables = new Set([
-  "professor_agents", "professor_groups", "professor_grants", "professor_prompt_revisions", "professor_runs", "professor_messages",
-  "professor_skills", "professor_skill_bindings", "development_work_items", "development_work_item_events", "professor_subscriptions",
-  "development_work_item_claims", "project_repositories", "project_environments", "mao_action_definitions", "mao_action_runs",
-  "expert_meetings", "expert_meeting_forks",
-]);
-function tableName(table: string) { if (!tables.has(table)) throw new Error("PROFESSOR_DEVELOPMENT_TABLE_INVALID"); return table; }
+
+const tableConfigs = {
+  professor_agents: { columns: ["id", "scope", "project_id", "status", "revision", "payload", "created_at", "updated_at"], keys: ["id"], sort: "updated_at" },
+  professor_groups: { columns: ["id", "scope", "project_id", "status", "revision", "payload", "created_at", "updated_at"], keys: ["id"], sort: "updated_at" },
+  professor_grants: { columns: ["id", "professor_id", "revision", "payload", "created_at", "updated_at"], keys: ["id"], sort: "updated_at" },
+  professor_prompt_revisions: { columns: ["id", "scope", "scope_id", "revision", "digest", "payload", "created_at", "updated_at"], keys: ["id"], sort: "updated_at" },
+  professor_runs: { columns: ["id", "professor_id", "status", "revision", "payload", "created_at", "updated_at"], keys: ["id"], sort: "updated_at" },
+  professor_messages: { columns: ["id", "sender_id", "recipient_id", "status", "payload", "created_at", "updated_at"], keys: ["id"], sort: "updated_at" },
+  professor_skills: { columns: ["id", "scope", "owner_id", "status", "revision", "payload", "created_at", "updated_at"], keys: ["id"], sort: "updated_at" },
+  professor_skill_bindings: { columns: ["professor_id", "skill_id", "status", "revision", "payload", "created_at", "updated_at"], keys: ["professor_id", "skill_id"], sort: "updated_at" },
+  development_work_items: { columns: ["id", "project_id", "parent_id", "item_type", "status", "revision", "payload", "created_at", "updated_at"], keys: ["id"], sort: "updated_at" },
+  development_work_item_events: { columns: ["id", "work_item_id", "event_type", "revision", "payload", "created_at"], keys: ["id"], sort: "created_at" },
+  professor_subscriptions: { columns: ["id", "professor_id", "group_id", "project_id", "status", "revision", "payload", "created_at", "updated_at"], keys: ["id"], sort: "updated_at" },
+  development_work_item_claims: { columns: ["id", "work_item_id", "subscription_id", "claim_key", "status", "lease_until", "payload", "created_at", "updated_at"], keys: ["id"], sort: "updated_at" },
+  project_repositories: { columns: ["id", "project_id", "provider", "purpose", "status", "revision", "payload", "created_at", "updated_at"], keys: ["id"], sort: "updated_at" },
+  project_environments: { columns: ["id", "project_id", "environment_kind", "status", "revision", "payload", "created_at", "updated_at"], keys: ["id"], sort: "updated_at" },
+  mao_action_definitions: { columns: ["id", "project_id", "environment_kind", "status", "revision", "payload", "created_at", "updated_at"], keys: ["id"], sort: "updated_at" },
+  mao_action_runs: { columns: ["id", "definition_id", "project_id", "environment_kind", "status", "revision", "payload", "created_at", "updated_at"], keys: ["id"], sort: "updated_at" },
+  expert_meetings: { columns: ["id", "project_id", "work_item_id", "status", "revision", "payload", "created_at", "updated_at"], keys: ["id"], sort: "updated_at" },
+  expert_meeting_forks: { columns: ["id", "meeting_id", "professor_id", "fork_digest", "payload", "created_at"], keys: ["id"], sort: "created_at" },
+} as const;
+type TableName = keyof typeof tableConfigs;
+const tableName = (table: string): TableName => {
+  if (!(table in tableConfigs)) throw new Error("PROFESSOR_DEVELOPMENT_TABLE_INVALID");
+  return table as TableName;
+};
 
 export type PersistedEntity = { id: string; status?: string; revision?: number; payload: Record<string, unknown>; createdAt?: string; updatedAt?: string };
+function isPromiseLike(value: unknown): value is PromiseLike<unknown> {
+  return !!value && (typeof value === "object" || typeof value === "function") && typeof (value as { then?: unknown }).then === "function";
+}
 
 export class ProfessorDevelopmentRepository {
   constructor(private readonly db: StateDatabase | AsyncStateDatabase) {}
-  private asyncOrValue<T>(value: T | Promise<T>): Promise<T> { return value instanceof Promise ? value : value; }
+  /** Explicitly supports both legacy sync providers and Promise-only providers. */
+  private async resolve<T>(value: T | Promise<T>): Promise<T> {
+    return isPromiseLike(value) ? await value : value;
+  }
+  private rowValues(table: TableName, input: PersistedEntity, extra: Record<string, unknown>) {
+    const at = input.updatedAt ?? now();
+    const created = input.createdAt ?? at;
+    const row: Record<string, unknown> = {
+      id: input.id,
+      status: input.status ?? "active",
+      revision: input.revision ?? 1,
+      payload: encode(input.payload),
+      created_at: created,
+      updated_at: at,
+      ...extra,
+    };
+    const config = tableConfigs[table];
+    const missing = config.columns.filter(column => row[column] === undefined && !["status", "revision", "updated_at"].includes(column));
+    if (missing.length) throw new Error(`PROFESSOR_DEVELOPMENT_FIELD_REQUIRED:${table}:${missing.join(",")}`);
+    return { config, row };
+  }
   async save(table: string, input: PersistedEntity, extra: Record<string, unknown> = {}): Promise<PersistedEntity> {
-    const name = tableName(table); const at = input.updatedAt ?? now(); const created = input.createdAt ?? at;
-    const row = { id: input.id, status: input.status ?? "active", revision: input.revision ?? 1, payload: encode(input.payload), created_at: created, updated_at: at, ...extra };
-    const columns = Object.keys(row); const values = columns.map(key => row[key as keyof typeof row]);
+    const name = tableName(table); const { config, row } = this.rowValues(name, input, extra);
+    const columns = config.columns;
     const placeholders = columns.map(() => "?").join(",");
-    const updates = columns.filter(key => key !== "id" && key !== "created_at").map(key => `${key}=excluded.${key}`).join(",");
-    const sql = `INSERT INTO ${name} (${columns.join(",")}) VALUES (${placeholders}) ON CONFLICT(id) DO UPDATE SET ${updates}`;
-    await this.asyncOrValue(this.db.query(sql).run(...values) as any);
+    const updates = columns.filter(column => !config.keys.includes(column) && column !== "created_at").map(column => `${column}=excluded.${column}`).join(",");
+    const conflict = config.keys.join(",");
+    const sql = `INSERT INTO ${name} (${columns.join(",")}) VALUES (${placeholders}) ON CONFLICT(${conflict}) DO UPDATE SET ${updates}`;
+    await this.resolve(this.db.query(sql).run(...columns.map(column => row[column])) as any);
     return input;
   }
+  private mapRow<T extends Record<string, unknown>>(row: Row): PersistedEntity & T {
+    return { id: row.id ?? "", status: row.status, revision: row.revision, payload: decode<T>(row.payload), createdAt: row.created_at, updatedAt: row.updated_at } as PersistedEntity & T;
+  }
   async get<T extends Record<string, unknown> = Record<string, unknown>>(table: string, id: string): Promise<(PersistedEntity & T) | undefined> {
-    const name = tableName(table); const row = await this.asyncOrValue(this.db.query<Row>(`SELECT * FROM ${name} WHERE id=?`).get(id) as any);
-    if (!row) return undefined;
-    return { id: row.id, status: row.status, revision: row.revision, payload: decode<T>(row.payload), createdAt: row.created_at, updatedAt: row.updated_at } as PersistedEntity & T;
+    const name = tableName(table); const config = tableConfigs[name];
+    if (config.keys.length !== 1) throw new Error(`PROFESSOR_DEVELOPMENT_COMPOSITE_KEY_REQUIRED:${name}`);
+    const row = await this.resolve(this.db.query<Row>(`SELECT * FROM ${name} WHERE ${config.keys[0]}=?`).get(id) as any);
+    return row ? this.mapRow<T>(row) : undefined;
   }
   async list<T extends Record<string, unknown> = Record<string, unknown>>(table: string, where = "1=1", params: readonly unknown[] = []): Promise<Array<PersistedEntity & T>> {
-    const name = tableName(table); const rows = await this.asyncOrValue(this.db.query<Row>(`SELECT * FROM ${name} WHERE ${where} ORDER BY updated_at DESC,id DESC`).all(...params) as any);
-    return rows.map(row => ({ id: row.id, status: row.status, revision: row.revision, payload: decode<T>(row.payload), createdAt: row.created_at, updatedAt: row.updated_at })) as Array<PersistedEntity & T>;
+    const name = tableName(table); const config = tableConfigs[name];
+    const rows = await this.resolve(this.db.query<Row>(`SELECT * FROM ${name} WHERE ${where} ORDER BY ${config.sort} DESC,${config.keys.map(key => `${key} DESC`).join(",")}`).all(...params) as any);
+    return rows.map(row => this.mapRow<T>(row));
   }
-  async remove(table: string, id: string): Promise<boolean> { const name = tableName(table); const result = await this.asyncOrValue(this.db.query(`DELETE FROM ${name} WHERE id=?`).run(id) as any); return Number(result.changes ?? 0) > 0; }
+  async remove(table: string, id: string): Promise<boolean> {
+    const name = tableName(table); const config = tableConfigs[name];
+    if (config.keys.length !== 1) throw new Error(`PROFESSOR_DEVELOPMENT_COMPOSITE_KEY_REQUIRED:${name}`);
+    const result = await this.resolve(this.db.query(`DELETE FROM ${name} WHERE ${config.keys[0]}=?`).run(id) as any);
+    return Number(result?.changes ?? 0) > 0;
+  }
   async saveProfessorAgent(entity: PersistedEntity) { return this.save("professor_agents", entity, { scope: String(entity.payload.scope ?? "platform"), project_id: entity.payload.projectId ?? null }); }
+  async saveProfessorGroup(entity: PersistedEntity) { return this.save("professor_groups", entity, { scope: String(entity.payload.scope ?? "platform"), project_id: entity.payload.projectId ?? null }); }
   async saveProfessorGrant(entity: PersistedEntity) { return this.save("professor_grants", entity, { professor_id: String(entity.payload.professorId ?? "") }); }
+  async saveProfessorPromptRevision(entity: PersistedEntity) { return this.save("professor_prompt_revisions", entity, { scope: String(entity.payload.scope ?? "global"), scope_id: entity.payload.scopeId ?? null, digest: String(entity.payload.digest ?? "") }); }
   async saveProfessorRun(entity: PersistedEntity) { return this.save("professor_runs", entity, { professor_id: String(entity.payload.professorId ?? "") }); }
-  async saveProfessorMessage(entity: PersistedEntity) {
-    const at = entity.updatedAt ?? now(); const created = entity.createdAt ?? at;
-    await this.asyncOrValue(this.db.query(`INSERT INTO professor_messages(id,sender_id,recipient_id,status,payload,created_at,updated_at)
-      VALUES (?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET sender_id=excluded.sender_id,recipient_id=excluded.recipient_id,status=excluded.status,payload=excluded.payload,updated_at=excluded.updated_at`)
-      .run(entity.id, String(entity.payload.senderId ?? ""), String(entity.payload.recipientId ?? ""), entity.status ?? "active", encode(entity.payload), created, at) as any);
-    return entity;
-  }
+  async saveProfessorMessage(entity: PersistedEntity) { return this.save("professor_messages", entity, { sender_id: String(entity.payload.senderId ?? ""), recipient_id: String(entity.payload.recipientId ?? "") }); }
   async saveProfessorSkill(entity: PersistedEntity) { return this.save("professor_skills", entity, { scope: String(entity.payload.scope ?? "personal"), owner_id: entity.payload.ownerProfessorId ?? null }); }
+  async saveProfessorSkillBinding(entity: PersistedEntity) {
+    return this.save("professor_skill_bindings", entity, { professor_id: String(entity.payload.professorId ?? ""), skill_id: String(entity.payload.skillId ?? "") });
+  }
   async saveWorkItem(entity: PersistedEntity) { return this.save("development_work_items", entity, { project_id: String(entity.payload.projectId ?? ""), parent_id: entity.payload.parentId ?? null, item_type: String(entity.payload.type ?? "task") }); }
+  async saveWorkItemEvent(entity: PersistedEntity) { return this.save("development_work_item_events", entity, { work_item_id: String(entity.payload.workItemId ?? ""), event_type: String(entity.payload.eventType ?? "") }); }
+  async saveSubscription(entity: PersistedEntity) { return this.save("professor_subscriptions", entity, { professor_id: entity.payload.professorId ?? null, group_id: entity.payload.groupId ?? null, project_id: entity.payload.projectId ?? null }); }
+  async saveClaim(entity: PersistedEntity) { return this.save("development_work_item_claims", entity, { work_item_id: String(entity.payload.workItemId ?? ""), subscription_id: String(entity.payload.subscriptionId ?? ""), claim_key: String(entity.payload.claimKey ?? entity.id), lease_until: entity.payload.leaseUntil ?? null }); }
   async saveRepository(entity: PersistedEntity) { return this.save("project_repositories", entity, { project_id: String(entity.payload.projectId ?? ""), provider: String(entity.payload.provider ?? ""), purpose: String(entity.payload.purpose ?? "other") }); }
   async saveEnvironment(entity: PersistedEntity) { return this.save("project_environments", entity, { project_id: String(entity.payload.projectId ?? ""), environment_kind: String(entity.payload.kind ?? "development") }); }
   async saveActionDefinition(entity: PersistedEntity) { return this.save("mao_action_definitions", entity, { project_id: String(entity.payload.projectId ?? ""), environment_kind: String(entity.payload.environment ?? "development") }); }
   async saveActionRun(entity: PersistedEntity) { return this.save("mao_action_runs", entity, { project_id: String(entity.payload.projectId ?? ""), definition_id: String(entity.payload.definitionId ?? ""), environment_kind: String(entity.payload.environment ?? "development") }); }
   async saveExpertMeeting(entity: PersistedEntity) { return this.save("expert_meetings", entity, { project_id: entity.payload.projectId ?? null, work_item_id: entity.payload.workItemId ?? null }); }
+  async saveExpertMeetingFork(entity: PersistedEntity) { return this.save("expert_meeting_forks", entity, { meeting_id: String(entity.payload.meetingId ?? ""), professor_id: String(entity.payload.professorId ?? ""), fork_digest: String(entity.payload.forkDigest ?? "") }); }
 }
 
 export function professorDevelopmentRepository(db: StateDatabase | AsyncStateDatabase) { return new ProfessorDevelopmentRepository(db); }
+

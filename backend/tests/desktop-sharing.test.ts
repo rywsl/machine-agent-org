@@ -733,3 +733,31 @@ test("remote relay keeps the client frame stable across input batches", async ()
   await expect(targetHub.relay({desktopId:"node-a", op:"input", generation:tab.id, token:"wrong-token", frame:1, value:inputs[0]})).rejects.toThrow();
   await expect(targetHub.relay({desktopId:"node-a", op:"input", generation:tab.id, token:lease.token, frame:0, value:inputs[0]})).rejects.toThrow();
 });
+
+test("remote input refreshes one stale frame after a backgrounded viewer resumes", async () => {
+  const targetHub = new DesktopSharingHub();
+  const target = fake("win");
+  targetHub.add({id:"node-a", nodeId:"A", machineId:"machine.win", desktop:target});
+  const fetcher: typeof fetch = async (_input, init) => {
+    const request = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+    try {
+      return new Response(JSON.stringify(await targetHub.relay(request)), {status:200, headers:{"content-type":"application/json"}});
+    } catch (error) {
+      return new Response(JSON.stringify({code: error instanceof FactoryError ? error.code : "DESKTOP_RELAY_FAILED",
+        error: error instanceof Error ? error.message : "relay failed"}), {status:409, headers:{"content-type":"application/json"}});
+    }
+  };
+  const remote = new RemoteDesktop(remoteDesktopHttpCall("http://127.0.0.1/relay", "relay-token", fetcher), {
+    accountId:"::mao-desktop", surfaceId:"desktop.win", title:"Windows", platform:"win32", desktopId:"node-a",
+  });
+  await remote.enable();
+  const tab = remote.tab()!;
+  const lease = await remote.claim(tab.accountId, tab.id, async () => true);
+
+  // The host advances while the hidden viewer stops receiving frames. The
+  // first input carries the old frame and must be retried after one capture.
+  await target.frame();
+  await expect(remote.input(tab.accountId, tab.id, lease.token, {type:"text",text:"resume"}, async () => true))
+    .resolves.toBeDefined();
+  expect(remote.status()).toBe("paused");
+});

@@ -2,6 +2,7 @@ import type { BrowserInput } from "./managed-browser";
 import { desktopPlatformTitle, normalizeControlGeometry, type ControlGeometry, type DesktopApplicationBinding, type DesktopBinding, type DesktopControl, type DesktopDisplayInventory, type DesktopFrame, type DesktopFrameSize, type DesktopObservation, type DesktopPreview, type DesktopTab } from "./crossdesk-local";
 import { CrossDeskApplicationCatalog } from "./crossdesk-application-catalog";
 import type { CrossDeskDeviceRegistry } from "./crossdesk-device-registry";
+import { FactoryError } from "./legacy/errors";
 
 export type DesktopRegistration = {
   id:string;
@@ -386,7 +387,9 @@ export class DesktopSharingHub implements DesktopControl {
       try {
         desktop.checkHumanControl(tab.accountId,tab.id,token);
         const frame=desktop.currentFrame?.();
-        if (request.frame!==undefined && (!Number.isSafeInteger(frame) || Number(request.frame)!==frame)) throw new Error("桌面观察已过期");
+        if (request.frame!==undefined && (!Number.isSafeInteger(frame) || Number(request.frame)!==frame)) {
+          throw new FactoryError("CROSSDESK_DESKTOP_FRAME_STALE", "桌面观察已过期");
+        }
         renewClusterLease();
         return {result:await desktop.input(tab.accountId,tab.id,token,value as BrowserInput,async()=>true)};
       }
@@ -511,7 +514,14 @@ export function remoteDesktopHttpCall(endpoint:string,token:string,fetcher:typeo
     const response=await fetcher(url,{method:"POST",headers:{"content-type":"application/json",authorization:"Bearer "+token},
       body:JSON.stringify(request),redirect:"error",signal:AbortSignal.timeout(5000)});
     const body=await response.json().catch(()=>undefined);
-    if (!response.ok || !body || typeof body!=="object" || Array.isArray(body)) throw new Error("远端桌面中继不可用");
+    if (!response.ok || !body || typeof body!=="object" || Array.isArray(body)) {
+      const code = body && typeof body === "object" && !Array.isArray(body) && typeof (body as Record<string,unknown>).code === "string"
+        ? String((body as Record<string,unknown>).code) : undefined;
+      const message = body && typeof body === "object" && !Array.isArray(body) && typeof (body as Record<string,unknown>).error === "string"
+        ? String((body as Record<string,unknown>).error) : "远端桌面中继不可用";
+      if (code) throw new FactoryError(code, message);
+      throw new Error(message);
+    }
     return body as Record<string,unknown>;
   };
 }
@@ -681,7 +691,21 @@ export class RemoteDesktop implements DesktopControl {
   async input(account:string,tab:string,token:string,value:BrowserInput,current:()=>Promise<boolean>) {
     this.checkHumanControl(account,tab,token);
     if (!this.frameCache || !await current()) throw new Error("远端桌面缺少当前画面确认");
-    try { return await this.request({op:"input",generation:this.generation,token,value,frame:this.frameCache.frame}); }
-    catch(error) { return this.unavailable(error); }
+    const send = () => this.request({op:"input",generation:this.generation,token,value,frame:this.frameCache!.frame});
+    try { return await send(); }
+    catch(error) {
+      // A backgrounded workbench can stop receiving frames while the host
+      // continues advancing its capture sequence. Rebind exactly once to the
+      // current host frame, then retry the same fenced input. Other failures
+      // still retire the remote target immediately.
+      const stale = error instanceof FactoryError && error.code === "CROSSDESK_DESKTOP_FRAME_STALE";
+      if (!stale) return this.unavailable(error);
+      try {
+        await this.frame();
+        this.checkHumanControl(account,tab,token);
+        if (!await current()) throw new Error("远端桌面接管已失效");
+        return await send();
+      } catch (retryError) { return this.unavailable(retryError); }
+    }
   }
 }

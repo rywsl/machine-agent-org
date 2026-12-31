@@ -97,7 +97,12 @@ export function startCrossDeskLibrary(path: string, sessionKey = randomUuid(), t
       }
     });
     worker.onmessage = ({data}) => {
-      if (data === "closed" || !pending) return finish();
+      if (data === "closed") return finish();
+      // close() rejects the caller immediately, while the native request that
+      // is already running is still allowed to drain before the queued null
+      // shutdown message reaches the worker. Ignore that late reply and wait
+      // for the worker's explicit closed acknowledgement.
+      if (!pending) return shuttingDown ? undefined : finish();
       const current = pending;
       pending = undefined;
       if (!data) current.reject(unavailable());

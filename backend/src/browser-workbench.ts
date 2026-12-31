@@ -272,7 +272,11 @@ export class BrowserWorkbench {
       const body = await request.json().catch(() => undefined);
       if (!body || typeof body !== "object" || Array.isArray(body)) return json({error:"桌面中继请求无效"},400);
       try { return json(await this.options.desktop.relay(body as Record<string,unknown>)); }
-      catch { return json({error:"桌面中继不可用"},409); }
+      catch (error) {
+        const code = error instanceof FactoryError ? error.code : undefined;
+        const message = error instanceof Error ? error.message : "桌面中继不可用";
+        return json({ ...(code && {code}), error: message }, 409);
+      }
     }
     const browserOrigin=request.headers.get("origin");
     const proxied=browserOrigin !== null && browserOrigin !== url.origin;

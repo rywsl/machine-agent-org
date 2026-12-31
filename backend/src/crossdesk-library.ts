@@ -33,9 +33,16 @@ export function startCrossDeskLibrary(path: string, sessionKey = randomUuid(), t
   let finishExit!: () => void;
   const exited = new Promise<never>(resolve => { finishExit = () => resolve(undefined as never); });
   let pending: { resolve(reply: NativeDesktopReply): void; reject(error: Error): void } | undefined;
+  let shutdownTimer: ReturnType<typeof setTimeout> | undefined;
+  let shuttingDown = false;
 
   function finish() {
+    if (shutdownTimer) {
+      clearTimeout(shutdownTimer);
+      shutdownTimer = undefined;
+    }
     closed = true;
+    shuttingDown = true;
     pending?.reject(unavailable());
     pending = undefined;
     const active = worker;
@@ -46,14 +53,49 @@ export function startCrossDeskLibrary(path: string, sessionKey = randomUuid(), t
     finishExit();
   }
 
+  function requestShutdown() {
+    const active = worker;
+    if (!active) return finish();
+    try {
+      // The worker performs destroy and closes both FFI handles before it
+      // acknowledges this message. Keep a bounded escape hatch for a worker
+      // that has already faulted or is stuck inside native code.
+      active.postMessage(null);
+      shutdownTimer = setTimeout(finish, 1500);
+    } catch {
+      finish();
+    }
+  }
+
   function start() {
     const source = new Blob([workerSource, '\nimport * as ffi from "bun:ffi"; serveCrossDeskLibrary(ffi);'],
       { type: "application/javascript" });
     url = URL.createObjectURL(source);
     worker = new Worker(url);
-    worker.onerror = finish;
-    worker.onmessageerror = finish;
-    worker.addEventListener("close", finish);
+    worker.onerror = () => {
+      if (shuttingDown) return finish();
+      closed = true;
+      shuttingDown = true;
+      pending?.reject(unavailable());
+      pending = undefined;
+      requestShutdown();
+    };
+    worker.onmessageerror = () => {
+      if (shuttingDown) return finish();
+      closed = true;
+      shuttingDown = true;
+      pending?.reject(unavailable());
+      pending = undefined;
+      requestShutdown();
+    };
+    worker.addEventListener("close", () => {
+      if (shuttingDown) finish();
+      else {
+        closed = true;
+        shuttingDown = true;
+        finish();
+      }
+    });
     worker.onmessage = ({data}) => {
       if (data === "closed" || !pending) return finish();
       const current = pending;
@@ -65,15 +107,14 @@ export function startCrossDeskLibrary(path: string, sessionKey = randomUuid(), t
   }
 
   function close() {
-    if (!closed) {
+    if (!closed && !shuttingDown) {
       closed = true;
+      shuttingDown = true;
+      pending?.reject(unavailable());
+      pending = undefined;
       // FIFO shutdown lets a running native call finish before destroy.
       // Queued JS requests will see closed and cannot reach the handle.
-      if (!worker) finish();
-      else {
-        try { worker.postMessage(null); }
-        catch { finish(); }
-      }
+      requestShutdown();
     }
     return exited;
   }

@@ -21,7 +21,7 @@ test("desktop DLL shutdown after a failed dispatch still releases its worker", a
 
 // Exercise the same worker module with in-memory C ABI stubs. No display is
 // selected, and no native library or external program is needed.
-function fixture(binary: boolean) {
+function fixture(binary: boolean, closeThrows = false) {
   const fake = `
     let created = 0, destroyed = 0, pending = 0, libraries = 0, gate;
     self.addEventListener("message", event => { gate = event.data?.message?.gate; });
@@ -34,6 +34,7 @@ function fixture(binary: boolean) {
         libraries++;
         return {
           close() {
+            if (${closeThrows}) throw new Error("simulated native close failure");
             if (--libraries === 0 && (pending || created !== 1 || destroyed !== 1)) throw new Error("leak");
           },
           symbols: {
@@ -118,4 +119,15 @@ test("desktop DLL worker uses only the original JSON ABI for legacy libraries", 
     await expect(worker.send({op:"bind"})).resolves.toMatchObject({ok:true});
     await expect(worker.send({op:"capture",width:2,height:2})).resolves.toMatchObject({pixels:"AQIDBA=="});
   } finally { await worker.close(); }
+});
+
+test("desktop DLL teardown acknowledges even when a native close reports an error", async () => {
+  const worker = fixture(true, true);
+  try {
+    await expect(worker.send({op:"bind"})).resolves.toMatchObject({ok:true});
+  } finally {
+    // cleanup is idempotent and swallows native close failures so the host can
+    // retire the worker without leaving the DLL mapped.
+    await worker.close();
+  }
 });

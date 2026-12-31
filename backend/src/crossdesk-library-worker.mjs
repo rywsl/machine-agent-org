@@ -11,6 +11,21 @@ export function serveCrossDeskLibrary(ffi) {
     mao_computer_use_runtime_capture_bgrx32: { args: ["ptr", "cstring", "ptr", "u32"], returns: "ptr" },
   };
   let library, binary, handle;
+  let cleaned = false;
+
+  function cleanup() {
+    if (cleaned) return;
+    cleaned = true;
+    const nativeHandle = handle;
+    handle = undefined;
+    try {
+      if (nativeHandle && library) library.symbols.mao_computer_use_runtime_destroy(nativeHandle);
+    } catch {}
+    try { binary?.close(); } catch {}
+    binary = undefined;
+    try { library?.close(); } catch {}
+    library = undefined;
+  }
 
   function readResponse(pointer) {
     if (!pointer) throw new Error("missing response");
@@ -64,11 +79,7 @@ export function serveCrossDeskLibrary(ffi) {
 
   self.onmessage = ({data}) => {
     if (data === null) {
-      try { if (handle) library.symbols.mao_computer_use_runtime_destroy(handle); }
-      finally {
-        try { binary?.close(); }
-        finally { library?.close(); }
-      }
+      cleanup();
       self.postMessage("closed");
       return;
     }

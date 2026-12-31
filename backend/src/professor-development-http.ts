@@ -726,6 +726,8 @@ export async function handleProfessorDevelopmentHttp(
       if (!canWrite(principal)) return forbidden();
       const body = await readCommandBody(request, principal);
       if (body.outcome !== "succeeded" && body.outcome !== "failed") return respond({ code: "MAO_ACTION_RECONCILE_OUTCOME_INVALID" }, 400);
+      if (body.expectedRevision === undefined && body.revision === undefined) return respond({ code: "MAO_ACTION_REVISION_REQUIRED" }, 409);
+      if (expectedRevision(body, run) !== Number(run.revision ?? 1)) return respond({ code: "MAO_ACTION_REVISION_CONFLICT" }, 409);
       if (actionRuntime) {
         try {
           const reconciled = await actionRuntime.reconcile(runId, body.outcome === "succeeded" ? "succeeded" : "failed", {
@@ -740,7 +742,7 @@ export async function handleProfessorDevelopmentHttp(
       }
       if (run.status !== "unknown") return respond({ code: "MAO_ACTION_RECONCILE_REQUIRED" }, 409);
       run.status = body.outcome === "succeeded" ? "succeeded" : "failed";
-      run.payload = { ...run.payload, ...body, status: run.status, receiptId: body.receiptId };
+      run.payload = { ...run.payload, status: run.status, receiptId: body.receiptId, ...(body.output !== undefined ? { output: body.output } : {}), ...(typeof body.error === "string" ? { error: body.error } : {}) };
       run.revision = Number(run.revision ?? 0) + 1;
       run.updatedAt = now();
       await repository.saveActionRun(run);

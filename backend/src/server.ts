@@ -261,8 +261,7 @@ function projectAssignments(store: Pick<SqliteStore, "db">, systemId?: string) {
 
 function canViewBusinessSystemProjection(principal: AuthPrincipal, store: ProjectLookup & Pick<SqliteStore, "db">, businessSystemId: string): boolean {
   return canAccessBusinessSystem(principal, store, businessSystemId)
-    || store.db.query<{ id: string }>("SELECT id FROM projects WHERE business_system_id=? ORDER BY created_at,id").all(businessSystemId)
-      .some(project => principal.projects?.has("*") || principal.projects?.has(project.id));
+    || projectAssignments(store, businessSystemId).some(project => principal.projects?.has("*") || principal.projects?.has(project.id));
 }
 
 function canMutate(principal: AuthPrincipal, role: "foreman" | "operator" = "operator"): boolean {

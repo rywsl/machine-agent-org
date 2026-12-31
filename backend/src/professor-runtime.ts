@@ -76,6 +76,7 @@ export class ProfessorRuntime {
 
   async start(input: ProfessorRunInput, options: { parentRunId?: string } = {}): Promise<ProfessorRun> {
     if (!input.professorId.trim()) throw new Error("PROFESSOR_ID_REQUIRED");
+    if (!Array.isArray(input.promptLayers)) throw new Error("PROFESSOR_PROMPT_LAYERS_INVALID");
     if (options.parentRunId) {
       const parent = await this.get(options.parentRunId);
       if (!parent) throw new Error("PROFESSOR_PARENT_RUN_NOT_FOUND");

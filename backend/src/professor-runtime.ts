@@ -1,0 +1,182 @@
+import { canonicalBytes, digestBytes, randomUuid } from "./legacy/foundation";
+import { createProfessorRunSnapshot, snapshotMatches, type ProfessorRunSnapshot, type PromptLayer } from "./professor-domain";
+import { professorDevelopmentRepository, type PersistedEntity } from "./professor-development-store";
+import type { AsyncStateDatabase, StateDatabase } from "./state-database";
+
+export type ProfessorRunStatus = "queued" | "running" | "paused" | "completed" | "failed" | "cancelled";
+export type ProfessorRunInput = {
+  professorId: string;
+  task?: string;
+  taskId?: string;
+  projectId?: string;
+  promptLayers: PromptLayer[];
+  skillDigests?: string[];
+  permissionDigest: string;
+  effort: string;
+  codeRevisions?: Record<string, string>;
+  workItemRevision?: string;
+  environmentRevision?: string;
+  input?: Record<string, unknown>;
+};
+
+export type ProfessorTurnContext = {
+  runId: string;
+  generation: number;
+  snapshot: ProfessorRunSnapshot;
+  prompt: string;
+  input: Record<string, unknown>;
+  signal: AbortSignal;
+};
+export type ProfessorTurnResult = { output: unknown; artifacts?: string[]; usage?: Record<string, unknown> };
+export type ProfessorExecutor = (context: ProfessorTurnContext) => Promise<ProfessorTurnResult>;
+
+export type ProfessorRun = {
+  id?: string;
+  professorId: string;
+  task?: string;
+  taskId?: string;
+  projectId?: string;
+  prompt: string;
+  snapshot: ProfessorRunSnapshot;
+  input: Record<string, unknown>;
+  generation: number;
+  status: ProfessorRunStatus;
+  output?: unknown;
+  artifacts?: string[];
+  usage?: Record<string, unknown>;
+  error?: string;
+  receiptId?: string;
+  parentRunId?: string;
+  terminalAt?: string;
+};
+
+type RuntimeDatabase = StateDatabase | AsyncStateDatabase;
+const terminal = new Set<ProfessorRunStatus>(["completed", "failed", "cancelled"]);
+const active = new Set<ProfessorRunStatus>(["queued", "running", "paused"]);
+const atNow = () => new Date().toISOString();
+const asObject = (value: unknown): Record<string, unknown> => value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
+
+function parseRun(entity: PersistedEntity): ProfessorRun {
+  const value = asObject(entity.payload) as Partial<ProfessorRun>;
+  if (typeof value.professorId !== "string" || !value.snapshot || typeof value.snapshot !== "object") throw new Error("PROFESSOR_RUN_CORRUPT");
+  return { ...value, id: entity.id, professorId: value.professorId, snapshot: value.snapshot as ProfessorRunSnapshot,
+    prompt: typeof value.prompt === "string" ? value.prompt : "", input: asObject(value.input), generation: Number(value.generation ?? 1),
+    status: (value.status as ProfessorRunStatus) ?? (entity.status as ProfessorRunStatus) ?? "queued" };
+}
+
+/** Durable Professor turn coordinator. Harness execution is injected so the control plane never calls an LLM directly. */
+export class ProfessorRuntime {
+  private readonly repository;
+  private readonly controllers = new Map<string, AbortController>();
+  private readonly now: () => string;
+  constructor(private readonly db: RuntimeDatabase, options: { now?: () => string } = {}) {
+    this.repository = professorDevelopmentRepository(db);
+    this.now = options.now ?? atNow;
+  }
+
+  async start(input: ProfessorRunInput, options: { parentRunId?: string } = {}): Promise<ProfessorRun> {
+    if (!input.professorId.trim()) throw new Error("PROFESSOR_ID_REQUIRED");
+    if (options.parentRunId) {
+      const parent = await this.get(options.parentRunId);
+      if (!parent) throw new Error("PROFESSOR_PARENT_RUN_NOT_FOUND");
+      if (parent.snapshot.professorId !== input.professorId) throw new Error("PROFESSOR_SUBAGENT_OWNER_MISMATCH");
+      if (parent.status === "cancelled" || parent.status === "failed") throw new Error("PROFESSOR_PARENT_RUN_NOT_ACTIVE");
+    }
+    const resolved = resolvePrompt(input.promptLayers);
+    const snapshot = createProfessorRunSnapshot({
+      professorId: input.professorId,
+      ...(input.taskId ? { taskId: input.taskId } : {}),
+      promptDigest: resolved.digest,
+      skillDigests: input.skillDigests ?? [],
+      permissionDigest: input.permissionDigest,
+      effort: input.effort,
+      codeRevisions: input.codeRevisions ?? {},
+      ...(input.workItemRevision ? { workItemRevision: input.workItemRevision } : {}),
+      ...(input.environmentRevision ? { environmentRevision: input.environmentRevision } : {}),
+      createdAt: this.now(),
+    });
+    const id = `prun-${randomUuid()}`;
+    const value: ProfessorRun = { id, professorId: input.professorId, ...(input.task ? { task: input.task } : {}), ...(input.taskId ? { taskId: input.taskId } : {}),
+      ...(input.projectId ? { projectId: input.projectId } : {}), prompt: resolved.body, snapshot, input: input.input ?? {}, generation: 1, status: "queued", ...(options.parentRunId ? { parentRunId: options.parentRunId } : {}) };
+    await this.repository.saveProfessorRun({ id, status: "queued", revision: 1, payload: value as unknown as Record<string, unknown>, createdAt: this.now(), updatedAt: this.now() });
+    return { ...value };
+  }
+
+  async get(id: string): Promise<ProfessorRun | undefined> {
+    const entity = await this.repository.get<ProfessorRun>("professor_runs", id);
+    return entity ? parseRun(entity) : undefined;
+  }
+
+  async list(professorId?: string): Promise<ProfessorRun[]> {
+    const rows = await this.repository.list<ProfessorRun>("professor_runs", professorId ? "professor_id=?" : "1=1", professorId ? [professorId] : []);
+    return rows.map(parseRun);
+  }
+
+  async pause(id: string): Promise<ProfessorRun> {
+    const run = await this.require(id);
+    if (run.status === "queued" || run.status === "running") { run.status = "paused"; run.generation += 1; this.controllers.get(id)?.abort(new Error("PROFESSOR_TURN_PAUSED")); await this.persist(id, run); }
+    else if (run.status !== "paused") throw new Error("PROFESSOR_RUN_NOT_PAUSABLE");
+    return run;
+  }
+
+  async resume(id: string): Promise<ProfessorRun> {
+    const run = await this.require(id);
+    if (run.status !== "paused") throw new Error("PROFESSOR_RUN_NOT_PAUSED");
+    run.status = "queued"; run.generation += 1; await this.persist(id, run); return run;
+  }
+
+  async cancel(id: string): Promise<ProfessorRun> {
+    const run = await this.require(id);
+    if (terminal.has(run.status)) return run;
+    this.controllers.get(id)?.abort(new Error("PROFESSOR_TURN_CANCELLED"));
+    run.status = "cancelled"; run.generation += 1; run.receiptId = `receipt-${randomUuid()}`; run.terminalAt = this.now(); await this.persist(id, run); return run;
+  }
+
+  async execute(id: string, executor: ProfessorExecutor): Promise<ProfessorRun> {
+    const run = await this.require(id);
+    if (terminal.has(run.status)) return run;
+    if (run.status === "paused") throw new Error("PROFESSOR_RUN_PAUSED");
+    const controller = new AbortController(); this.controllers.set(id, controller);
+    const generation = run.generation; run.status = "running"; await this.persist(id, run);
+    try {
+      const result = await executor({ runId: id, generation, snapshot: run.snapshot, prompt: run.prompt, input: run.input, signal: controller.signal });
+      const latest = await this.require(id);
+      if (latest.generation !== generation || latest.status === "cancelled" || latest.status === "paused") return latest;
+      latest.status = "completed"; latest.output = result.output; latest.artifacts = result.artifacts; latest.usage = result.usage; latest.receiptId = `receipt-${randomUuid()}`; latest.terminalAt = this.now(); await this.persist(id, latest); return latest;
+    } catch (error) {
+      const latest = await this.require(id); if (latest.generation !== generation || latest.status === "cancelled" || latest.status === "paused") return latest;
+      latest.status = "failed"; latest.error = error instanceof Error ? error.message : String(error); latest.receiptId = `receipt-${randomUuid()}`; latest.terminalAt = this.now(); await this.persist(id, latest); return latest;
+    } finally { this.controllers.delete(id); }
+  }
+
+  async spawnSubagent(parentRunId: string, input: Omit<ProfessorRunInput, "professorId" | "promptLayers" | "skillDigests" | "permissionDigest" | "effort" | "codeRevisions"> & { input?: Record<string, unknown> }): Promise<ProfessorRun> {
+    const parent = await this.require(parentRunId);
+    return this.start({ professorId: parent.professorId, task: input.task, taskId: input.taskId, projectId: input.projectId,
+      promptLayers: [{ id: `inherited:${parentRunId}`, scope: "work-item", body: parent.prompt, digest: digestBytes(canonicalBytes(parent.prompt)), revision: parent.generation, enabled: true, updatedBy: parent.professorId, updatedAt: this.now() }],
+      skillDigests: parent.snapshot.skillDigests, permissionDigest: parent.snapshot.permissionDigest, effort: parent.snapshot.effort,
+      codeRevisions: parent.snapshot.codeRevisions, workItemRevision: parent.snapshot.workItemRevision, environmentRevision: parent.snapshot.environmentRevision, input: input.input }, { parentRunId });
+  }
+
+  async sendMessage(senderId: string, recipientId: string, body: unknown, options: { projectId?: string; idempotencyKey?: string } = {}) {
+    if (!senderId || !recipientId || senderId === recipientId) throw new Error("PROFESSOR_MESSAGE_PARTICIPANTS_INVALID");
+    const key = options.idempotencyKey?.trim();
+    if (key) { const existing = (await this.repository.list("professor_messages", "payload LIKE ?", [`%${key}%`]))[0]; if (existing) return existing.payload; }
+    const id = `pmsg-${randomUuid()}`;
+    const value = { senderId, recipientId, body, ...(options.projectId ? { projectId: options.projectId } : {}), ...(key ? { idempotencyKey: key } : {}), status: "delivered", deliveredAt: this.now() };
+    await this.repository.saveProfessorMessage({ id, status: "delivered", revision: 1, payload: value, createdAt: this.now(), updatedAt: this.now() });
+    return value;
+  }
+
+  private async require(id: string) { const run = await this.get(id); if (!run) throw new Error("PROFESSOR_RUN_NOT_FOUND"); return run; }
+  private async persist(id: string, run: StoredRun) { await this.repository.saveProfessorRun({ id, status: run.status, revision: run.generation, payload: run as unknown as Record<string, unknown>, updatedAt: this.now() }); }
+}
+
+function resolvePrompt(layers: readonly PromptLayer[]) {
+  // Keep the resolver local to the runtime so the exact prompt used by the
+  // Harness is persisted beside the immutable digest.
+  const selected = layers.filter(layer => layer.enabled).sort((a, b) => a.revision - b.revision || a.id.localeCompare(b.id));
+  const body = selected.map(layer => layer.body).join("\n\n");
+  return { body, digest: digestBytes(canonicalBytes({ layers: selected.map(layer => ({ id: layer.id, digest: layer.digest, revision: layer.revision })), body })) };
+}
+
+export function professorRunSnapshotStable(before: ProfessorRunSnapshot, after: ProfessorRunSnapshot): boolean { return snapshotMatches(before, after); }

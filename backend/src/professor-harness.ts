@@ -87,6 +87,9 @@ export function professorHarnessExecutor(options: ProfessorHarnessExecutorOption
       const interfaceType = options.profile.interfaceType ?? options.profile.interface_type;
       const baseUrl = options.profile.baseUrl ?? options.profile.base_url;
       const image = options.profile.image ?? options.profile.containerImage;
+      const requestedNetwork = options.profile.network;
+      const network = requestedNetwork === "none" || requestedNetwork === "egress" || requestedNetwork === "bridge"
+        ? requestedNetwork : image ? "egress" : "none";
       const acp = interfaceType === "acp" || interfaceType === undefined
         ? useAcpProcess(options.spawn, options.acpSpawn)
         : false;
@@ -110,7 +113,7 @@ export function professorHarnessExecutor(options: ProfessorHarnessExecutorOption
           MAO_PROFESSOR_RUN_ID: context.runId,
         },
         containerImage: image,
-        network: options.profile.network ?? (image ? "egress" : "none"),
+        network,
         egressBaseUrl: baseUrl,
         onOfficialSession: async (sessionId) => { void sessionId; },
       };

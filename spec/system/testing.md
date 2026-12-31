@@ -269,6 +269,17 @@
 | `backend/tests/crossdesk-application-recovery.test.ts` | CrossDesk application MCP 在 provider 不可用、调用失败或代次变化后回到 reviewed custom 配置修复，重新连接当前代次并恢复调用，且不复用旧 provider |
 | `backend/tests/operator-program-delivery.test.ts` | 不依赖 MCU 的实际 CLI 派发、 双控制面下技能独立试用、漏交后修复、拒绝重复执行、Machine 交付、暂停恢复及幂等 |
 | `backend/tests/operator-skills.test.ts` | 工位自存技能、独立运行验证、并发试用与授权分享 |
+| `backend/tests/professor-domain.test.ts` | Professor 身份、生命周期、提示词层级、生产写入拒绝和不可变运行快照 |
+| `backend/tests/professor-auth.test.ts` | Professor principal、grant scope、能力解析和非 Professor 拒绝 |
+| `backend/tests/professor-auth-routes.test.ts` | 同步与异步 HTTP 路由的 Professor 读取范围和生产单元写入拒绝 |
+| `backend/tests/professor-development-http.test.ts` | Professor 研发 HTTP API 的同步异步权限、项目范围和生产只读边界 |
+| `backend/tests/professor-skills.test.ts` | skill 版本 digest、个人 hide/restore、共享 skill 删除边界与指定 pstack 导入 |
+| `backend/tests/development-work-items.test.ts` | Epic 到 Sub-task 层级、suspend/todo 审批、订阅匹配、claim 幂等与 lease |
+| `backend/tests/development-environments-actions.test.ts` | development/test/production 环境、MAO Action typed argv、unknown reconcile 和 production 权限 |
+| `backend/tests/project-repositories.test.ts` | 多仓库、OAuth2 PKCE、token 兼容、private 默认、Foreman grant 和写权限 |
+| `backend/tests/expert-meetings.test.ts` | Professor 状态 fork、专家会议生命周期、消息绑定和 suspend/todo 授权 |
+| `backend/tests/professor-development-store.test.ts` | Professor 研发域持久化、同步异步存储和重启恢复合同 |
+| `backend/tests/professor-runtime.test.ts` | Professor 常驻 turn、effort、subagent、暂停恢复和 durable run 合同 |
 | `backend/tests/operator-promotion-gate.test.ts` | MCU 感知结构修订与脚本绑定、输出后置条件、作者上下文覆盖证明和 script-primary 晋升门槛 |
 | `backend/tests/bun-runtime.test.ts` | 验证启动与前端构建不安装浏览器驱动、驱动按需安装与重试、外置固定版 CloakBrowser 可由 Bun 加载，核对 Web 构建内的许可证和第三方声明。核对根包、前端和全部受管 Harness 的清单、锁定依赖及候选发布文件，防止重新附带 Node 运行程序 |
 | `backend/tests/management-writer.test.ts` | HA 配置缺失、权威记录丢失、写端未知时冻结与外部动作核对 |
@@ -485,3 +496,7 @@
 旧的阶段表和测试数量仅用于历史追踪。真实数据库、容器、浏览器与官方 Harness 的验证需要对应环境、镜像或凭据，按[开发指南](../../docs/zh-CN/development.md)单独执行。
 
 | `backend/tests/machine-local-lifecycle.test.ts` | 本机 Machine 的 Docker-like 生命周期、start/started/stop/stopped/restart/remove、generation fencing、脚本作者责任、Foreman 交接和故障证据，纯 Bun 单元验收，不依赖外部软件 |
+
+
+
+

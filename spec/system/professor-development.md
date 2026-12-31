@@ -1,0 +1,121 @@
+# Professor、项目研发编排与脚本晋升
+
+## 1. 目的与范围
+
+本组件定义 Professor 常驻研发 Agent、项目看板、技能积累、Git 仓库绑定、开发环境与 MAO Action、专家会议，以及 Operator 从 MCU 感知到 managed script 的唯一晋升链路。CrossDesk、浏览器、SaaS、开源项目、CLI、API 和代码仓库都使用相同的 Machine 控制和人工阻塞语义。
+
+Professor 负责持续研究、开发、验证、文档和技能维护。Operator 负责重复业务的 script-primary 执行，Agent 仅在后台生成、修复、升级和兼容维护脚本。Foreman 负责一次性判断、生产治理、资源阻塞和外部授权。
+
+## 2. 依赖
+
+- 实现：`backend/src/professor-domain.ts#validateProfessorAgent`
+- 实现：`backend/src/professor-domain.ts#resolveProfessorPrompt`
+- 实现：`backend/src/professor-domain.ts#createProfessorRunSnapshot`
+- 实现：`backend/src/professor-auth.ts#resolveProfessorAuthorization`
+- 实现：`backend/src/professor-auth.ts#professorCapabilityAllowed`
+- 实现：`backend/src/professor-skills.ts#validateProfessorSkill`
+- 实现：`backend/src/professor-skills.ts#transitionProfessorSkillStatus`
+- 实现：`backend/src/professor-skills.ts#hideProfessorSkill`
+- 实现：`backend/src/pstack-importer.ts#importPstack`
+- 实现：`backend/src/development-work-items.ts#validateDevelopmentWorkItemGraph`
+- 实现：`backend/src/development-work-items.ts#matchesProfessorSubscription`
+- 实现：`backend/src/project-repositories.ts#validateProjectRepository`
+- 实现：`backend/src/project-repositories.ts#createGitOAuthPkceStart`
+- 实现：`backend/src/development-environments.ts#createProjectEnvironments`
+- 实现：`backend/src/mao-actions.ts#validateActionDefinition`
+- 实现：`backend/src/mao-actions.ts#assertActionPermission`
+- 实现：`backend/src/expert-meetings.ts#createProfessorStateFork`
+- 实现：`backend/src/expert-meetings.ts#authorizeSuspendToTodo`
+- 实现：`backend/src/operator-promotion-gate.ts#evaluateScriptPromotion`
+- 实现：`backend/src/operator-promotion-gate.ts#assertPerceptionCompatible`
+
+同步和异步数据库、HTTP 路由、Professor 常驻运行时、订阅分发、Git 凭据保管、Action 执行器和前端页面必须复用这些领域合同。尚未接入的部分不能被视为生产闭环。
+
+## 3. 接口
+
+Professor 身份包含稳定 ID、kind、scope、状态和治理 grant。默认 grant 提供平台数据、项目代码、文档、skills、开发环境和直接 Professor 通信能力。生产配置和生产数据始终只读，生产写入只能经 Foreman 治理并由 Operator 执行。Professor principal 不得被粗暴映射为 admin。
+
+项目可以绑定多个仓库。仓库有 provider、remote、purpose、private、验证状态和写权限，主仓库最多一个。GitHub 和 GitLab 默认 OAuth2 PKCE，保留 token 登录兼容。OAuth state、cookie、expiry、provider 和 remote 必须验证，secret 只保存 Vault 引用。新外部仓库或创建仓库需要 Foreman grant，默认 private。
+
+项目看板采用 `epic → feature → user_story → task → sub_task` 层级。工作项默认 `suspend`。Professor 生成的下一阶段文档或任务也默认 `suspend`，只有批准的专家会议或用户/Foreman 手动 override 才能转为 `todo`。subscription 按项目、类型、状态、标签、仓库和事件匹配，claim 使用稳定幂等键和有界 lease。
+
+Professor skill 具有 scope、版本、digest、来源、状态和 binding。版本不可变。Professor 可以隐藏自己的 binding，也可以把自己拥有的 skill 移入回收站并恢复。共享 skill 不能被个人删除。pstack 只允许从 `D:\Desktop\pstack-reference\pstack` 读取，排除 `.git`、`node_modules`、scripts 和 assets，并记录 provenance、digest 与外部依赖。
+
+每个项目可以声明 development、可选 test、production 三种环境，并为每种环境指定 MAO tag。MAO Action 使用 typed argv step，禁止任意 shell 字符串。development/test 可由 Professor 运行，production candidate 需要 Foreman 治理并绑定 Operator。未知效果必须先 reconcile，不能盲目重试。
+
+专家会议冻结提出者和参与者的 prompt、skills、权限、effort、代码 revision、产物引用和 digest。Professor 可以直接互联和临时组成专家组，消息必须绑定参与者 fork。批准的会议只授权其绑定工作项从 `suspend` 转 `todo`。
+
+## 4. 数据格式
+
+Professor、skill、work item、repository、environment、Action、meeting、fork 和 promotion proof 都必须使用稳定 ID、revision、digest、createdAt/updatedAt 与审计事件。跨服务传输只允许结构化 JSON，Git secret 只以 Vault 引用出现，脚本和感知绑定必须保存不可变 digest。
+
+## 5. 行为与生命周期
+
+Professor 生命周期为 provisioned、active、paused、disabled、retired。每次常驻 turn 都保存 prompt layer 解析结果、skill 版本、权限、代码 revision、effort、subagent 配置和输入输出的 immutable run snapshot。重启后从 durable receipt 恢复，不重复领取已过期或已完成的工作项。Professor 可自主调整 effort 和启用 subagent，但所有运行仍受项目范围、审计和取消边界约束。
+
+订阅收到 `todo` 事件后创建 claim。Professor 产出研究文档、设计、任务或代码时默认写入 `suspend`，并记录 lineage、evidence 和审计事件。专家组批准或用户手动 override 后，事件才可重新分发给下一个订阅者。Professor 可推送已绑定且已授权的仓库，不能未经 Foreman grant 访问新的外部仓库。
+
+Operator 的重复任务必须经过唯一晋升链路：视觉观察、MCU 结构化感知、标注和校正、脚本绑定、试运行、业务验收、异常覆盖证明、不可变 bundle、输出后置条件、晋升审核和 production receipt。脚本必须绑定感知结构 revision，结构漂移进入 `schema_drift`。未知效果先交给 reconcile，资源不足统一产生 `resource_required`，由 Foreman 向用户传递付款、登录、验证码或授权信息，收到 human action receipt 并对账后恢复脚本。
+
+脚本晋升的异常覆盖必须由编写脚本的 Agent author context 证明，并覆盖 machine、application、schema、resource 和 unknown effect 类别。每个类别的处理动作必须符合安全规则，未覆盖或错误归类直接拒绝晋升。legacy inline source 仅保留兼容读取，不能绕过 managed promotion。
+
+## 6. 错误
+
+Professor 允许读取大部分 MAO、项目和生产状态，修改项目代码、文档、skills、development/test 环境和任务。Professor 不能修改生产配置或生产数据，不能绕过发布流程，不能泄露 Git secret，不能将未验证产物标记为完成。
+
+Foreman 介入新外部 Git、生产发布、生产变更、人工阻塞、权限争议和用户选择。Operator 只执行已批准的生产脚本。resource_required、unknown_effect、schema_drift、provider 不可用、Action failed 和 receipt 缺失都必须保留当前状态并生成可对账的责任路径。未知副作用在证据不足时不能重试。
+
+### 平台行为与前端集成
+
+前端开发页面应展示看板层级、项目仓库、环境与 MAO Action、Professor 与组、skill registry、专家会议和审计记录。支持用户配置默认提示词、组提示词、个体提示词、订阅和屏蔽自己的 skill。生产配置和数据在界面中只读，离线和空状态必须明确显示。
+
+项目可以绑定多个 GitHub/GitLab 仓库并通过 OAuth2 或 token 完成验证。仓库创建权限、环境 promotion、Action receipt、专家会议决策和脚本晋升证明都应可导航到对应项目、revision、run 和审计事件。同步 `/api/v1` 与异步 `/api/async` 必须提供等价权限和错误语义。
+
+## 7. 验收测试
+
+- 验收：`backend/tests/professor-domain.test.ts#creates immutable run snapshots and detects drift`
+- 验收：`backend/tests/professor-domain.test.ts#keeps Professor production writes structurally forbidden`
+- 验收：`backend/tests/professor-auth.test.ts#narrows Professor grants to the principal scope`
+- 验收：`backend/tests/professor-auth-routes.test.ts#sync routes enforce Professor production write denial while preserving scoped reads and Foreman/Admin writes`
+- 验收：`backend/tests/professor-auth-routes.test.ts#async routes enforce Professor production write denial while preserving project reads and Foreman/Admin writes`
+- 验收：`backend/tests/professor-skills.test.ts#Professor skill versions are immutable and digest-bound`
+- 验收：`backend/tests/professor-skills.test.ts#Professor can hide and restore only its own binding`
+- 验收：`backend/tests/professor-skills.test.ts#pstack importer records provenance, excludes node_modules and marks external dependencies`
+- 验收：`backend/tests/development-work-items.test.ts#work item hierarchy accepts Epic to Sub-task and rejects wrong parents, missing parents, and cycles`
+- 验收：`backend/tests/development-work-items.test.ts#new Professor work is suspend and suspend to todo requires review or manual override`
+- 验收：`backend/tests/development-work-items.test.ts#subscriptions match project, type, status, all labels, repositories, and event`
+- 验收：`backend/tests/development-environments-actions.test.ts#project environments use default tags and allow an optional test environment`
+- 验收：`backend/tests/development-environments-actions.test.ts#MAO Action definitions require typed argv and reject shell execution`
+- 验收：`backend/tests/development-environments-actions.test.ts#production Action permissions require Foreman approval and bound Operator`
+- 验收：`backend/tests/project-repositories.test.ts#GitHub OAuth PKCE state, cookie and expiry are validated`
+- 验收：`backend/tests/project-repositories.test.ts#repository creation is private by default and rejects malformed visibility`
+- 验收：`backend/tests/project-repositories.test.ts#external Git access requires a matching Foreman grant and action`
+- 验收：`backend/tests/expert-meetings.test.ts#freeze the proposer state and expose a stable digest`
+- 验收：`backend/tests/expert-meetings.test.ts#keeps participant forks immutable and records each message against its fork`
+- 验收：`backend/tests/expert-meetings.test.ts#only an approved meeting can authorize the work-item transition`
+- 验收：`backend/tests/operator-promotion-gate.test.ts#perception revisions and script bindings reject structure drift`
+- 验收：`backend/tests/operator-promotion-gate.test.ts#script promotion requires author-bound coverage, immutable bundle, MCU binding, output proof and trial receipt`
+
+## 8. 错误示范与正确示范
+
+错误做法是把 Professor 领域模块测试通过当成完整闭环，或让 Professor 直接写生产配置。正确做法是以持久化回执、权限拒绝、Action receipt、Operator 绑定和生产对账证明闭环。
+
+## 9. 风险与注意事项
+
+
+
+持久化接入必须为同步和异步数据库提供 additive migration、索引、revision fencing、幂等键、事件审计和重启恢复。备份不得包含 Git secret，只保留仓库 binding、环境、Action、skill metadata、work item lineage、专家 fork digest、promotion proof 和 receipt。恢复后必须重新绑定 Git credentials 与外部 provider。
+
+领域测试通过只代表合同有效，不能证明 HTTP、数据库、worker、真实 Git provider、CrossDesk、浏览器或生产发布已经闭环。完成声明必须同时有同步/异步端到端测试、前端 served dist 验证、`bun run docs:check` 和 `bun run verify:bun` 结果。
+
+实现顺序固定为
+
+实现顺序固定为：同步/异步持久化和事件；Professor principal 与双 HTTP 入口；常驻 runtime 和 durable receipts；skill registry 与 pstack；工作项订阅和 claims；Git OAuth/token 与多仓库；环境和 MAO Action worker；专家会议；MCU/script 晋升接入 Operator；前端开发页面；导出恢复和完整验收。
+
+当前领域模块已提供合同，但数据库、运行时、worker、完整 API、前端接线和备份恢复仍需逐步接入。Professor 的高权限必须保持默认可用，同时继续禁止生产写入。Operator 的正常重复业务必须维持 script-primary，Agent 只能在幕后维护和接管异常。
+
+
+
+
+
+

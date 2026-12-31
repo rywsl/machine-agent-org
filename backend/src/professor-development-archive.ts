@@ -64,9 +64,10 @@ export async function captureProfessorDevelopmentArchive(
   const rebinds = new Set<string>();
   const rows: ArchiveRow[] = [];
   for (const table of tables) {
+    const safeTable = table;
     let result: Record<string, unknown>[];
     try {
-      result = await db.query<Record<string, unknown>>(`SELECT * FROM ${table}`).all();
+      result = await db.query<Record<string, unknown>>(`SELECT * FROM ${safeTable}`).all();
     } catch {
       // Professor/development tables are additive. A backup made before the
       // migration must remain exportable and simply omit unavailable tables.
@@ -76,8 +77,8 @@ export async function captureProfessorDevelopmentArchive(
       if (!related(raw, projects)) continue;
       const columns: Record<string, unknown> = {};
       for (const [key, value] of Object.entries(raw)) {
-        if (key === "payload") columns[key] = JSON.stringify(sanitize(parsePayload(value), rebinds, `${table}.${String(raw.id ?? "")}.payload`));
-        else if (secretKey.test(key)) { rebinds.add(`${table}.${String(raw.id ?? "")}.${key}`); columns[key] = null; }
+        if (key === "payload") columns[key] = JSON.stringify(sanitize(parsePayload(value), rebinds, `${safeTable}.${String(raw.id ?? "")}.payload`));
+        else if (secretKey.test(key)) { rebinds.add(`${safeTable}.${String(raw.id ?? "")}.${key}`); columns[key] = null; }
         else columns[key] = value;
       }
       rows.push({ table, columns });
@@ -98,15 +99,16 @@ export function captureProfessorDevelopmentArchiveSync(
   const rebinds = new Set<string>();
   const rows: ArchiveRow[] = [];
   for (const table of tables) {
+    const safeTable = table;
     let result: Record<string, unknown>[];
-    try { result = db.query<Record<string, unknown>>(`SELECT * FROM ${table}`).all(); }
+    try { result = db.query<Record<string, unknown>>(`SELECT * FROM ${safeTable}`).all(); }
     catch { continue; }
     for (const raw of result) {
       if (!related(raw, projects)) continue;
       const columns: Record<string, unknown> = {};
       for (const [key, value] of Object.entries(raw)) {
-        if (key === "payload") columns[key] = JSON.stringify(sanitize(parsePayload(value), rebinds, `${table}.${String(raw.id ?? "")}.payload`));
-        else if (secretKey.test(key)) { rebinds.add(`${table}.${String(raw.id ?? "")}.${key}`); columns[key] = null; }
+        if (key === "payload") columns[key] = JSON.stringify(sanitize(parsePayload(value), rebinds, `${safeTable}.${String(raw.id ?? "")}.payload`));
+        else if (secretKey.test(key)) { rebinds.add(`${safeTable}.${String(raw.id ?? "")}.${key}`); columns[key] = null; }
         else columns[key] = value;
       }
       rows.push({ table, columns });

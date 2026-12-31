@@ -96,3 +96,18 @@ test("Professor runtime worker turns a persisted running run into a new fenced g
   worker.stop();
   store.db.close();
 });
+
+test("Professor runtime worker deduplicates concurrent dispatch for one run", async () => {
+  const store = new SqliteStore(":memory:", ":memory:");
+  const runtime = new ProfessorRuntime(store.db);
+  const run = await runtime.start(input);
+  let calls = 0;
+  const worker = new ProfessorRuntimeWorker(runtime, {
+    executor: async () => { calls += 1; await new Promise(resolve => setTimeout(resolve, 10)); return { output: "once" }; },
+  });
+  const [left, right] = await Promise.all([worker.dispatch(run.id!), worker.dispatch(run.id!)]);
+  expect(left.receiptId).toBe(right.receiptId);
+  expect(calls).toBe(1);
+  worker.stop();
+  store.db.close();
+});

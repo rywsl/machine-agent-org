@@ -31,6 +31,7 @@ test("perception revisions and script bindings reject structure drift", () => {
   const changed = perceptionStructureRevision({ machineId: "desktop-1", sourceGeneration: "g-2", schemaVersion: "mcu/1",
     labels: ["submit", "status"], createdAt: current.createdAt });
   expect(() => assertPerceptionCompatible(binding, changed)).toThrow("PERCEPTION_STRUCTURE_DRIFT");
+  expect(() => assertPerceptionCompatible(binding, { ...current, structureDigest: "sha256:" + "0".repeat(64) })).toThrow("PERCEPTION_STRUCTURE_DIGEST_MISMATCH");
   expect(() => bindScriptPerception({ scriptVersionId: "version-1", entry: "main.ts", structure: current,
     requiredLabels: ["missing"], verifiedBy: "verification-1", verifiedAt: current.createdAt })).toThrow("PERCEPTION_REQUIRED_LABEL_UNAVAILABLE");
 });

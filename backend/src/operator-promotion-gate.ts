@@ -122,6 +122,8 @@ export function bindScriptPerception(input: {
 }
 
 export function assertPerceptionCompatible(binding: ScriptPerceptionBinding, structure: PerceptionStructureRevision): void {
+  const verified = perceptionStructureRevision(structure);
+  if (verified.structureDigest !== structure.structureDigest || verified.id !== structure.id) throw new Error("PERCEPTION_STRUCTURE_DIGEST_MISMATCH");
   if (binding.structureRevisionId !== structure.id || binding.structureDigest !== structure.structureDigest) throw new Error("PERCEPTION_STRUCTURE_DRIFT");
   const available = new Set(structure.labels);
   if (binding.requiredLabels.some((label) => !available.has(label))) throw new Error("PERCEPTION_REQUIRED_LABEL_UNAVAILABLE");

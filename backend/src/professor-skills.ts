@@ -1,0 +1,172 @@
+import { canonicalBytes, digestBytes } from "./legacy/foundation";
+
+export const professorSkillScopes = ["platform", "group", "project", "personal"] as const;
+export type ProfessorSkillScope = typeof professorSkillScopes[number];
+export const professorSkillStatuses = ["draft", "trial", "active", "blocked", "trash", "retired"] as const;
+export type ProfessorSkillStatus = typeof professorSkillStatuses[number];
+export const professorSkillSources = ["pstack", "web", "professor", "meeting", "project", "research"] as const;
+export type ProfessorSkillSource = typeof professorSkillSources[number];
+
+export type ProfessorSkillVersion = {
+  id: string;
+  skillId: string;
+  version: string;
+  contentDigest: string;
+  content: string;
+  createdBy: string;
+  createdAt: string;
+};
+
+export type ProfessorSkill = {
+  id: string;
+  name: string;
+  scope: ProfessorSkillScope;
+  ownerProfessorId?: string;
+  ownerGroupId?: string;
+  projectId?: string;
+  sourceKind: ProfessorSkillSource;
+  sourceRef?: string;
+  status: ProfessorSkillStatus;
+  currentVersion: string;
+  createdBy: string;
+  createdAt: string;
+  updatedAt: string;
+  versions: ProfessorSkillVersion[];
+};
+
+export type ProfessorSkillBinding = {
+  professorId: string;
+  skillId: string;
+  enabled: boolean;
+  hiddenByProfessor: boolean;
+  pinnedVersion: string;
+  reason?: string;
+  updatedAt: string;
+};
+
+const scopeSet = new Set<string>(professorSkillScopes);
+const statusSet = new Set<string>(professorSkillStatuses);
+const sourceSet = new Set<string>(professorSkillSources);
+const nonEmpty = (value: unknown, label: string, max = 512): string => {
+  if (typeof value !== "string" || !value.trim() || value.length > max) throw new Error(`PROFESSOR_SKILL_${label.toUpperCase()}_INVALID`);
+  return value.trim();
+};
+
+export function professorSkillContentDigest(content: string): string {
+  return digestBytes(new TextEncoder().encode(content));
+}
+
+export function professorSkillVersionId(input: Pick<ProfessorSkillVersion, "skillId" | "version" | "contentDigest">): string {
+  return digestBytes(canonicalBytes(["mao.professor-skill-version/1", input.skillId, input.version, input.contentDigest]));
+}
+
+export function validateProfessorSkill(skill: ProfessorSkill): ProfessorSkill {
+  nonEmpty(skill.id, "id");
+  nonEmpty(skill.name, "name", 200);
+  if (!scopeSet.has(skill.scope) || !statusSet.has(skill.status) || !sourceSet.has(skill.sourceKind)) throw new Error("PROFESSOR_SKILL_INVALID");
+  if (skill.scope === "personal" && !skill.ownerProfessorId) throw new Error("PROFESSOR_SKILL_OWNER_REQUIRED");
+  if (skill.scope === "group" && !skill.ownerGroupId) throw new Error("PROFESSOR_SKILL_GROUP_REQUIRED");
+  if (skill.scope === "project" && !skill.projectId) throw new Error("PROFESSOR_SKILL_PROJECT_REQUIRED");
+  nonEmpty(skill.currentVersion, "current_version");
+  nonEmpty(skill.createdBy, "created_by");
+  nonEmpty(skill.createdAt, "created_at", 64);
+  nonEmpty(skill.updatedAt, "updated_at", 64);
+  if (!Array.isArray(skill.versions) || !skill.versions.length) throw new Error("PROFESSOR_SKILL_VERSIONS_REQUIRED");
+  if (!skill.versions.some(version => version.version === skill.currentVersion)) throw new Error("PROFESSOR_SKILL_CURRENT_VERSION_MISSING");
+  return skill;
+}
+
+export function validateProfessorSkillVersion(version: ProfessorSkillVersion): ProfessorSkillVersion {
+  nonEmpty(version.id, "version_id");
+  nonEmpty(version.skillId, "skill_id");
+  nonEmpty(version.version, "version", 128);
+  nonEmpty(version.content, "content", 1_000_000);
+  nonEmpty(version.createdBy, "created_by");
+  nonEmpty(version.createdAt, "created_at", 64);
+  if (version.contentDigest !== professorSkillContentDigest(version.content)) throw new Error("PROFESSOR_SKILL_DIGEST_MISMATCH");
+  if (version.id !== professorSkillVersionId(version)) throw new Error("PROFESSOR_SKILL_VERSION_ID_MISMATCH");
+  return version;
+}
+
+export function createProfessorSkill(input: Omit<ProfessorSkill, "versions" | "currentVersion" | "updatedAt"> & { content: string; version: string }): ProfessorSkill {
+  const content = nonEmpty(input.content, "content", 1_000_000);
+  const contentDigest = professorSkillContentDigest(content);
+  const version: ProfessorSkillVersion = {
+    id: professorSkillVersionId({ skillId: input.id, version: input.version, contentDigest }),
+    skillId: input.id,
+    version: input.version,
+    contentDigest,
+    content,
+    createdBy: input.createdBy,
+    createdAt: input.createdAt,
+  };
+  validateProfessorSkillVersion(version);
+  return validateProfessorSkill({ ...input, currentVersion: version.version, updatedAt: input.createdAt, versions: [version] });
+}
+
+export function addProfessorSkillVersion(skill: ProfessorSkill, input: { version: string; content: string; createdBy: string; createdAt: string }): ProfessorSkill {
+  validateProfessorSkill(skill);
+  if (skill.status === "trash" || skill.status === "retired") throw new Error("PROFESSOR_SKILL_IMMUTABLE_STATUS");
+  if (skill.versions.some(version => version.version === input.version)) throw new Error("PROFESSOR_SKILL_VERSION_EXISTS");
+  const content = nonEmpty(input.content, "content", 1_000_000);
+  const contentDigest = professorSkillContentDigest(content);
+  const version: ProfessorSkillVersion = { id: professorSkillVersionId({ skillId: skill.id, version: input.version, contentDigest }), skillId: skill.id,
+    version: input.version, contentDigest, content, createdBy: input.createdBy, createdAt: input.createdAt };
+  validateProfessorSkillVersion(version);
+  return validateProfessorSkill({ ...skill, currentVersion: version.version, updatedAt: input.createdAt, versions: [...skill.versions, version] });
+}
+
+export function transitionProfessorSkillStatus(skill: ProfessorSkill, next: ProfessorSkillStatus, actorProfessorId?: string): ProfessorSkill {
+  validateProfessorSkill(skill);
+  if (!statusSet.has(next)) throw new Error("PROFESSOR_SKILL_STATUS_INVALID");
+  if (skill.status === next) return skill;
+  if (skill.scope === "personal" && skill.ownerProfessorId && actorProfessorId !== skill.ownerProfessorId && (next === "trash" || next === "blocked")) {
+    throw new Error("PROFESSOR_SKILL_OWNER_REQUIRED");
+  }
+  const allowed: Record<ProfessorSkillStatus, readonly ProfessorSkillStatus[]> = {
+    draft: ["trial", "trash", "retired"], trial: ["active", "blocked", "trash"], active: ["blocked", "trash", "retired"],
+    blocked: ["trial", "trash", "retired"], trash: ["draft", "active"], retired: [],
+  };
+  if (!allowed[skill.status].includes(next)) throw new Error("PROFESSOR_SKILL_STATUS_TRANSITION_INVALID");
+  return { ...skill, status: next };
+}
+
+export function bindProfessorSkill(skill: ProfessorSkill, input: Omit<ProfessorSkillBinding, "skillId">): ProfessorSkillBinding {
+  validateProfessorSkill(skill);
+  nonEmpty(input.professorId, "professor_id");
+  nonEmpty(input.pinnedVersion, "pinned_version");
+  if (!skill.versions.some(version => version.version === input.pinnedVersion)) throw new Error("PROFESSOR_SKILL_VERSION_MISSING");
+  if (skill.status === "trash" || skill.status === "retired") throw new Error("PROFESSOR_SKILL_NOT_BINDABLE");
+  if (typeof input.enabled !== "boolean" || typeof input.hiddenByProfessor !== "boolean") throw new Error("PROFESSOR_SKILL_BINDING_INVALID");
+  if (input.hiddenByProfessor && !input.enabled) return { ...input, skillId: skill.id };
+  return { ...input, skillId: skill.id };
+}
+
+export function hideProfessorSkill(binding: ProfessorSkillBinding, professorId: string, reason: string, updatedAt: string): ProfessorSkillBinding {
+  if (binding.professorId !== professorId) throw new Error("PROFESSOR_SKILL_BINDING_OWNER_REQUIRED");
+  return { ...binding, enabled: false, hiddenByProfessor: true, reason: nonEmpty(reason, "hide_reason", 2_000), updatedAt: nonEmpty(updatedAt, "updated_at", 64) };
+}
+
+export function restoreProfessorSkill(binding: ProfessorSkillBinding, professorId: string, updatedAt: string): ProfessorSkillBinding {
+  if (binding.professorId !== professorId) throw new Error("PROFESSOR_SKILL_BINDING_OWNER_REQUIRED");
+  return { ...binding, enabled: true, hiddenByProfessor: false, reason: undefined, updatedAt: nonEmpty(updatedAt, "updated_at", 64) };
+}
+
+export type ImportedPstackFile = { path: string; digest: string; size: number; content: string };
+export type PstackImport = {
+  root: string;
+  pluginName: string;
+  pluginVersion: string;
+  sourceDigest: string;
+  files: ImportedPstackFile[];
+  externalDependencies: string[];
+  excludedPaths: string[];
+};
+
+export function professorSkillCanDelete(skill: ProfessorSkill, actorProfessorId: string): boolean {
+  return skill.scope === "personal" && skill.ownerProfessorId === actorProfessorId;
+}
+
+export function assertProfessorSkillCanDelete(skill: ProfessorSkill, actorProfessorId: string): void {
+  if (!professorSkillCanDelete(skill, actorProfessorId)) throw new Error("PROFESSOR_SKILL_DELETE_FORBIDDEN");
+}

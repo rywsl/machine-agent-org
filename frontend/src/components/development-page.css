@@ -1,0 +1,59 @@
+.development-page { padding-bottom: 52px; }
+.development-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 24px; margin-bottom: 22px; }
+.development-heading h1 { margin: 4px 0 8px; font-size: clamp(26px, 3.5vw, 38px); letter-spacing: -.03em; }
+.development-heading p { max-width: 720px; margin: 0; color: var(--text-secondary); line-height: 1.5; }
+.development-eyebrow { color: var(--accent-primary) !important; font-size: 12px; letter-spacing: .08em; text-transform: uppercase; }
+.development-heading-meta { display: flex; align-items: center; gap: 10px; padding-top: 8px; }
+.development-readonly-note { color: var(--text-secondary); font-size: 12px; }
+.development-tabs { display: flex; gap: 4px; overflow: auto; padding: 5px; margin-bottom: 18px; border: 1px solid var(--border-default); border-radius: 12px; background: color-mix(in srgb, var(--surface-raised) 85%, transparent); }
+.development-tabs button { display: inline-flex; align-items: center; gap: 7px; flex: none; border: 0; border-radius: 8px; padding: 9px 12px; color: var(--text-secondary); background: transparent; cursor: pointer; font: inherit; }
+.development-tabs button:hover, .development-tabs button.active { color: var(--text-primary); background: var(--surface-hover); }
+.development-tabs button.active { box-shadow: inset 0 -2px var(--accent-primary); }
+.development-tabs button span, .development-count { display: inline-grid; place-items: center; min-width: 20px; height: 20px; padding: 0 5px; border-radius: 999px; color: var(--text-secondary); background: var(--surface-sunken); font-size: 11px; }
+.development-stat-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin-bottom: 14px; }
+.development-stat-card { display: grid; gap: 5px; min-height: 112px; padding: 16px; text-align: left; border: 1px solid var(--border-default); border-radius: 12px; color: var(--text-primary); background: var(--surface-raised); cursor: pointer; }
+.development-stat-card:hover { border-color: var(--accent-primary); transform: translateY(-1px); }
+.development-stat-card small, .development-stat-card span { color: var(--text-secondary); font-size: 12px; }
+.development-stat-card strong { font-size: 28px; font-weight: 650; }
+.development-overview-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; margin-bottom: 14px; }
+.development-panel { min-width: 0; padding: 17px; border: 1px solid var(--border-default); border-radius: 14px; background: color-mix(in srgb, var(--surface-raised) 94%, transparent); }
+.development-single-panel { min-height: 340px; }
+.development-section-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
+.development-section-header > div { display: flex; align-items: center; gap: 8px; }
+.development-section-header h2 { margin: 0; font-size: 15px; }
+.development-link-button { padding: 0; border: 0; color: var(--accent-primary); background: transparent; cursor: pointer; font: inherit; font-size: 12px; }
+.development-empty { padding: 20px 8px; color: var(--text-secondary); text-align: center; font-size: 13px; }
+.development-work-items, .development-action-list, .development-meeting-list, .development-professor-grid { display: grid; gap: 8px; }
+.development-work-item, .development-action-row, .development-meeting-row, .development-professor-card, .development-repository-card, .development-environment-card { width: 100%; border: 1px solid var(--border-default); border-radius: 10px; color: var(--text-primary); background: var(--surface-sunken); cursor: pointer; font: inherit; text-align: left; }
+.development-work-item { display: grid; gap: 5px; padding: 11px 12px; }
+.development-work-item:hover, .development-action-row:hover, .development-meeting-row:hover, .development-professor-card:hover, .development-repository-card:hover, .development-environment-card:hover { border-color: var(--accent-primary); }
+.development-work-item-type { color: var(--accent-primary); font-size: 11px; font-weight: 650; }
+.development-work-item-meta, .development-card-topline, .development-action-row, .development-meeting-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.development-work-item-meta, .development-action-row small, .development-meeting-row small, .development-repository-card small, .development-environment-card small { color: var(--text-secondary); font-size: 11px; }
+.development-labels { display: flex; flex-wrap: wrap; gap: 5px; }
+.development-labels span { padding: 2px 6px; border-radius: 999px; color: var(--text-secondary); background: var(--surface-raised); font-size: 10px; }
+.development-status { display: inline-flex; align-items: center; width: fit-content; padding: 3px 7px; border-radius: 999px; color: var(--text-secondary); background: var(--surface-raised); font-size: 10px; line-height: 1; text-transform: capitalize; }
+.development-status-todo, .development-status-ready, .development-status-succeeded, .development-status-approved, .development-status-active { color: #147d4a; background: color-mix(in srgb, #35bd75 15%, transparent); }
+.development-status-in-progress, .development-status-running, .development-status-deliberating, .development-status-building { color: #986215; background: color-mix(in srgb, #e3ad42 17%, transparent); }
+.development-status-failed, .development-status-blocked, .development-status-unknown, .development-status-rejected, .development-status-disabled { color: #b14444; background: color-mix(in srgb, #e56b6b 15%, transparent); }
+.development-status-suspend, .development-status-draft, .development-status-queued, .development-status-decision-pending { color: #5a62a8; background: color-mix(in srgb, #8891ef 14%, transparent); }
+.development-repository-grid, .development-environment-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.development-repository-card, .development-environment-card { display: grid; gap: 7px; padding: 12px; }
+.development-card-topline { font-size: 13px; }
+.development-environment-kind { color: var(--accent-primary); font-size: 11px; text-transform: uppercase; }
+.development-professor-card { display: flex; align-items: center; gap: 10px; padding: 10px; }
+.development-avatar { display: grid; place-items: center; flex: none; width: 30px; height: 30px; border-radius: 50%; color: var(--accent-primary); background: color-mix(in srgb, var(--accent-primary) 14%, transparent); font-size: 12px; font-weight: 700; }
+.development-professor-copy { display: grid; min-width: 0; flex: 1; gap: 3px; }
+.development-professor-copy strong, .development-professor-copy small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.development-professor-copy small { color: var(--text-secondary); font-size: 11px; }
+.development-action-row, .development-meeting-row { padding: 11px 12px; }
+.development-action-row > span, .development-meeting-row > span { display: grid; min-width: 0; gap: 3px; }
+.development-action-row strong, .development-meeting-row strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
+.development-audit-list { display: grid; gap: 0; margin: 0; padding: 0; list-style: none; }
+.development-audit-item { display: grid; grid-template-columns: 12px 1fr; gap: 10px; padding: 10px 0; }
+.development-audit-dot { width: 9px; height: 9px; margin-top: 4px; border: 2px solid var(--border-strong); border-radius: 50%; background: var(--surface-raised); }
+.development-audit-success .development-audit-dot { border-color: #36ae70; }.development-audit-warning .development-audit-dot { border-color: #d09d3b; }.development-audit-danger .development-audit-dot { border-color: #d86363; }
+.development-audit-item > span:last-child { display: grid; gap: 3px; }.development-audit-item small, .development-audit-item time { color: var(--text-secondary); font-size: 11px; }.development-audit-item time { font-variant-numeric: tabular-nums; }
+.development-first-run { display: grid; gap: 7px; margin-top: 14px; padding: 24px; border: 1px dashed var(--border-strong); border-radius: 14px; color: var(--text-secondary); text-align: center; }.development-first-run strong { color: var(--text-primary); }
+@media (max-width: 900px) { .development-stat-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }.development-overview-grid { grid-template-columns: 1fr; } }
+@media (max-width: 560px) { .development-heading { display: grid; }.development-heading-meta { padding-top: 0; }.development-stat-grid, .development-repository-grid, .development-environment-grid { grid-template-columns: 1fr; }.development-tabs button { padding-inline: 9px; font-size: 12px; } }

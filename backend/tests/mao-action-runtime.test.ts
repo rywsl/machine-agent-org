@@ -23,6 +23,7 @@ test("MAO Action runtime persists receipts and executes typed argv steps", async
   expect(done.receiptId).toMatch(/^action-receipt-/);
   expect(seen).toEqual([["fixture", "one"], ["fixture", "two"]]);
   expect((await store.professorDevelopment.list("mao_action_events", "run_id=?", [queued.id])).length).toBeGreaterThanOrEqual(3);
+  expect((await store.professorDevelopment.get("mao_action_runs", queued.id))?.revision).toBe(3);
 });
 
 test("unknown Action remains blocked until reconcile", async () => {

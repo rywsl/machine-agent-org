@@ -29,7 +29,7 @@ import type { AuthoredMachineRuntime } from "./authored-machine";
 import { machineWorkspaceEnv, machineWorkspaceTarget, type MachineDevelopment, type MachineWorkspace } from "./machine-development";
 import { openOperatorMailbox, platformContractTarget, writePlatformContract, type OperatorMailbox } from "./platform-contract";
 import { createOperatorTools } from "./operator-tools";
-import { type OperatorSkills } from "./operator-skills";
+import { managedScriptFromMetadata, type OperatorScriptBundle, type OperatorSkills } from "./operator-skills";
 import { FactoryError } from "./legacy/errors";
 import { validateOperatorSandboxGrant, type OperatorSandboxGrant } from "./runtime-revisions";
 import { getActivePlatformSettings } from "./platform-settings";
@@ -83,7 +83,7 @@ export interface OperatorCoordinatorOptions extends RemoteHarnessOptions {
 type MaterialRecord = ReturnType<SqliteStore["resolveBusinessRunMaterialRefs"]>[number];
 type MountedFile = ArtifactFileGrant & { containerPath: string; localPath?: string };
 
-type ScriptOperator = { source: string; language: "javascript"; versionId?: string; entry?: string };
+type ScriptOperator = { source?: string; language: "javascript"; versionId?: string; entry?: string };
 
 async function* scriptLines(stdout: ReadableStream<Uint8Array>) {
   const decoder = new TextDecoder();
@@ -101,14 +101,14 @@ function scriptOperator(unit: BusinessUnit): ScriptOperator | undefined {
   if (unit.metadata.operator_mode !== "script") return undefined;
   const script = unit.metadata.script && typeof unit.metadata.script === "object" && !Array.isArray(unit.metadata.script)
     ? unit.metadata.script as Record<string, unknown> : {};
-  return typeof script.source === "string" && script.source.trim()
-    ? {
-      source: script.source,
-      language: "javascript",
-      ...(typeof script.versionId === "string" && /^sha256:[a-f0-9]{64}$/.test(script.versionId) ? { versionId: script.versionId } : {}),
-      ...(typeof script.entry === "string" && /^[a-z0-9][a-z0-9_.\/-]{0,191}$/i.test(script.entry) ? { entry: script.entry } : {}),
-    }
-    : undefined;
+  const source = typeof script.source === "string" && script.source.trim() ? script.source : undefined;
+  const managed = managedScriptFromMetadata({ script });
+  if (!source && !managed) return undefined;
+  return {
+    ...(source && { source }),
+    language: "javascript",
+    ...(managed ?? {}),
+  };
 }
 
 export function projectCredentialName(name: unknown): name is string {
@@ -414,13 +414,31 @@ export class OperatorCoordinator {
     const upstreamRefs = resolvedMaterials.flatMap(({ ref, record, upstream }) => upstream && record ? [ref] : []);
     const outputIds = new Set(unitRun.outputs);
     const root = mkdtempSync(join(tmpdir(), "mao-business-script-"));
-    const scriptPath = join(root, "operator.mjs");
+    let scriptPath = join(root, "operator.mjs");
     const inputPath = join(root, "input.json");
     let child: ReturnType<typeof Bun.spawn> | undefined;
     let mailbox: OperatorMailbox | undefined;
     let inside: InsideSession | undefined;
     let inputStage: ReturnType<typeof createMaterialFileStage> | undefined;
     try {
+      let managedBundle: OperatorScriptBundle | undefined;
+      if (!script.source && script.versionId && script.entry && this.options.skills) {
+        managedBundle = await this.options.skills.scriptBundle({
+          runId, unitRunId: claimed.id, attempt: claimed.attempt, unitId: unit.id,
+          businessSystemId: unit.businessSystemId,
+        }, script.versionId, script.entry);
+        const entry = managedBundle.files.find(file => file.path === managedBundle!.entry);
+        if (!entry) throw new Error("operator-script-invalid-bundle");
+        for (const file of managedBundle.files) {
+          if (!file.path.split("/").every(segment => /^[a-z0-9][a-z0-9_.-]*$/i.test(segment) && !segment.includes("..")))
+            throw new Error("operator-script-invalid-bundle");
+          const path = join(root, "skill", file.path);
+          mkdirSync(join(path, ".."), { recursive: true });
+          writeFileSync(path, file.content, { encoding: "utf8", mode: 0o444 });
+        }
+        scriptPath = join(root, "skill", managedBundle.entry);
+      }
+      if (!script.source && !managedBundle) throw new Error("operator-script-not-configured");
       if (resolvedMaterials.some(({ ref, record }) => !record && /^(?:artifact|record|material):\/\//.test(ref))) throw new Error("business-run-input-ref-unavailable");
       const grants = [
         ...this.options.store.artifactFileGrants(unit.businessSystemId, resolvedMaterials.flatMap(({ record, upstream }) => record && !upstream ? [record.id] : [])),
@@ -470,7 +488,7 @@ export class OperatorCoordinator {
         ...(permissionFeedback.length ? { permissionFeedback } : {}),
         ...(questionAnswers.length ? { questionAnswers, previousOutputs: claimed.outputs } : {}),
       });
-      writeFileSync(scriptPath, script.source, { encoding: "utf8", mode: 0o600 });
+      if (script.source) writeFileSync(scriptPath, script.source, { encoding: "utf8", mode: 0o600 });
       writeFileSync(inputPath, input, { encoding: "utf8", mode: 0o600 });
       const workspace = isDeveloperOperator(unit) && this.options.machineDevelopment ? join(root, "machine-workspace") : undefined;
       if (workspace) mkdirSync(workspace);

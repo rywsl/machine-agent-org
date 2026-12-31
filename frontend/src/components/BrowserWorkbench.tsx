@@ -59,7 +59,7 @@ export function BrowserActionIcon({kind}: {kind: "open" | "confirm"}) {
 }
 function DisplayPreview({display, large, broken, onError, refreshToken}:{display:DesktopDisplay; large?:boolean; broken:boolean; onError:()=>void; refreshToken?:string}) {
   const [src,setSrc] = useState<string>();
-  const currentUrl = useRef<string>();
+  const currentUrl = useRef<string | undefined>(undefined);
   const onErrorRef = useRef(onError);
   onErrorRef.current = onError;
   useEffect(() => {

@@ -191,7 +191,7 @@ test("desktop display previews cancel old image requests without blinking betwee
   const source = readFileSync(join(import.meta.dir, "../src/components/BrowserWorkbench.tsx"), "utf8");
   expect(source).toContain("const controller = new AbortController()");
   expect(source).toContain("controller.abort()");
-  expect(source).toContain("const currentUrl = useRef<string>()");
+  expect(source).toContain("const currentUrl = useRef<string | undefined>(undefined)");
   expect(source).toContain("URL.revokeObjectURL(previous)");
   expect(source).toContain("Keep the last successfully decoded frame visible");
   expect(source).not.toContain("setSrc(undefined);\n    void fetch(display.previewUrl");

@@ -60,6 +60,10 @@ import type {
 
 export type WebScope = { business_system_id?: string; project_id?: string };
 
+/** Read the project-level development projection used by the Development page. */
+export const getDevelopmentProject = (projectId: string, signal?: AbortSignal) =>
+  api<Record<string, unknown>>(`/api/v1/development/projects/${encodeURIComponent(projectId)}`, { signal, cache: "no-store" });
+
 function scopeQuery(scope?: WebScope): string {
   if (!scope) return "";
   const query = new URLSearchParams();

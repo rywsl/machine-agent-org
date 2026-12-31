@@ -1,6 +1,8 @@
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { DevelopmentPage, type DevelopmentPageData } from "../src/components/DevelopmentPage";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 
 test("development page renders the complete empty-state shell", () => {
   const html = renderToStaticMarkup(<DevelopmentPage data={{ projectName: "Example" }} />);
@@ -27,4 +29,12 @@ test("development page projects work items, repositories, environments and audit
   const html = renderToStaticMarkup(<DevelopmentPage data={data} readOnly />);
   for (const text of ["Video Studio", "Export pipeline", "video-studio", "mao/dev", "Ada", "Export design", "Action succeeded"]) expect(html).toContain(text);
   expect(html).toContain('data-read-only="true"');
+});
+
+test("application exposes the development navigation and project projection endpoint", () => {
+  const app = readFileSync(resolve(import.meta.dir, "../src/App.tsx"), "utf8");
+  const api = readFileSync(resolve(import.meta.dir, "../src/api.ts"), "utf8");
+  expect(app).toContain('id: "development"');
+  expect(app).toContain('<DevelopmentPage');
+  expect(api).toContain("/api/v1/development/projects/");
 });

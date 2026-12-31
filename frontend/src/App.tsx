@@ -40,6 +40,7 @@ import {
   executeForemanPlan,
   fetchAssetFile,
   getActiveOperators,
+  getDevelopmentProject,
   getAssetsPage,
   getBootstrap,
   getBusinessRun,
@@ -89,6 +90,7 @@ import { AskForemanButton } from "./components/ReferenceChipBar";
 import { BrowserNavigation, BrowserPreferences, ChromeWorkbench, DesktopIcon, MonitorIcon, useBrowserPreferences } from "./components/BrowserWorkbench";
 import { OperatorWorkbench } from "./components/OperatorWorkbench";
 import { SettingsPage } from "./components/SettingsPage";
+import { DevelopmentPage, type DevelopmentPageData } from "./components/DevelopmentPage";
 import { A2AProvider } from "./components/A2AConnections";
 import { RecoveryInbox } from "./components/RecoveryInbox";
 import { ResourceLineage } from "./components/ResourceLineage";
@@ -160,6 +162,7 @@ const NAV: NavItem[] = [
   { id: "dashboard", key: "navDashboard", hint: "dashboardHint", glyph: "◉" },
   { id: "compose", key: "navCompose", hint: "composeHint", glyph: "⌘" },
   { id: "operator", label: "Operator", glyph: ">_" },
+  { id: "development", label: "开发", hintText: "项目研发编排", glyph: "⌬" },
   { id: "assets", key: "navAssets", hint: "assetsHint", glyph: "◇" },
   { id: "logs", key: "navLogs", hint: "logsHint", glyph: "≡" },
   { id: "settings", key: "navSettings", hint: "settingsHint", glyph: "⚙" },
@@ -191,6 +194,29 @@ function display(value: unknown, fallback = "—"): string {
     return entries.join(" · ") || fallback;
   }
   return String(value);
+}
+
+function normalizeDevelopmentPage(payload: Record<string, unknown>, projectId: string): DevelopmentPageData {
+  const project = payload.project && typeof payload.project === "object" && !Array.isArray(payload.project)
+    ? payload.project as Record<string, unknown>
+    : payload;
+  const list = (key: string, alternate: string) => {
+    const value = payload[key] ?? payload[alternate];
+    return Array.isArray(value) ? value : [];
+  };
+  return {
+    projectName: String(payload.projectName ?? payload.project_name ?? project.name ?? project.title ?? projectId),
+    projectDescription: typeof (payload.projectDescription ?? payload.project_description ?? project.description) === "string"
+      ? String(payload.projectDescription ?? payload.project_description ?? project.description) : undefined,
+    stage: typeof payload.stage === "string" ? payload.stage : undefined,
+    workItems: list("workItems", "work_items") as DevelopmentPageData["workItems"],
+    repositories: list("repositories", "project_repositories") as DevelopmentPageData["repositories"],
+    environments: list("environments", "project_environments") as DevelopmentPageData["environments"],
+    professors: list("professors", "professor_agents") as DevelopmentPageData["professors"],
+    actions: list("actions", "action_runs") as DevelopmentPageData["actions"],
+    meetings: list("meetings", "expert_meetings") as DevelopmentPageData["meetings"],
+    audit: list("audit", "audit_events") as DevelopmentPageData["audit"],
+  };
 }
 
 function semanticEntries(value: Record<string, unknown> | undefined): Array<[string, string]> {
@@ -4778,6 +4804,9 @@ export function App(): ReactElement {
   const initialLayout = useRef(readLayout());
   const [page, setPage] = useState<Page>("dashboard");
   const [bootstrap, setBootstrap] = useState<Bootstrap | null>(null);
+  const [developmentData, setDevelopmentData] = useState<DevelopmentPageData>();
+  const [developmentError, setDevelopmentError] = useState("");
+  const [developmentLoading, setDevelopmentLoading] = useState(false);
   const [bootstrapFailure, setBootstrapFailure] = useState<{ scopeKey: string; message: string }>();
   const [connection, setConnection] = useState("connecting");
   const [error, setError] = useState("");
@@ -5519,6 +5548,15 @@ export function App(): ReactElement {
   // A workarea bootstrap contains only that unit's slice of the factory.
   const factoryGraph = scope === "factory" && !scopeReady ? null : bootstrap?.graph.factory ?? null;
   const activeGraph = scope === "factory" ? factoryGraph : workareaGraph?.id === workarea ? workareaGraph : null;
+  const developmentProjectId = useMemo(() => {
+    const scoped = activeWebScope()?.project_id;
+    if (scoped) return scoped;
+    const graphProject = activeGraph?.metadata?.project_id;
+    if (typeof graphProject === "string" && graphProject) return graphProject;
+    const operatorProject = activeOperators.find(item => !scopeKey || item.businessSystemId === scopeKey)?.projectId;
+    if (operatorProject) return operatorProject;
+    return bootstrap?.assets.find(item => typeof item.project_id === "string" && item.project_id)?.project_id;
+  }, [activeGraph?.metadata, activeOperators, activeWebScope, bootstrap?.assets, scopeKey]);
   const canvasGraph = useProductionCanvas(activeGraph);
   const canvasLoadError = scope === "factory" ? error : workareaLoadError;
   const visibleFactoryNodeIds = useMemo(() => {
@@ -5532,6 +5570,30 @@ export function App(): ReactElement {
   const visibleSelectedFactoryNodeIds = useMemo(() => visibleFactoryNodeIds
     ? selectedFactoryNodeIds.filter((id) => visibleFactoryNodeIds.has(id))
     : selectedFactoryNodeIds, [selectedFactoryNodeIds, visibleFactoryNodeIds]);
+
+  useEffect(() => {
+    if (page !== "development") return;
+    const controller = new AbortController();
+    if (!developmentProjectId) {
+      setDevelopmentLoading(false);
+      setDevelopmentError("");
+      setDevelopmentData({ projectName: "项目开发", stage: "active" });
+      return () => controller.abort();
+    }
+    setDevelopmentLoading(true);
+    setDevelopmentError("");
+    void getDevelopmentProject(developmentProjectId, controller.signal)
+      .then(payload => {
+        if (!controller.signal.aborted) setDevelopmentData(normalizeDevelopmentPage(payload, developmentProjectId));
+      })
+      .catch(cause => {
+        if (controller.signal.aborted) return;
+        setDevelopmentError(cause instanceof Error ? cause.message : "项目开发数据不可用");
+        setDevelopmentData({ projectName: developmentProjectId, stage: "unavailable" });
+      })
+      .finally(() => { if (!controller.signal.aborted) setDevelopmentLoading(false); });
+    return () => controller.abort();
+  }, [developmentProjectId, page]);
 
   const clearScopedSelection = () => {
     setWorkareaGraph(null);
@@ -6004,6 +6066,13 @@ export function App(): ReactElement {
             }
             onOpenCard={openActionCard}
           />
+        )}
+        {page === "development" && scopeReady && bootstrap && (
+          developmentLoading ? <div className="page-loading"><LoadingIndicator label="正在读取项目开发视图…" /></div>
+            : <>
+              {developmentError && <ErrorBanner message={developmentError} onDismiss={() => setDevelopmentError("")} />}
+              <DevelopmentPage data={developmentData ?? { projectName: "项目开发", stage: "active" }} />
+            </>
         )}
         {page === "settings" && scopeReady && bootstrap && (
           <>

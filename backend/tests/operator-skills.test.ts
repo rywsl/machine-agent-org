@@ -9,11 +9,13 @@ import { decodeAcpLine } from "../src/acp";
 import { SqliteStore } from "../src/db";
 import { request } from "../src/legacy/factoryctl";
 import { createMaterialFileStage } from "../src/material-files";
-import { managedScriptBinding, managedScriptFromMetadata, operatorSkillManifest, OperatorSkills, readOperatorSkillHistory, scriptExceptionCoverageProof, validateScriptExceptionCoverage } from "../src/operator-skills";
+import { managedScriptBinding, managedScriptFromMetadata, operatorSkillManifest, OperatorSkills, operatorSkillTrialReceiptDigest, readOperatorSkillHistory, scriptExceptionCoverageProof, validateScriptExceptionCoverage } from "../src/operator-skills";
 import { scriptBoundary } from "../src/script-boundary";
 import { openOperatorMailbox, writePlatformContract } from "../src/platform-contract";
 import { operatorContract } from "../src/prompt-composition";
 import { LocalBlobProvider } from "../src/providers";
+import { canonicalBytes, digestBytes } from "../src/legacy/foundation";
+import { bindScriptPerception, outputPostconditionContract, perceptionStructureRevision, type ScriptPromotionCandidate } from "../src/operator-promotion-gate";
 
 const exceptionCoverage = (agent = "operator-agent") => {
   const cases = { transient: "repair", timeout: "repair", unknown_effect: "reconcile", delivery_incomplete: "repair",
@@ -21,6 +23,38 @@ const exceptionCoverage = (agent = "operator-agent") => {
   const value = { revision: scriptBoundary.revision, agent, cases };
   return { ...value, proof: scriptExceptionCoverageProof(value) };
 };
+
+async function promotionProof(skills: OperatorSkills, store: SqliteStore, scope: { businessSystemId: string; unitId: string }, versionId: string, entry: string): Promise<ScriptPromotionCandidate> {
+  const listing = await skills.list(scope);
+  const selected = listing.versions.find(version => version.id === versionId);
+  if (!selected) throw new Error("test version unavailable");
+  const trial = store.db.query<{ unit_run_id: string; attempt: number; evidence: string | null; outcome: string }>(
+    "SELECT unit_run_id,attempt,evidence,outcome FROM operator_skill_attempts WHERE trial_version_id=? AND outcome='promoted' ORDER BY unit_run_id,attempt LIMIT 1",
+  ).get(versionId);
+  const resolvedTrial = await trial;
+  if (!resolvedTrial) throw new Error("test trial unavailable");
+  const trialAttempt = Number(resolvedTrial.attempt ?? selected.attempt ?? 1);
+  const authorAttempt = Number.isSafeInteger(Number(selected.attempt)) ? Number(selected.attempt) : Number(resolvedTrial.attempt);
+  const contextRef = digestBytes(canonicalBytes(["mao.operator-context/1", selected.businessSystemId, selected.unitId, selected.runId, selected.unitRunId, authorAttempt]));
+  const structure = perceptionStructureRevision({ machineId: selected.unitId, sourceGeneration: "generation-1", schemaVersion: "schema-1", labels: ["status"], createdAt: "2026-01-01T00:00:00.000Z" });
+  const binding = bindScriptPerception({ scriptVersionId: versionId, entry, structure, requiredLabels: ["status"], verifiedBy: "test", verifiedAt: "2026-01-01T00:00:00.000Z" });
+  const outputContract = outputPostconditionContract({ revision: "output-1", conditions: [{ id: "status", kind: "status", path: "status", expected: "completed", description: "the trial completed" }] });
+  const files = selected.document.files.map(file => ({ path: file.path, digest: file.digest })).sort((left, right) => left.path.localeCompare(right.path));
+  return {
+    boundaryRevision: scriptBoundary.revision,
+    scriptVersionId: versionId,
+    entry,
+    bundleFiles: files,
+    bundleDigest: digestBytes(canonicalBytes({ versionId, entry, files })),
+    authorContext: { agentId: String(selected.document.exceptionCoverage?.agent ?? "operator-agent"), role: "operator", contextRef },
+    exceptionCoverage: selected.document.exceptionCoverage,
+    perceptionBinding: binding,
+    currentStructure: structure,
+    outputContract,
+    output: { status: "completed", value: {}, evidenceDigest: digestBytes(new TextEncoder().encode(resolvedTrial.evidence ?? "")) },
+    trial: { passed: true, receiptDigest: operatorSkillTrialReceiptDigest({ versionId, unitRunId: String(resolvedTrial.unit_run_id ?? selected.unitRunId), attempt: trialAttempt, outcome: String(resolvedTrial.outcome ?? "promoted"), evidence: resolvedTrial.evidence ?? null }) },
+  };
+}
 
 test("managed script metadata accepts immutable version and entry while preserving legacy source compatibility", () => {
   expect(managedScriptBinding({ versionId: "sha256:abc", entry: "main.ts" })).toEqual({ versionId: "sha256:abc", entry: "main.ts" });
@@ -115,7 +149,8 @@ test("an Operator writes independent skills, verifies Bun use on real business o
     expect(listing.heads.map(head => head.key)).toEqual(["name", "title"]);
     expect(listing.versions.every(item => item.trial?.outcome === "promoted")).toBe(true);
     const [selected] = listing.versions;
-    expect(await skills.publish({ businessSystemId: source.id, unitId: unit.id }, selected.id, target.id)).toMatchObject({ published: true });
+    expect(await skills.publish({ businessSystemId: source.id, unitId: unit.id }, selected.id, target.id,
+      await promotionProof(skills, store, { businessSystemId: source.id, unitId: unit.id }, selected.id, "render.ts"))).toMatchObject({ published: true });
     const verify = async () => {};
     const redact = (value: string) => value;
     const scope = { businessSystemId: target.id, unitId: "target", runId: "future", unitRunId: "future", attempt: 1 };
@@ -585,7 +620,7 @@ test("script authorship binds the writing attempt and follows published copies a
     await skills.select(trial, false);
     await skills.recordScriptUse(trial, first, "main.ts", true);
     await finish(trial, true);
-    await skills.publish(author, first, "business");
+    await skills.publish(author, first, "business", await promotionProof(skills, store, author, first, "main.ts"));
     const later = run("a9");
     await skills.select(later, false);
     const sameBytes = await save(later, 1);
@@ -607,5 +642,24 @@ test("script authorship binds the writing attempt and follows published copies a
     await expect(skills.scriptOrigin(adopter, copy, "main.ts")).rejects.toThrow("OPERATOR_SKILL_CONTEXT_MISMATCH");
     store.db.query("DELETE FROM operator_skill_publications WHERE version_id=?").run(first);
     expect(await skills.scriptOrigin(adopter, copy, "main.ts")).toBeUndefined();
+  } finally { close(); }
+});
+
+test("managed publication uses the promotion gate and persists its proof", async () => {
+  const { skills, store, run, save, finish, close } = programFixture();
+  try {
+    const author = run("promotion-author");
+    await skills.select(author, false);
+    const versionId = await save(author, 7);
+    const trial = run("promotion-trial");
+    await skills.select(trial, false);
+    await skills.recordScriptUse(trial, versionId, "main.ts", true);
+    await finish(trial, true);
+    await expect(skills.publish(author, versionId, "business")).rejects.toThrow("OPERATOR_SKILL_PROMOTION_PROOF_REQUIRED");
+    const proof = await promotionProof(skills, store, author, versionId, "main.ts");
+    await expect(skills.publish(author, versionId, "business", { ...proof, currentStructure: { ...proof.currentStructure, labels: ["different"] } })).rejects.toThrow();
+    expect(await skills.publish(author, versionId, "business", proof)).toMatchObject({ published: true });
+    const stored = store.db.query<{ decision: string }>("SELECT decision FROM operator_skill_promotion_proofs WHERE business_system_id=? AND version_id=? AND target_system_id=?").get("business", versionId, "business");
+    expect(stored?.decision).toContain('"promoted":true');
   } finally { close(); }
 });

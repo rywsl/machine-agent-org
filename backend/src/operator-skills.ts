@@ -8,6 +8,7 @@ import type { AsyncStateDatabase, StateDatabase } from "./state-database";
 import { executionFaultReason } from "./operator-faults";
 import { operatorProgramSchema } from "./operator-program-schema";
 import { publishedRun, runReceiptQuery, type RunReceipt } from "./production-releases";
+import type { ScriptPromotionCandidate } from "./operator-promotion-gate";
 
 export const operatorSkillSchema = `
   ${operatorProgramSchema}
@@ -40,6 +41,13 @@ export const operatorSkillSchema = `
     version_id VARCHAR(71) NOT NULL, business_system_id VARCHAR(255) NOT NULL,
     published_at VARCHAR(32) NOT NULL, PRIMARY KEY(business_system_id,version_id)
   );
+  CREATE TABLE IF NOT EXISTS operator_skill_promotion_proofs (
+    version_id VARCHAR(71) NOT NULL, business_system_id VARCHAR(255) NOT NULL,
+    target_system_id VARCHAR(255) NOT NULL, boundary_revision VARCHAR(128) NOT NULL,
+    decision_digest VARCHAR(71) NOT NULL, decision TEXT NOT NULL,
+    created_at VARCHAR(32) NOT NULL,
+    PRIMARY KEY(business_system_id,version_id,target_system_id)
+  );
 `;
 
 export const operatorSkillOperations = new Set(["operator.skill.list", "operator.skill.read", "operator.skill.save", "operator.skill.rollback", "operator.skill.catalog", "operator.skill.adopt"]);
@@ -49,6 +57,9 @@ const skillFolder = "operator-skills";
 const skillFilePath = /^(?:[a-z0-9][a-z0-9_-]{0,63}\/){0,3}[a-z0-9][a-z0-9_.-]{0,79}\.(?:md|ts|mjs|js|json|html|css)$/;
 const windowsDevice = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/;
 const digest = (data: string | Uint8Array) => "sha256:" + createHash("sha256").update(data).digest("hex");
+export function operatorSkillTrialReceiptDigest(input: { versionId: string; unitRunId: string; attempt: number; outcome: string; evidence: string | null }): string {
+  return digest(JSON.stringify(input));
+}
 
 type Database = StateDatabase | AsyncStateDatabase;
 export type OperatorSkillScope = { runId: string; unitRunId: string; attempt: number; unitId: string; businessSystemId: string };
@@ -282,7 +293,7 @@ export class OperatorSkills {
     return { versionId: id, ...file, content: new TextDecoder("utf-8", { fatal: true }).decode(await this.readFile(file)) };
   }
 
-  async publish(scope: Pick<Scope, "unitId" | "businessSystemId">, id: string, targetSystemId: string) {
+  async publish(scope: Pick<Scope, "unitId" | "businessSystemId">, id: string, targetSystemId: string, promotion?: ScriptPromotionCandidate) {
     const active = await this.db.query<VersionRow>(`
       SELECT v.* FROM operator_skill_versions AS v JOIN operator_skill_heads AS h ON h.unit_id=v.unit_id AND h.skill_key=v.skill_key AND h.version_id=v.id
       JOIN operator_skill_attempts AS a ON a.trial_version_id=v.id AND a.outcome='promoted'
@@ -292,8 +303,52 @@ export class OperatorSkills {
     checkVersion(selected);
     const { scriptBoundary } = await import("./script-boundary");
     validateScriptExceptionCoverage(selected.document.exceptionCoverage, scriptBoundary.revision);
-    if (selected.document.files.some(f => executableFile(f.path)) && !await this.author(selected)) {
-      throw new Error("OPERATOR_SKILL_ORIGIN_UNAVAILABLE");
+    if (selected.document.files.some(f => executableFile(f.path))) {
+      if (!promotion) throw new Error("OPERATOR_SKILL_PROMOTION_PROOF_REQUIRED");
+      const author = await this.author(selected);
+      if (!author) throw new Error("OPERATOR_SKILL_ORIGIN_UNAVAILABLE");
+      const entryFile = selected.document.files.find(file => file.path === promotion.entry);
+      if (!entryFile || !programEntry(entryFile.path)) throw new Error("OPERATOR_SKILL_ENTRY_UNAVAILABLE");
+      if (promotion.scriptVersionId !== selected.id || promotion.boundaryRevision !== scriptBoundary.revision) {
+        throw new Error("OPERATOR_SKILL_PROMOTION_CONTEXT_MISMATCH");
+      }
+      const selectedCoverage = selected.document.exceptionCoverage as Record<string, unknown>;
+      const suppliedCoverage = promotion.exceptionCoverage as Record<string, unknown>;
+      const coverageCore = (value: Record<string, unknown>) => JSON.stringify({ revision: value.revision, agent: value.agent, cases: value.cases, proof: value.proof });
+      if (coverageCore(suppliedCoverage) !== coverageCore(selectedCoverage)) throw new Error("OPERATOR_SKILL_PROMOTION_CONTEXT_MISMATCH");
+      const expectedContext = contextRef(author);
+      if (promotion.authorContext.role !== "operator" || promotion.authorContext.contextRef !== expectedContext) throw new Error("OPERATOR_SKILL_PROMOTION_AUTHOR_MISMATCH");
+      if (promotion.authorContext.agentId !== String(selectedCoverage.agent)) throw new Error("OPERATOR_SKILL_PROMOTION_AUTHOR_MISMATCH");
+      const trials = await this.db.query<{ unit_run_id: string; attempt: number; evidence: string | null; outcome: string }>(
+        "SELECT unit_run_id,attempt,evidence,outcome FROM operator_skill_attempts WHERE trial_version_id=? AND outcome='promoted' ORDER BY unit_run_id,attempt",
+      ).all(selected.id);
+      const trial = trials.find(row => operatorSkillTrialReceiptDigest({
+        versionId: selected.id,
+        unitRunId: String(row.unit_run_id ?? selected.unitRunId),
+        attempt: Number(row.attempt ?? selected.attempt ?? 1),
+        outcome: String(row.outcome ?? "promoted"),
+        evidence: row.evidence ?? null,
+      }) === promotion.trial.receiptDigest);
+      if (!trial) throw new Error(trials.length ? "OPERATOR_SKILL_TRIAL_RECEIPT_MISMATCH" : "OPERATOR_SKILL_TRIAL_RECEIPT_UNAVAILABLE");
+      const trialAttempt = Number(trial.attempt ?? selected.attempt ?? 1);
+      const trialOutcome = String(trial.outcome ?? "promoted");
+      const trialUnitRunId = String(trial.unit_run_id ?? selected.unitRunId);
+      const trialReceiptDigest = operatorSkillTrialReceiptDigest({ versionId: selected.id, unitRunId: trialUnitRunId, attempt: trialAttempt, outcome: trialOutcome, evidence: trial.evidence ?? null });
+      const evidenceDigest = digest(trial.evidence ?? "");
+      if (promotion.output.evidenceDigest !== evidenceDigest) throw new Error("OPERATOR_SKILL_OUTPUT_EVIDENCE_MISMATCH");
+      const { authorBoundCoverageProof, evaluateScriptPromotion } = await import("./operator-promotion-gate");
+      const candidate = { ...promotion, exceptionCoverage: {
+        ...selectedCoverage,
+        authorProof: authorBoundCoverageProof({ revision: String(selectedCoverage.revision), agent: String(selectedCoverage.agent), cases: selectedCoverage.cases as Record<string, string>, proof: String(selectedCoverage.proof) }, promotion.authorContext),
+      } } as ScriptPromotionCandidate;
+      const decision = evaluateScriptPromotion(candidate);
+      if (!decision.promoted) throw new Error(`OPERATOR_SKILL_PROMOTION_REJECTED:${decision.reasons.join(",")}`);
+      const proof = JSON.stringify({ candidate, decision, authorVersionId: author.id, trialReceiptDigest });
+      await this.db.query(insertIgnore(this.db.dialect ?? "sqlite", "operator_skill_promotion_proofs", [
+        "version_id", "business_system_id", "target_system_id", "boundary_revision", "decision_digest", "decision", "created_at",
+      ], ["business_system_id", "version_id", "target_system_id"])).run(
+        selected.id, scope.businessSystemId, targetSystemId, promotion.boundaryRevision, decision.digest, proof, this.now(),
+      );
     }
     const result = await this.db.query(insertIgnore(this.db.dialect ?? "sqlite", "operator_skill_publications",
       ["version_id", "business_system_id", "published_at"], ["business_system_id", "version_id"]))

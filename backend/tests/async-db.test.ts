@@ -347,6 +347,44 @@ test("HumanActionCard answer is idempotent for the same claim token", async () =
   } finally { await store.close(); }
 });
 
+test("Machine blockers reuse a Foreman human-action card with a payment handoff and stable idempotency", async () => {
+  const store = await AsyncBusinessStore.open(AsyncProviderStateDatabase.from(new BunSqliteStateProvider({ dsn: "sqlite://:memory:" })));
+  try {
+    const payload = {
+      blockerType: "payment_required",
+      capability: "video.render",
+      requestId: "render:unit-1:1",
+      checkpoint: "upload-complete",
+      amount: { currency: "USD", maximum: 12 },
+      handoff: { kind: "browser", url: "https://video.example/checkout", expiresAt: "2099-01-01T00:00:00.000Z" },
+    };
+    const card = await store.createHumanActionCard({
+      kind: "foreman_question",
+      title: "视频产品需要充值",
+      summary: "请完成付款后继续渲染",
+      sourceRef: "unit-run:unit-1",
+      payload: { ...payload, options: ["resume", "stop"] },
+      answerSchema: { type: "object", required: ["action", "value"] },
+      idempotencyKey: "machine-blocker:unit-1:1:render:unit-1:1",
+    });
+    const duplicate = await store.createHumanActionCard({
+      kind: "foreman_question",
+      title: "重复请求不应创建第二张卡",
+      summary: "ignored",
+      payload,
+      idempotencyKey: "machine-blocker:unit-1:1:render:unit-1:1",
+    });
+    expect(duplicate.id).toBe(card.id);
+    expect(card.payload).toMatchObject({ blockerType: "payment_required", capability: "video.render", requestId: payload.requestId,
+      handoff: { kind: "browser", url: payload.handoff.url } });
+
+    const claimed = await store.claimHumanActionCard(card.id, "foreman");
+    const answered = await store.answerHumanActionCard(card.id, claimed!.claimToken!, { action: "select", value: "resume" }, "foreman");
+    expect(answered).toMatchObject({ id: card.id, status: "answered", answer: { action: "select", value: "resume" } });
+    expect((await store.answerHumanActionCard(card.id, claimed!.claimToken!, { action: "select", value: "resume" }, "foreman"))?.id).toBe(card.id);
+  } finally { await store.close(); }
+});
+
 test("records human action methods, requeues failed Foreman turns, and creates a fresh card on a later failure", async () => {
   const store = await AsyncBusinessStore.open(AsyncProviderStateDatabase.from(new BunSqliteStateProvider({ dsn: "sqlite://:memory:" })));
   try {

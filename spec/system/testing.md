@@ -137,7 +137,7 @@
 | `backend/tests/legacy-authority.test.ts` | 异步和本地仓储在冻结与切换后的会话隔离、只读查询和嵌套事务 |
 | `backend/tests/management-retention.test.ts` | 离线 CAS 可达性审计、版本树和检查点验证、历史保留、未分类与暂存字节统计、损坏和缺失对象 |
 | `backend/tests/storage-bun-sql.test.ts` | Bun 原生 SQLite/PostgreSQL/MySQL 连接池、Promise-only 异步数据库边界、异步事务、占位符转换、MySQL 保留标识符转义、迁移、provider fail-closed，以及异步工厂不构造同步 CLI SQL provider 的静态门禁 |
-| `backend/tests/async-db.test.ts` | Promise-only AsyncBusinessStore 的业务系统、项目、业务单元、物料、Run、密钥申请、对话、Foreman 队列和事件事务。覆盖厂长开单的可信来源、终态事件绑定和两个连接恢复同一封结果 |
+| `backend/tests/async-db.test.ts` | Promise-only AsyncBusinessStore 的业务系统、项目、业务单元、物料、Run、密钥申请、对话、Foreman 队列和事件事务。覆盖厂长开单的可信来源、终态事件绑定和两个连接恢复同一封结果。Machine 人类阻塞使用统一 Foreman 动作卡承载付款交接、稳定请求编号和幂等恢复 |
 | `backend/tests/secret-validator.test.ts` | 两个入口按领取与失败代次重试厂长消息，项目密钥首次提交的多入口竞争、撤销、回滚、Vault 回读、验证摘要、失败重开与成功后请求可用 |
 | `backend/tests/crossdesk-library.test.ts` | 同进程 Bun Worker 关闭时清理句柄、拒绝排队请求。用内存中的 ABI 替身检查同步调用期间主事件循环仍可运行、BGRX32 帧边界和缓冲区传输、采集失败不重放、旧库 JSON 兼容 |
 | `backend/tests/crossdesk-local.test.ts` | 桌面组件按需获取、签名和缓存、只读预览暂停与专属采集交接、视口尺寸位图复制、工作台交接、旧代次拒绝、显示器 surface 的代次与输入租约、显示器排除后的能力边界、虚拟显示器关闭。Windows 可选 MAO_CROSSDESK_TEST_HOST 和 MAO_CROSSDESK_TEST_WINDOW 运行 fork 实际 IPC 验收。再指定 MAO_MCU_TEST_MODULE、MAO_MCU_TEST_LIBRARY 和 MAO_MCU_TEST_ORT 验证模型、控件和单次获准输入。MAO_CROSSDESK_PREFLIGHT_HOST 指向发行构建，验证离线体检。设置 MAO_CROSSDESK_CANDIDATE_MANIFEST 后用临时测试签名验证本地候选的完整安装 |

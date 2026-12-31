@@ -46,6 +46,9 @@ export async function handleProfessorDevelopmentHttp(
   const developmentProject = new RegExp("^/development/projects/([^/]+)$").exec(relative);
   const projectResource = new RegExp("^/projects/([^/]+)/(repositories|environments|actions)$").exec(relative);
   const meetings = new RegExp("^/expert-meetings(?:/([^/]+))?$").exec(relative);
+  const meetingAction = new RegExp("^/expert-meetings/([^/]+)/(forks|approve)$").exec(relative);
+  const subscriptions = new RegExp("^/projects/([^/]+)/subscriptions$").exec(relative);
+  const claims = new RegExp("^/work-items/([^/]+)/claims$").exec(relative);
   const forbidden = () => respond({ code: "FORBIDDEN_ROLE" }, 403);
   if (developmentProject && method === "GET") {
     const projectId = idOf(developmentProject[1]);
@@ -55,6 +58,23 @@ export async function handleProfessorDevelopmentHttp(
       repository.list("project_environments", "project_id=?", [projectId]), repository.list("mao_action_definitions", "project_id=?", [projectId]), repository.list("expert_meetings", "project_id=?", [projectId]),
     ]);
     return respond({ projectId, workItems, repositories, environments, actions, meetings });
+  }
+  if (subscriptions) {
+    const projectId = idOf(subscriptions[1]); if (!projectAllowed(principal, projectId)) return respond({ code: "FORBIDDEN_SCOPE" }, 403);
+    if (method === "GET") return respond(await repository.list("professor_subscriptions", "project_id=?", [projectId]));
+    if (!canWrite(principal)) return forbidden(); const body = await readBody(request); const id = typeof body.id === "string" && body.id ? body.id : crypto.randomUUID();
+    const entity = toEntity(id, body, { id, projectId, status: "active" }); await repository.save("professor_subscriptions", entity, { project_id: projectId }); return respond(entity, 201);
+  }
+  if (claims) {
+    const workItemId = idOf(claims[1]); if (method === "GET") return respond(await repository.list("development_work_item_claims", "work_item_id=?", [workItemId]));
+    if (!canWrite(principal)) return forbidden(); const body = await readBody(request); const id = typeof body.id === "string" && body.id ? body.id : crypto.randomUUID(); const entity = toEntity(id, body, { id, workItemId, status: "claimed" });
+    await repository.save("development_work_item_claims", entity, { work_item_id: workItemId, subscription_id: String(body.subscriptionId ?? ""), claim_key: String(body.claimKey ?? id) }); return respond(entity, 201);
+  }
+  if (meetingAction) {
+    const meetingId = idOf(meetingAction[1]); if (!canWrite(principal)) return forbidden();
+    if (meetingAction[2] === "forks" && method === "GET") return respond(await repository.list("expert_meeting_forks", "meeting_id=?", [meetingId]));
+    if (meetingAction[2] === "forks" && method === "POST") { const body = await readBody(request); const id = typeof body.id === "string" && body.id ? body.id : crypto.randomUUID(); const entity = toEntity(id, body, { id, meetingId }); await repository.save("expert_meeting_forks", entity, { meeting_id: meetingId, professor_id: String(body.professorId ?? principal.professorId ?? ""), fork_digest: String(body.forkDigest ?? "") }); return respond(entity, 201); }
+    if (meetingAction[2] === "approve" && method === "POST") { const current = await repository.get("expert_meetings", meetingId); if (!current) return respond({ error: "meeting was not found" }, 404); current.status = "approved"; current.payload = { ...current.payload, status: "approved", approvedBy: principal.professorId ?? principal.role }; await repository.saveExpertMeeting(current); return respond(current); }
   }
   if (runs) {
     if (!runtime) return respond({ code: "PROFESSOR_RUNTIME_UNAVAILABLE" }, 503);

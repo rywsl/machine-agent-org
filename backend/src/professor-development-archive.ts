@@ -150,9 +150,9 @@ export async function restoreProfessorDevelopmentArchive(
     if (!names.length) continue;
     const placeholders = names.map(() => "?").join(",");
     const values = names.map(name => columns[name]);
-    const table = row.table;
+    const safeTable = row.table;
     try {
-      await db.query(`INSERT OR IGNORE INTO ${table} (${names.join(",")}) VALUES (${placeholders})`).run(...values);
+      await db.query(`INSERT OR IGNORE INTO ${safeTable} (${names.join(",")}) VALUES (${placeholders})`).run(...values);
       restored += 1;
     } catch {
       // Older installations may not have every optional table. The additive
@@ -182,8 +182,9 @@ export function restoreProfessorDevelopmentArchiveSync(
     if (typeof columns.payload === "string") columns.payload = JSON.stringify(rewrite(parsePayload(columns.payload), projectIds));
     const names = Object.keys(columns).filter(key => /^[A-Za-z_][A-Za-z0-9_]*$/.test(key));
     if (!names.length) continue;
+    const safeTable = row.table;
     try {
-      db.query(`INSERT OR IGNORE INTO ${row.table} (${names.join(",")}) VALUES (${names.map(() => "?").join(",")})`).run(...names.map(name => columns[name]));
+      db.query(`INSERT OR IGNORE INTO ${safeTable} (${names.join(",")}) VALUES (${names.map(() => "?").join(",")})`).run(...names.map(name => columns[name]));
       restored += 1;
     } catch {
       // Optional Professor tables may not exist on an older installation.

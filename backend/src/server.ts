@@ -693,6 +693,7 @@ export function createApp(options: BackendAppOptions = {}): BackendApp {
   const deliveries = new DeliveryWebhookManager(store, events, storage?.secret ?? new LocalSecretProvider(vault), globalThis.fetch, store.clock, async () => (await management.start()).ledger);
   const runtimeRevisions = new RuntimeRevisionStore(store);
   const operatorSkills = new OperatorSkills(store.db, storage.blob, () => store.clock.now().toISOString());
+  const professorRuntime = new ProfessorRuntime(store.db, { now: () => store.timestamp() });
   const readPlatformSettings = () => {
     const saved = store.getPlatformRecord("platform_settings");
     const patch = stripRemovedPlatformSettings(saved?.value);
@@ -1526,7 +1527,7 @@ export function createApp(options: BackendAppOptions = {}): BackendApp {
     const machineCallback = Boolean(interactiveInterfaceReceiptPath && machineCallbackToken && request.headers.get("x-mao-machine-callback-token") === machineCallbackToken);
     if (url.pathname.startsWith("/api/") && !publicIngress && !crossdeskRegistration && !trustedMailbox && !machineCallback && (!principal || !authorizedRequest(request))) return response({ code: "AUTH_REQUIRED", message: "需要本地身份或 Bearer token" }, 401);
     if (principal) {
-      const professorRoute = await handleProfessorDevelopmentHttp(request, url.pathname, principal, store.professorDevelopment, response, "/api/v1", new ProfessorRuntime(store.db));
+      const professorRoute = await handleProfessorDevelopmentHttp(request, url.pathname, principal, store.professorDevelopment, response, "/api/v1", professorRuntime, { clock: store.clock, uuid: store.uuid });
       if (professorRoute) return professorRoute;
     }
     if (a2aAdminRoute(url.pathname)) return a2aAdmin(request, a2a, !foremanMailboxRequests.has(request) && principal?.role === "admin");

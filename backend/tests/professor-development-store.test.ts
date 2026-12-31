@@ -16,6 +16,7 @@ describe("Professor development persistence", () => {
     await repo.saveProfessorGrant(entity("grant-1", { professorId: "prof-1", capabilities: ["read"] }));
     await repo.saveProfessorPromptRevision(entity("prompt-1", { scope: "global", digest: "d1", text: "rules" }));
     await repo.saveProfessorRun(entity("run-1", { professorId: "prof-1", input: "research" }));
+    await repo.saveProfessorRunEvent(entity("run-event-1", { runId: "run-1", eventType: "queued" }));
     await repo.saveProfessorMessage(entity("msg-1", { senderId: "prof-1", recipientId: "prof-2", body: "hello" }));
     await repo.saveProfessorSkill(entity("skill-1", { scope: "personal", ownerProfessorId: "prof-1", name: "testing" }));
     await repo.saveProfessorSkillBinding(entity("binding-1", { professorId: "prof-1", skillId: "skill-1" }));
@@ -47,6 +48,7 @@ describe("Professor development persistence", () => {
     await repo.saveProfessorGrant(entity("async-grant-1", { professorId: "async-prof-1" }));
     await repo.saveProfessorPromptRevision(entity("async-prompt-1", { scope: "global", digest: "d" }));
     await repo.saveProfessorRun(entity("async-run-1", { professorId: "async-prof-1" }));
+    await repo.saveProfessorRunEvent(entity("async-run-event-1", { runId: "async-run-1", eventType: "queued" }));
     await repo.saveProfessorMessage(entity("async-msg-1", { senderId: "async-prof-1", recipientId: "async-prof-2" }));
     await repo.saveProfessorSkill(entity("async-skill-1", { scope: "personal", ownerProfessorId: "async-prof-1" }));
     await repo.saveProfessorSkillBinding(entity("async-binding-1", { professorId: "async-prof-1", skillId: "async-skill-1" }));

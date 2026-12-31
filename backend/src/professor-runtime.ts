@@ -76,7 +76,7 @@ export class ProfessorRuntime {
   }
 
   async start(input: ProfessorRunInput, options: { parentRunId?: string } = {}): Promise<ProfessorRun> {
-    if (!input.professorId.trim()) throw new Error("PROFESSOR_ID_REQUIRED");
+    if (typeof input.professorId !== "string" || !input.professorId.trim()) throw new Error("PROFESSOR_ID_REQUIRED");
     if (!Array.isArray(input.promptLayers)) throw new Error("PROFESSOR_PROMPT_LAYERS_INVALID");
     if (options.parentRunId) {
       const parent = await this.get(options.parentRunId);
@@ -101,6 +101,7 @@ export class ProfessorRuntime {
     const value: ProfessorRun = { id, professorId: input.professorId, ...(input.task ? { task: input.task } : {}), ...(input.taskId ? { taskId: input.taskId } : {}),
       ...(input.projectId ? { projectId: input.projectId } : {}), prompt: resolved.body, snapshot, input: input.input ?? {}, generation: 1, status: "queued", ...(options.parentRunId ? { parentRunId: options.parentRunId } : {}) };
     await this.repository.saveProfessorRun({ id, status: "queued", revision: 1, payload: value as unknown as Record<string, unknown>, createdAt: this.now(), updatedAt: this.now() });
+    await this.recordEvent(id, "queued", { professorId: input.professorId, generation: 1 });
     return { ...value };
   }
 
@@ -116,7 +117,7 @@ export class ProfessorRuntime {
 
   async pause(id: string): Promise<ProfessorRun> {
     const run = await this.require(id);
-    if (run.status === "queued" || run.status === "running") { run.status = "paused"; run.generation += 1; this.controllers.get(id)?.abort(new Error("PROFESSOR_TURN_PAUSED")); await this.persist(id, run); }
+    if (run.status === "queued" || run.status === "running") { run.status = "paused"; run.generation += 1; this.controllers.get(id)?.abort(new Error("PROFESSOR_TURN_PAUSED")); await this.persist(id, run); await this.recordEvent(id, "paused", { generation: run.generation }); }
     else if (run.status !== "paused") throw new Error("PROFESSOR_RUN_NOT_PAUSABLE");
     return run;
   }
@@ -124,14 +125,14 @@ export class ProfessorRuntime {
   async resume(id: string): Promise<ProfessorRun> {
     const run = await this.require(id);
     if (run.status !== "paused") throw new Error("PROFESSOR_RUN_NOT_PAUSED");
-    run.status = "queued"; run.generation += 1; await this.persist(id, run); return run;
+    run.status = "queued"; run.generation += 1; await this.persist(id, run); await this.recordEvent(id, "resumed", { generation: run.generation }); return run;
   }
 
   async cancel(id: string): Promise<ProfessorRun> {
     const run = await this.require(id);
     if (terminal.has(run.status)) return run;
     this.controllers.get(id)?.abort(new Error("PROFESSOR_TURN_CANCELLED"));
-    run.status = "cancelled"; run.generation += 1; run.receiptId = `receipt-${randomUuid()}`; run.terminalAt = this.now(); await this.persist(id, run); return run;
+    run.status = "cancelled"; run.generation += 1; run.receiptId = `receipt-${randomUuid()}`; run.terminalAt = this.now(); await this.persist(id, run); await this.recordEvent(id, "cancelled", { generation: run.generation, receiptId: run.receiptId }); return run;
   }
 
   async execute(id: string, executor: ProfessorExecutor): Promise<ProfessorRun> {
@@ -139,15 +140,15 @@ export class ProfessorRuntime {
     if (terminal.has(run.status)) return run;
     if (run.status === "paused") throw new Error("PROFESSOR_RUN_PAUSED");
     const controller = new AbortController(); this.controllers.set(id, controller);
-    const generation = run.generation; run.status = "running"; await this.persist(id, run);
+    const generation = run.generation; run.status = "running"; await this.persist(id, run); await this.recordEvent(id, "running", { generation });
     try {
       const result = await executor({ runId: id, generation, snapshot: run.snapshot, prompt: run.prompt, input: run.input, signal: controller.signal });
       const latest = await this.require(id);
       if (latest.generation !== generation || latest.status === "cancelled" || latest.status === "paused") return latest;
-      latest.status = "completed"; latest.output = result.output; latest.artifacts = result.artifacts; latest.usage = result.usage; latest.receiptId = `receipt-${randomUuid()}`; latest.terminalAt = this.now(); await this.persist(id, latest); return latest;
+      latest.status = "completed"; latest.output = result.output; latest.artifacts = result.artifacts; latest.usage = result.usage; latest.receiptId = `receipt-${randomUuid()}`; latest.terminalAt = this.now(); await this.persist(id, latest); await this.recordEvent(id, "completed", { generation, receiptId: latest.receiptId }); return latest;
     } catch (error) {
       const latest = await this.require(id); if (latest.generation !== generation || latest.status === "cancelled" || latest.status === "paused") return latest;
-      latest.status = "failed"; latest.error = error instanceof Error ? error.message : String(error); latest.receiptId = `receipt-${randomUuid()}`; latest.terminalAt = this.now(); await this.persist(id, latest); return latest;
+      latest.status = "failed"; latest.error = error instanceof Error ? error.message : String(error); latest.receiptId = `receipt-${randomUuid()}`; latest.terminalAt = this.now(); await this.persist(id, latest); await this.recordEvent(id, "failed", { generation, receiptId: latest.receiptId, error: latest.error }); return latest;
     } finally { this.controllers.delete(id); }
   }
 
@@ -171,6 +172,9 @@ export class ProfessorRuntime {
 
   private async require(id: string) { const run = await this.get(id); if (!run) throw new Error("PROFESSOR_RUN_NOT_FOUND"); return run; }
   private async persist(id: string, run: StoredRun) { await this.repository.saveProfessorRun({ id, status: run.status, revision: run.generation, payload: run as unknown as Record<string, unknown>, updatedAt: this.now() }); }
+  private async recordEvent(runId: string, eventType: string, payload: Record<string, unknown>) {
+    await this.repository.saveProfessorRunEvent({ id: `pre-${randomUuid()}`, payload: { runId, eventType, ...payload }, createdAt: this.now() });
+  }
 }
 
 export function professorRunSnapshotStable(before: ProfessorRunSnapshot, after: ProfessorRunSnapshot): boolean { return snapshotMatches(before, after); }

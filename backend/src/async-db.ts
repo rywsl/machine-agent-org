@@ -72,6 +72,7 @@ import { activeForemanProfileKey } from "./harness-verification";
 import { operatorBindingFaultReasons, operatorFaultEnvelopes, operatorFaultSchema, operatorFaultSignal, operatorFaultSignals, operatorFaultSource, recoverableOperatorFaults, verifiedOperatorFaults, type OperatorFaultDetails } from "./operator-faults";
 import { recoverProviderRepairs } from "./machine-supervision";
 import { managedScriptBinding, operatorSkillSchema, type ManagedScriptBinding } from "./operator-skills";
+import { professorDevelopmentSchema, professorDevelopmentRepository, type ProfessorDevelopmentRepository } from "./professor-development-store";
 import { activeForemanPatrol, cancellablePatrolId, consumeExperienceChanges, duePatrol, experienceReviewStateKey,
   foremanPatrolCancelledEvent, foremanPatrolMessage, foremanPatrolScheduledEvent, foremanPatrolSchema, foremanPatrolSkippedEvent, foremanPatrolWork,
   futurePatrolStart, initialPatrolSchedule, insertPatrolCancellation, lastSkippedExperienceReview, legacyExperienceReviewOccurrence,
@@ -303,6 +304,7 @@ export class AsyncBusinessStore {
   private permissionGrantColumn: "grant" | "grant_json" = "grant_json";
 
   get db(){return this.connection;}
+  get professorDevelopment(): ProfessorDevelopmentRepository { return professorDevelopmentRepository(this.db, { clock: this.clock, uuid: this.uuid }); }
   private writeGuard?:WriteGuard;
   fenceWrites(guard:WriteGuard){
     if(this.writeGuard)throw new Error("Writer authority is already bound");
@@ -460,6 +462,7 @@ export class AsyncBusinessStore {
       ${operatorFaultSchema}
       ${productionDeliverySchema}
       ${operatorSkillSchema}
+      ${professorDevelopmentSchema}
       ${foremanPatrolSchema}
       CREATE TABLE IF NOT EXISTS async_harness_cost_receipts (
         invocation_id VARCHAR(64) PRIMARY KEY, role VARCHAR(16) NOT NULL, owner_id VARCHAR(255) NOT NULL,

@@ -49,6 +49,7 @@ export async function handleProfessorDevelopmentHttp(
   const entity = (id: string, body: Record<string, unknown>, defaults: Record<string, unknown> = {}) => toEntity(id, body, defaults, now());
   const professors = new RegExp("^/professors(?:/([^/]+))?(?:/(messages))?$").exec(relative);
   const runs = new RegExp("^/professors/([^/]+)/runs(?:/([^/]+)(?:/(pause|resume|cancel))?)?$").exec(relative);
+  const professorRunAlias = new RegExp("^/professor-runs/([^/]+)(?:/(pause|resume|cancel))?$").exec(relative);
   const skills = new RegExp("^/professor-skills(?:/([^/]+))?$").exec(relative);
   const workItems = new RegExp("^/projects/([^/]+)/work-items(?:/([^/]+))?$").exec(relative);
   const developmentProject = new RegExp("^/development/projects/([^/]+)$").exec(relative);
@@ -65,6 +66,12 @@ export async function handleProfessorDevelopmentHttp(
   const canonicalWorkItems = new RegExp("^/development/projects/([^/]+)/work-items(?:/([^/]+))?$").exec(relative);
   const canonicalWorkItemAction = new RegExp("^/development/work-items/([^/]+)/(claim|status|manual-todo|events)$").exec(relative);
   const canonicalProjectResource = new RegExp("^/development/projects/([^/]+)/(repositories|environments|actions)$").exec(relative);
+  const developmentEnvironment = new RegExp("^/development/projects/([^/]+)/environments/([^/]+)$").exec(relative);
+  const developmentAction = new RegExp("^/development/actions/([^/]+)$").exec(relative);
+  const developmentActionRun = new RegExp("^/development/actions/([^/]+)/run$").exec(relative);
+  const developmentActionRunById = new RegExp("^/development/action-runs/([^/]+)(?:/(reconcile))?$").exec(relative);
+  const developmentRepositoryAction = new RegExp("^/development/repositories/([^/]+)/(verify|token|request-external-access|create-remote)$").exec(relative);
+  const developmentEnvironmentAction = new RegExp("^/development/environments/([^/]+)/(verify|promote|rollback)$").exec(relative);
   const forbidden = () => respond({ code: "FORBIDDEN_ROLE" }, 403);
   if (professorGroups) {
     const groupId = idOf(professorGroups[1]);
@@ -111,6 +118,83 @@ export async function handleProfessorDevelopmentHttp(
     else current.payload = { ...current.payload, status: action === "trial" ? "trial" : action === "activate" ? "active" : "trash" };
     current.status = String(current.payload.status ?? current.status); current.revision = Number(current.revision ?? 0) + 1; current.updatedAt = now(); await repository.saveProfessorSkill(current); return respond(current);
   }
+  if (canonicalWorkItems) {
+    const projectId = idOf(canonicalWorkItems[1]); const itemId = idOf(canonicalWorkItems[2]);
+    if (!projectAllowed(principal, projectId)) return respond({ code: "FORBIDDEN_SCOPE" }, 403);
+    if (method === "GET") {
+      const item = itemId ? await repository.get("development_work_items", itemId) : await repository.list("development_work_items", "project_id=?", [projectId]);
+      if (itemId && item && String(item.payload.projectId ?? item.payload.project_id ?? "") !== projectId) return respond({ code: "FORBIDDEN_SCOPE" }, 403);
+      return item ? respond(item) : itemId ? respond({ code: "WORK_ITEM_NOT_FOUND" }, 404) : respond(item);
+    }
+    if (!canWrite(principal)) return forbidden(); const body = await readBody(request); const id = itemId || nextId(body); const existing = itemId ? await repository.get("development_work_items", id) : undefined;
+    const record = entity(id, body, existing?.payload ?? { id, projectId, status: "suspend" }); record.revision = existing ? Number(existing.revision ?? 0) + 1 : 1; record.createdAt = existing?.createdAt ?? record.createdAt; await repository.saveWorkItem(record); return respond(record, existing ? 200 : 201);
+  }
+  if (canonicalWorkItemAction) {
+    const itemId = idOf(canonicalWorkItemAction[1]); const action = canonicalWorkItemAction[2]; const current = await repository.get("development_work_items", itemId);
+    if (!current) return respond({ code: "WORK_ITEM_NOT_FOUND" }, 404);
+    if (action === "events") return respond(await repository.list("development_work_item_events", "work_item_id=?", [itemId]));
+    if (!canWrite(principal)) return forbidden(); const body = await readBody(request);
+    if (action === "claim") {
+      const claim = entity(nextId(body), { ...body, workItemId: itemId }, { workItemId: itemId, status: "claimed" }); await repository.saveClaim(claim); return respond(claim, 201);
+    }
+    const nextStatus = action === "manual-todo" ? "todo" : typeof body.status === "string" ? body.status : undefined;
+    if (!nextStatus) return respond({ code: "WORK_ITEM_STATUS_REQUIRED" }, 400);
+    current.payload = { ...current.payload, status: nextStatus, ...(action === "manual-todo" ? { manualOverride: { by: principal.professorId ?? principal.role, reason: String(body.reason ?? "") } } : {}) };
+    current.status = nextStatus; current.revision = Number(current.revision ?? 0) + 1; current.updatedAt = now(); await repository.saveWorkItem(current);
+    const event = entity(`${itemId}:${current.revision}`, { workItemId: itemId, eventType: action, status: nextStatus, actor: principal.professorId ?? principal.role }, { workItemId: itemId, eventType: action }); await repository.saveWorkItemEvent(event);
+    return respond(current);
+  }
+  if (canonicalProjectResource) {
+    const projectId = idOf(canonicalProjectResource[1]); const kind = canonicalProjectResource[2]!;
+    if (!projectAllowed(principal, projectId)) return respond({ code: "FORBIDDEN_SCOPE" }, 403);
+    const table = tableFor(kind)!;
+    if (method === "GET") return respond(await repository.list(table, "project_id=?", [projectId]));
+    if (!canWrite(principal)) return forbidden(); const body = await readBody(request); const record = entity(nextId(body), body, { projectId });
+    if (kind === "repositories") await repository.saveRepository(record);
+    else if (kind === "environments") {
+      const environment = String(body.kind ?? body.environment ?? "").toLowerCase(); if (principal.role === "professor" && environment === "production") return respond({ code: "PROFESSOR_PRODUCTION_WRITE_FORBIDDEN" }, 403);
+      await repository.saveEnvironment(record);
+    } else await repository.saveActionDefinition(record);
+    return respond(record, 201);
+  }
+  if (developmentEnvironment) {
+    const projectId = idOf(developmentEnvironment[1]); const kind = idOf(developmentEnvironment[2]);
+    if (!projectAllowed(principal, projectId)) return respond({ code: "FORBIDDEN_SCOPE" }, 403);
+    const rows = await repository.list("project_environments", "project_id=? AND environment_kind=?", [projectId, kind]);
+    const current = rows[0];
+    if (method === "GET") return current ? respond(current) : respond({ code: "PROJECT_ENVIRONMENT_NOT_FOUND" }, 404);
+    if (!canWrite(principal)) return forbidden(); const body = await readBody(request); const record = current ?? entity(`${projectId}:${kind}`, { ...body, kind }, { projectId, kind });
+    record.payload = { ...record.payload, ...body, projectId, kind }; record.status = String(record.payload.status ?? record.status); record.revision = Number(record.revision ?? 0) + 1; record.updatedAt = now(); await repository.saveEnvironment(record); return respond(record, current ? 200 : 201);
+  }
+  if (developmentEnvironmentAction) {
+    const id = idOf(developmentEnvironmentAction[1]); const action = developmentEnvironmentAction[2]; const current = await repository.get("project_environments", id);
+    if (!current) return respond({ code: "PROJECT_ENVIRONMENT_NOT_FOUND" }, 404);
+    if (!canWrite(principal)) return forbidden();
+    if (principal.role === "professor" && action === "promote" && String(current.payload.kind ?? current.payload.environment ?? "") === "production") return respond({ code: "PROFESSOR_PRODUCTION_WRITE_FORBIDDEN" }, 403);
+    current.status = action === "verify" ? "ready" : action === "promote" ? "promoted" : "rolled_back"; current.payload = { ...current.payload, status: current.status, ...(action === "promote" ? { currentRevision: String((await readBody(request)).revision ?? current.payload.currentRevision ?? "") } : {}) }; current.revision = Number(current.revision ?? 0) + 1; current.updatedAt = now(); await repository.saveEnvironment(current); return respond(current);
+  }
+  if (developmentActionRun) {
+    const definitionId = idOf(developmentActionRun[1]); const definition = await repository.get("mao_action_definitions", definitionId);
+    if (!definition) return respond({ code: "MAO_ACTION_NOT_FOUND" }, 404);
+    const environment = String(definition.payload.environment ?? definition.payload.kind ?? "development"); if (principal.role === "professor" && environment === "production") return respond({ code: "MAO_ACTION_PRODUCTION_READ_ONLY" }, 403);
+    if (!canWrite(principal)) return forbidden(); const body = await readBody(request); const run = entity(nextId(body), { ...body, definitionId, projectId: definition.payload.projectId, environment }, { definitionId, projectId: definition.payload.projectId, environment, status: "queued", definitionRevision: definition.payload.revision ?? "1" }); await repository.saveActionRun(run); return respond(run, 202);
+  }
+  if (developmentActionRunById) {
+    const runId = idOf(developmentActionRunById[1]); const run = await repository.get("mao_action_runs", runId); if (!run) return respond({ code: "MAO_ACTION_RUN_NOT_FOUND" }, 404);
+    if (!developmentActionRunById[2] && method === "GET") return respond(run);
+    if (developmentActionRunById[2] === "reconcile" && method === "POST") { if (!canWrite(principal)) return forbidden(); const body = await readBody(request); run.status = body.outcome === "succeeded" ? "succeeded" : "failed"; run.payload = { ...run.payload, ...body, status: run.status, receiptId: body.receiptId }; run.revision = Number(run.revision ?? 0) + 1; run.updatedAt = now(); await repository.saveActionRun(run); return respond(run); }
+    return respond({ code: "METHOD_NOT_ALLOWED" }, 405);
+  }
+  if (developmentAction) {
+    const actionId = idOf(developmentAction[1]); const current = await repository.get("mao_action_definitions", actionId); if (!current) return respond({ code: "MAO_ACTION_NOT_FOUND" }, 404);
+    if (method === "GET") return respond(current); if (!canWrite(principal)) return forbidden(); const body = await readBody(request); current.payload = { ...current.payload, ...body }; current.revision = Number(current.revision ?? 0) + 1; current.updatedAt = now(); await repository.saveActionDefinition(current); return respond(current);
+  }
+  if (developmentRepositoryAction) {
+    const repositoryId = idOf(developmentRepositoryAction[1]); const action = developmentRepositoryAction[2]; const current = await repository.get("project_repositories", repositoryId); if (!current) return respond({ code: "PROJECT_REPOSITORY_NOT_FOUND" }, 404);
+    if (action === "verify" && method === "POST") { if (!canWrite(principal)) return forbidden(); current.payload = { ...current.payload, verificationStatus: "verified" }; current.status = "verified"; current.revision = Number(current.revision ?? 0) + 1; current.updatedAt = now(); await repository.saveRepository(current); return respond(current); }
+    if (["token", "request-external-access", "create-remote"].includes(action) && method === "POST") { if (!canWrite(principal)) return forbidden(); return respond({ repositoryId, action, status: "queued", requestId: nextId(await readBody(request)) }, 202); }
+    return respond({ code: "METHOD_NOT_ALLOWED" }, 405);
+  }
   if (developmentProject && method === "GET") {
     const projectId = idOf(developmentProject[1]);
     if (!projectAllowed(principal, projectId)) return respond({ code: "FORBIDDEN_SCOPE" }, 403);
@@ -134,8 +218,16 @@ export async function handleProfessorDevelopmentHttp(
   if (meetingAction) {
     const meetingId = idOf(meetingAction[1]); if (!canWrite(principal)) return forbidden();
     if (meetingAction[2] === "forks" && method === "GET") return respond(await repository.list("expert_meeting_forks", "meeting_id=?", [meetingId]));
-    if (meetingAction[2] === "forks" && method === "POST") { const body = await readBody(request); const id = nextId(body); const record = entity(id, body, { id, meetingId }); await repository.save("expert_meeting_forks", record, { meeting_id: meetingId, professor_id: String(body.professorId ?? principal.professorId ?? ""), fork_digest: String(body.forkDigest ?? "") }); return respond(record, 201); }
-    if (meetingAction[2] === "approve" && method === "POST") { const current = await repository.get("expert_meetings", meetingId); if (!current) return respond({ error: "meeting was not found" }, 404); current.status = "approved"; current.payload = { ...current.payload, status: "approved", approvedBy: principal.professorId ?? principal.role }; await repository.saveExpertMeeting(current); return respond(current); }
+    if (meetingAction[2] === "forks" && method === "POST") {
+      const body = await readBody(request); const professorId = String(body.professorId ?? principal.professorId ?? ""); const forkDigest = String(body.forkDigest ?? "");
+      if (!professorId || !/^sha256:[0-9a-f]{64}$/.test(forkDigest)) return respond({ code: "PROFESSOR_MEETING_FORK_REQUIRED" }, 400);
+      const id = nextId(body); const record = entity(id, body, { id, meetingId, professorId, forkDigest }); await repository.saveExpertMeetingFork(record); return respond(record, 201);
+    }
+    if (meetingAction[2] === "approve" && method === "POST") {
+      const current = await repository.get("expert_meetings", meetingId); if (!current) return respond({ error: "meeting was not found" }, 404);
+      const forks = await repository.list("expert_meeting_forks", "meeting_id=?", [meetingId]); if (!forks.length) return respond({ code: "PROFESSOR_MEETING_FORK_REQUIRED" }, 409);
+      current.status = "approved"; current.payload = { ...current.payload, status: "approved", approvedBy: principal.professorId ?? principal.role }; await repository.saveExpertMeeting(current); return respond(current);
+    }
   }
   if (runs) {
     if (!runtime) return respond({ code: "PROFESSOR_RUNTIME_UNAVAILABLE" }, 503);
@@ -155,6 +247,15 @@ export async function handleProfessorDevelopmentHttp(
     try { const run = await runtime.start(input); return respond(run, 201); }
     catch (error) { return respond({ code: error instanceof Error ? error.message : String(error) }, 400); }
   }
+  if (professorRunAlias) {
+    if (!runtime) return respond({ code: "PROFESSOR_RUNTIME_UNAVAILABLE" }, 503);
+    const runId = idOf(professorRunAlias[1]); const action = professorRunAlias[2]; const run = await runtime.get(runId);
+    if (!run) return respond({ code: "PROFESSOR_RUN_NOT_FOUND" }, 404);
+    if (principal.role === "professor" && principal.professorId !== run.professorId) return respond({ code: "PROFESSOR_ID_MISMATCH" }, 403);
+    if (!action && method === "GET") return respond(run);
+    if (!action || method !== "POST" || !canWrite(principal)) return respond({ code: method === "POST" ? "FORBIDDEN_ROLE" : "METHOD_NOT_ALLOWED" }, method === "POST" ? 403 : 405);
+    const next = action === "pause" ? await runtime.pause(runId) : action === "resume" ? await runtime.resume(runId) : await runtime.cancel(runId); return respond(next);
+  }
   if (professors) {
     const professorId = idOf(professors[1]);
     if (professors[2] === "messages") {
@@ -163,6 +264,15 @@ export async function handleProfessorDevelopmentHttp(
       if (method !== "POST" || !canWrite(principal)) return method === "POST" ? forbidden() : respond({ code: "METHOD_NOT_ALLOWED" }, 405);
       const body = await readBody(request); const senderId = principal.professorId ?? String(body.senderId ?? "");
       if (!senderId || (principal.role === "professor" && senderId !== principal.professorId)) return respond({ code: "PROFESSOR_ID_MISMATCH" }, 403);
+      const idempotencyKey = typeof body.idempotencyKey === "string" && body.idempotencyKey.trim() ? body.idempotencyKey.trim() : undefined;
+      if (idempotencyKey) {
+        const prior = await repository.list("professor_messages", "payload LIKE ?", [`%${idempotencyKey}%`]);
+        if (prior[0]) return respond(prior[0], 200);
+      }
+      if (runtime && typeof (runtime as ProfessorRuntime & { sendMessage?: unknown }).sendMessage === "function") {
+        const result = await runtime.sendMessage(senderId, professorId, body.body ?? body.message ?? "", { ...(body.projectId ? { projectId: String(body.projectId) } : {}), ...(idempotencyKey ? { idempotencyKey } : {}) });
+        return respond(result, 201);
+      }
       const id = nextId(body);
       const record = entity(id, body, { senderId, recipientId: professorId, status: "queued" });
       await repository.saveProfessorMessage(record);

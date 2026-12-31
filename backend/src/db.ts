@@ -30,6 +30,7 @@ import { checkFaultRetryBinding, checkRebuiltUnits, rebuildLink, rebuildOwner, r
   recordedUnitEffects, RunRebuildError, verifiedRebuild, type RebuildLink, type RebuildOwner, type RebuildSource, type RebuildUnit } from "./operator-run-rebuild";
 import { hasMatchingOperatorFaultContract, insertOperatorFaultVerification, linkedVerifiedOperatorFaults, markOperatorFaultVerification, operatorFaultContract, operatorFaultVerificationSource, operatorFaultVerificationUnavailable, type OperatorFaultVerification } from "./operator-faults";
 import { managedScriptBinding, operatorSkillSchema, type ManagedScriptBinding } from "./operator-skills";
+import { professorDevelopmentSchema, professorDevelopmentRepository, type ProfessorDevelopmentRepository } from "./professor-development-store";
 import { activeForemanPatrol, cancellablePatrolId, consumeExperienceChanges, duePatrol, experienceReviewStateKey,
   foremanPatrolCancelledEvent, foremanPatrolMessage, foremanPatrolScheduledEvent, foremanPatrolSchema, foremanPatrolSkippedEvent, foremanPatrolWork,
   futurePatrolStart, initialPatrolSchedule, insertPatrolCancellation, lastSkippedExperienceReview, legacyExperienceReviewOccurrence,
@@ -241,6 +242,7 @@ const dueDelivery = `((status='queued' AND (next_attempt_at IS NULL OR next_atte
 export class SqliteStore {
   private connection:StateDatabase;
   get db(){return this.connection;}
+  get professorDevelopment(): ProfessorDevelopmentRepository { return professorDevelopmentRepository(this.db, { clock: this.clock, uuid: this.uuid }); }
   private writable?:()=>boolean;
   fenceWrites(writable:()=>boolean){
     if(this.writable)throw new Error("Writer authority is already bound");
@@ -460,6 +462,7 @@ export class SqliteStore {
       ${operatorFaultSchema}
       ${productionDeliverySchema}
       ${operatorSkillSchema}
+      ${professorDevelopmentSchema}
       ${foremanPatrolSchema}
       CREATE TABLE IF NOT EXISTS operator_binding_snapshots (
         unit_run_id VARCHAR(191) NOT NULL, attempt INTEGER NOT NULL, binding TEXT NOT NULL,

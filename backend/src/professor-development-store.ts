@@ -8,6 +8,7 @@ export const professorDevelopmentSchema = `
   CREATE TABLE IF NOT EXISTS professor_grants (id TEXT PRIMARY KEY, professor_id TEXT NOT NULL, revision INTEGER NOT NULL DEFAULT 1, payload TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS professor_prompt_revisions (id TEXT PRIMARY KEY, scope TEXT NOT NULL, scope_id TEXT, revision INTEGER NOT NULL, digest TEXT NOT NULL, payload TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS professor_runs (id TEXT PRIMARY KEY, professor_id TEXT NOT NULL, status TEXT NOT NULL, revision INTEGER NOT NULL DEFAULT 1, payload TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+  CREATE TABLE IF NOT EXISTS professor_run_events (id TEXT PRIMARY KEY, run_id TEXT NOT NULL, event_type TEXT NOT NULL, payload TEXT NOT NULL, created_at TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS professor_messages (id TEXT PRIMARY KEY, sender_id TEXT NOT NULL, recipient_id TEXT NOT NULL, status TEXT NOT NULL, payload TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS professor_skills (id TEXT PRIMARY KEY, scope TEXT NOT NULL, owner_id TEXT, status TEXT NOT NULL, revision INTEGER NOT NULL DEFAULT 1, payload TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS professor_skill_bindings (professor_id TEXT NOT NULL, skill_id TEXT NOT NULL, status TEXT NOT NULL, revision INTEGER NOT NULL DEFAULT 1, payload TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, PRIMARY KEY (professor_id, skill_id));
@@ -23,6 +24,7 @@ export const professorDevelopmentSchema = `
   CREATE TABLE IF NOT EXISTS expert_meeting_forks (id TEXT PRIMARY KEY, meeting_id TEXT NOT NULL, professor_id TEXT NOT NULL, fork_digest TEXT NOT NULL, payload TEXT NOT NULL, created_at TEXT NOT NULL);
   CREATE INDEX IF NOT EXISTS professor_agents_scope ON professor_agents(scope, project_id, status);
   CREATE INDEX IF NOT EXISTS professor_runs_owner ON professor_runs(professor_id, status, updated_at);
+  CREATE INDEX IF NOT EXISTS professor_run_events_run ON professor_run_events(run_id, created_at, id);
   CREATE INDEX IF NOT EXISTS development_work_items_project ON development_work_items(project_id, status, updated_at);
   CREATE INDEX IF NOT EXISTS development_claims_item ON development_work_item_claims(work_item_id, status, lease_until);
   CREATE INDEX IF NOT EXISTS project_repositories_project ON project_repositories(project_id, purpose, status);
@@ -41,6 +43,7 @@ const tableConfigs = {
   professor_grants: { columns: ["id", "professor_id", "revision", "payload", "created_at", "updated_at"], keys: ["id"], sort: "updated_at" },
   professor_prompt_revisions: { columns: ["id", "scope", "scope_id", "revision", "digest", "payload", "created_at", "updated_at"], keys: ["id"], sort: "updated_at" },
   professor_runs: { columns: ["id", "professor_id", "status", "revision", "payload", "created_at", "updated_at"], keys: ["id"], sort: "updated_at" },
+  professor_run_events: { columns: ["id", "run_id", "event_type", "payload", "created_at"], keys: ["id"], sort: "created_at" },
   professor_messages: { columns: ["id", "sender_id", "recipient_id", "status", "payload", "created_at", "updated_at"], keys: ["id"], sort: "updated_at" },
   professor_skills: { columns: ["id", "scope", "owner_id", "status", "revision", "payload", "created_at", "updated_at"], keys: ["id"], sort: "updated_at" },
   professor_skill_bindings: { columns: ["professor_id", "skill_id", "status", "revision", "payload", "created_at", "updated_at"], keys: ["professor_id", "skill_id"], sort: "updated_at" },
@@ -129,6 +132,7 @@ export class ProfessorDevelopmentRepository {
   async saveProfessorGrant(entity: PersistedEntity) { return this.save("professor_grants", entity, { professor_id: String(entity.payload.professorId ?? "") }); }
   async saveProfessorPromptRevision(entity: PersistedEntity) { return this.save("professor_prompt_revisions", entity, { scope: String(entity.payload.scope ?? "global"), scope_id: entity.payload.scopeId ?? null, digest: String(entity.payload.digest ?? "") }); }
   async saveProfessorRun(entity: PersistedEntity) { return this.save("professor_runs", entity, { professor_id: String(entity.payload.professorId ?? "") }); }
+  async saveProfessorRunEvent(entity: PersistedEntity) { return this.save("professor_run_events", entity, { run_id: String(entity.payload.runId ?? ""), event_type: String(entity.payload.eventType ?? "") }); }
   async saveProfessorMessage(entity: PersistedEntity) { return this.save("professor_messages", entity, { sender_id: String(entity.payload.senderId ?? ""), recipient_id: String(entity.payload.recipientId ?? "") }); }
   async saveProfessorSkill(entity: PersistedEntity) { return this.save("professor_skills", entity, { scope: String(entity.payload.scope ?? "personal"), owner_id: entity.payload.ownerProfessorId ?? null }); }
   async saveProfessorSkillBinding(entity: PersistedEntity) {

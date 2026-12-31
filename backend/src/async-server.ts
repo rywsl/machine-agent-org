@@ -573,6 +573,7 @@ export function createAsyncApp(options: AsyncBusinessAppOptions = {}): AsyncBusi
     runtimeClock = store.clock;
     return store;
   })();
+  const professorRuntimePromise = storePromise.then(store => new ProfessorRuntime(store.db, { now: () => store.timestamp() }));
   let machineWeb!:Promise<MachineWebPlatform>;
   const onMachineHostFailure = async (machineId:string, reason:string) => {
     const web = await machineWeb;
@@ -1119,7 +1120,7 @@ export function createAsyncApp(options: AsyncBusinessAppOptions = {}): AsyncBusi
           return response({ code: "AUTH_REQUIRED", message: "需要本地身份或 Bearer token" }, 401);
         }
         if (principal) {
-          const professorRoute = await handleProfessorDevelopmentHttp(request, url.pathname, principal, business.professorDevelopment, response, "/api/async", new ProfessorRuntime(business.db));
+          const professorRoute = await handleProfessorDevelopmentHttp(request, url.pathname, principal, business.professorDevelopment, response, "/api/async", await professorRuntimePromise, { clock: business.clock, uuid: business.uuid });
           if (professorRoute) return professorRoute;
         }
         if (a2aAdminRoute(originalPath)) return a2aAdmin(request, a2a, !mailboxRequest && principal?.role === "admin");

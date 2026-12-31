@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { addProfessorSkillVersion, assertProfessorSkillCanDelete, bindProfessorSkill, createProfessorSkill, hideProfessorSkill, restoreProfessorSkill, transitionProfessorSkillStatus, validateProfessorSkillVersion } from "../src/professor-skills";
+import { addProfessorSkillVersion, assertProfessorSkillCanDelete, assertProfessorSkillCanTrash, bindProfessorSkill, createProfessorSkill, createProfessorSkillFromPstackCandidate, hideProfessorSkill, restoreProfessorSkill, transitionProfessorSkillStatus, validateProfessorSkillVersion } from "../src/professor-skills";
 import { importPstack, pstackImportSummary, pstackSkillCandidates } from "../src/pstack-importer";
 
 const base = () => createProfessorSkill({ id: "skill-1", name: "Review", scope: "personal", ownerProfessorId: "prof-1", sourceKind: "professor", status: "draft", createdBy: "prof-1", createdAt: "2027-01-01T00:00:00Z", version: "1", content: "# Review" });
@@ -55,4 +55,8 @@ test("pstack importer records provenance, excludes node_modules and marks extern
   expect(pstackImportSummary(imported).skillFiles).toEqual(["skills/example/SKILL.md"]);
   expect(pstackSkillCandidates(imported)).toMatchObject([{ name: "example", version: "0.15.51", scope: "platform" }]);
   expect(imported.sourceDigest).toMatch(/^sha256:/);
+  const skill = createProfessorSkillFromPstackCandidate({ id: "pstack-example", candidate: pstackSkillCandidates(imported)[0]!, imported, createdBy: "prof-1", createdAt: "2027-01-01T00:00:00Z" });
+  expect(skill.status).toBe("draft");
+  expect(skill.versions[0]?.provenance).toMatchObject({ sourceKind: "pstack", manifestVersion: "0.15.51", originalPath: "skills/example/SKILL.md" });
+  expect(() => assertProfessorSkillCanTrash(base(), "prof-1", [{ kind: "binding", id: "b1" }])).toThrow("PROFESSOR_SKILL_REFERENCES_ACTIVE");
 });

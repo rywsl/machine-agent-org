@@ -56,7 +56,7 @@ Foreman 负责一次性判断、生产治理、人工阻塞、付款、登录、
 | Principal 和 grant | 有领域校验，HTTP 仍有宽泛写入分支 | 所有同步、异步、worker 和 action 都使用 host 注入的 principal，调用方不能提交自由 capabilities |
 | Store | additive 表和 sync/async provider 已存在，关键字段多数在 JSON payload | audit、receipt、幂等键、generation fencing、promotion proof 和结构化索引 |
 | Runtime | run、snapshot、pause、resume、cancel 基础存在 | durable worker、lease、重启恢复、消息投递、订阅触发、取消和 executor 接线 |
-| Skills | 版本 digest、hide、restore、trash 和 pstack importer 存在 | provenance 审批、版本表、回收站、依赖扫描、引用检查和运行时绑定 |
+| Skills | 版本 digest、hide、restore、trash、版本表、回收站记录、依赖记录和 pstack draft 导入已接入领域与 HTTP | 仍需补 review receipt 的强制审批、运行时 snapshot 的 skill binding、异步/重启导入 worker 和跨项目引用的统一 reference index |
 | 看板 | 图校验、suspend/todo 规则和 matcher 存在 | HTTP 状态机接线、事件游标、claim lease、过期回收和重启恢复 |
 | Git | 多仓库、OAuth PKCE、token 和 grant 领域合同存在 | callback、Vault 绑定、provider API、private 创建、旧设置迁移和 receipt |
 | Environment/Action | typed argv、tag 和权限合同存在，runtime 仍需接线 | worker、receipt、reconcile、promotion order、rollback 和 production approval |
@@ -64,7 +64,7 @@ Foreman 负责一次性判断、生产治理、人工阻塞、付款、登录、
 | Operator 晋升 | gate 独立存在，`OperatorSkills.publish()` 仍是旧检查 | `publish()` 强制调用 gate、持久 promotion proof、MCU 结构来源和输出证据 |
 | 人工阻塞 | 既有 Operator/Foreman 信号 | 统一 `resource_required`、human action receipt 和 reconcile |
 | UI | API 和部分路由存在 | 前端编排下的完整开发页面、只读生产视图、离线和空状态 |
-| Archive | Professor/development 归档已接入 sync/async 业务系统和平台备份，固定 schema、canonical digest、secret 脱敏、project ID 重写与 rebind 清单已实现 | 将 promotion proof、perception structure、blocker、receipt 纳入后续 schema 版本，并补齐跨版本迁移、恢复后的 rebind task UI 与全量端到端验收 |
+| Archive | Professor/development 归档使用 `mao.professor-development/2`，覆盖 promotion proof、perception structure、script binding、human blocker、audit、run claim、subscription delivery、Git provider session、MAO Action receipt、meeting message 和 rebind task。捕获使用 canonical digest 和递归 secret 脱敏，恢复重写 project ID、拒绝重放 run，并为每个外部凭据生成 durable pending rebind task | 前端 rebind task 操作、真实跨服务端到端恢复和后续 schema 版本迁移仍需在集成验收阶段完成。schema `/1` 已可验证 digest 后导入并按当前恢复规则升级 |
 
 ### 2.3 缺口登记册
 
@@ -149,8 +149,8 @@ Professor 的默认高权限由 host 根据 Professor ID、scope、project 和 g
 1. 重新读取 active head、bundle、source lineage 和 promoted trial。
 2. 从 MCU 权威存储读取当前 structure revision，拒绝请求体提供的 current structure。
 3. 从脚本作者 Agent 的 immutable run snapshot 读取 author context 和 exception coverage。
-4. 从独立 trial 读取 output evidence、postcondition contract 和 trial receipt。
-5. 重算 bundle、structure、binding、coverage、output 和 receipt digest。
+4. 从独立 trial 的 `unit_runs` 与 trial receipt 读取 output evidence、accepted output contract、durable outputs 和 production receipt。请求体中的 output contract、output value、evidence digest 和 trial passed 标志一律不作为权威输入。
+5. 从上述 durable 字段重建 postcondition contract 与 output value，再重算 bundle、structure、binding、coverage、output 和 receipt digest。伪造或替换 promotion envelope 中的 output 字段不能改变 gate 结果。
 6. 调用 `evaluateScriptPromotion`，把 decision、reasons、checks 和 digest 写入 `operator_skill_promotion_proofs`。
 7. 只有 `promoted=true` 且 target system、unit、boundary revision 和 head 仍匹配时，才写 `operator_skill_publications`。
 8. 写入 production publication receipt。并发 head、structure 或 author generation 变化返回冲突，不产生半成功。
@@ -284,7 +284,9 @@ Each drill must run against sync HTTP, async HTTP, direct worker invocation and 
 
 ### Phase 3  Skills 和 pstack
 
-导入固定目录，持久化 provenance、digest、manifest、依赖和排除项。实现个人、组、项目、平台 scope，immutable version，hide、restore、trash、usage 和依赖检查。导入内容必须经过 trial 或 review。
+导入固定目录 `D:\Desktop\pstack-reference\pstack`，持久化 provenance、digest、manifest、依赖和排除项。当前实现已经提供 `POST /professor-skills/import-pstack`，每个候选 skill 以 `draft` 创建，并写入 `professor_skill_versions` 与 `professor_skill_dependencies`，不会因为来源是 pstack 自动激活。个人、组、项目、平台 scope 使用同一 immutable version 合同，个人 binding 通过 hide/restore 控制可见性，个人拥有的 skill 才能 trash。
+
+本阶段剩余工作必须沿以下顺序完成。先从 `professor_skill_reviews` 写入 reviewer、version、decision 和 receipt，再允许 `trial → active`。随后建立统一 reference index，把 active binding、运行 snapshot、专家会议 fork 和项目订阅作为引用，引用存在时拒绝 trash 或返回 `PROFESSOR_SKILL_REFERENCES_ACTIVE`。最后由 Professor runtime 在创建 immutable run snapshot 时记录 skill version IDs 和 provenance digests，确保重启、恢复和 expert meeting fork 使用同一版本。同步与异步导入必须共享 importer、幂等 sourceDigest 和 terminal receipt。
 
 ### Phase 4  看板和订阅
 
@@ -361,6 +363,8 @@ The release record must list every G-01 through G-12 result as `closed`, `blocke
 - `backend/tests/professor-development-http.test.ts`
 - 验收：`backend/tests/professor-development-store.test.ts#development archive redacts credentials, validates its digest and remaps project IDs`
 - 验收：`backend/tests/professor-development-store.test.ts#async archive capture and restore share the same contract`
+- 验收：`backend/tests/professor-development-store.test.ts#archive v2 captures operational proof tables and creates durable rebind tasks`
+- 验收：`backend/tests/professor-development-store.test.ts#archive v1 remains importable and is upgraded during restore`
 - 后续新增 Operator promotion integration、Professor development end-to-end 和前端开发页验收。
 新增集成测试必须证明直接调用 `OperatorSkills.publish()` 缺 proof 会拒绝，完整 proof 可以发布，结构 revision 改变、author context 改变、output postcondition 失败、unknown/resource 动作错误和 legacy inline source 都会拒绝。同步与异步入口必须得到同一 gate 结果。
 

@@ -5,6 +5,7 @@ import { professorSkillContentDigest, type ImportedPstackFile, type PstackImport
 import { canonicalBytes, digestBytes } from "./legacy/foundation";
 
 const allowedRootFiles = new Set(["plugin.json", "README.md"]);
+export const PROFESSOR_PSTACK_ROOT = "D:\\Desktop\\pstack-reference\\pstack" as const;
 const allowedDirectories = new Set([".cursor-plugin", "agents", "automations", "docs", "skills"]);
 const excludedSegments = new Set(["node_modules", ".git", "assets", "scripts"]);
 const externalMarkers = [

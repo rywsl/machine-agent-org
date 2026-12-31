@@ -15,6 +15,23 @@ export type ProfessorSkillVersion = {
   content: string;
   createdBy: string;
   createdAt: string;
+  provenance?: ProfessorSkillProvenance;
+};
+
+export type ProfessorSkillProvenance = {
+  sourceKind: ProfessorSkillSource;
+  sourceRef?: string;
+  sourceDigest?: string;
+  originalPath?: string;
+  fileDigest?: string;
+  manifestVersion?: string;
+  excludedPaths?: string[];
+  externalDependencies?: string[];
+  importer?: string;
+  importedAt?: string;
+  reviewedBy?: string;
+  reviewedAt?: string;
+  reviewReceiptId?: string;
 };
 
 export type ProfessorSkill = {
@@ -86,10 +103,24 @@ export function validateProfessorSkillVersion(version: ProfessorSkillVersion): P
   nonEmpty(version.createdAt, "created_at", 64);
   if (version.contentDigest !== professorSkillContentDigest(version.content)) throw new Error("PROFESSOR_SKILL_DIGEST_MISMATCH");
   if (version.id !== professorSkillVersionId(version)) throw new Error("PROFESSOR_SKILL_VERSION_ID_MISMATCH");
+  if (version.provenance) validateProfessorSkillProvenance(version.provenance);
   return version;
 }
 
-export function createProfessorSkill(input: Omit<ProfessorSkill, "versions" | "currentVersion" | "updatedAt"> & { content: string; version: string }): ProfessorSkill {
+export function validateProfessorSkillProvenance(provenance: ProfessorSkillProvenance): ProfessorSkillProvenance {
+  if (!sourceSet.has(provenance.sourceKind)) throw new Error("PROFESSOR_SKILL_PROVENANCE_SOURCE_INVALID");
+  for (const key of ["sourceRef", "sourceDigest", "originalPath", "fileDigest", "manifestVersion", "importer", "importedAt", "reviewedBy", "reviewedAt", "reviewReceiptId"] as const) {
+    if (provenance[key] !== undefined) nonEmpty(provenance[key], key, 4096);
+  }
+  for (const key of ["excludedPaths", "externalDependencies"] as const) {
+    if (provenance[key] !== undefined && (!Array.isArray(provenance[key]) || provenance[key].some(value => typeof value !== "string" || !value.trim()))) {
+      throw new Error("PROFESSOR_SKILL_PROVENANCE_LIST_INVALID");
+    }
+  }
+  return provenance;
+}
+
+export function createProfessorSkill(input: Omit<ProfessorSkill, "versions" | "currentVersion" | "updatedAt"> & { content: string; version: string; provenance?: ProfessorSkillProvenance }): ProfessorSkill {
   const content = nonEmpty(input.content, "content", 1_000_000);
   const contentDigest = professorSkillContentDigest(content);
   const version: ProfessorSkillVersion = {
@@ -100,19 +131,21 @@ export function createProfessorSkill(input: Omit<ProfessorSkill, "versions" | "c
     content,
     createdBy: input.createdBy,
     createdAt: input.createdAt,
+    ...(input.provenance ? { provenance: validateProfessorSkillProvenance(input.provenance) } : {}),
   };
   validateProfessorSkillVersion(version);
   return validateProfessorSkill({ ...input, currentVersion: version.version, updatedAt: input.createdAt, versions: [version] });
 }
 
-export function addProfessorSkillVersion(skill: ProfessorSkill, input: { version: string; content: string; createdBy: string; createdAt: string }): ProfessorSkill {
+export function addProfessorSkillVersion(skill: ProfessorSkill, input: { version: string; content: string; createdBy: string; createdAt: string; provenance?: ProfessorSkillProvenance }): ProfessorSkill {
   validateProfessorSkill(skill);
   if (skill.status === "trash" || skill.status === "retired") throw new Error("PROFESSOR_SKILL_IMMUTABLE_STATUS");
   if (skill.versions.some(version => version.version === input.version)) throw new Error("PROFESSOR_SKILL_VERSION_EXISTS");
   const content = nonEmpty(input.content, "content", 1_000_000);
   const contentDigest = professorSkillContentDigest(content);
   const version: ProfessorSkillVersion = { id: professorSkillVersionId({ skillId: skill.id, version: input.version, contentDigest }), skillId: skill.id,
-    version: input.version, contentDigest, content, createdBy: input.createdBy, createdAt: input.createdAt };
+    version: input.version, contentDigest, content, createdBy: input.createdBy, createdAt: input.createdAt,
+    ...(input.provenance ? { provenance: validateProfessorSkillProvenance(input.provenance) } : {}) };
   validateProfessorSkillVersion(version);
   return validateProfessorSkill({ ...skill, currentVersion: version.version, updatedAt: input.createdAt, versions: [...skill.versions, version] });
 }
@@ -174,4 +207,44 @@ export function professorSkillCanDelete(skill: ProfessorSkill, actorProfessorId:
 
 export function assertProfessorSkillCanDelete(skill: ProfessorSkill, actorProfessorId: string): void {
   if (!professorSkillCanDelete(skill, actorProfessorId)) throw new Error("PROFESSOR_SKILL_DELETE_FORBIDDEN");
+}
+
+export type ProfessorSkillReference = { kind: string; id: string; active?: boolean };
+
+export function assertProfessorSkillCanTrash(skill: ProfessorSkill, actorProfessorId: string, references: readonly ProfessorSkillReference[] = []): void {
+  assertProfessorSkillCanDelete(skill, actorProfessorId);
+  if (references.some(reference => reference.active !== false)) throw new Error("PROFESSOR_SKILL_REFERENCES_ACTIVE");
+}
+
+export function createProfessorSkillFromPstackCandidate(input: {
+  id: string;
+  candidate: { name: string; version: string; sourceRef: string; sourceDigest: string; content: string; scope: "platform" };
+  imported: PstackImport;
+  createdBy: string;
+  createdAt: string;
+}): ProfessorSkill {
+  return createProfessorSkill({
+    id: input.id,
+    name: input.candidate.name,
+    scope: input.candidate.scope,
+    sourceKind: "pstack",
+    sourceRef: input.candidate.sourceRef,
+    status: "draft",
+    createdBy: input.createdBy,
+    createdAt: input.createdAt,
+    version: input.candidate.version,
+    content: input.candidate.content,
+    provenance: {
+      sourceKind: "pstack",
+      sourceRef: input.candidate.sourceRef,
+      sourceDigest: input.imported.sourceDigest,
+      originalPath: input.candidate.sourceRef.split("#")[1],
+      fileDigest: input.candidate.sourceDigest,
+      manifestVersion: input.imported.pluginVersion,
+      excludedPaths: input.imported.excludedPaths,
+      externalDependencies: input.imported.externalDependencies,
+      importer: "mao.pstack-importer",
+      importedAt: input.createdAt,
+    },
+  });
 }

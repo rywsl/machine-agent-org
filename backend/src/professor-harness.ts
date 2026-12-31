@@ -23,9 +23,12 @@ export type ProfessorHarnessProfile = {
   runtime: string;
   model?: string;
   baseUrl?: string;
+  base_url?: string;
   image?: string;
+  containerImage?: string;
   network?: "none" | "egress" | "bridge";
   interfaceType?: "acp" | "official-cli";
+  interface_type?: "acp" | "official-cli";
   cwd?: string;
   env?: Record<string, string>;
   thinkingEffort?: string;
@@ -81,7 +84,10 @@ export function professorHarnessExecutor(options: ProfessorHarnessExecutorOption
     if (context.signal.aborted) context.signal.throwIfAborted();
     context.signal.addEventListener("abort", abort, { once: true });
     try {
-      const acp = options.profile.interfaceType === "acp" || options.profile.interfaceType === undefined
+      const interfaceType = options.profile.interfaceType ?? options.profile.interface_type;
+      const baseUrl = options.profile.baseUrl ?? options.profile.base_url;
+      const image = options.profile.image ?? options.profile.containerImage;
+      const acp = interfaceType === "acp" || interfaceType === undefined
         ? useAcpProcess(options.spawn, options.acpSpawn)
         : false;
       const transport = acp
@@ -99,13 +105,13 @@ export function professorHarnessExecutor(options: ProfessorHarnessExecutorOption
         cwd: options.profile.cwd ?? options.factoryRoot ?? harnessControlPlaneRoot,
         env: {
           ...(options.profile.env ?? {}),
-          ...(options.profile.baseUrl ? harnessEndpointEnv(definition, options.profile.baseUrl) : {}),
+          ...(baseUrl ? harnessEndpointEnv(definition, baseUrl) : {}),
           MAO_PROFESSOR_SESSION_NAMESPACE: namespace,
           MAO_PROFESSOR_RUN_ID: context.runId,
         },
-        containerImage: options.profile.image,
-        network: options.profile.network ?? (options.profile.image ? "egress" : "none"),
-        egressBaseUrl: options.profile.baseUrl,
+        containerImage: image,
+        network: options.profile.network ?? (image ? "egress" : "none"),
+        egressBaseUrl: baseUrl,
         onOfficialSession: async (sessionId) => { void sessionId; },
       };
       const session = await turn.start(transport, request);

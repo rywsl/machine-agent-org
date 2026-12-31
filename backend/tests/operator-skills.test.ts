@@ -9,10 +9,18 @@ import { decodeAcpLine } from "../src/acp";
 import { SqliteStore } from "../src/db";
 import { request } from "../src/legacy/factoryctl";
 import { createMaterialFileStage } from "../src/material-files";
-import { operatorSkillManifest, OperatorSkills, readOperatorSkillHistory } from "../src/operator-skills";
+import { managedScriptBinding, managedScriptFromMetadata, operatorSkillManifest, OperatorSkills, readOperatorSkillHistory } from "../src/operator-skills";
 import { openOperatorMailbox, writePlatformContract } from "../src/platform-contract";
 import { operatorContract } from "../src/prompt-composition";
 import { LocalBlobProvider } from "../src/providers";
+
+test("managed script metadata accepts immutable version and entry while preserving legacy source compatibility", () => {
+  expect(managedScriptBinding({ versionId: "sha256:abc", entry: "main.ts" })).toEqual({ versionId: "sha256:abc", entry: "main.ts" });
+  expect(managedScriptBinding({ version_id: "version-1", entry: "lib/run.mjs" })).toEqual({ versionId: "version-1", entry: "lib/run.mjs" });
+  expect(managedScriptFromMetadata({ operator_mode: "script", script: { language: "javascript", source: "legacy" } })).toBeUndefined();
+  expect(managedScriptBinding({ versionId: "version-1", entry: "../escape.ts" })).toBeUndefined();
+  expect(managedScriptBinding({ versionId: "version-1", entry: "" })).toBeUndefined();
+});
 
 test("an Operator writes independent skills, verifies Bun use on real business outputs, and offers a scoped copy", async () => {
   const root = mkdtempSync(join(tmpdir(), "mao-operator-skills-"));

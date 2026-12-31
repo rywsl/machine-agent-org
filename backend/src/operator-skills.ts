@@ -57,6 +57,24 @@ export type OperatorScriptBundle = {
   key: string; versionId: string; entry: string; trial: boolean; codeDigest: string;
   files: Array<{ path: string; content: string }>;
 };
+/** Stable production binding for a managed Operator script. Legacy metadata
+ * may still carry an inline `source`, while promoted scripts reference the
+ * immutable OperatorSkills version and entry point. */
+export type ManagedScriptBinding = { versionId: string; entry: string };
+const managedVersionId = /^[A-Za-z0-9_.:-]{1,128}$/;
+const managedEntry = /^(?!.*(?:^|[\\/])\.\.(?:[\\/]|$))(?![\\/])[^\u0000-\u001f]{1,330}$/;
+export function managedScriptBinding(value: unknown): ManagedScriptBinding | undefined {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
+  const row = value as Record<string, unknown>;
+  const versionId = typeof row.versionId === "string" ? row.versionId : typeof row.version_id === "string" ? row.version_id : undefined;
+  const entry = typeof row.entry === "string" ? row.entry : undefined;
+  return versionId && entry && managedVersionId.test(versionId) && managedEntry.test(entry)
+    ? { versionId, entry } : undefined;
+}
+export function managedScriptFromMetadata(metadata: Record<string, unknown>): ManagedScriptBinding | undefined {
+  const script = metadata.script;
+  return managedScriptBinding(script);
+}
 type SkillFile = { path: string; digest: string; size: number };
 type SkillDocument = {
   summary: string; applicability: string; files: SkillFile[];

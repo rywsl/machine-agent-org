@@ -29,7 +29,7 @@ import { operatorBindingFaultReasons, operatorFaultEnvelopes, operatorFaultSchem
 import { checkFaultRetryBinding, checkRebuiltUnits, rebuildLink, rebuildOwner, rebuildPlan, rebuildReceipt, rebuildUnits, rebuildWrites, replayRisk, retryRisk,
   recordedUnitEffects, RunRebuildError, verifiedRebuild, type RebuildLink, type RebuildOwner, type RebuildSource, type RebuildUnit } from "./operator-run-rebuild";
 import { hasMatchingOperatorFaultContract, insertOperatorFaultVerification, linkedVerifiedOperatorFaults, markOperatorFaultVerification, operatorFaultContract, operatorFaultVerificationSource, operatorFaultVerificationUnavailable, type OperatorFaultVerification } from "./operator-faults";
-import { operatorSkillSchema } from "./operator-skills";
+import { operatorSkillSchema, type ManagedScriptBinding } from "./operator-skills";
 import { activeForemanPatrol, cancellablePatrolId, consumeExperienceChanges, duePatrol, experienceReviewStateKey,
   foremanPatrolCancelledEvent, foremanPatrolMessage, foremanPatrolScheduledEvent, foremanPatrolSchema, foremanPatrolSkippedEvent, foremanPatrolWork,
   futurePatrolStart, initialPatrolSchedule, insertPatrolCancellation, lastSkippedExperienceReview, legacyExperienceReviewOccurrence,
@@ -1575,6 +1575,33 @@ export class SqliteStore {
         ...parseJson(current.metadata),
         operator_mode: "script",
         script: { language: "javascript", source, updated_at: timestamp, updated_by: updatedBy },
+      }) as Record<string, unknown>;
+      this.db.query("UPDATE business_units SET metadata=?, updated_at=? WHERE id=? AND business_system_id=? AND kind='operator'")
+        .run(json(metadata), timestamp, id, businessSystemId);
+      return this.businessUnitFromRow(this.db.query("SELECT * FROM business_units WHERE id=? AND business_system_id=? AND kind='operator'").get(id, businessSystemId));
+    }).immediate();
+  }
+
+  /** Promote an immutable OperatorSkills entry as the production script.
+   * Legacy inline-source promotion remains available through
+   * updateBusinessUnitScript. */
+  updateBusinessUnitManagedScript(businessSystemId: string, id: string, binding: ManagedScriptBinding, updatedBy = "foreman", guard?: ScriptGuard): BusinessUnit | undefined {
+    return this.db.transaction(() => {
+      if (!this.getBusinessSystem(businessSystemId)) return undefined;
+      const current = this.db.query("SELECT * FROM business_units WHERE id=? AND business_system_id=? AND kind='operator'").get(id, businessSystemId) as any;
+      if (!current) return undefined;
+      if (guard) {
+        if (guard.owner && !this.db.query(graphOwnerQuery).get(...graphOwnerParams(guard.owner, businessSystemId)))
+          throw new FactoryError("FOREMAN_CLAIM_INACTIVE", "当前工单已失效");
+        const unit = this.businessUnitFromRow(current);
+        if (guard.projectId && guard.projectId !== unit.projectId) throw new FactoryError("FORBIDDEN_SCOPE", "工位归属已变化");
+        if (scriptRevision(unit) !== guard.expected || hasTable(this.db, "management_conflicts") && this.db.query(pendingProduction).get(scriptTarget(businessSystemId, id)))
+          throw new FactoryError("BUSINESS_SCRIPT_REVISION_CONFLICT", "脚本已变化");
+        this.setPlatformRecord(priorScriptKey(unit), { baseRevision: guard.expected });
+      }
+      const timestamp = this.timestamp();
+      const metadata = redactStoredValue({ ...parseJson(current.metadata), operator_mode: "script",
+        script: { language: "javascript", versionId: binding.versionId, entry: binding.entry, updated_at: timestamp, updated_by: updatedBy },
       }) as Record<string, unknown>;
       this.db.query("UPDATE business_units SET metadata=?, updated_at=? WHERE id=? AND business_system_id=? AND kind='operator'")
         .run(json(metadata), timestamp, id, businessSystemId);

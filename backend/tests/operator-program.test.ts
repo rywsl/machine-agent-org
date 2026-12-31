@@ -7,7 +7,7 @@ import { AsyncBusinessStore } from "../src/async-db";
 import { AsyncProviderStateDatabase } from "../src/state-database";
 import { BunSqliteStateProvider } from "../src/storage-bun-sql";
 import { LocalBlobProvider } from "../src/providers";
-import { OperatorSkills, scriptExceptionCoverageProof } from "../src/operator-skills";
+import { OperatorSkills, operatorSkillTrialReceiptDigest, scriptExceptionCoverageProof } from "../src/operator-skills";
 import { scriptBoundary } from "../src/script-boundary";
 import { OperatorCoordinator } from "../src/operator";
 import { AsyncOperatorCoordinator } from "../src/async-coordinators";
@@ -16,6 +16,8 @@ import type { OfficialSpawn } from "../src/harness";
 import { request } from "../src/legacy/factoryctl";
 import { OperatorProgram, operatorExecution } from "../src/operator-program";
 import type { FrozenProduction } from "../src/production-delivery";
+import { canonicalBytes, digestBytes } from "../src/legacy/foundation";
+import { bindScriptPerception, outputPostconditionContract, perceptionStructureRevision, type ScriptPromotionCandidate } from "../src/operator-promotion-gate";
 
 const imports = `
 import { pathToFileURL } from "node:url";
@@ -81,6 +83,34 @@ async function setup(mode: "sync" | "async", scripts: string[]) {
   return {scope,skills,store,operator,coordinator,dispatch,row,snapshot,calls,launches:()=>launches,close:async()=>{
     await operator.close(); await store.close(); rmSync(root,{recursive:true,force:true});
   }};
+}
+
+async function promotionProof(skills: OperatorSkills, store: SqliteStore | AsyncBusinessStore, scope: { businessSystemId: string; unitId: string }, versionId: string, entry: string): Promise<ScriptPromotionCandidate> {
+  const selected = (await skills.list(scope)).versions.find(version => version.id === versionId);
+  if (!selected) throw new Error("test version unavailable");
+  const trial = await store.db.query<{ unit_run_id: string; attempt: number; evidence: string | null; outcome: string }>(
+    "SELECT unit_run_id,attempt,evidence,outcome FROM operator_skill_attempts WHERE trial_version_id=? AND outcome='promoted' ORDER BY unit_run_id,attempt LIMIT 1",
+  ).get(versionId);
+  if (!trial) throw new Error("test trial unavailable");
+  const contextRef = digestBytes(canonicalBytes(["mao.operator-context/1", selected.businessSystemId, selected.unitId, selected.runId, selected.unitRunId, selected.attempt]));
+  const structure = perceptionStructureRevision({ machineId: selected.unitId, sourceGeneration: "generation-1", schemaVersion: "schema-1", labels: ["status"], createdAt: "2026-01-01T00:00:00.000Z" });
+  const binding = bindScriptPerception({ scriptVersionId: versionId, entry, structure, requiredLabels: ["status"], verifiedBy: "test", verifiedAt: "2026-01-01T00:00:00.000Z" });
+  const outputContract = outputPostconditionContract({ revision: "output-1", conditions: [{ id: "status", kind: "status", path: "status", expected: "completed", description: "the trial completed" }] });
+  const files = selected.document.files.map(file => ({ path: file.path, digest: file.digest })).sort((left, right) => left.path.localeCompare(right.path));
+  return {
+    boundaryRevision: scriptBoundary.revision,
+    scriptVersionId: versionId,
+    entry,
+    bundleFiles: files,
+    bundleDigest: digestBytes(canonicalBytes({ versionId, entry, files })),
+    authorContext: { agentId: String(selected.document.exceptionCoverage?.agent ?? "operator-program-test"), role: "operator", contextRef },
+    exceptionCoverage: selected.document.exceptionCoverage,
+    perceptionBinding: binding,
+    currentStructure: structure,
+    outputContract,
+    output: { status: "completed", value: {}, evidenceDigest: digestBytes(new TextEncoder().encode(trial.evidence ?? "")) },
+    trial: { passed: true, receiptDigest: operatorSkillTrialReceiptDigest({ versionId, unitRunId: String(trial.unit_run_id ?? selected.unitRunId), attempt: Number(trial.attempt ?? selected.attempt), outcome: String(trial.outcome ?? "promoted"), evidence: trial.evidence ?? null }) },
+  };
 }
 
 test("managed programs release one Agent, checkpoint large chunks and resume after a rate limit on both stores", {timeout:30000},async()=>{
@@ -416,7 +446,7 @@ async function reuseProgram(mode:"sync"|"async", outcome:"submit"|"decline"|"exp
       await db.query("UPDATE unit_runs SET status='completed',outputs=?,accepted_output_contract=? WHERE id=?")
         .run('["artifact://first-trial"]',"accepted",independent.unitRunId);
       await skills.finish(independent);
-      await skills.publish(f.scope,original.versionId,f.scope.businessSystemId);
+      await skills.publish(f.scope,original.versionId,f.scope.businessSystemId,await promotionProof(skills,store,f.scope,original.versionId,"main.ts"));
     }
     const run=store instanceof SqliteStore ? store.createBusinessRun(f.scope.businessSystemId)! :
       await store.createBusinessRun({businessSystemId:f.scope.businessSystemId});
@@ -488,7 +518,7 @@ async function reuseProgram(mode:"sync"|"async", outcome:"submit"|"decline"|"exp
       if (adopt) {
         const consumer={...f.scope,unitId:consumerId,runId:run.id,unitRunId:unit.id};
         await expect(skills.scriptOrigin(consumer,revision,"main.ts")).rejects.toThrow("OPERATOR_SKILL_VERSION_UNAVAILABLE");
-        await skills.publish(f.scope,revision,f.scope.businessSystemId);
+        await skills.publish(f.scope,revision,f.scope.businessSystemId,await promotionProof(skills,store,f.scope,revision,"main.ts"));
       }
       await db.query("UPDATE supervised_work SET next_wake_at=? WHERE unit_run_id=?").run(now,unit.id);
       const { recoverLocalRepairs }=await import("../src/machine-supervision");

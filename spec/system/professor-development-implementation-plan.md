@@ -219,7 +219,6 @@ MRL 负责责任人、备用责任人、lease、generation、unknown effect 和�
 
 ### 7.1 定向验收
 
-- 验收：`backend/tests/professor-development-http.test.ts#todo work-item writes dispatch one durable Professor subscription claim`
 
 - 验收：`backend/tests/professor-domain.test.ts#creates immutable run snapshots and detects drift`
 - 验收：`backend/tests/professor-auth.test.ts#narrows Professor grants to the principal scope`

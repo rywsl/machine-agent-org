@@ -17,9 +17,11 @@ export const professorDevelopmentSchema = `
   CREATE TABLE IF NOT EXISTS professor_subscriptions (id TEXT PRIMARY KEY, professor_id TEXT, group_id TEXT, project_id TEXT, status TEXT NOT NULL, revision INTEGER NOT NULL DEFAULT 1, payload TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS development_work_item_claims (id TEXT PRIMARY KEY, work_item_id TEXT NOT NULL, subscription_id TEXT NOT NULL, claim_key TEXT NOT NULL UNIQUE, status TEXT NOT NULL, lease_until TEXT, payload TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS project_repositories (id TEXT PRIMARY KEY, project_id TEXT NOT NULL, provider TEXT NOT NULL, purpose TEXT NOT NULL, status TEXT NOT NULL, revision INTEGER NOT NULL DEFAULT 1, payload TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+  CREATE TABLE IF NOT EXISTS project_repository_auth (id TEXT PRIMARY KEY, repository_id TEXT NOT NULL UNIQUE, auth_kind TEXT NOT NULL, status TEXT NOT NULL, state_hash TEXT, cookie_hash TEXT, verifier_ref TEXT, vault_ref TEXT, expires_at INTEGER, revision INTEGER NOT NULL DEFAULT 1, payload TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS project_environments (id TEXT PRIMARY KEY, project_id TEXT NOT NULL, environment_kind TEXT NOT NULL, status TEXT NOT NULL, revision INTEGER NOT NULL DEFAULT 1, payload TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, UNIQUE(project_id, environment_kind));
   CREATE TABLE IF NOT EXISTS mao_action_definitions (id TEXT PRIMARY KEY, project_id TEXT NOT NULL, environment_kind TEXT NOT NULL, status TEXT NOT NULL, revision INTEGER NOT NULL DEFAULT 1, payload TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS mao_action_runs (id TEXT PRIMARY KEY, definition_id TEXT NOT NULL, project_id TEXT NOT NULL, environment_kind TEXT NOT NULL, status TEXT NOT NULL, revision INTEGER NOT NULL DEFAULT 1, payload TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+  CREATE TABLE IF NOT EXISTS mao_action_events (id TEXT PRIMARY KEY, run_id TEXT NOT NULL, event_type TEXT NOT NULL, payload TEXT NOT NULL, created_at TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS expert_meetings (id TEXT PRIMARY KEY, project_id TEXT, work_item_id TEXT, status TEXT NOT NULL, revision INTEGER NOT NULL DEFAULT 1, payload TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS expert_meeting_forks (id TEXT PRIMARY KEY, meeting_id TEXT NOT NULL, professor_id TEXT NOT NULL, fork_digest TEXT NOT NULL, payload TEXT NOT NULL, created_at TEXT NOT NULL);
   CREATE INDEX IF NOT EXISTS professor_agents_scope ON professor_agents(scope, project_id, status);
@@ -29,6 +31,7 @@ export const professorDevelopmentSchema = `
   CREATE INDEX IF NOT EXISTS development_claims_item ON development_work_item_claims(work_item_id, status, lease_until);
   CREATE INDEX IF NOT EXISTS project_repositories_project ON project_repositories(project_id, purpose, status);
   CREATE INDEX IF NOT EXISTS mao_action_runs_project ON mao_action_runs(project_id, environment_kind, status, updated_at);
+  CREATE INDEX IF NOT EXISTS mao_action_events_run ON mao_action_events(run_id, created_at, id);
   CREATE INDEX IF NOT EXISTS expert_meetings_work_item ON expert_meetings(work_item_id, status);
 `;
 
@@ -52,9 +55,11 @@ const tableConfigs = {
   professor_subscriptions: { columns: ["id", "professor_id", "group_id", "project_id", "status", "revision", "payload", "created_at", "updated_at"], keys: ["id"], sort: "updated_at" },
   development_work_item_claims: { columns: ["id", "work_item_id", "subscription_id", "claim_key", "status", "lease_until", "payload", "created_at", "updated_at"], keys: ["id"], sort: "updated_at" },
   project_repositories: { columns: ["id", "project_id", "provider", "purpose", "status", "revision", "payload", "created_at", "updated_at"], keys: ["id"], sort: "updated_at" },
+  project_repository_auth: { columns: ["id", "repository_id", "auth_kind", "status", "state_hash", "cookie_hash", "verifier_ref", "vault_ref", "expires_at", "revision", "payload", "created_at", "updated_at"], keys: ["id"], sort: "updated_at" },
   project_environments: { columns: ["id", "project_id", "environment_kind", "status", "revision", "payload", "created_at", "updated_at"], keys: ["id"], sort: "updated_at" },
   mao_action_definitions: { columns: ["id", "project_id", "environment_kind", "status", "revision", "payload", "created_at", "updated_at"], keys: ["id"], sort: "updated_at" },
   mao_action_runs: { columns: ["id", "definition_id", "project_id", "environment_kind", "status", "revision", "payload", "created_at", "updated_at"], keys: ["id"], sort: "updated_at" },
+  mao_action_events: { columns: ["id", "run_id", "event_type", "payload", "created_at"], keys: ["id"], sort: "created_at" },
   expert_meetings: { columns: ["id", "project_id", "work_item_id", "status", "revision", "payload", "created_at", "updated_at"], keys: ["id"], sort: "updated_at" },
   expert_meeting_forks: { columns: ["id", "meeting_id", "professor_id", "fork_digest", "payload", "created_at"], keys: ["id"], sort: "created_at" },
 } as const;
@@ -143,9 +148,11 @@ export class ProfessorDevelopmentRepository {
   async saveSubscription(entity: PersistedEntity) { return this.save("professor_subscriptions", entity, { professor_id: entity.payload.professorId ?? null, group_id: entity.payload.groupId ?? null, project_id: entity.payload.projectId ?? null }); }
   async saveClaim(entity: PersistedEntity) { return this.save("development_work_item_claims", entity, { work_item_id: String(entity.payload.workItemId ?? ""), subscription_id: String(entity.payload.subscriptionId ?? ""), claim_key: String(entity.payload.claimKey ?? entity.id), lease_until: entity.payload.leaseUntil ?? null }); }
   async saveRepository(entity: PersistedEntity) { return this.save("project_repositories", entity, { project_id: String(entity.payload.projectId ?? ""), provider: String(entity.payload.provider ?? ""), purpose: String(entity.payload.purpose ?? "other") }); }
+  async saveRepositoryAuth(entity: PersistedEntity) { return this.save("project_repository_auth", entity, { repository_id: String(entity.payload.repositoryId ?? ""), auth_kind: String(entity.payload.authKind ?? "token"), state_hash: entity.payload.stateHash ?? null, cookie_hash: entity.payload.cookieHash ?? null, verifier_ref: entity.payload.verifierRef ?? null, vault_ref: entity.payload.vaultRef ?? null, expires_at: entity.payload.expiresAt ?? null }); }
   async saveEnvironment(entity: PersistedEntity) { return this.save("project_environments", entity, { project_id: String(entity.payload.projectId ?? ""), environment_kind: String(entity.payload.kind ?? "development") }); }
   async saveActionDefinition(entity: PersistedEntity) { return this.save("mao_action_definitions", entity, { project_id: String(entity.payload.projectId ?? ""), environment_kind: String(entity.payload.environment ?? "development") }); }
   async saveActionRun(entity: PersistedEntity) { return this.save("mao_action_runs", entity, { project_id: String(entity.payload.projectId ?? ""), definition_id: String(entity.payload.definitionId ?? ""), environment_kind: String(entity.payload.environment ?? "development") }); }
+  async saveActionEvent(entity: PersistedEntity) { return this.save("mao_action_events", entity, { run_id: String(entity.payload.runId ?? ""), event_type: String(entity.payload.eventType ?? "") }); }
   async saveExpertMeeting(entity: PersistedEntity) { return this.save("expert_meetings", entity, { project_id: entity.payload.projectId ?? null, work_item_id: entity.payload.workItemId ?? null }); }
   async saveExpertMeetingFork(entity: PersistedEntity) { return this.save("expert_meeting_forks", entity, { meeting_id: String(entity.payload.meetingId ?? ""), professor_id: String(entity.payload.professorId ?? ""), fork_digest: String(entity.payload.forkDigest ?? "") }); }
 }

@@ -17,7 +17,7 @@ test("HTTP todo writes create one durable subscription claim and replay idempote
       eventTypes: ["work_item.todo"], enabled: true, priority: 1, revision: 1,
     },
   });
-  const principal = { role: "professor", professorId: "prof-http", scoped: true, projects: new Set(["project-http"]) };
+  const principal = { role: "foreman", scoped: true, projects: new Set(["project-http"]) };
   const create = () => handleProfessorDevelopmentHttp(
     new Request("http://localhost/api/v1/projects/project-http/work-items", {
       method: "POST", body: JSON.stringify({ id: "item-http", type: "task", status: "todo", title: "Ship" }),

@@ -73,7 +73,9 @@ import { isMachineProducerProof } from "./machine-provenance";
 import { configurationTaskRef } from "./machine-lifecycle-contract";
 import { professorProductionWriteForbidden } from "./professor-auth";
 import { handleProfessorDevelopmentHttp } from "./professor-development-http";
-import { ProfessorRuntime } from "./professor-runtime";
+import { professorSubscriptionDispatcher } from "./development-subscription-dispatcher";
+import { ProfessorRuntime, ProfessorRuntimeWorker, type ProfessorExecutor, type ProfessorExecutorResolver } from "./professor-runtime";
+import { MaoActionRuntime } from "./mao-action-runtime";
 import type { RuntimeHealth } from "../runtime/podman";
 import { selectedContainerProvider } from "../runtime/selected";
 import { LocalSecretProvider, ProviderError, SqliteStateProvider, type StorageProviders } from "./storage";
@@ -532,6 +534,8 @@ interface BackendAppOptions {
   storageRoot?: string;
   foreman?: { cwd?: string; spawn?: OfficialSpawn; acpSpawn?: AcpSpawn; prepareSources?: PrepareProjectSources };
   operator?: Pick<OperatorCoordinatorOptions, "cwd" | "spawn" | "acpSpawn" | "materialStage" | "prepareSources" | "platformContractRoot" | "operatorMailbox">;
+  /** Host-owned Professor Harness execution. The control plane never calls an LLM directly. */
+  professor?: { executor?: ProfessorExecutor; resolveExecutor?: ProfessorExecutorResolver; maxConcurrent?: number };
   harnessVerificationTimeoutMs?: number;
   buildHarnessImage?: HarnessImageBuilder;
   dispatchWork?: boolean;
@@ -694,6 +698,10 @@ export function createApp(options: BackendAppOptions = {}): BackendApp {
   const runtimeRevisions = new RuntimeRevisionStore(store);
   const operatorSkills = new OperatorSkills(store.db, storage.blob, () => store.clock.now().toISOString());
   const professorRuntime = new ProfessorRuntime(store.db, { now: () => store.timestamp() });
+  const professorRuntimeWorker = options.professor?.executor || options.professor?.resolveExecutor
+    ? new ProfessorRuntimeWorker(professorRuntime, { executor: options.professor.executor, resolveExecutor: options.professor.resolveExecutor, maxConcurrent: options.professor.maxConcurrent })
+    : undefined;
+  const maoActionRuntime = new MaoActionRuntime(store.db, { clock: store.clock, uuid: store.uuid });
   const readPlatformSettings = () => {
     const saved = store.getPlatformRecord("platform_settings");
     const patch = stripRemovedPlatformSettings(saved?.value);
@@ -1460,6 +1468,10 @@ export function createApp(options: BackendAppOptions = {}): BackendApp {
   });
   const recoverQueuedWork = () => {
     if (stopped || !writable()) return;
+    if (professorRuntimeWorker) runInBackground(professorRuntimeWorker.recover().then(() => undefined).catch(() => undefined));
+    runInBackground(professorSubscriptionDispatcher(store.professorDevelopment, { clock: store.clock, uuid: store.uuid }).recover().catch(() => {
+      // Expired Professor claims remain persisted and will be retried on the next recovery pass.
+    }));
     runInBackground(interactiveInterfaceSupervisor.reconcile());
     if (options.dispatchWork === false) return;
     if (archiveRoutesAvailable && store.db.query("SELECT 1 FROM archive_bundle_stops LIMIT 1").get()) {
@@ -1527,7 +1539,7 @@ export function createApp(options: BackendAppOptions = {}): BackendApp {
     const machineCallback = Boolean(interactiveInterfaceReceiptPath && machineCallbackToken && request.headers.get("x-mao-machine-callback-token") === machineCallbackToken);
     if (url.pathname.startsWith("/api/") && !publicIngress && !crossdeskRegistration && !trustedMailbox && !machineCallback && (!principal || !authorizedRequest(request))) return response({ code: "AUTH_REQUIRED", message: "需要本地身份或 Bearer token" }, 401);
     if (principal) {
-      const professorRoute = await handleProfessorDevelopmentHttp(request, url.pathname, principal, store.professorDevelopment, response, "/api/v1", professorRuntime, { clock: store.clock, uuid: store.uuid });
+      const professorRoute = await handleProfessorDevelopmentHttp(request, url.pathname, principal, store.professorDevelopment, response, "/api/v1", professorRuntime, { clock: store.clock, uuid: store.uuid, runtimeWorker: professorRuntimeWorker }, maoActionRuntime);
       if (professorRoute) return professorRoute;
     }
     if (a2aAdminRoute(url.pathname)) return a2aAdmin(request, a2a, !foremanMailboxRequests.has(request) && principal?.role === "admin");
@@ -4606,7 +4618,8 @@ export function createApp(options: BackendAppOptions = {}): BackendApp {
     beginStop();
     await management.close();
     await options.clusterCapabilityTargetDirectory?.close();
-    await Promise.allSettled([machineWeb.close(), interactiveInterfaceSupervisor.close(), browserWorkbench.close(), researchBrowser.closeAll(), foreman.close(), operator.close(), machineExecutor.close(), archiveApp?.then((app) => app.shutdown()), ...activeKernelMachines.values(), ...activeFactoryContinuations.values()]);
+    professorRuntimeWorker?.stop();
+    await Promise.allSettled([maoActionRuntime.close(), machineWeb.close(), interactiveInterfaceSupervisor.close(), browserWorkbench.close(), researchBrowser.closeAll(), foreman.close(), operator.close(), machineExecutor.close(), archiveApp?.then((app) => app.shutdown()), ...activeKernelMachines.values(), ...activeFactoryContinuations.values()]);
     for (const context of activeKernelContexts.values()) context.close();
     activeKernelContexts.clear();
     storage.state.close();

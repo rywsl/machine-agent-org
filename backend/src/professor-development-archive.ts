@@ -18,6 +18,7 @@ const tables = [
   "professor_agents", "professor_groups", "professor_grants", "professor_prompt_revisions", "professor_runs", "professor_run_events", "professor_messages",
   "professor_skills", "professor_skill_bindings", "development_work_items", "development_work_item_events", "professor_subscriptions",
   "development_work_item_claims", "project_repositories", "project_repository_auth", "project_environments", "mao_action_definitions", "mao_action_runs", "mao_action_events", "expert_meetings", "expert_meeting_forks",
+  "operator_skill_versions", "operator_skill_heads", "operator_skill_attempts", "operator_skill_publications", "operator_skill_promotion_proofs",
 ] as const;
 const secretKey = /(secret|token|password|private[_-]?key|authorization|cookie|credential|vault)/i;
 
@@ -143,6 +144,12 @@ export async function restoreProfessorDevelopmentArchive(
   for (const row of input.rows) {
     if (!row || typeof row !== "object" || !allowed.has(row.table as typeof tables[number]) || !row.columns || typeof row.columns !== "object") continue;
     const columns = { ...(row.columns as Record<string, unknown>) };
+    if (row.table === "professor_runs" || row.table === "mao_action_runs") {
+      const originalStatus = String(columns.status ?? "unknown");
+      columns.status = "cancelled";
+      const payload = parsePayload(columns.payload);
+      columns.payload = JSON.stringify({ ...payload, status: "cancelled", archiveRestore: { originalStatus, restoredAt: now, replayed: false }, error: "ARCHIVE_RUN_NOT_REPLAYED" });
+    }
     if (typeof columns.project_id === "string") columns.project_id = projectIds.get(columns.project_id) ?? columns.project_id;
     if (typeof columns.payload === "string") {
       const payload = rewrite(parsePayload(columns.payload), projectIds);
@@ -180,6 +187,12 @@ export function restoreProfessorDevelopmentArchiveSync(
   for (const row of input.rows) {
     if (!row || typeof row !== "object" || !allowed.has(row.table as typeof tables[number]) || !row.columns || typeof row.columns !== "object") continue;
     const columns = { ...(row.columns as Record<string, unknown>) };
+    if (row.table === "professor_runs" || row.table === "mao_action_runs") {
+      const originalStatus = String(columns.status ?? "unknown");
+      columns.status = "cancelled";
+      const payload = parsePayload(columns.payload);
+      columns.payload = JSON.stringify({ ...payload, status: "cancelled", archiveRestore: { originalStatus, restoredAt: input.exportedAt, replayed: false }, error: "ARCHIVE_RUN_NOT_REPLAYED" });
+    }
     if (typeof columns.project_id === "string") columns.project_id = projectIds.get(columns.project_id) ?? columns.project_id;
     if (typeof columns.payload === "string") columns.payload = JSON.stringify(rewrite(parsePayload(columns.payload), projectIds));
     const names = Object.keys(columns).filter(key => /^[A-Za-z_][A-Za-z0-9_]*$/.test(key));

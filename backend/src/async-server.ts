@@ -72,7 +72,9 @@ import { isMachineProducerProof } from "./machine-provenance";
 import { configurationTaskRef } from "./machine-lifecycle-contract";
 import { professorProductionWriteForbidden } from "./professor-auth";
 import { handleProfessorDevelopmentHttp } from "./professor-development-http";
-import { ProfessorRuntime } from "./professor-runtime";
+import { professorSubscriptionDispatcher } from "./development-subscription-dispatcher";
+import { ProfessorRuntime, ProfessorRuntimeWorker, type ProfessorExecutor, type ProfessorExecutorResolver } from "./professor-runtime";
+import { MaoActionRuntime } from "./mao-action-runtime";
 import { foremanContainerNetwork, harnessControlPlaneRoot, harnessEndpointEnv, harnessCatalog, officialHarness } from "./harness";
 import { harnessConfigurationProfileId, harnessProfileDirectory, operatorBindingRequestFailure, operatorBindingView, operatorConfigurationImpact, operatorConfigurationState, operatorConfigurationTasks, operatorContainerNetwork, operatorProfileImpact, parseDeveloperOperator, parseOperatorBinding } from "./operator-binding";
 import { modelCredentialEndpoint, operatorCredentialChange, operatorCredentialKey } from "./operator-credential-delegation";
@@ -338,6 +340,8 @@ export interface AsyncDispatchers {
   appendForeman?: (inboxId: string, body: string, metadata: Record<string, unknown>, store: AsyncBusinessStore, attachmentDigest?: string) => Promise<{ message: TalkMessage; envelope: ForemanEnvelope; events: Event[] } | undefined>;
   operator?: (runId: string, store: AsyncBusinessStore) => Promise<void> | void;
   machine?: AsyncCoordinatorOptions["machine"];
+  /** Host-owned Professor Harness execution. The control plane never calls an LLM directly. */
+  professor?: { executor?: ProfessorExecutor; resolveExecutor?: ProfessorExecutorResolver; maxConcurrent?: number };
   cancelRun?: (runId: string) => Promise<void> | void;
   cancelUnitRun?: (claim: RuntimeControlEffects["interrupted"][number]) => Promise<void> | void;
   cancelForeman?: (inboxId: string) => Promise<void> | void;
@@ -574,6 +578,10 @@ export function createAsyncApp(options: AsyncBusinessAppOptions = {}): AsyncBusi
     return store;
   })();
   const professorRuntimePromise = storePromise.then(store => new ProfessorRuntime(store.db, { now: () => store.timestamp() }));
+  const professorRuntimeWorkerPromise = professorRuntimePromise.then(runtime => options.professor?.executor || options.professor?.resolveExecutor
+    ? new ProfessorRuntimeWorker(runtime, { executor: options.professor.executor, resolveExecutor: options.professor.resolveExecutor, maxConcurrent: options.professor.maxConcurrent })
+    : undefined);
+  const maoActionRuntimePromise = storePromise.then(store => new MaoActionRuntime(store.db, { clock: store.clock, uuid: store.uuid }));
   let machineWeb!:Promise<MachineWebPlatform>;
   const onMachineHostFailure = async (machineId:string, reason:string) => {
     const web = await machineWeb;
@@ -954,7 +962,12 @@ export function createAsyncApp(options: AsyncBusinessAppOptions = {}): AsyncBusi
   const recoverQueuedWork = () => recovery ??= (async () => {
     if (stopped) return;
     const [business, dispatchers] = await Promise.all([storePromise, dispatchersPromise]);
+    const professorWorker = await professorRuntimeWorkerPromise;
+    if (professorWorker) await professorWorker.recover().catch(() => undefined);
     if(!(await authority.status()).writer)return;
+    await professorSubscriptionDispatcher(business.professorDevelopment, { clock: business.clock, uuid: business.uuid }).recover().catch(() => {
+      // Expired Professor claims remain persisted and will be retried on the next recovery pass.
+    });
     await (await interactiveInterfaceSupervisor).reconcile();
     await recoverRecycleStops(business, cancelRun);
     void recoverArchiveStops().catch(() => {
@@ -1120,7 +1133,7 @@ export function createAsyncApp(options: AsyncBusinessAppOptions = {}): AsyncBusi
           return response({ code: "AUTH_REQUIRED", message: "需要本地身份或 Bearer token" }, 401);
         }
         if (principal) {
-          const professorRoute = await handleProfessorDevelopmentHttp(request, url.pathname, principal, business.professorDevelopment, response, "/api/async", await professorRuntimePromise, { clock: business.clock, uuid: business.uuid });
+          const professorRoute = await handleProfessorDevelopmentHttp(request, url.pathname, principal, business.professorDevelopment, response, "/api/async", await professorRuntimePromise, { clock: business.clock, uuid: business.uuid, runtimeWorker: await professorRuntimeWorkerPromise }, await maoActionRuntimePromise);
           if (professorRoute) return professorRoute;
         }
         if (a2aAdminRoute(originalPath)) return a2aAdmin(request, a2a, !mailboxRequest && principal?.role === "admin");
@@ -4560,7 +4573,8 @@ export function createAsyncApp(options: AsyncBusinessAppOptions = {}): AsyncBusi
     await unsubscribeRegistry.then((unsubscribe) => unsubscribe());
     registryWaiters.clear();
     await Promise.allSettled([objectiveWorkers?.close(), objectiveCloseout?.close(), closingObjectiveCycle]);
-    await Promise.all([dispatchersPromise.then((value) => value.close?.()), kernelPromise.then((value) => value.close())]);
+    (await professorRuntimeWorkerPromise)?.stop();
+    await Promise.all([maoActionRuntimePromise.then((value) => value.close()), dispatchersPromise.then((value) => value.close?.()), kernelPromise.then((value) => value.close())]);
     await Promise.allSettled([...activeDispatches.values(), ...activeFactoryContinuations.values()]);
     if (!options.browserOwner?.researchBrowser) await researchBrowser.closeAll();
     if (!options.browserOwner) await browserWorkbench.then(value => value.close());

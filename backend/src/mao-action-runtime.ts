@@ -51,6 +51,7 @@ export class MaoActionRuntime {
   private readonly clock: Clock;
   private readonly uuid: () => string;
   private readonly runner: ActionStepRunner;
+  private readonly active = new Set<Promise<unknown>>();
   constructor(private readonly db: ActionRuntimeDatabase, options: { clock?: Clock; uuid?: () => string; runner?: ActionStepRunner; workRoot?: string } = {}) {
     this.repository = professorDevelopmentRepository(db, { clock: options.clock, uuid: options.uuid });
     this.clock = options.clock ?? clockDefault;
@@ -89,6 +90,16 @@ export class MaoActionRuntime {
   }
 
   async execute(runId: string, definitionInput: MaoActionDefinition, options: ActionExecuteOptions = {}): Promise<ActionRun> {
+    const task = this.executeInternal(runId, definitionInput, options);
+    this.active.add(task);
+    try { return await task; } finally { this.active.delete(task); }
+  }
+
+  async close(): Promise<void> {
+    await Promise.allSettled([...this.active]);
+  }
+
+  private async executeInternal(runId: string, definitionInput: MaoActionDefinition, options: ActionExecuteOptions = {}): Promise<ActionRun> {
     const current = await this.get(runId);
     if (!current) throw new Error("MAO_ACTION_RUN_NOT_FOUND");
     const definition = validateActionDefinition(definitionInput);
@@ -105,19 +116,27 @@ export class MaoActionRuntime {
         outputs.push(result);
         await this.recordEvent(runId, "step", { stepId: step.id, exitCode: result.exitCode, stdout: result.stdout, stderr: result.stderr });
         if (result.exitCode !== 0 && !step.allowFailure) {
+          const latest = await this.get(runId);
+          if (!latest || latest.status !== "running") return latest ?? started;
           const failed = transitionActionRun(started, { type: "fail", error: `step ${step.id} exited with ${result.exitCode}`, receiptId: receiptId(this.uuid) });
           await this.persist(failed); await this.recordEvent(runId, "failed", { receiptId: failed.receiptId, outputs }); return failed;
         }
       }
       const outputDigest = digestBytes(canonicalBytes(outputs));
+      const latest = await this.get(runId);
+      if (!latest || latest.status !== "running") return latest ?? started;
       const succeeded = transitionActionRun(started, { type: "succeed", outputDigest, receiptId: receiptId(this.uuid) });
       await this.persist(succeeded); await this.recordEvent(runId, "succeeded", { receiptId: succeeded.receiptId, outputDigest, outputs }); return succeeded;
     } catch (error) {
       const unknown = Boolean(error && typeof error === "object" && (error as { unknownEffect?: unknown }).unknownEffect);
       if (unknown) {
+        const latest = await this.get(runId);
+        if (!latest || latest.status !== "running") return latest ?? started;
         const next = transitionActionRun(started, { type: "unknown", error: error instanceof Error ? error.message : String(error) });
         await this.persist(next); await this.recordEvent(runId, "unknown", { error: next.error, outputs }); return next;
       }
+      const latest = await this.get(runId);
+      if (!latest || latest.status !== "running") return latest ?? started;
       const next = transitionActionRun(started, { type: "fail", error: error instanceof Error ? error.message : String(error), receiptId: receiptId(this.uuid) });
       await this.persist(next); await this.recordEvent(runId, "failed", { error: next.error, receiptId: next.receiptId, outputs }); return next;
     }

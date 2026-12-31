@@ -50,6 +50,33 @@ test("starts and controls a Professor run with owner fencing", async () => {
   expect(denied?.status).toBe(403);
 });
 
+test("Professor request bodies cannot override host-owned identity, scope or capabilities", async () => {
+  const store = repo();
+  const created = await handleProfessorDevelopmentHttp(new Request("http://localhost/api/v1/projects/proj/work-items", {
+    method: "POST",
+    body: JSON.stringify({
+      id: "w-host-fields",
+      projectId: "other-project",
+      professorId: "attacker",
+      capabilities: ["production.write"],
+      productionWrite: true,
+      author: "attacker",
+      grant: { projectIds: ["*"] },
+      type: "task",
+    }),
+  }), "/api/v1/projects/proj/work-items", {
+    role: "professor", professorId: "p1", scoped: true, projects: new Set(["proj"]),
+  }, store, respond, "/api/v1");
+  expect(created?.status).toBe(201);
+  const payload = (await parse(created!)).payload;
+  expect(payload.projectId).toBe("proj");
+  expect(payload).not.toHaveProperty("professorId");
+  expect(payload).not.toHaveProperty("capabilities");
+  expect(payload).not.toHaveProperty("productionWrite");
+  expect(payload).not.toHaveProperty("author");
+  expect(payload).not.toHaveProperty("grant");
+});
+
 test("Professor cannot write production environment", async () => {
   const result = await handleProfessorDevelopmentHttp(new Request("http://localhost/api/v1/projects/x/environments", { method: "POST", body: JSON.stringify({ kind: "production" }) }), "/api/v1/projects/x/environments", { role: "professor", professorId: "p1" }, repo(), respond, "/api/v1");
   expect(result?.status).toBe(403);

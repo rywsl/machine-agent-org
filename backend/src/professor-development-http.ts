@@ -2,9 +2,26 @@ import type { ProfessorDevelopmentRepository, PersistedEntity } from "./professo
 import type { ProfessorRuntime, ProfessorRunInput } from "./professor-runtime";
 import type { ProfessorRuntimeWorker } from "./professor-runtime";
 import type { MaoActionRuntime } from "./mao-action-runtime";
+import { createHash } from "node:crypto";
+import {
+  addExpertMeetingParticipant,
+  appendExpertMeetingMessage,
+  authorizeSuspendToTodo,
+  beginExpertDeliberation,
+  createExpertMeeting,
+  createProfessorStateFork,
+  decideExpertMeeting,
+  requestExpertDecision,
+  startExpertMeeting,
+  archiveExpertMeeting,
+  type ExpertMeeting,
+} from "./expert-meetings";
 import { professorSubscriptionDispatcher, persistedDevelopmentWorkItem, type DevelopmentSubscriptionDispatcher } from "./development-subscription-dispatcher";
-import { transitionDevelopmentWorkItem, type DevelopmentWorkItemStatus, type WorkItemTransitionActor } from "./development-work-items";
+import { matchesProfessorSubscription, transitionDevelopmentWorkItem, type DevelopmentWorkItemStatus, type WorkItemTransitionActor } from "./development-work-items";
+import { assertEnvironmentPromotionOrder, transitionEnvironment, type EnvironmentKind, type ProjectEnvironment } from "./development-environments";
 import { randomUuid, SystemClock, type Clock } from "./legacy/foundation";
+import { addProfessorSkillVersion, assertProfessorSkillCanTrash, createProfessorSkill, createProfessorSkillFromPstackCandidate, hideProfessorSkill, restoreProfessorSkill, transitionProfessorSkillStatus, validateProfessorSkill, type ProfessorSkill } from "./professor-skills";
+import { importPstack, pstackSkillCandidates, PROFESSOR_PSTACK_ROOT } from "./pstack-importer";
 import {
   assertExternalGitGrant,
   createGitOAuthPkceStart,
@@ -35,6 +52,27 @@ const readBody = async (request: Request): Promise<Record<string, unknown>> => {
   const value = await request.json().catch(() => ({}));
   return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
 };
+/**
+ * Request bodies are data only. Host-owned identity, capability and proof
+ * fields must never be allowed to override the principal resolved by the
+ * control plane. Professor callers may still submit ordinary domain fields,
+ * while these host facts are ignored and rebuilt from the route/principal.
+ */
+const professorHostFields = new Set([
+  "capabilities", "productionWrite", "author", "authorContext", "grant",
+  "professorId", "professor_id", "groupId", "group_id", "scope", "scopeId", "scope_id",
+  "projectId", "project_id", "projectIds", "project_ids", "ownerProfessorId", "owner_professor_id",
+  "businessSystemId", "business_system_id", "businessSystemIds", "business_system_ids",
+  "senderId", "recipientId", "principal", "fork", "forkDigest",
+  "perceptionStructure", "outputProof", "promotionProof", "currentStructure",
+]);
+const readCommandBody = async (request: Request, principal: Principal): Promise<Record<string, unknown>> => {
+  const body = await readBody(request);
+  if (principal.role !== "professor") return body;
+  const sanitized = { ...body };
+  for (const field of professorHostFields) delete sanitized[field];
+  return sanitized;
+};
 const idOf = (value: string | undefined) => value ? decodeURIComponent(value) : "";
 const toEntity = (id: string, body: Record<string, unknown>, defaults: Record<string, unknown>, at: string): PersistedEntity => {
   const payload = { ...defaults, ...body };
@@ -43,15 +81,26 @@ const toEntity = (id: string, body: Record<string, unknown>, defaults: Record<st
 const defaultClock = new SystemClock();
 type GitRepositoryHttpOptions = {
   oauth?: Partial<Record<"github" | "gitlab", { clientId: string; authorizationUrl: string }>> & { redirectUri?: string; scopes?: string[]; ttlMs?: number };
+  /** Persists OAuth PKCE material and provider credentials by opaque reference. */
+  gitCredentialVault?: {
+    put: (reference: string, value: string) => Promise<void>;
+    get: (reference: string) => Promise<string | undefined>;
+    delete?: (reference: string) => Promise<void>;
+  };
   exchangeOAuthCode?: (input: { start: OAuthPkceStart; code: string; repository: ProjectRepository }) => Promise<{ identityId: string; verified?: boolean }>;
   storeTokenCredential?: (input: { credential: ReturnType<typeof parseGitTokenCredential>; repository: ProjectRepository }) => Promise<{ identityId: string }>;
   verifyRepository?: (input: { repository: ProjectRepository; identityId?: string }) => Promise<{ verified: boolean; reason?: string }>;
+  /** Provider adapter for an already-granted external access request. */
+  requestExternalAccess?: (input: { repository: ProjectRepository; action: "read" | "write" | "create"; requestId: string }) => Promise<{ status: "accepted" | "queued" | "failed"; providerReceiptId?: string; reason?: string }>;
+  /** Provider adapter for creating a remote. The idempotency key must be forwarded to the provider. */
+  createRemote?: (input: { repository: ProjectRepository; request: ReturnType<typeof repositoryCreateRequest>; requestId: string; identityId?: string }) => Promise<{ remoteId: string; remoteUrl: string; private: boolean; providerReceiptId: string; defaultBranch?: string }>;
   foremanGrant?: (input: { repository: ProjectRepository; action: "read" | "write" | "create"; principal: Principal }) => Promise<ExternalGitGrant | undefined>;
 };
 type ProfessorDevelopmentHttpOptions = { clock?: Clock; uuid?: () => string; subscriptionDispatcher?: DevelopmentSubscriptionDispatcher; runtimeWorker?: ProfessorRuntimeWorker } & GitRepositoryHttpOptions;
 
-type OAuthFlow = { id: string; repositoryId: string; projectId: string; start: OAuthPkceStart; consumed?: { identityId?: string; verified: boolean; repositoryId: string } };
+type OAuthFlow = { id: string; repositoryId: string; projectId: string; start: OAuthPkceStart; consumed?: { identityId?: string; verified: boolean; repositoryId: string }; failed?: { code: string } };
 const oauthFlows = new Map<string, OAuthFlow>();
+const fallbackOAuthVault = new Map<string, string>();
 
 /** Minimal HTTP adapter for the Professor/development persistence boundary. */
 export async function handleProfessorDevelopmentHttp(
@@ -73,6 +122,35 @@ export async function handleProfessorDevelopmentHttp(
   const now = () => clock.now().toISOString();
   const nextId = (body: Record<string, unknown>) => typeof body.id === "string" && body.id ? body.id : uuid();
   const entity = (id: string, body: Record<string, unknown>, defaults: Record<string, unknown> = {}) => toEntity(id, body, defaults, now());
+  const vaultPut = async (reference: string, value: string) => {
+    if (options.gitCredentialVault) await options.gitCredentialVault.put(reference, value);
+    else fallbackOAuthVault.set(reference, value);
+  };
+  const vaultGet = async (reference: string) => options.gitCredentialVault
+    ? await options.gitCredentialVault.get(reference)
+    : fallbackOAuthVault.get(reference);
+  const vaultDelete = async (reference: string) => {
+    if (options.gitCredentialVault?.delete) await options.gitCredentialVault.delete(reference);
+    else fallbackOAuthVault.delete(reference);
+  };
+  const saveRepositoryAuth = async (record: PersistedEntity) => {
+    const save = (repository as unknown as { saveRepositoryAuth?: (value: PersistedEntity) => Promise<unknown> }).saveRepositoryAuth;
+    if (typeof save === "function") await save.call(repository, record);
+  };
+  const saveGitProviderSession = async (record: PersistedEntity) => {
+    const save = (repository as unknown as { saveGitProviderSession?: (value: PersistedEntity) => Promise<unknown> }).saveGitProviderSession;
+    if (typeof save === "function") await save.call(repository, record);
+  };
+  const saveActionReceipt = async (record: PersistedEntity) => {
+    const save = (repository as unknown as { saveActionReceipt?: (value: PersistedEntity) => Promise<unknown> }).saveActionReceipt;
+    if (typeof save === "function") await save.call(repository, record);
+  };
+  const repositoryReceipt = async (input: {
+    id: string; repositoryId: string; projectId: string; action: string; status: string; payload?: Record<string, unknown>;
+  }) => {
+    const payload = { repositoryId: input.repositoryId, projectId: input.projectId, action: input.action, status: input.status, ...(input.payload ?? {}) };
+    await saveActionReceipt(entity(input.id, payload, { projectId: input.projectId, runId: `git:${input.repositoryId}`, step: input.action, attempt: 1, effectState: input.status }));
+  };
   const subscriptionDispatcher = options.subscriptionDispatcher ?? professorSubscriptionDispatcher(repository, { clock, uuid });
   const dispatchWorkItemEvent = async (record: PersistedEntity, previousStatus?: string) => {
     const item = persistedDevelopmentWorkItem(record);
@@ -87,7 +165,7 @@ export async function handleProfessorDevelopmentHttp(
   const developmentProject = new RegExp("^/development/projects/([^/]+)$").exec(relative);
   const projectResource = new RegExp("^/projects/([^/]+)/(repositories|environments|actions)$").exec(relative);
   const meetings = new RegExp("^/expert-meetings(?:/([^/]+))?$").exec(relative);
-  const meetingAction = new RegExp("^/expert-meetings/([^/]+)/(forks|approve)$").exec(relative);
+  const meetingAction = new RegExp("^/expert-meetings/([^/]+)/(forks|messages|start|deliberate|request-decision|approve|reject|archive)$").exec(relative);
   const subscriptions = new RegExp("^/projects/([^/]+)/subscriptions$").exec(relative);
   const claims = new RegExp("^/work-items/([^/]+)/claims$").exec(relative);
   const professorGroups = new RegExp("^/professor-groups(?:/([^/]+))?$").exec(relative);
@@ -95,6 +173,7 @@ export async function handleProfessorDevelopmentHttp(
   const professorPrompts = new RegExp("^/professors/([^/]+)/prompts(?:/([^/]+))?$").exec(relative);
   const professorOwnedSkills = new RegExp("^/professors/([^/]+)/skills(?:/([^/]+))?$").exec(relative);
   const skillAction = new RegExp("^/professor-skills/([^/]+)/(trial|activate|hide|trash|restore|versions|usage)$").exec(relative);
+  const pstackImportRoute = new RegExp("^/professor-skills/import-pstack$").exec(relative);
   const canonicalWorkItems = new RegExp("^/development/projects/([^/]+)/work-items(?:/([^/]+))?$").exec(relative);
   const canonicalWorkItemAction = new RegExp("^/development/work-items/([^/]+)/(claim|status|manual-todo|events)$").exec(relative);
   const canonicalProjectResource = new RegExp("^/development/projects/([^/]+)/(repositories|environments|actions)$").exec(relative);
@@ -131,18 +210,225 @@ export async function handleProfessorDevelopmentHttp(
       ...(typeof payload.verifiedAt === "string" ? { verifiedAt: payload.verifiedAt } : {}),
     };
   };
+  const digestValue = (value: unknown) => `sha256:${createHash("sha256").update(JSON.stringify(value, (_key, item) => item && typeof item === "object" && !Array.isArray(item) ? Object.fromEntries(Object.entries(item).sort(([a], [b]) => a.localeCompare(b))) : item)).digest("hex")}`;
+  const digestOrHash = (value: unknown, fallback: unknown = value) => typeof value === "string" && /^(?:sha256:)?[a-f0-9]{32,128}$/i.test(value) ? (value.startsWith("sha256:") ? value : `sha256:${value}`) : digestValue(fallback);
+  const professorFork = async (professorId: string, projectId: string | undefined, taskId: string | undefined, workItem: PersistedEntity | undefined, meetingId: string) => {
+    const professor = await repository.get("professor_agents", professorId);
+    if (!professor) throw new Error("PROFESSOR_NOT_FOUND");
+    const payload = professor.payload ?? {};
+    const promptRows = await repository.list("professor_prompt_revisions");
+    const promptDigests = promptRows.filter(row => String(row.payload.scopeId ?? row.payload.scope_id ?? "") === professorId || String(row.payload.scope ?? "") === "global")
+      .sort((a, b) => Number(b.revision ?? 0) - Number(a.revision ?? 0));
+    const promptDigest = digestOrHash(promptDigests[0]?.payload.digest ?? payload.defaultPromptRevision, { professorId, prompt: promptDigests.map(row => row.payload.digest ?? row.payload.body ?? row.id) });
+    const bindings = await repository.list("professor_skill_bindings");
+    const skills = await repository.list("professor_skills");
+    const skillIds = bindings.filter(row => String(row.payload.professorId ?? row.payload.professor_id ?? "") === professorId && row.payload.enabled !== false && row.payload.hiddenByProfessor !== true)
+      .map(row => String(row.payload.skillId ?? row.payload.skill_id ?? ""));
+    const skillDigests = skillIds.map(skillId => {
+      const skill = skills.find(row => row.id === skillId);
+      return digestOrHash(skill?.payload.digest ?? skill?.payload.versionDigest ?? skillId, { skillId, skill: skill?.payload ?? {} });
+    });
+    const grants = await repository.list("professor_grants", "professor_id=?", [professorId]);
+    const grantPayloads = grants.filter(row => String(row.payload.professorId ?? row.payload.professor_id ?? "") === professorId).map(row => row.payload);
+    const permissionDigest = digestOrHash(grantPayloads[0]?.digest ?? grantPayloads[0]?.revision, { professorId, grants: grantPayloads });
+    const repositories = projectId ? await repository.list("project_repositories", "project_id=?", [projectId]) : [];
+    const repositoryRevisions: Record<string, string> = {};
+    for (const row of repositories) repositoryRevisions[row.id] = digestOrHash(row.payload.currentRevision ?? row.payload.revision ?? row.revision, { id: row.id, payload: row.payload });
+    const environmentRows = projectId ? await repository.list("project_environments", "project_id=?", [projectId]) : [];
+    const fork = createProfessorStateFork({
+      professorId,
+      ...(taskId ? { taskId } : {}),
+      promptDigest,
+      skillDigests,
+      effort: String(payload.effort ?? "high"),
+      permissionDigest,
+      grantDigest: digestValue(grantPayloads),
+      subagentConfig: { enabled: payload.subagentsEnabled === true },
+      repositoryRevisions,
+      ...(workItem ? { workItemRevision: String(workItem.revision ?? workItem.payload.revision ?? "1") } : {}),
+      ...(environmentRows[0] ? { environmentRevision: String(environmentRows[0].revision ?? environmentRows[0].payload.revision ?? "1") } : {}),
+      artifactRefs: Array.isArray(payload.artifactRefs) ? payload.artifactRefs.filter((value): value is string => typeof value === "string") : [],
+      createdAt: now(),
+    }, `fork:${meetingId}:${professorId}`);
+    return fork;
+  };
+  const meetingFromRecord = (record: PersistedEntity): ExpertMeeting | undefined => {
+    const payload = record.payload ?? {};
+    if (!payload.proposerFork || !payload.proposerProfessorId || !payload.topic) return undefined;
+    return { ...payload, id: record.id, status: String(payload.status ?? record.status) as ExpertMeeting["status"], participants: Array.isArray(payload.participants) ? payload.participants : [], messages: Array.isArray(payload.messages) ? payload.messages : [], createdAt: String(payload.createdAt ?? record.createdAt ?? now()), updatedAt: String(payload.updatedAt ?? record.updatedAt ?? now()) } as ExpertMeeting;
+  };
+  const saveMeeting = async (meeting: ExpertMeeting, revision: number, existing?: PersistedEntity) => {
+    const record: PersistedEntity = { id: meeting.id, status: meeting.status, revision, payload: { ...meeting, projectId: meeting.projectId, workItemId: meeting.workItemId, status: meeting.status }, createdAt: existing?.createdAt ?? meeting.createdAt, updatedAt: meeting.updatedAt };
+    await repository.saveExpertMeeting(record);
+    return record;
+  };
+  const saveMeetingFork = async (meetingId: string, fork: ExpertMeeting["proposerFork"], role: string) => {
+    const record = entity(`${meetingId}:${fork.professorId}`, { meetingId, professorId: fork.professorId, forkDigest: fork.immutableDigest, role, fork }, { meetingId, professorId: fork.professorId, forkDigest: fork.immutableDigest });
+    const save = (repository as unknown as { saveExpertMeetingFork?: (value: PersistedEntity) => Promise<unknown> }).saveExpertMeetingFork;
+    if (typeof save === "function") await save.call(repository, record);
+    return record;
+  };
+  const saveOAuthSession = async (flow: OAuthFlow, status: "pending" | "consumed" | "failed", extra: Record<string, unknown> = {}) => {
+    const current = await repository.get("project_repository_auth", flow.repositoryId);
+    const payload = {
+      repositoryId: flow.repositoryId,
+      projectId: flow.projectId,
+      provider: flow.start.provider,
+      authKind: "oauth2",
+      flowId: flow.id,
+      stateHash: oauthCallbackExpectation(flow.start).stateHash,
+      cookieHash: oauthCallbackExpectation(flow.start).cookieHash,
+      verifierRef: `vault://git/oauth/${flow.id}/pkce`,
+      expiresAt: flow.start.expiresAt,
+      status,
+      ...extra,
+    };
+    const record: PersistedEntity = {
+      id: flow.repositoryId,
+      status,
+      revision: Number(current?.revision ?? 0) + 1,
+      payload,
+      createdAt: current?.createdAt ?? now(),
+      updatedAt: now(),
+    };
+    await saveRepositoryAuth(record);
+    await saveGitProviderSession({
+      id: flow.id,
+      status,
+      revision: record.revision,
+      payload: {
+        repositoryId: flow.repositoryId,
+        projectId: flow.projectId,
+        provider: flow.start.provider,
+        remote: extra.remote ?? undefined,
+        stateHash: payload.stateHash,
+        cookieHash: payload.cookieHash,
+        verifierRef: payload.verifierRef,
+        expiresAt: flow.start.expiresAt,
+        callbackReceipt: extra.callbackReceipt ?? extra.receiptId ?? undefined,
+        ...extra,
+      },
+      createdAt: record.createdAt,
+      updatedAt: record.updatedAt,
+    });
+    return record;
+  };
+  const loadOAuthFlow = async (flowId: string): Promise<OAuthFlow | undefined> => {
+    const inMemory = oauthFlows.get(flowId);
+    if (inMemory) return inMemory;
+    const authRows = await repository.list("project_repository_auth");
+    const auth = authRows.find((row) => row.payload.flowId === flowId);
+    const sessionRows = await repository.list("git_provider_sessions").catch(() => []);
+    const session = sessionRows.find((row) => row.id === flowId);
+    if (!auth && !session) return undefined;
+    const source = auth ?? session!;
+    const payload = source.payload;
+    const verifierRef = typeof payload.verifierRef === "string" ? payload.verifierRef : `vault://git/oauth/${flowId}/pkce`;
+    const serialized = await vaultGet(verifierRef);
+    const consumed = payload.callbackResult && typeof payload.callbackResult === "object"
+      ? payload.callbackResult as { identityId?: string; verified: boolean; repositoryId: string }
+      : undefined;
+    const failed = typeof payload.failureCode === "string" ? { code: payload.failureCode } : undefined;
+    if (!serialized && consumed) {
+      const flow: OAuthFlow = { id: flowId, repositoryId: String(payload.repositoryId ?? ""), projectId: String(payload.projectId ?? ""), start: {} as OAuthPkceStart, ...(consumed ? { consumed } : {}), ...(failed ? { failed } : {}) };
+      oauthFlows.set(flowId, flow);
+      return flow;
+    }
+    if (!serialized) return undefined;
+    let start: OAuthPkceStart;
+    try { start = JSON.parse(serialized) as OAuthPkceStart; } catch { return undefined; }
+    const flow: OAuthFlow = { id: flowId, repositoryId: String(payload.repositoryId ?? ""), projectId: String(payload.projectId ?? ""), start, ...(consumed ? { consumed } : {}), ...(failed ? { failed } : {}) };
+    oauthFlows.set(flowId, flow);
+    return flow;
+  };
   const requireExternalGitGrant = async (repo: ProjectRepository, action: "read" | "write" | "create") => {
     if (principal.role === "admin" || principal.role === "foreman") return;
     if (!options.foremanGrant) throw new Error("PROJECT_REPOSITORY_FOREMAN_GRANT_REQUIRED");
     const grant = await options.foremanGrant({ repository: repo, action, principal });
     assertExternalGitGrant({ grant, repository: repo, action, now: clock.now().getTime() });
   };
+  const expectedRevision = (body: Record<string, unknown>, current: PersistedEntity): number => {
+    const value = body.expectedRevision ?? body.revision;
+    return value === undefined ? Number(current.revision ?? 1) : Number(value);
+  };
+  const workItemProjectId = (record: PersistedEntity) => String(record.payload.projectId ?? record.payload.project_id ?? "");
+  const environmentFromEntity = (record: PersistedEntity): ProjectEnvironment => {
+    const payload = record.payload;
+    const kind = String(payload.kind ?? payload.environment ?? payload.environmentKind ?? "development") as EnvironmentKind;
+    return {
+      id: record.id,
+      projectId: String(payload.projectId ?? payload.project_id ?? ""),
+      kind,
+      enabled: payload.enabled !== false,
+      tagName: String(payload.tagName ?? payload.tag ?? `mao/${kind}`),
+      repositoryIds: Array.isArray(payload.repositoryIds) ? payload.repositoryIds.map(String) : [],
+      ...(payload.currentRevision !== undefined ? { currentRevision: String(payload.currentRevision) } : {}),
+      ...(payload.previousRevision !== undefined ? { previousRevision: String(payload.previousRevision) } : {}),
+      status: String(payload.status ?? record.status ?? "declared") as ProjectEnvironment["status"],
+      ...(payload.configDigest !== undefined ? { configDigest: String(payload.configDigest) } : {}),
+      dataPolicy: String(payload.dataPolicy ?? (kind === "production" ? "read-only" : "action-managed")) as ProjectEnvironment["dataPolicy"],
+    };
+  };
+  const saveEnvironmentProjection = (record: PersistedEntity, environment: ProjectEnvironment) => {
+    record.payload = { ...record.payload, ...environment, kind: environment.kind, projectId: environment.projectId };
+    record.status = environment.status;
+    record.revision = Number(record.revision ?? 0) + 1;
+    record.updatedAt = now();
+  };
+  const claimForSubscription = async (item: PersistedEntity, body: Record<string, unknown>) => {
+    const subscriptionId = typeof body.subscriptionId === "string" ? body.subscriptionId : "";
+    if (!subscriptionId) throw new Error("DEVELOPMENT_CLAIM_SUBSCRIPTION_REQUIRED");
+    const subscriptionRow = await repository.get("professor_subscriptions", subscriptionId);
+    if (!subscriptionRow) throw new Error("DEVELOPMENT_CLAIM_SUBSCRIPTION_NOT_FOUND");
+    const subscription = { id: subscriptionRow.id, ...(subscriptionRow.payload as Record<string, unknown>) } as import("./development-work-items").ProfessorSubscription;
+    const projectId = workItemProjectId(item);
+    if (subscription.projectId && subscription.projectId !== projectId) throw new Error("DEVELOPMENT_CLAIM_PROJECT_MISMATCH");
+    if (principal.role === "professor" && subscription.professorId !== principal.professorId) throw new Error("DEVELOPMENT_CLAIM_OWNER_MISMATCH");
+    const workItem = persistedDevelopmentWorkItem(item);
+    const eventType = typeof body.eventType === "string" && body.eventType ? body.eventType : "work_item.todo";
+    if (eventType === "work_item.todo" && workItem.status !== "todo") throw new Error("DEVELOPMENT_CLAIM_STATUS_MISMATCH");
+    if (!matchesProfessorSubscription(workItem, subscription, eventType)) throw new Error("DEVELOPMENT_CLAIM_SUBSCRIPTION_MISMATCH");
+    const result = await subscriptionDispatcher.dispatch({ type: eventType, workItem, at: now() }, [subscription]);
+    if (result.claims[0]) return { claim: result.claims[0], created: true };
+    if (result.existing[0]) return { claim: result.existing[0], created: false };
+    throw new Error(result.skipped[0]?.reason ?? "DEVELOPMENT_CLAIM_UNAVAILABLE");
+  };
+  if (pstackImportRoute) {
+    if (method !== "POST") return respond({ code: "METHOD_NOT_ALLOWED" }, 405);
+    if (!canWrite(principal)) return forbidden();
+    const body = await readCommandBody(request, principal);
+    const root = typeof body.root === "string" && body.root.trim() ? body.root : PROFESSOR_PSTACK_ROOT;
+    if (root !== PROFESSOR_PSTACK_ROOT && principal.role !== "admin") return respond({ code: "PSTACK_ROOT_FORBIDDEN", root: PROFESSOR_PSTACK_ROOT }, 403);
+    try {
+      const imported = await importPstack(root);
+      const created = [];
+      const existingSkills = await repository.list("professor_skills");
+      for (const candidate of pstackSkillCandidates(imported)) {
+        const existing = existingSkills.find(record => {
+          const provenance = (record.payload as Record<string, unknown>).provenance;
+          return provenance && typeof provenance === "object" && (provenance as Record<string, unknown>).sourceDigest === imported.sourceDigest && (provenance as Record<string, unknown>).originalPath === candidate.sourceRef.split("#")[1];
+        });
+        if (existing) { created.push(existing); continue; }
+        const skill = createProfessorSkillFromPstackCandidate({ id: nextId({}), candidate, imported, createdBy: principal.professorId ?? principal.role ?? "foreman", createdAt: now() });
+        const record = entity(skill.id, skill as unknown as Record<string, unknown>, { ...skill, status: skill.status });
+        record.status = skill.status;
+        await repository.saveProfessorSkill(record);
+        for (const version of skill.versions) await repository.saveProfessorSkillVersion({ id: version.id, status: "draft", revision: 1, payload: version, createdAt: version.createdAt, updatedAt: version.createdAt });
+        for (const dependency of imported.externalDependencies) await repository.saveProfessorSkillDependency(entity(`${skill.id}:${dependency}`, { skillId: skill.id, dependency, status: "unverified" }));
+        created.push(record);
+      }
+      return respond({ sourceDigest: imported.sourceDigest, pluginVersion: imported.pluginVersion, excludedPaths: imported.excludedPaths, externalDependencies: imported.externalDependencies, skills: created }, 201);
+    } catch (error) {
+      return respond({ code: error instanceof Error ? error.message : "PSTACK_IMPORT_FAILED" }, 400);
+    }
+  }
   if (gitOAuthCallback) {
     if (method !== "GET") return respond({ code: "METHOD_NOT_ALLOWED" }, 405);
-    const flow = oauthFlows.get(idOf(gitOAuthCallback[1]));
+    const flow = await loadOAuthFlow(idOf(gitOAuthCallback[1]));
     if (!flow) return respond({ code: "PROJECT_REPOSITORY_OAUTH_FLOW_NOT_FOUND" }, 404);
     if (!projectAllowed(principal, flow.projectId)) return respond({ code: "FORBIDDEN_SCOPE" }, 403);
     if (flow.consumed) return respond(flow.consumed, 200);
+    if (flow.failed) return respond({ code: flow.failed.code }, 400);
     const current = await repository.get("project_repositories", flow.repositoryId);
     if (!current) return respond({ code: "PROJECT_REPOSITORY_NOT_FOUND" }, 404);
     try { await requireExternalGitGrant(repositoryFromEntity(current), "write"); }
@@ -153,7 +439,11 @@ export async function handleProfessorDevelopmentHttp(
     try {
       validateGitOAuthCallback({ state: url.searchParams.get("state"), code: url.searchParams.get("code"), cookieValue: cookie, now: clock.now().getTime() }, oauthCallbackExpectation(flow.start));
     } catch (error) {
-      return respond({ code: error instanceof Error ? error.message : "PROJECT_REPOSITORY_OAUTH_CALLBACK_INVALID" }, 400);
+      const code = error instanceof Error ? error.message : "PROJECT_REPOSITORY_OAUTH_CALLBACK_INVALID";
+      await saveOAuthSession(flow, "failed", { failureCode: code, callbackReceipt: `git-oauth:${flow.id}` });
+      await repositoryReceipt({ id: `git-oauth:${flow.id}`, repositoryId: flow.repositoryId, projectId: flow.projectId, action: "oauth-callback", status: "failed", payload: { receiptId: `git-oauth:${flow.id}`, failureCode: code } });
+      await vaultDelete(`vault://git/oauth/${flow.id}/pkce`);
+      return respond({ code }, 400);
     }
     const repo = repositoryFromEntity(current);
     try {
@@ -164,8 +454,13 @@ export async function handleProfessorDevelopmentHttp(
       current.updatedAt = now();
       await repository.saveRepository(current);
       flow.consumed = { repositoryId: flow.repositoryId, identityId: exchanged.identityId, verified: exchanged.verified === true };
+      await saveOAuthSession(flow, "consumed", { vaultRef: exchanged.identityId, callbackResult: flow.consumed, credentialKind: "oauth2", callbackReceipt: `git-oauth:${flow.id}` });
+      await repositoryReceipt({ id: `git-oauth:${flow.id}`, repositoryId: flow.repositoryId, projectId: flow.projectId, action: "oauth-callback", status: "succeeded", payload: { receiptId: `git-oauth:${flow.id}`, verified: exchanged.verified === true } });
+      await vaultDelete(`vault://git/oauth/${flow.id}/pkce`);
       return respond(flow.consumed, 200);
     } catch (error) {
+      await saveOAuthSession(flow, "failed", { failureCode: error instanceof Error ? error.message : "PROJECT_REPOSITORY_OAUTH_EXCHANGE_FAILED", callbackReceipt: `git-oauth:${flow.id}` });
+      await repositoryReceipt({ id: `git-oauth:${flow.id}`, repositoryId: flow.repositoryId, projectId: flow.projectId, action: "oauth-callback", status: "failed", payload: { receiptId: `git-oauth:${flow.id}`, failureCode: error instanceof Error ? error.message : "PROJECT_REPOSITORY_OAUTH_EXCHANGE_FAILED" } });
       return respond({ code: error instanceof Error ? error.message : "PROJECT_REPOSITORY_OAUTH_EXCHANGE_FAILED" }, 400);
     }
   }
@@ -179,7 +474,7 @@ export async function handleProfessorDevelopmentHttp(
     if (!projectAllowed(principal, repo.projectId)) return respond({ code: "FORBIDDEN_SCOPE" }, 403);
     try { await requireExternalGitGrant(repo, "write"); }
     catch (error) { return respond({ code: error instanceof Error ? error.message : "PROJECT_REPOSITORY_FOREMAN_GRANT_REQUIRED" }, 403); }
-    const body = await readBody(request);
+    const body = await readCommandBody(request, principal);
     const configured = options.oauth?.[repo.provider];
     const clientId = String(body.clientId ?? configured?.clientId ?? "");
     const authorizationUrl = String(body.authorizationUrl ?? configured?.authorizationUrl ?? "");
@@ -188,7 +483,11 @@ export async function handleProfessorDevelopmentHttp(
     try {
       const start = createGitOAuthPkceStart({ provider: repo.provider, clientId, authorizationUrl, redirectUri, scopes: Array.isArray(body.scopes) ? body.scopes.filter((scope): scope is string => typeof scope === "string") : options.oauth?.scopes, now: clock.now().getTime(), ttlMs: typeof body.ttlMs === "number" ? body.ttlMs : options.oauth?.ttlMs });
       const flowId = nextId(body);
-      oauthFlows.set(flowId, { id: flowId, repositoryId, projectId: repo.projectId, start });
+      const flow: OAuthFlow = { id: flowId, repositoryId, projectId: repo.projectId, start };
+      oauthFlows.set(flowId, flow);
+      await vaultPut(`vault://git/oauth/${flowId}/pkce`, JSON.stringify(start));
+      await saveOAuthSession(flow, "pending");
+      await repositoryReceipt({ id: `git-oauth:${flowId}:start`, repositoryId, projectId: repo.projectId, action: "oauth-start", status: "pending", payload: { receiptId: `git-oauth:${flowId}:start`, flowId, expiresAt: start.expiresAt } });
       return jsonWithHeaders({ flowId, repositoryId, provider: repo.provider, authorizationUrl: start.authorizationUrl, state: start.state, expiresAt: start.expiresAt }, 201, {
         "set-cookie": `mao_git_oauth=${start.cookieValue}; HttpOnly; SameSite=Lax; Path=${prefix}/git/oauth/${encodeURIComponent(flowId)}`,
       });
@@ -203,7 +502,7 @@ export async function handleProfessorDevelopmentHttp(
       return item ? respond(item) : groupId ? respond({ code: "PROFESSOR_GROUP_NOT_FOUND" }, 404) : respond(item);
     }
     if (!canWrite(principal)) return forbidden();
-    const body = await readBody(request); const id = groupId || nextId(body); const existing = groupId ? await repository.get("professor_groups", id) : undefined;
+    const body = await readCommandBody(request, principal); const id = groupId || nextId(body); const existing = groupId ? await repository.get("professor_groups", id) : undefined;
     const record = entity(id, body, existing?.payload ?? { id, scope: "platform", enabled: true }); record.revision = existing ? Number(existing.revision ?? 0) + 1 : 1; record.createdAt = existing?.createdAt ?? record.createdAt;
     await repository.saveProfessorGroup(record); return respond(record, existing ? 200 : 201);
   }
@@ -211,7 +510,7 @@ export async function handleProfessorDevelopmentHttp(
     const professorId = idOf(professorAction[1]); if (!canWrite(principal)) return forbidden();
     if (principal.role === "professor" && principal.professorId !== professorId) return respond({ code: "PROFESSOR_ID_MISMATCH" }, 403);
     const current = await repository.get("professor_agents", professorId); if (!current) return respond({ code: "PROFESSOR_NOT_FOUND" }, 404);
-    const body = await readBody(request); const action = professorAction[2];
+    const body = await readCommandBody(request, principal); const action = professorAction[2];
     current.payload = { ...current.payload, ...(action === "effort" ? { effort: body.effort } : { status: action === "enable" ? "active" : "disabled" }) };
     current.status = String(current.payload.status ?? current.status); current.revision = Number(current.revision ?? 0) + 1; current.updatedAt = now(); await repository.saveProfessorAgent(current); return respond(current);
   }
@@ -219,14 +518,14 @@ export async function handleProfessorDevelopmentHttp(
     const professorId = idOf(professorPrompts[1]); if (principal.role === "professor" && principal.professorId !== professorId) return respond({ code: "PROFESSOR_ID_MISMATCH" }, 403);
     if (method === "GET") return respond(await repository.list("professor_prompt_revisions", "scope_id=?", [professorId]));
     if (method !== "PUT" || !canWrite(principal)) return method === "PUT" ? forbidden() : respond({ code: "METHOD_NOT_ALLOWED" }, 405);
-    const body = await readBody(request); const layer = idOf(professorPrompts[2]) || String(body.id ?? "default"); const record = entity(`${professorId}:${layer}`, body, { id: `${professorId}:${layer}`, scope: "professor", scopeId: professorId, digest: String(body.digest ?? "") });
+    const body = await readCommandBody(request, principal); const layer = idOf(professorPrompts[2]) || String(body.id ?? "default"); const record = entity(`${professorId}:${layer}`, body, { id: `${professorId}:${layer}`, scope: "professor", scopeId: professorId, digest: String(body.digest ?? "") });
     await repository.saveProfessorPromptRevision(record); return respond(record, 200);
   }
   if (professorOwnedSkills) {
     const professorId = idOf(professorOwnedSkills[1]); if (principal.role === "professor" && principal.professorId !== professorId) return respond({ code: "PROFESSOR_ID_MISMATCH" }, 403);
     if (method === "GET") return respond(await repository.list("professor_skill_bindings", "professor_id=?", [professorId]));
     if (method !== "PUT" || !canWrite(principal)) return method === "PUT" ? forbidden() : respond({ code: "METHOD_NOT_ALLOWED" }, 405);
-    const body = await readBody(request); const skillId = idOf(professorOwnedSkills[2]) || String(body.skillId ?? ""); if (!skillId) return respond({ code: "PROFESSOR_SKILL_ID_REQUIRED" }, 400);
+    const body = await readCommandBody(request, principal); const skillId = idOf(professorOwnedSkills[2]) || String(body.skillId ?? ""); if (!skillId) return respond({ code: "PROFESSOR_SKILL_ID_REQUIRED" }, 400);
     const record = entity(`${professorId}:${skillId}`, { ...body, professorId, skillId }, { professorId, skillId, enabled: body.enabled !== false, hiddenByProfessor: body.hiddenByProfessor === true, pinnedVersion: String(body.pinnedVersion ?? body.version ?? "") });
     await repository.saveProfessorSkillBinding(record); return respond(record, 200);
   }
@@ -234,12 +533,39 @@ export async function handleProfessorDevelopmentHttp(
     const skillId = idOf(skillAction[1]); const action = skillAction[2]; const current = await repository.get("professor_skills", skillId);
     if (!current) return respond({ code: "PROFESSOR_SKILL_NOT_FOUND" }, 404);
     if (!canWrite(principal)) return forbidden();
-    const body = await readBody(request);
-    if (action === "versions" || action === "usage") return respond({ skillId, versions: Array.isArray(current.payload.versions) ? current.payload.versions : [], usage: current.payload.usage ?? [] });
-    if (action === "hide") current.payload = { ...current.payload, hiddenByProfessor: true, hiddenReason: body.reason ?? "" };
-    else if (action === "restore") current.payload = { ...current.payload, hiddenByProfessor: false };
-    else current.payload = { ...current.payload, status: action === "trial" ? "trial" : action === "activate" ? "active" : "trash" };
-    current.status = String(current.payload.status ?? current.status); current.revision = Number(current.revision ?? 0) + 1; current.updatedAt = now(); await repository.saveProfessorSkill(current); return respond(current);
+    const body = await readCommandBody(request, principal);
+    if (action === "versions") {
+      const versions = await repository.list("professor_skill_versions", "skill_id=?", [skillId]);
+      return respond({ skillId, versions: versions.length ? versions : (Array.isArray(current.payload.versions) ? current.payload.versions : []) });
+    }
+    if (action === "usage") {
+      const bindings = await repository.list("professor_skill_bindings", "skill_id=?", [skillId]);
+      const runs = await repository.list("professor_runs", "payload LIKE ?", [`%${skillId}%`]);
+      return respond({ skillId, usage: { bindings, runs } });
+    }
+    try {
+      const skill = current.payload as unknown as ProfessorSkill;
+      validateProfessorSkill(skill);
+      let next: ProfessorSkill;
+      if (action === "hide" || action === "restore") {
+        const professorId = String(body.professorId ?? principal.professorId ?? "");
+        const binding = (await repository.list("professor_skill_bindings", "professor_id=? AND skill_id=?", [professorId, skillId]))[0];
+        if (!binding) return respond({ code: "PROFESSOR_SKILL_BINDING_NOT_FOUND" }, 404);
+        const updated = action === "hide"
+          ? hideProfessorSkill(binding.payload as never, professorId, String(body.reason ?? "hidden by professor"), now())
+          : restoreProfessorSkill(binding.payload as never, professorId, now());
+        binding.payload = updated as unknown as Record<string, unknown>; binding.revision = Number(binding.revision ?? 0) + 1; binding.updatedAt = now();
+        await repository.saveProfessorSkillBinding(binding); return respond(binding);
+      }
+      if (action === "trash") {
+        const refs = await repository.list("professor_skill_bindings", "skill_id=? AND status NOT IN ('trash','disabled')", [skillId]);
+        assertProfessorSkillCanTrash(skill, principal.professorId ?? "", refs.map(reference => ({ kind: "binding", id: reference.id, active: reference.status !== "disabled" })));
+      }
+      next = transitionProfessorSkillStatus(skill, action === "trial" ? "trial" : action === "activate" ? "active" : "trash", principal.professorId);
+      current.payload = next as unknown as Record<string, unknown>; current.status = next.status; current.revision = Number(current.revision ?? 0) + 1; current.updatedAt = now(); await repository.saveProfessorSkill(current);
+      if (action === "trash") await repository.saveProfessorSkillTrash(entity(`${skillId}:${current.revision}`, { skillId, actorId: principal.professorId ?? principal.role ?? "unknown", reason: body.reason ?? "trashed", restoreStatus: "draft" }));
+      return respond(current);
+    } catch (error) { return respond({ code: error instanceof Error ? error.message : "PROFESSOR_SKILL_ACTION_INVALID" }, 409); }
   }
   if (canonicalWorkItems) {
     const projectId = idOf(canonicalWorkItems[1]); const itemId = idOf(canonicalWorkItems[2]);
@@ -249,25 +575,48 @@ export async function handleProfessorDevelopmentHttp(
       if (itemId && item && String(item.payload.projectId ?? item.payload.project_id ?? "") !== projectId) return respond({ code: "FORBIDDEN_SCOPE" }, 403);
       return item ? respond(item) : itemId ? respond({ code: "WORK_ITEM_NOT_FOUND" }, 404) : respond(item);
     }
-    if (!canWrite(principal)) return forbidden(); const body = await readBody(request); const id = itemId || nextId(body); const existing = itemId ? await repository.get("development_work_items", id) : undefined;
-    if (body.status === "todo" && principal.role === "professor") return respond({ code: "DEVELOPMENT_WORK_ITEM_TODO_REQUIRES_REVIEW" }, 409);
+    if (!canWrite(principal)) return forbidden(); const body = await readCommandBody(request, principal); const id = itemId || nextId(body); const existing = itemId ? await repository.get("development_work_items", id) : undefined;
+    if (existing && workItemProjectId(existing) !== projectId) return respond({ code: "FORBIDDEN_SCOPE" }, 403);
     const previousStatus = existing ? String(existing.payload.status ?? existing.status ?? "suspend") : undefined;
-    const record = entity(id, body, existing?.payload ?? { id, projectId, status: "suspend" }); record.revision = existing ? Number(existing.revision ?? 0) + 1 : 1; record.createdAt = existing?.createdAt ?? record.createdAt; await repository.saveWorkItem(record); await dispatchWorkItemEvent(record, previousStatus); return respond(record, existing ? 200 : 201);
+    if (body.status === "todo" && principal.role === "professor" && previousStatus !== "todo") return respond({ code: "DEVELOPMENT_WORK_ITEM_TODO_REQUIRES_REVIEW" }, 409);
+    if (existing && body.expectedRevision !== undefined && Number(body.expectedRevision) !== Number(existing.revision ?? 1)) return respond({ code: "DEVELOPMENT_WORK_ITEM_REVISION_CONFLICT" }, 409);
+    if (existing && body.status === undefined && body.revision === undefined && body.expectedRevision === undefined) return respond({ code: "DEVELOPMENT_WORK_ITEM_REVISION_REQUIRED" }, 409);
+    if (existing && body.status && body.status !== previousStatus) {
+      if (body.expectedRevision === undefined && body.revision === undefined) return respond({ code: "DEVELOPMENT_WORK_ITEM_REVISION_REQUIRED" }, 409);
+      try {
+        const actor: WorkItemTransitionActor = { kind: principal.role === "foreman" ? "foreman" : principal.role === "professor" ? "professor" : "user", id: principal.professorId ?? principal.role ?? "user", ...(body.status === "todo" ? { reason: String(body.reason ?? "") } : {}) };
+        const transitioned = transitionDevelopmentWorkItem(persistedDevelopmentWorkItem(existing), body.status as DevelopmentWorkItemStatus, actor, expectedRevision(body, existing), now());
+        existing.payload = { ...existing.payload, ...body, ...transitioned.item, projectId };
+        existing.status = transitioned.item.status; existing.revision = transitioned.item.revision; existing.updatedAt = now();
+        await repository.saveWorkItemEvent(entity(`${id}:${existing.revision}`, transitioned.event as unknown as Record<string, unknown>, { workItemId: id, eventType: "status" }));
+        await repository.saveWorkItem(existing); await dispatchWorkItemEvent(existing, previousStatus); return respond(existing, 200);
+      } catch (error) { return respond({ code: error instanceof Error ? error.message : "DEVELOPMENT_WORK_ITEM_TRANSITION_INVALID" }, 409); }
+    }
+    const record = entity(id, body, existing?.payload ?? { id, projectId, status: "suspend" }); record.payload = { ...record.payload, projectId, ...(existing ? { status: previousStatus } : {}) }; record.status = String(record.payload.status ?? "suspend"); record.revision = existing ? Number(existing.revision ?? 0) + 1 : 1; record.createdAt = existing?.createdAt ?? record.createdAt; await repository.saveWorkItem(record); await dispatchWorkItemEvent(record, previousStatus); return respond(record, existing ? 200 : 201);
   }
   if (canonicalWorkItemAction) {
     const itemId = idOf(canonicalWorkItemAction[1]); const action = canonicalWorkItemAction[2]; const current = await repository.get("development_work_items", itemId);
     if (!current) return respond({ code: "WORK_ITEM_NOT_FOUND" }, 404);
-    if (action === "events") return respond(await repository.list("development_work_item_events", "work_item_id=?", [itemId]));
-    if (!canWrite(principal)) return forbidden(); const body = await readBody(request);
+    if (!projectAllowed(principal, workItemProjectId(current))) return respond({ code: "FORBIDDEN_SCOPE" }, 403);
+    if (action === "events") return method === "GET" ? respond(await repository.list("development_work_item_events", "work_item_id=?", [itemId])) : respond({ code: "METHOD_NOT_ALLOWED" }, 405);
+    if (method !== "POST") return respond({ code: "METHOD_NOT_ALLOWED" }, 405);
+    if (action === "manual-todo" ? (!canWrite(principal) && principal.role !== "user") : !canWrite(principal)) return forbidden();
+    const body = await readCommandBody(request, principal);
     if (action === "claim") {
-      const claim = entity(nextId(body), { ...body, workItemId: itemId }, { workItemId: itemId, status: "claimed" }); await repository.saveClaim(claim); return respond(claim, 201);
+      try {
+        const result = await claimForSubscription(current, body);
+        return respond(result.claim, result.created ? 201 : 200);
+      } catch (error) {
+        return respond({ code: error instanceof Error ? error.message : "DEVELOPMENT_CLAIM_INVALID" }, 409);
+      }
     }
     const nextStatus = action === "manual-todo" ? "todo" : typeof body.status === "string" ? body.status : undefined;
     if (!nextStatus) return respond({ code: "WORK_ITEM_STATUS_REQUIRED" }, 400);
+    if (body.expectedRevision === undefined && body.revision === undefined) return respond({ code: "DEVELOPMENT_WORK_ITEM_REVISION_REQUIRED" }, 409);
     const previousStatus = String(current.payload.status ?? current.status ?? "suspend");
     try {
       const actor: WorkItemTransitionActor = { kind: principal.role === "foreman" ? "foreman" : principal.role === "professor" ? "professor" : "user", id: principal.professorId ?? principal.role ?? "user", ...(action === "manual-todo" ? { reason: String(body.reason ?? "") } : {}) };
-      const transitioned = transitionDevelopmentWorkItem(persistedDevelopmentWorkItem(current), nextStatus as DevelopmentWorkItemStatus, actor, Number(current.revision ?? 1), now());
+      const transitioned = transitionDevelopmentWorkItem(persistedDevelopmentWorkItem(current), nextStatus as DevelopmentWorkItemStatus, actor, expectedRevision(body, current), now());
       current.payload = { ...current.payload, ...transitioned.item, ...(action === "manual-todo" ? { manualOverride: { by: principal.professorId ?? principal.role, reason: String(body.reason ?? "") } } : {}) };
       current.status = transitioned.item.status; current.revision = transitioned.item.revision; current.updatedAt = now(); await repository.saveWorkItem(current);
       const event = entity(`${itemId}:${current.revision}`, transitioned.event as unknown as Record<string, unknown>, { workItemId: itemId, eventType: action }); await repository.saveWorkItemEvent(event);
@@ -282,12 +631,15 @@ export async function handleProfessorDevelopmentHttp(
     if (!projectAllowed(principal, projectId)) return respond({ code: "FORBIDDEN_SCOPE" }, 403);
     const table = tableFor(kind)!;
     if (method === "GET") return respond(await repository.list(table, "project_id=?", [projectId]));
-    if (!canWrite(principal)) return forbidden(); const body = await readBody(request); const record = entity(nextId(body), body, { projectId });
+    if (!canWrite(principal)) return forbidden(); const body = await readCommandBody(request, principal); const record = entity(nextId(body), body, { projectId }); record.payload = { ...record.payload, projectId };
     if (kind === "repositories") await repository.saveRepository(record);
     else if (kind === "environments") {
       const environment = String(body.kind ?? body.environment ?? "").toLowerCase(); if (principal.role === "professor" && environment === "production") return respond({ code: "PROFESSOR_PRODUCTION_WRITE_FORBIDDEN" }, 403);
       await repository.saveEnvironment(record);
-    } else await repository.saveActionDefinition(record);
+    } else {
+      const environment = String(body.environment ?? body.kind ?? "development").toLowerCase(); if (principal.role === "professor" && environment === "production") return respond({ code: "PROFESSOR_PRODUCTION_WRITE_FORBIDDEN" }, 403);
+      await repository.saveActionDefinition(record);
+    }
     return respond(record, 201);
   }
   if (developmentEnvironment) {
@@ -296,21 +648,46 @@ export async function handleProfessorDevelopmentHttp(
     const rows = await repository.list("project_environments", "project_id=? AND environment_kind=?", [projectId, kind]);
     const current = rows[0];
     if (method === "GET") return current ? respond(current) : respond({ code: "PROJECT_ENVIRONMENT_NOT_FOUND" }, 404);
-    if (!canWrite(principal)) return forbidden(); const body = await readBody(request); const record = current ?? entity(`${projectId}:${kind}`, { ...body, kind }, { projectId, kind });
+    if (!canWrite(principal)) return forbidden(); const body = await readCommandBody(request, principal);
+    if (principal.role === "professor" && kind === "production") return respond({ code: "PROFESSOR_PRODUCTION_WRITE_FORBIDDEN" }, 403);
+    if (current && body.expectedRevision === undefined && body.revision === undefined) return respond({ code: "PROJECT_ENVIRONMENT_REVISION_REQUIRED" }, 409);
+    if (current && body.expectedRevision !== undefined && Number(body.expectedRevision) !== Number(current.revision ?? 1)) return respond({ code: "PROJECT_ENVIRONMENT_REVISION_CONFLICT" }, 409);
+    const record = current ?? entity(`${projectId}:${kind}`, { ...body, kind }, { projectId, kind });
     record.payload = { ...record.payload, ...body, projectId, kind }; record.status = String(record.payload.status ?? record.status); record.revision = Number(record.revision ?? 0) + 1; record.updatedAt = now(); await repository.saveEnvironment(record); return respond(record, current ? 200 : 201);
   }
   if (developmentEnvironmentAction) {
     const id = idOf(developmentEnvironmentAction[1]); const action = developmentEnvironmentAction[2]; const current = await repository.get("project_environments", id);
     if (!current) return respond({ code: "PROJECT_ENVIRONMENT_NOT_FOUND" }, 404);
     if (!canWrite(principal)) return forbidden();
-    if (principal.role === "professor" && action === "promote" && String(current.payload.kind ?? current.payload.environment ?? "") === "production") return respond({ code: "PROFESSOR_PRODUCTION_WRITE_FORBIDDEN" }, 403);
-    current.status = action === "verify" ? "ready" : action === "promote" ? "promoted" : "rolled_back"; current.payload = { ...current.payload, status: current.status, ...(action === "promote" ? { currentRevision: String((await readBody(request)).revision ?? current.payload.currentRevision ?? "") } : {}) }; current.revision = Number(current.revision ?? 0) + 1; current.updatedAt = now(); await repository.saveEnvironment(current); return respond(current);
+    const body = await readCommandBody(request, principal);
+    const environment = environmentFromEntity(current);
+    if (!projectAllowed(principal, environment.projectId)) return respond({ code: "FORBIDDEN_SCOPE" }, 403);
+    if (principal.role === "professor" && environment.kind === "production") return respond({ code: "PROFESSOR_PRODUCTION_WRITE_FORBIDDEN" }, 403);
+    if (method !== "POST") return respond({ code: "METHOD_NOT_ALLOWED" }, 405);
+    if (body.expectedRevision === undefined && body.revision === undefined) return respond({ code: "PROJECT_ENVIRONMENT_REVISION_REQUIRED" }, 409);
+    if (expectedRevision(body, current) !== Number(current.revision ?? 1)) return respond({ code: "PROJECT_ENVIRONMENT_REVISION_CONFLICT" }, 409);
+    try {
+      let next: ProjectEnvironment;
+      if (action === "verify") {
+        const revision = String(body.revision ?? body.currentRevision ?? environment.currentRevision ?? `verify-${current.revision ?? 1}`);
+        const building = environment.status === "building" ? environment : transitionEnvironment(environment, { type: "build_started" });
+        next = transitionEnvironment(building, { type: "action_succeeded", revision, ...(typeof body.configDigest === "string" ? { configDigest: body.configDigest } : {}) });
+      } else if (action === "promote") {
+        const rows = await repository.list("project_environments", "project_id=?", [environment.projectId]);
+        assertEnvironmentPromotionOrder(rows.map(environmentFromEntity), environment.kind);
+        next = transitionEnvironment(environment, { type: "promote", revision: String(body.revision ?? environment.currentRevision ?? "") });
+      } else {
+        next = transitionEnvironment(environment, { type: "rollback", revision: String(body.revision ?? environment.previousRevision ?? environment.currentRevision ?? "") });
+      }
+      saveEnvironmentProjection(current, next); await repository.saveEnvironment(current); return respond(current);
+    } catch (error) { return respond({ code: error instanceof Error ? error.message : "PROJECT_ENVIRONMENT_TRANSITION_INVALID" }, 409); }
   }
   if (developmentActionRun) {
     const definitionId = idOf(developmentActionRun[1]); const definition = await repository.get("mao_action_definitions", definitionId);
     if (!definition) return respond({ code: "MAO_ACTION_NOT_FOUND" }, 404);
+    if (!projectAllowed(principal, String(definition.payload.projectId ?? definition.payload.project_id ?? ""))) return respond({ code: "FORBIDDEN_SCOPE" }, 403);
     const environment = String(definition.payload.environment ?? definition.payload.kind ?? "development"); if (principal.role === "professor" && environment === "production") return respond({ code: "MAO_ACTION_PRODUCTION_READ_ONLY" }, 403);
-    if (!canWrite(principal)) return forbidden(); const body = await readBody(request);
+    if (!canWrite(principal)) return forbidden(); const body = await readCommandBody(request, principal);
     const run = entity(nextId(body), { ...body, definitionId, projectId: definition.payload.projectId, environment }, { definitionId, projectId: definition.payload.projectId, environment, status: "queued", definitionRevision: definition.payload.revision ?? "1" });
     if (actionRuntime) {
       const actionDefinition = {
@@ -343,10 +720,12 @@ export async function handleProfessorDevelopmentHttp(
   }
   if (developmentActionRunById) {
     const runId = idOf(developmentActionRunById[1]); const run = await repository.get("mao_action_runs", runId); if (!run) return respond({ code: "MAO_ACTION_RUN_NOT_FOUND" }, 404);
+    if (!projectAllowed(principal, String(run.payload.projectId ?? run.payload.project_id ?? ""))) return respond({ code: "FORBIDDEN_SCOPE" }, 403);
     if (!developmentActionRunById[2] && method === "GET") return respond(run);
     if (developmentActionRunById[2] === "reconcile" && method === "POST") {
       if (!canWrite(principal)) return forbidden();
-      const body = await readBody(request);
+      const body = await readCommandBody(request, principal);
+      if (body.outcome !== "succeeded" && body.outcome !== "failed") return respond({ code: "MAO_ACTION_RECONCILE_OUTCOME_INVALID" }, 400);
       if (actionRuntime) {
         try {
           const reconciled = await actionRuntime.reconcile(runId, body.outcome === "succeeded" ? "succeeded" : "failed", {
@@ -371,7 +750,15 @@ export async function handleProfessorDevelopmentHttp(
   }
   if (developmentAction) {
     const actionId = idOf(developmentAction[1]); const current = await repository.get("mao_action_definitions", actionId); if (!current) return respond({ code: "MAO_ACTION_NOT_FOUND" }, 404);
-    if (method === "GET") return respond(current); if (!canWrite(principal)) return forbidden(); const body = await readBody(request); current.payload = { ...current.payload, ...body }; current.revision = Number(current.revision ?? 0) + 1; current.updatedAt = now(); await repository.saveActionDefinition(current); return respond(current);
+    if (method === "GET") return respond(current);
+    if (!canWrite(principal)) return forbidden();
+    if (!projectAllowed(principal, String(current.payload.projectId ?? current.payload.project_id ?? ""))) return respond({ code: "FORBIDDEN_SCOPE" }, 403);
+    const body = await readCommandBody(request, principal);
+    if (body.expectedRevision === undefined && body.revision === undefined) return respond({ code: "MAO_ACTION_REVISION_REQUIRED" }, 409);
+    if (expectedRevision(body, current) !== Number(current.revision ?? 1)) return respond({ code: "MAO_ACTION_REVISION_CONFLICT" }, 409);
+    const nextEnvironment = String(body.environment ?? body.kind ?? current.payload.environment ?? current.payload.kind ?? "development").toLowerCase();
+    if (principal.role === "professor" && nextEnvironment === "production") return respond({ code: "MAO_ACTION_PRODUCTION_READ_ONLY" }, 403);
+    current.payload = { ...current.payload, ...body, projectId: String(current.payload.projectId ?? current.payload.project_id ?? ""), environment: nextEnvironment }; current.revision = Number(current.revision ?? 0) + 1; current.updatedAt = now(); await repository.saveActionDefinition(current); return respond(current);
   }
   if (developmentRepositoryAction) {
     const repositoryId = idOf(developmentRepositoryAction[1]); const action = developmentRepositoryAction[2]; const current = await repository.get("project_repositories", repositoryId); if (!current) return respond({ code: "PROJECT_REPOSITORY_NOT_FOUND" }, 404);
@@ -385,12 +772,15 @@ export async function handleProfessorDevelopmentHttp(
       if (!options.verifyRepository) return respond({ code: "PROJECT_REPOSITORY_VERIFIER_UNAVAILABLE" }, 503);
       try {
         const result = await options.verifyRepository({ repository: repo, ...(repo.identityId ? { identityId: repo.identityId } : {}) });
-        current.payload = { ...current.payload, verificationStatus: result.verified ? "verified" : "failed", ...(result.verified ? { verifiedAt: now() } : {}), ...(result.reason ? { verificationReason: result.reason } : {}) };
+        const receiptId = `git-verify:${nextId({})}`;
+        current.payload = { ...current.payload, verificationStatus: result.verified ? "verified" : "failed", ...(result.verified ? { verifiedAt: now() } : {}), ...(result.reason ? { verificationReason: result.reason } : {}), receiptId };
         current.status = String(current.payload.verificationStatus); current.revision = Number(current.revision ?? 0) + 1; current.updatedAt = now(); await repository.saveRepository(current);
+        await saveRepositoryAuth(entity(repositoryId, { repositoryId, projectId: repo.projectId, provider: repo.provider, authKind: String(current.payload.credentialKind ?? "unknown"), status: result.verified ? "verified" : "failed", vaultRef: current.payload.identityId, verificationStatus: current.payload.verificationStatus, ...(result.reason ? { verificationReason: result.reason } : {}), receiptId }, { repositoryId, projectId: repo.projectId, authKind: String(current.payload.credentialKind ?? "unknown"), status: result.verified ? "verified" : "failed", vaultRef: current.payload.identityId }));
+        await repositoryReceipt({ id: receiptId, repositoryId, projectId: repo.projectId, action: "verify", status: result.verified ? "succeeded" : "failed", payload: { receiptId, verified: result.verified, ...(result.reason ? { reason: result.reason } : {}) } });
         return respond(current, result.verified ? 200 : 422);
       } catch (error) { return respond({ code: error instanceof Error ? error.message : "PROJECT_REPOSITORY_VERIFY_FAILED" }, 400); }
     }
-    const body = await readBody(request);
+    const body = await readCommandBody(request, principal);
     if (action === "token") {
       try { await requireExternalGitGrant(repo, "write"); }
       catch (error) { return respond({ code: error instanceof Error ? error.message : "PROJECT_REPOSITORY_FOREMAN_GRANT_REQUIRED" }, 403); }
@@ -400,12 +790,29 @@ export async function handleProfessorDevelopmentHttp(
         const stored = options.storeTokenCredential ? await options.storeTokenCredential({ credential, repository: repo }) : { identityId: `vault://git/token/${repositoryId}` };
         current.payload = { ...current.payload, identityId: stored.identityId, credentialKind: "token", credentialAccount: credential.account, verificationStatus: "unverified" };
         current.status = "unverified"; current.revision = Number(current.revision ?? 0) + 1; current.updatedAt = now(); await repository.saveRepository(current);
-        return respond({ repositoryId, identityId: stored.identityId, verificationStatus: "unverified" }, 202);
+        const receiptId = `git-token:${nextId(body)}`;
+        await saveRepositoryAuth(entity(repositoryId, { repositoryId, projectId: repo.projectId, provider: repo.provider, authKind: "token", status: "unverified", vaultRef: stored.identityId, credentialKind: "token", account: credential.account, receiptId }, { repositoryId, projectId: repo.projectId, authKind: "token", status: "unverified", vaultRef: stored.identityId }));
+        await repositoryReceipt({ id: receiptId, repositoryId, projectId: repo.projectId, action: "token", status: "accepted", payload: { receiptId, credentialKind: "token", account: credential.account } });
+        return respond({ repositoryId, identityId: stored.identityId, verificationStatus: "unverified", receiptId }, 202);
       } catch (error) { return respond({ code: error instanceof Error ? error.message : "PROJECT_REPOSITORY_TOKEN_INVALID" }, 400); }
     }
     if (action === "request-external-access") {
       const requestedAction = body.action === "write" || body.action === "create" ? body.action : "read";
-      return respond({ repositoryId, action, requestedAction, status: "queued", requestId: nextId(body), requires: "foreman_grant" }, 202);
+      const requestId = nextId(body);
+      if (options.requestExternalAccess) {
+        try {
+          const result = await options.requestExternalAccess({ repository: repo, action: requestedAction, requestId });
+          const receiptId = `git-grant-request:${requestId}`;
+          await repositoryReceipt({ id: receiptId, repositoryId, projectId: repo.projectId, action: "request-external-access", status: result.status, payload: { requestId, requestedAction, ...(result.providerReceiptId ? { providerReceiptId: result.providerReceiptId } : {}), ...(result.reason ? { reason: result.reason } : {}) } });
+          return respond({ repositoryId, action, requestedAction, status: result.status, requestId, ...(result.providerReceiptId ? { providerReceiptId: result.providerReceiptId } : {}), ...(result.reason ? { reason: result.reason } : {}), receiptId }, result.status === "failed" ? 502 : 202);
+        } catch (error) {
+          const receiptId = `git-grant-request:${requestId}`;
+          await repositoryReceipt({ id: receiptId, repositoryId, projectId: repo.projectId, action: "request-external-access", status: "failed", payload: { requestId, requestedAction, reason: error instanceof Error ? error.message : "provider request failed" } });
+          return respond({ code: "PROJECT_REPOSITORY_EXTERNAL_ACCESS_FAILED", requestId, receiptId }, 502);
+        }
+      }
+      await repositoryReceipt({ id: `git-grant-request:${requestId}`, repositoryId, projectId: repo.projectId, action: "request-external-access", status: "queued", payload: { requestId, requestedAction, requires: "foreman_grant" } });
+      return respond({ repositoryId, action, requestedAction, status: "queued", requestId, requires: "foreman_grant", receiptId: `git-grant-request:${requestId}` }, 202);
     }
     if (action === "create-remote") {
       if (principal.role !== "foreman" && principal.role !== "admin") return respond({ code: "PROJECT_REPOSITORY_FOREMAN_GRANT_REQUIRED" }, 403);
@@ -414,7 +821,20 @@ export async function handleProfessorDevelopmentHttp(
         const requestInput = repositoryCreateRequest({ ...body, provider: body.provider ?? repo.provider, host: body.host ?? repo.host, owner: body.owner ?? repo.owner });
         const grant = await options.foremanGrant({ repository: repo, action: "create", principal });
         assertExternalGitGrant({ grant, repository: repo, action: "create", now: clock.now().getTime() });
-        return respond({ repositoryId, action, requestId: nextId(body), status: "queued", private: requestInput.private !== false, request: requestInput }, 202);
+        const requestId = nextId(body);
+        if (options.createRemote) {
+          const receiptId = `git-create-remote:${requestId}`;
+          try {
+            const result = await options.createRemote({ repository: repo, request: requestInput, requestId, ...(repo.identityId ? { identityId: repo.identityId } : {}) });
+            await repositoryReceipt({ id: receiptId, repositoryId, projectId: repo.projectId, action: "create-remote", status: "succeeded", payload: { requestId, remoteId: result.remoteId, remoteUrl: result.remoteUrl, private: result.private, providerReceiptId: result.providerReceiptId, ...(result.defaultBranch ? { defaultBranch: result.defaultBranch } : {}) } });
+            return respond({ repositoryId, action, requestId, receiptId, status: "succeeded", remoteId: result.remoteId, remoteUrl: result.remoteUrl, private: result.private, providerReceiptId: result.providerReceiptId, ...(result.defaultBranch ? { defaultBranch: result.defaultBranch } : {}) }, 201);
+          } catch (error) {
+            await repositoryReceipt({ id: receiptId, repositoryId, projectId: repo.projectId, action: "create-remote", status: "failed", payload: { requestId, reason: error instanceof Error ? error.message : "provider create failed" } });
+            return respond({ code: "PROJECT_REPOSITORY_CREATE_REMOTE_FAILED", requestId, receiptId }, 502);
+          }
+        }
+        await repositoryReceipt({ id: `git-create-remote:${requestId}`, repositoryId, projectId: repo.projectId, action: "create-remote", status: "queued", payload: { requestId, private: requestInput.private !== false, request: requestInput } });
+        return respond({ repositoryId, action, requestId, receiptId: `git-create-remote:${requestId}`, status: "queued", private: requestInput.private !== false, request: requestInput }, 202);
       } catch (error) { return respond({ code: error instanceof Error ? error.message : "PROJECT_REPOSITORY_CREATE_REMOTE_INVALID" }, 400); }
     }
     return respond({ code: "METHOD_NOT_ALLOWED" }, 405);
@@ -446,27 +866,88 @@ export async function handleProfessorDevelopmentHttp(
   if (subscriptions) {
     const projectId = idOf(subscriptions[1]); if (!projectAllowed(principal, projectId)) return respond({ code: "FORBIDDEN_SCOPE" }, 403);
     if (method === "GET") return respond(await repository.list("professor_subscriptions", "project_id=?", [projectId]));
-    if (!canWrite(principal)) return forbidden(); const body = await readBody(request); const id = nextId(body);
+    if (!canWrite(principal)) return forbidden(); const body = await readCommandBody(request, principal); const id = nextId(body);
     const record = entity(id, body, { id, projectId, status: "active" }); await repository.saveSubscription(record); return respond(record, 201);
   }
   if (claims) {
-    const workItemId = idOf(claims[1]); if (method === "GET") return respond(await repository.list("development_work_item_claims", "work_item_id=?", [workItemId]));
-    if (!canWrite(principal)) return forbidden(); const body = await readBody(request); const id = nextId(body); const record = entity(id, body, { id, workItemId, status: "claimed" });
-    await repository.saveClaim(record); return respond(record, 201);
+    const workItemId = idOf(claims[1]); const item = await repository.get("development_work_items", workItemId);
+    if (!item) return respond({ code: "WORK_ITEM_NOT_FOUND" }, 404);
+    if (!projectAllowed(principal, workItemProjectId(item))) return respond({ code: "FORBIDDEN_SCOPE" }, 403);
+    if (method === "GET") return respond(await repository.list("development_work_item_claims", "work_item_id=?", [workItemId]));
+    if (!canWrite(principal)) return forbidden();
+    const body = await readCommandBody(request, principal);
+    try {
+      const result = await claimForSubscription(item, body);
+      return respond(result.claim, result.created ? 201 : 200);
+    } catch (error) {
+      return respond({ code: error instanceof Error ? error.message : "DEVELOPMENT_CLAIM_INVALID" }, 409);
+    }
   }
   if (meetingAction) {
-    const meetingId = idOf(meetingAction[1]); if (!canWrite(principal)) return forbidden();
-    if (meetingAction[2] === "forks" && method === "GET") return respond(await repository.list("expert_meeting_forks", "meeting_id=?", [meetingId]));
-    if (meetingAction[2] === "forks" && method === "POST") {
-      const body = await readBody(request); const professorId = String(body.professorId ?? principal.professorId ?? ""); const forkDigest = String(body.forkDigest ?? "");
-      if (!professorId || !/^sha256:[0-9a-f]{64}$/.test(forkDigest)) return respond({ code: "PROFESSOR_MEETING_FORK_REQUIRED" }, 400);
-      const id = nextId(body); const record = entity(id, body, { id, meetingId, professorId, forkDigest }); await repository.saveExpertMeetingFork(record); return respond(record, 201);
-    }
-    if (meetingAction[2] === "approve" && method === "POST") {
-      const current = await repository.get("expert_meetings", meetingId); if (!current) return respond({ error: "meeting was not found" }, 404);
-      const forks = await repository.list("expert_meeting_forks", "meeting_id=?", [meetingId]); if (!forks.length) return respond({ code: "PROFESSOR_MEETING_FORK_REQUIRED" }, 409);
-      current.status = "approved"; current.payload = { ...current.payload, status: "approved", approvedBy: principal.professorId ?? principal.role }; await repository.saveExpertMeeting(current); return respond(current);
-    }
+    const meetingId = idOf(meetingAction[1]);
+    const current = await repository.get("expert_meetings", meetingId);
+    if (!current) return respond({ code: "PROFESSOR_MEETING_NOT_FOUND" }, 404);
+    if (!projectAllowed(principal, String(current.payload.projectId ?? current.payload.project_id ?? "") || undefined)) return respond({ code: "FORBIDDEN_SCOPE" }, 403);
+    const action = meetingAction[2]!;
+    if (action === "forks" && method === "GET") return respond(await repository.list("expert_meeting_forks", "meeting_id=?", [meetingId]));
+    if (action === "messages" && method === "GET") return respond(await repository.list("expert_meeting_messages", "meeting_id=?", [meetingId]));
+    if (!canWrite(principal)) return forbidden();
+    const body = await readCommandBody(request, principal);
+    const meeting = meetingFromRecord(current);
+    if (!meeting) return respond({ code: "PROFESSOR_MEETING_CORRUPT" }, 409);
+    try {
+      if (action === "forks" && method === "POST") {
+        const professorId = principal.role === "professor" ? String(principal.professorId ?? "") : String(body.professorId ?? "");
+        if (!professorId) return respond({ code: "PROFESSOR_ID_REQUIRED" }, 400);
+        const fork = await professorFork(professorId, meeting.projectId, meeting.workItemId, meeting.workItemId ? await repository.get("development_work_items", meeting.workItemId) : undefined, meeting.id);
+        const updated = addExpertMeetingParticipant(meeting, { professorId, fork, role: typeof body.role === "string" ? body.role : undefined, joinedAt: now() });
+        await saveMeeting(updated, Number(current.revision ?? 1) + 1, current); await saveMeetingFork(meeting.id, fork, typeof body.role === "string" ? body.role : "participant");
+        return respond({ meeting: updated, fork }, 201);
+      }
+      if (action === "messages" && method === "POST") {
+        const authorProfessorId = principal.role === "professor" ? String(principal.professorId ?? "") : String(body.authorProfessorId ?? meeting.proposerProfessorId);
+        const updated = appendExpertMeetingMessage(meeting, { id: nextId(body), authorProfessorId, body: String(body.body ?? body.message ?? ""), evidenceRefs: Array.isArray(body.evidenceRefs) ? body.evidenceRefs.filter((value): value is string => typeof value === "string") : [], expectedSequence: typeof body.expectedSequence === "number" ? body.expectedSequence : undefined, createdAt: now() });
+        const message = updated.messages[updated.messages.length - 1]!;
+        await saveMeeting(updated, Number(current.revision ?? 1) + 1, current);
+        const record = entity(message.id, { ...message, bodyDigest: digestValue(message.body), receiptId: `meeting-message:${message.id}` }, { meetingId, forkId: message.forkId, authorProfessorId: message.authorProfessorId, sequence: message.sequence, bodyDigest: digestValue(message.body), receiptId: `meeting-message:${message.id}` });
+        const save = (repository as unknown as { saveExpertMeetingMessage?: (value: PersistedEntity) => Promise<unknown> }).saveExpertMeetingMessage;
+        if (typeof save === "function") await save.call(repository, record);
+        return respond({ message, receipt: record }, 201);
+      }
+      if (method !== "POST") return respond({ code: "METHOD_NOT_ALLOWED" }, 405);
+      let updated = meeting;
+      if (action === "start") updated = startExpertMeeting(meeting, now());
+      else if (action === "deliberate") updated = beginExpertDeliberation(meeting, now());
+      else if (action === "request-decision") updated = requestExpertDecision(meeting, now());
+      else if (action === "archive") updated = archiveExpertMeeting(meeting, now());
+      else if (action === "approve" || action === "reject") {
+        if (action === "approve" && meeting.status === "approved" && meeting.decision?.outcome === "approve") {
+          const prior = await repository.list("expert_meeting_decision_receipts", "meeting_id=?", [meetingId]);
+          if (prior[0]) return respond({ meeting, receipt: prior[0] }, 200);
+          return respond({ code: "EXPERT_MEETING_ALREADY_APPROVED" }, 409);
+        }
+        const decidedBy = principal.role === "professor" ? String(principal.professorId ?? "") : String(body.decidedBy ?? meeting.proposerProfessorId);
+        const workItemId = String(body.workItemId ?? meeting.workItemId ?? "");
+        const item = workItemId ? await repository.get("development_work_items", workItemId) : undefined;
+        updated = decideExpertMeeting(meeting, { outcome: action === "approve" ? "approve" : "reject", decidedBy, rationale: String(body.rationale ?? ""), evidenceRefs: Array.isArray(body.evidenceRefs) ? body.evidenceRefs.filter((value): value is string => typeof value === "string") : [], ...(action === "approve" ? { approvedWorkItemId: workItemId } : {}), createdAt: now() });
+        if (action === "approve") {
+          if (!item) return respond({ code: "EXPERT_MEETING_WORK_ITEM_NOT_FOUND" }, 404);
+          const expectedRevision = body.expectedWorkItemRevision === undefined ? Number(item.revision ?? 1) : Number(body.expectedWorkItemRevision);
+          if (expectedRevision !== Number(item.revision ?? 1)) return respond({ code: "DEVELOPMENT_WORK_ITEM_REVISION_CONFLICT" }, 409);
+          const authorization = authorizeSuspendToTodo(updated, { workItemId, currentStatus: String(item.payload.status ?? item.status ?? "suspend"), changedAt: now() });
+          const transitioned = transitionDevelopmentWorkItem(persistedDevelopmentWorkItem(item), "todo", { kind: "expert_meeting", id: meeting.id, meetingApproved: true, reason: authorization.decisionDigest }, expectedRevision, now());
+          item.payload = { ...item.payload, ...transitioned.item }; item.status = transitioned.item.status; item.revision = transitioned.item.revision; item.updatedAt = now();
+          await repository.saveWorkItem(item); await repository.saveWorkItemEvent(entity(`${workItemId}:${item.revision}`, transitioned.event as unknown as Record<string, unknown>, { workItemId, eventType: "expert_meeting.approved" }));
+          const receiptPayload = { meetingId, workItemId, decisionDigest: authorization.decisionDigest, workItemRevision: item.revision, approvedBy: authorization.approvedBy, createdAt: now() };
+          const receiptDigest = digestValue(receiptPayload); const receipt = entity(`meeting-decision:${meetingId}:${item.revision}`, { ...receiptPayload, receiptDigest }, { meetingId, workItemId, decisionDigest: authorization.decisionDigest, receiptDigest });
+          const saveReceipt = (repository as unknown as { saveExpertMeetingDecisionReceipt?: (value: PersistedEntity) => Promise<unknown> }).saveExpertMeetingDecisionReceipt;
+          if (typeof saveReceipt === "function") await saveReceipt.call(repository, receipt);
+          await saveMeeting(updated, Number(current.revision ?? 1) + 1, current); await dispatchWorkItemEvent(item, "suspend");
+          return respond({ meeting: updated, workItem: item, authorization, receipt }, 200);
+        }
+      }
+      return respond(await saveMeeting(updated, Number(current.revision ?? 1) + 1, current), 200);
+    } catch (error) { return respond({ code: error instanceof Error ? error.message : "EXPERT_MEETING_COMMAND_FAILED" }, 409); }
   }
   if (runs) {
     if (!runtime) return respond({ code: "PROFESSOR_RUNTIME_UNAVAILABLE" }, 503);
@@ -480,7 +961,7 @@ export async function handleProfessorDevelopmentHttp(
       return respond(run);
     }
     if (method !== "POST" || !canWrite(principal)) return method === "POST" ? forbidden() : respond({ code: "METHOD_NOT_ALLOWED" }, 405);
-    const body = await readBody(request);
+    const body = await readCommandBody(request, principal);
     if (typeof body.permissionDigest !== "string" || !body.permissionDigest || typeof body.effort !== "string" || !body.effort) return respond({ code: "PROFESSOR_RUN_INPUT_INVALID" }, 400);
     const input = { ...body, professorId, promptLayers: Array.isArray(body.promptLayers) ? body.promptLayers : [] } as unknown as ProfessorRunInput;
     try {
@@ -505,7 +986,7 @@ export async function handleProfessorDevelopmentHttp(
       if (!professorId) return respond({ code: "PROFESSOR_ID_REQUIRED" }, 400);
       if (method === "GET") return respond(await repository.list("professor_messages", "recipient_id=? OR sender_id=?", [professorId, professorId]));
       if (method !== "POST" || !canWrite(principal)) return method === "POST" ? forbidden() : respond({ code: "METHOD_NOT_ALLOWED" }, 405);
-      const body = await readBody(request); const senderId = principal.professorId ?? String(body.senderId ?? "");
+      const body = await readCommandBody(request, principal); const senderId = principal.professorId ?? String(body.senderId ?? "");
       if (!senderId || (principal.role === "professor" && senderId !== principal.professorId)) return respond({ code: "PROFESSOR_ID_MISMATCH" }, 403);
       const idempotencyKey = typeof body.idempotencyKey === "string" && body.idempotencyKey.trim() ? body.idempotencyKey.trim() : undefined;
       if (idempotencyKey) {
@@ -526,7 +1007,7 @@ export async function handleProfessorDevelopmentHttp(
       return respond(await repository.list("professor_agents"));
     }
     if (!["POST", "PUT", "PATCH"].includes(method) || !canWrite(principal)) return method === "GET" ? respond({ code: "METHOD_NOT_ALLOWED" }, 405) : forbidden();
-    const body = await readBody(request); const id = professorId || nextId(body);
+    const body = await readCommandBody(request, principal); const id = professorId || nextId(body);
     if (principal.role === "professor" && principal.professorId && id !== principal.professorId) return respond({ code: "PROFESSOR_ID_MISMATCH" }, 403);
     const existing = await repository.get("professor_agents", id); const record = entity(id, body, existing?.payload ?? { id, role: "developer", enabled: true });
     record.revision = existing ? Number(existing.revision ?? 0) + 1 : 1; record.createdAt = existing?.createdAt ?? record.createdAt;
@@ -536,15 +1017,32 @@ export async function handleProfessorDevelopmentHttp(
     const skillId = idOf(skills[1]);
     if (method === "GET") { const item = skillId ? await repository.get("professor_skills", skillId) : await repository.list("professor_skills"); return item ? respond(item) : skillId ? respond({ error: "skill was not found" }, 404) : respond(item); }
     if (!canWrite(principal)) return forbidden();
-    const body = await readBody(request); const id = skillId || nextId(body);
+    const body = await readCommandBody(request, principal); const id = skillId || nextId(body);
     if (method === "DELETE") {
       const current = await repository.get("professor_skills", id); if (!current) return respond({ error: "skill was not found" }, 404);
-      const scope = String(current.payload.scope ?? "personal"); const owner = String(current.payload.ownerProfessorId ?? current.payload.owner_professor_id ?? "");
-      if (scope !== "personal" || (principal.role === "professor" && owner !== principal.professorId)) return respond({ code: "PROFESSOR_SKILL_DELETE_FORBIDDEN" }, 403);
-      current.status = "trash"; current.payload = { ...current.payload, status: "trash" }; await repository.saveProfessorSkill(current); return respond(current);
+      try {
+        const skill = current.payload as unknown as ProfessorSkill;
+        assertProfessorSkillCanTrash(skill, principal.professorId ?? "", (await repository.list("professor_skill_bindings", "skill_id=?", [id])).map(reference => ({ kind: "binding", id: reference.id, active: reference.status !== "disabled" })));
+        const trashed = transitionProfessorSkillStatus(skill, "trash", principal.professorId);
+        current.status = trashed.status; current.payload = trashed as unknown as Record<string, unknown>; current.revision = Number(current.revision ?? 0) + 1; current.updatedAt = now(); await repository.saveProfessorSkill(current);
+        await repository.saveProfessorSkillTrash(entity(`${id}:${current.revision}`, { skillId: id, actorId: principal.professorId ?? principal.role ?? "unknown", reason: "deleted", restoreStatus: "draft" }));
+        return respond(current);
+      } catch (error) { return respond({ code: error instanceof Error ? error.message : "PROFESSOR_SKILL_DELETE_FORBIDDEN" }, 409); }
     }
-    const existing = await repository.get("professor_skills", id); const record = entity(id, body, existing?.payload ?? { id, scope: "personal", ownerProfessorId: principal.professorId, status: "draft" });
-    record.revision = existing ? Number(existing.revision ?? 0) + 1 : 1; record.createdAt = existing?.createdAt ?? record.createdAt; await repository.saveProfessorSkill(record); return respond(record, existing ? 200 : 201);
+    const existing = await repository.get("professor_skills", id);
+    try {
+      if (!existing) {
+        const skill = createProfessorSkill({ id, name: String(body.name ?? id), scope: (body.scope as never) ?? "personal", ownerProfessorId: principal.professorId, ownerGroupId: typeof body.ownerGroupId === "string" ? body.ownerGroupId : undefined, projectId: typeof body.projectId === "string" ? body.projectId : undefined, sourceKind: (body.sourceKind as never) ?? "professor", sourceRef: typeof body.sourceRef === "string" ? body.sourceRef : undefined, status: "draft", createdBy: principal.professorId ?? principal.role ?? "unknown", createdAt: now(), version: String(body.version ?? "1"), content: String(body.content ?? ""), provenance: body.provenance as never });
+        const record = entity(id, skill as unknown as Record<string, unknown>, { ...skill, status: skill.status }); record.status = skill.status; await repository.saveProfessorSkill(record);
+        for (const version of skill.versions) await repository.saveProfessorSkillVersion({ id: version.id, status: "draft", revision: 1, payload: version, createdAt: version.createdAt, updatedAt: version.createdAt });
+        return respond(record, 201);
+      }
+      const current = existing.payload as unknown as ProfessorSkill;
+      const next = body.content === undefined ? current : addProfessorSkillVersion(current, { version: String(body.version ?? `${current.versions.length + 1}`), content: String(body.content), createdBy: principal.professorId ?? principal.role ?? "unknown", createdAt: now(), provenance: body.provenance as never });
+      const record = existing; record.payload = next as unknown as Record<string, unknown>; record.status = next.status; record.revision = Number(record.revision ?? 0) + 1; record.updatedAt = now(); await repository.saveProfessorSkill(record);
+      if (next.versions.length > current.versions.length) { const version = next.versions[next.versions.length - 1]; await repository.saveProfessorSkillVersion({ id: version.id, status: "draft", revision: 1, payload: version, createdAt: version.createdAt, updatedAt: version.createdAt }); }
+      return respond(record, 200);
+    } catch (error) { return respond({ code: error instanceof Error ? error.message : "PROFESSOR_SKILL_INVALID" }, 400); }
   }
   if (workItems) {
     const projectId = idOf(workItems[1]); const itemId = idOf(workItems[2]);
@@ -555,19 +1053,34 @@ export async function handleProfessorDevelopmentHttp(
       return item ? respond(item) : itemId ? respond({ error: "work item was not found" }, 404) : respond(item);
     }
     if (!canWrite(principal)) return forbidden();
-    const body = await readBody(request); const id = itemId || nextId(body); const existing = itemId ? await repository.get("development_work_items", id) : undefined;
+    const body = await readCommandBody(request, principal); const id = itemId || nextId(body); const existing = itemId ? await repository.get("development_work_items", id) : undefined;
+    if (existing && workItemProjectId(existing) !== projectId) return respond({ code: "FORBIDDEN_SCOPE" }, 403);
+    if (existing && body.expectedRevision !== undefined && Number(body.expectedRevision) !== Number(existing.revision ?? 1)) return respond({ code: "DEVELOPMENT_WORK_ITEM_REVISION_CONFLICT" }, 409);
+    if (existing && body.status === undefined && body.revision === undefined && body.expectedRevision === undefined) return respond({ code: "DEVELOPMENT_WORK_ITEM_REVISION_REQUIRED" }, 409);
+    if (existing && body.status && body.status !== String(existing.payload.status ?? existing.status ?? "suspend")) {
+      const previous = String(existing.payload.status ?? existing.status ?? "suspend");
+      if (body.expectedRevision === undefined && body.revision === undefined) return respond({ code: "DEVELOPMENT_WORK_ITEM_REVISION_REQUIRED" }, 409);
+      try {
+        const actor: WorkItemTransitionActor = { kind: principal.role === "foreman" ? "foreman" : principal.role === "professor" ? "professor" : "user", id: principal.professorId ?? principal.role ?? "user", ...(body.status === "todo" ? { reason: String(body.reason ?? "") } : {}) };
+        const transitioned = transitionDevelopmentWorkItem(persistedDevelopmentWorkItem(existing), body.status as DevelopmentWorkItemStatus, actor, expectedRevision(body, existing), now());
+        existing.payload = { ...existing.payload, ...body, ...transitioned.item, projectId }; existing.status = transitioned.item.status; existing.revision = transitioned.item.revision; existing.updatedAt = now();
+        await repository.saveWorkItemEvent(entity(`${id}:${existing.revision}`, transitioned.event as unknown as Record<string, unknown>, { workItemId: id, eventType: "status" }));
+        await repository.saveWorkItem(existing); await dispatchWorkItemEvent(existing, previous); return respond(existing, 200);
+      } catch (error) { return respond({ code: error instanceof Error ? error.message : "DEVELOPMENT_WORK_ITEM_TRANSITION_INVALID" }, 409); }
+    }
     const previousStatus = existing ? String(existing.payload.status ?? existing.status ?? "suspend") : undefined;
-    const record = entity(id, body, existing?.payload ?? { id, projectId, status: "suspend" }); record.revision = existing ? Number(existing.revision ?? 0) + 1 : 1; record.createdAt = existing?.createdAt ?? record.createdAt; await repository.saveWorkItem(record); await dispatchWorkItemEvent(record, previousStatus); return respond(record, existing ? 200 : 201);
+    if (body.status === "todo" && principal.role === "professor" && previousStatus !== "todo") return respond({ code: "DEVELOPMENT_WORK_ITEM_TODO_REQUIRES_REVIEW" }, 409);
+    const record = entity(id, body, existing?.payload ?? { id, projectId, status: "suspend" }); record.payload = { ...record.payload, projectId, ...(existing ? { status: previousStatus } : {}) }; record.status = String(record.payload.status ?? "suspend"); record.revision = existing ? Number(existing.revision ?? 0) + 1 : 1; record.createdAt = existing?.createdAt ?? record.createdAt; await repository.saveWorkItem(record); await dispatchWorkItemEvent(record, previousStatus); return respond(record, existing ? 200 : 201);
   }
   if (projectResource) {
     const projectId = idOf(projectResource[1]); if (!projectAllowed(principal, projectId)) return respond({ code: "FORBIDDEN_SCOPE" }, 403);
     const kind = projectResource[2]!; const table = tableFor(kind)!;
     if (method === "GET") return respond(await repository.list(table, "project_id=?", [projectId]));
     if (!canWrite(principal)) return forbidden();
-    const body = await readBody(request);
+    const body = await readCommandBody(request, principal);
     const environment = String(body.kind ?? body.environment ?? body.environmentKind ?? "").toLowerCase();
     if (principal.role === "professor" && environment === "production") return respond({ code: "PROFESSOR_PRODUCTION_WRITE_FORBIDDEN" }, 403);
-    const id = nextId(body); const record = entity(id, body, { id, projectId });
+    const id = nextId(body); const record = entity(id, body, { id, projectId }); record.payload = { ...record.payload, projectId };
     if (kind === "repositories") await repository.saveRepository(record); else if (kind === "environments") await repository.saveEnvironment(record); else await repository.saveActionDefinition(record);
     return respond(record, 201);
   }
@@ -575,7 +1088,24 @@ export async function handleProfessorDevelopmentHttp(
     const meetingId = idOf(meetings[1]);
     if (method === "GET") { const item = meetingId ? await repository.get("expert_meetings", meetingId) : await repository.list("expert_meetings"); return item ? respond(item) : meetingId ? respond({ error: "meeting was not found" }, 404) : respond(item); }
     if (!canWrite(principal)) return forbidden();
-    const body = await readBody(request); const id = meetingId || nextId(body); const existing = meetingId ? await repository.get("expert_meetings", id) : undefined; const record = entity(id, body, existing?.payload ?? { id, status: "open" }); record.revision = existing ? Number(existing.revision ?? 0) + 1 : 1; record.createdAt = existing?.createdAt ?? record.createdAt; await repository.saveExpertMeeting(record); return respond(record, existing ? 200 : 201);
+    const body = await readCommandBody(request, principal); const id = meetingId || nextId(body); const existing = meetingId ? await repository.get("expert_meetings", id) : undefined;
+    if (existing) return respond(existing, 200);
+    try {
+      const projectId = typeof body.projectId === "string" ? body.projectId : principal.projects && principal.projects.size === 1 && !principal.projects.has("*") ? [...principal.projects][0] : undefined;
+      const workItemId = typeof body.workItemId === "string" ? body.workItemId : undefined;
+      const workItem = workItemId ? await repository.get("development_work_items", workItemId) : undefined;
+      if (workItemId && !workItem) return respond({ code: "EXPERT_MEETING_WORK_ITEM_NOT_FOUND" }, 404);
+      const effectiveProjectId = projectId ?? (workItem ? String(workItem.payload.projectId ?? workItem.payload.project_id ?? "") : undefined);
+      if (workItem && effectiveProjectId && String(workItem.payload.projectId ?? workItem.payload.project_id ?? "") !== effectiveProjectId) return respond({ code: "FORBIDDEN_SCOPE" }, 403);
+      if (!projectAllowed(principal, effectiveProjectId)) return respond({ code: "FORBIDDEN_SCOPE" }, 403);
+      const proposerProfessorId = principal.role === "professor" ? String(principal.professorId ?? "") : String(body.proposerProfessorId ?? principal.professorId ?? "");
+      if (!proposerProfessorId) return respond({ code: "PROFESSOR_ID_REQUIRED" }, 400);
+      const proposerFork = await professorFork(proposerProfessorId, effectiveProjectId, workItemId, workItem, id);
+      const meeting = createExpertMeeting({ id, projectId: effectiveProjectId, workItemId, topic: String(body.topic ?? ""), proposerProfessorId, proposerFork, budget: body.budget && typeof body.budget === "object" && !Array.isArray(body.budget) ? body.budget as Record<string, number> : undefined, createdAt: now() });
+      const record = await saveMeeting(meeting, 1);
+      await saveMeetingFork(id, proposerFork, "proposer");
+      return respond(record, 201);
+    } catch (error) { return respond({ code: error instanceof Error ? error.message : "EXPERT_MEETING_CREATE_FAILED" }, 400); }
   }
   return undefined;
 }

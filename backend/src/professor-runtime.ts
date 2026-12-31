@@ -141,15 +141,23 @@ export class ProfessorRuntime {
     if (terminal.has(run.status)) return run;
     if (run.status === "paused") throw new Error("PROFESSOR_RUN_PAUSED");
     const controller = new AbortController(); this.controllers.set(id, controller);
-    const generation = run.generation; run.status = "running"; await this.persist(id, run); await this.recordEvent(id, "running", { generation });
+    const generation = run.generation;
+    const leaseToken = `prlease-${randomUuid()}`;
+    const claimId = `${id}:${generation}`;
+    const leaseUntil = new Date(Date.parse(this.now()) + 5 * 60_000).toISOString();
+    run.status = "running"; await this.persist(id, run); await this.recordEvent(id, "running", { generation, leaseToken }); await this.recordAudit(run, "run.running", generation, undefined);
+    await this.repository.saveProfessorRunClaim({ id: claimId, status: "running", revision: generation, payload: { runId: id, generation, leaseToken, workerId: "professor-runtime", leaseUntil, status: "running" }, createdAt: this.now(), updatedAt: this.now() });
     try {
       const result = await executor({ runId: id, generation, snapshot: run.snapshot, prompt: run.prompt, input: run.input, signal: controller.signal });
       const latest = await this.require(id);
-      if (latest.generation !== generation || latest.status === "cancelled" || latest.status === "paused") return latest;
-      latest.status = "completed"; latest.output = result.output; latest.artifacts = result.artifacts; latest.usage = result.usage; latest.receiptId = `receipt-${randomUuid()}`; latest.terminalAt = this.now(); await this.persist(id, latest); await this.recordEvent(id, "completed", { generation, receiptId: latest.receiptId }); return latest;
+      if (latest.generation !== generation || latest.status === "cancelled" || latest.status === "paused") {
+        await this.finishClaim(claimId, generation, leaseToken, "fenced", undefined);
+        return latest;
+      }
+      latest.status = "completed"; latest.output = result.output; latest.artifacts = result.artifacts; latest.usage = result.usage; latest.receiptId = `receipt-${randomUuid()}`; latest.terminalAt = this.now(); await this.persist(id, latest); await this.finishClaim(claimId, generation, leaseToken, "completed", latest.receiptId); await this.recordEvent(id, "completed", { generation, receiptId: latest.receiptId }); await this.recordAudit(latest, "run.completed", generation, latest.receiptId); return latest;
     } catch (error) {
-      const latest = await this.require(id); if (latest.generation !== generation || latest.status === "cancelled" || latest.status === "paused") return latest;
-      latest.status = "failed"; latest.error = error instanceof Error ? error.message : String(error); latest.receiptId = `receipt-${randomUuid()}`; latest.terminalAt = this.now(); await this.persist(id, latest); await this.recordEvent(id, "failed", { generation, receiptId: latest.receiptId, error: latest.error }); return latest;
+      const latest = await this.require(id); if (latest.generation !== generation || latest.status === "cancelled" || latest.status === "paused") { await this.finishClaim(claimId, generation, leaseToken, "fenced", undefined); return latest; }
+      latest.status = "failed"; latest.error = error instanceof Error ? error.message : String(error); latest.receiptId = `receipt-${randomUuid()}`; latest.terminalAt = this.now(); await this.persist(id, latest); await this.finishClaim(claimId, generation, leaseToken, "failed", latest.receiptId); await this.recordEvent(id, "failed", { generation, receiptId: latest.receiptId, error: latest.error }); await this.recordAudit(latest, "run.failed", generation, latest.receiptId); return latest;
     } finally { this.controllers.delete(id); }
   }
 
@@ -173,6 +181,17 @@ export class ProfessorRuntime {
 
   private async require(id: string) { const run = await this.get(id); if (!run) throw new Error("PROFESSOR_RUN_NOT_FOUND"); return run; }
   private async persist(id: string, run: StoredRun) { await this.repository.saveProfessorRun({ id, status: run.status, revision: run.generation, payload: run as unknown as Record<string, unknown>, updatedAt: this.now() }); }
+  private async finishClaim(claimId: string, generation: number, leaseToken: string, status: string, terminalReceipt?: string) {
+    const current = await this.repository.get("professor_run_claims", claimId);
+    if (current && String(current.payload.leaseToken ?? "") !== leaseToken) return;
+    await this.repository.saveProfessorRunClaim({ id: claimId, status, revision: generation, payload: { ...(current?.payload ?? {}), runId: claimId.split(":")[0], generation, leaseToken, workerId: "professor-runtime", leaseUntil: null, status, ...(terminalReceipt ? { terminalReceipt } : {}) }, createdAt: current?.createdAt ?? this.now(), updatedAt: this.now() });
+  }
+  private async recordAudit(run: ProfessorRun, action: string, revision: number, receiptId?: string) {
+    const projectId = run.projectId;
+    const payload = { runId: run.id, professorId: run.professorId, status: run.status, generation: run.generation, action, ...(receiptId ? { receiptId } : {}) };
+    const digest = digestBytes(canonicalBytes(payload));
+    await this.repository.saveProfessorAuditEvent({ id: `paudit-${randomUuid()}`, status: "recorded", revision, payload: { ...payload, projectId, actorId: run.professorId, target: run.id, beforeRevision: Math.max(0, revision - 1), afterRevision: revision, digest }, createdAt: this.now(), updatedAt: this.now() });
+  }
   private async recordEvent(runId: string, eventType: string, payload: Record<string, unknown>) {
     await this.repository.saveProfessorRunEvent({ id: `pre-${randomUuid()}`, payload: { runId, eventType, ...payload }, createdAt: this.now() });
   }

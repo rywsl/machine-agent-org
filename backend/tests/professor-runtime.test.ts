@@ -18,6 +18,10 @@ test("Professor runtime persists immutable snapshots and terminal receipts", asy
   });
   expect(done.status).toBe("completed");
   expect(done.receiptId).toMatch(/^receipt-/);
+  const claim = store.db.query<{ payload: string }>("SELECT payload FROM professor_run_claims WHERE run_id=? AND generation=?").get(queued.id!, 1);
+  const claimPayload = claim ? JSON.parse(claim.payload) as { status?: string; terminalReceipt?: string } : undefined;
+  expect(claimPayload?.status).toBe("completed");
+  expect(claimPayload?.terminalReceipt).toBe(done.receiptId);
   const reopened = await new ProfessorRuntime(store.db).get(queued.id!);
   expect(reopened?.snapshot.snapshotDigest).toBe(queued.snapshot.snapshotDigest);
   expect(reopened?.output).toEqual({ ok: true });

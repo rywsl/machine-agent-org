@@ -11,6 +11,10 @@ export const professorDevelopmentSchema = `
   CREATE TABLE IF NOT EXISTS professor_run_events (id TEXT PRIMARY KEY, run_id TEXT NOT NULL, event_type TEXT NOT NULL, payload TEXT NOT NULL, created_at TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS professor_messages (id TEXT PRIMARY KEY, sender_id TEXT NOT NULL, recipient_id TEXT NOT NULL, status TEXT NOT NULL, payload TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS professor_skills (id TEXT PRIMARY KEY, scope TEXT NOT NULL, owner_id TEXT, status TEXT NOT NULL, revision INTEGER NOT NULL DEFAULT 1, payload TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+  CREATE TABLE IF NOT EXISTS professor_skill_versions (id TEXT PRIMARY KEY, skill_id TEXT NOT NULL, version TEXT NOT NULL, content_digest TEXT NOT NULL, source_digest TEXT, status TEXT NOT NULL, revision INTEGER NOT NULL DEFAULT 1, payload TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, UNIQUE(skill_id, version));
+  CREATE TABLE IF NOT EXISTS professor_skill_trash (id TEXT PRIMARY KEY, skill_id TEXT NOT NULL, actor_id TEXT NOT NULL, reason TEXT, restore_status TEXT NOT NULL, payload TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+  CREATE TABLE IF NOT EXISTS professor_skill_reviews (id TEXT PRIMARY KEY, skill_id TEXT NOT NULL, version_id TEXT NOT NULL, reviewer_id TEXT NOT NULL, decision TEXT NOT NULL, receipt_id TEXT, payload TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+  CREATE TABLE IF NOT EXISTS professor_skill_dependencies (id TEXT PRIMARY KEY, skill_id TEXT NOT NULL, dependency TEXT NOT NULL, status TEXT NOT NULL, payload TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, UNIQUE(skill_id, dependency));
   CREATE TABLE IF NOT EXISTS professor_skill_bindings (professor_id TEXT NOT NULL, skill_id TEXT NOT NULL, status TEXT NOT NULL, revision INTEGER NOT NULL DEFAULT 1, payload TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, PRIMARY KEY (professor_id, skill_id));
   CREATE TABLE IF NOT EXISTS development_work_items (id TEXT PRIMARY KEY, project_id TEXT NOT NULL, parent_id TEXT, item_type TEXT NOT NULL, status TEXT NOT NULL, revision INTEGER NOT NULL DEFAULT 1, payload TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS development_work_item_events (id TEXT PRIMARY KEY, work_item_id TEXT NOT NULL, event_type TEXT NOT NULL, revision INTEGER NOT NULL, payload TEXT NOT NULL, created_at TEXT NOT NULL);
@@ -24,6 +28,17 @@ export const professorDevelopmentSchema = `
   CREATE TABLE IF NOT EXISTS mao_action_events (id TEXT PRIMARY KEY, run_id TEXT NOT NULL, event_type TEXT NOT NULL, payload TEXT NOT NULL, created_at TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS expert_meetings (id TEXT PRIMARY KEY, project_id TEXT, work_item_id TEXT, status TEXT NOT NULL, revision INTEGER NOT NULL DEFAULT 1, payload TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS expert_meeting_forks (id TEXT PRIMARY KEY, meeting_id TEXT NOT NULL, professor_id TEXT NOT NULL, fork_digest TEXT NOT NULL, payload TEXT NOT NULL, created_at TEXT NOT NULL);
+  CREATE TABLE IF NOT EXISTS expert_meeting_messages (id TEXT PRIMARY KEY, meeting_id TEXT NOT NULL, fork_id TEXT NOT NULL, author_professor_id TEXT NOT NULL, sequence INTEGER NOT NULL, body_digest TEXT NOT NULL, receipt_id TEXT NOT NULL, payload TEXT NOT NULL, created_at TEXT NOT NULL, UNIQUE(meeting_id, sequence));
+  CREATE TABLE IF NOT EXISTS expert_meeting_decision_receipts (id TEXT PRIMARY KEY, meeting_id TEXT NOT NULL, work_item_id TEXT, decision_digest TEXT NOT NULL, receipt_digest TEXT NOT NULL, payload TEXT NOT NULL, created_at TEXT NOT NULL);
+  CREATE TABLE IF NOT EXISTS professor_audit_events (id TEXT PRIMARY KEY, project_id TEXT, actor_id TEXT NOT NULL, action TEXT NOT NULL, target TEXT NOT NULL, before_revision INTEGER, after_revision INTEGER, receipt_id TEXT, digest TEXT NOT NULL, payload TEXT NOT NULL, created_at TEXT NOT NULL);
+  CREATE TABLE IF NOT EXISTS professor_run_claims (id TEXT PRIMARY KEY, run_id TEXT NOT NULL, generation INTEGER NOT NULL, lease_token TEXT NOT NULL, worker_id TEXT NOT NULL, lease_until TEXT, terminal_receipt TEXT, payload TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+  CREATE TABLE IF NOT EXISTS development_subscription_deliveries (id TEXT PRIMARY KEY, event_id TEXT NOT NULL, claim_key TEXT NOT NULL, attempt INTEGER NOT NULL DEFAULT 1, status TEXT NOT NULL, lease_until TEXT, payload TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+  CREATE TABLE IF NOT EXISTS git_provider_sessions (id TEXT PRIMARY KEY, project_id TEXT, provider TEXT NOT NULL, remote TEXT, state_hash TEXT NOT NULL, cookie_hash TEXT, verifier_ref TEXT, expires_at INTEGER, callback_receipt TEXT, payload TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+  CREATE TABLE IF NOT EXISTS mao_action_receipts (id TEXT PRIMARY KEY, project_id TEXT, run_id TEXT NOT NULL, step TEXT NOT NULL, attempt INTEGER NOT NULL DEFAULT 1, effect_state TEXT NOT NULL, output_digest TEXT, error_class TEXT, reconcile_receipt TEXT, payload TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+  CREATE TABLE IF NOT EXISTS operator_perception_structures (id TEXT PRIMARY KEY, project_id TEXT, machine_id TEXT NOT NULL, source_generation TEXT NOT NULL, schema_version TEXT NOT NULL, structure_revision_id TEXT NOT NULL, structure_digest TEXT NOT NULL, labels TEXT NOT NULL DEFAULT '{}', capture_receipt TEXT, payload TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+  CREATE TABLE IF NOT EXISTS operator_script_bindings (id TEXT PRIMARY KEY, project_id TEXT, script_version_id TEXT NOT NULL, entry TEXT NOT NULL, structure_revision_id TEXT NOT NULL, compatibility_digest TEXT NOT NULL, verified_by TEXT, verified_at TEXT, payload TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+  CREATE TABLE IF NOT EXISTS human_action_blockers (id TEXT PRIMARY KEY, business_id TEXT, project_id TEXT, machine_id TEXT, run_id TEXT, attempt INTEGER, resource_kind TEXT NOT NULL, message_digest TEXT NOT NULL, state TEXT NOT NULL, foreman_receipt TEXT, user_receipt TEXT, payload TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+  CREATE TABLE IF NOT EXISTS professor_archive_rebind_tasks (id TEXT PRIMARY KEY, project_id TEXT, archive_path TEXT NOT NULL, resource_kind TEXT NOT NULL, state TEXT NOT NULL, payload TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
   CREATE INDEX IF NOT EXISTS professor_agents_scope ON professor_agents(scope, project_id, status);
   CREATE INDEX IF NOT EXISTS professor_runs_owner ON professor_runs(professor_id, status, updated_at);
   CREATE INDEX IF NOT EXISTS professor_run_events_run ON professor_run_events(run_id, created_at, id);
@@ -33,6 +48,16 @@ export const professorDevelopmentSchema = `
   CREATE INDEX IF NOT EXISTS mao_action_runs_project ON mao_action_runs(project_id, environment_kind, status, updated_at);
   CREATE INDEX IF NOT EXISTS mao_action_events_run ON mao_action_events(run_id, created_at, id);
   CREATE INDEX IF NOT EXISTS expert_meetings_work_item ON expert_meetings(work_item_id, status);
+  CREATE INDEX IF NOT EXISTS expert_meeting_messages_meeting ON expert_meeting_messages(meeting_id, sequence);
+  CREATE INDEX IF NOT EXISTS expert_meeting_decision_receipts_meeting ON expert_meeting_decision_receipts(meeting_id, created_at);
+  CREATE INDEX IF NOT EXISTS professor_audit_project ON professor_audit_events(project_id, created_at, id);
+  CREATE INDEX IF NOT EXISTS professor_run_claims_run ON professor_run_claims(run_id, generation, lease_until);
+  CREATE INDEX IF NOT EXISTS subscription_deliveries_claim ON development_subscription_deliveries(claim_key, status, lease_until);
+  CREATE INDEX IF NOT EXISTS mao_action_receipts_run ON mao_action_receipts(run_id, created_at, id);
+  CREATE INDEX IF NOT EXISTS perception_structures_machine ON operator_perception_structures(machine_id, structure_revision_id);
+  CREATE INDEX IF NOT EXISTS script_bindings_version ON operator_script_bindings(script_version_id, structure_revision_id);
+  CREATE INDEX IF NOT EXISTS human_action_blockers_state ON human_action_blockers(state, updated_at, id);
+  CREATE INDEX IF NOT EXISTS archive_rebind_tasks_state ON professor_archive_rebind_tasks(state, updated_at, id);
 `;
 
 type Row = { id?: string; payload: string; revision?: number; status?: string; created_at?: string; updated_at?: string; [key: string]: unknown };
@@ -49,6 +74,10 @@ const tableConfigs = {
   professor_run_events: { columns: ["id", "run_id", "event_type", "payload", "created_at"], keys: ["id"], sort: "created_at" },
   professor_messages: { columns: ["id", "sender_id", "recipient_id", "status", "payload", "created_at", "updated_at"], keys: ["id"], sort: "updated_at" },
   professor_skills: { columns: ["id", "scope", "owner_id", "status", "revision", "payload", "created_at", "updated_at"], keys: ["id"], sort: "updated_at" },
+  professor_skill_versions: { columns: ["id", "skill_id", "version", "content_digest", "source_digest", "status", "revision", "payload", "created_at", "updated_at"], keys: ["id"], sort: "updated_at" },
+  professor_skill_trash: { columns: ["id", "skill_id", "actor_id", "reason", "restore_status", "payload", "created_at", "updated_at"], keys: ["id"], sort: "updated_at" },
+  professor_skill_reviews: { columns: ["id", "skill_id", "version_id", "reviewer_id", "decision", "receipt_id", "payload", "created_at", "updated_at"], keys: ["id"], sort: "updated_at" },
+  professor_skill_dependencies: { columns: ["id", "skill_id", "dependency", "status", "payload", "created_at", "updated_at"], keys: ["id"], sort: "updated_at" },
   professor_skill_bindings: { columns: ["professor_id", "skill_id", "status", "revision", "payload", "created_at", "updated_at"], keys: ["professor_id", "skill_id"], sort: "updated_at" },
   development_work_items: { columns: ["id", "project_id", "parent_id", "item_type", "status", "revision", "payload", "created_at", "updated_at"], keys: ["id"], sort: "updated_at" },
   development_work_item_events: { columns: ["id", "work_item_id", "event_type", "revision", "payload", "created_at"], keys: ["id"], sort: "created_at" },
@@ -62,6 +91,17 @@ const tableConfigs = {
   mao_action_events: { columns: ["id", "run_id", "event_type", "payload", "created_at"], keys: ["id"], sort: "created_at" },
   expert_meetings: { columns: ["id", "project_id", "work_item_id", "status", "revision", "payload", "created_at", "updated_at"], keys: ["id"], sort: "updated_at" },
   expert_meeting_forks: { columns: ["id", "meeting_id", "professor_id", "fork_digest", "payload", "created_at"], keys: ["id"], sort: "created_at" },
+  expert_meeting_messages: { columns: ["id", "meeting_id", "fork_id", "author_professor_id", "sequence", "body_digest", "receipt_id", "payload", "created_at"], keys: ["id"], sort: "created_at" },
+  expert_meeting_decision_receipts: { columns: ["id", "meeting_id", "work_item_id", "decision_digest", "receipt_digest", "payload", "created_at"], keys: ["id"], sort: "created_at" },
+  professor_audit_events: { columns: ["id", "project_id", "actor_id", "action", "target", "before_revision", "after_revision", "receipt_id", "digest", "payload", "created_at"], keys: ["id"], sort: "created_at" },
+  professor_run_claims: { columns: ["id", "run_id", "generation", "lease_token", "worker_id", "lease_until", "terminal_receipt", "payload", "created_at", "updated_at"], keys: ["id"], sort: "updated_at" },
+  development_subscription_deliveries: { columns: ["id", "event_id", "claim_key", "attempt", "status", "lease_until", "payload", "created_at", "updated_at"], keys: ["id"], sort: "updated_at" },
+  git_provider_sessions: { columns: ["id", "project_id", "provider", "remote", "state_hash", "cookie_hash", "verifier_ref", "expires_at", "callback_receipt", "payload", "created_at", "updated_at"], keys: ["id"], sort: "updated_at" },
+  mao_action_receipts: { columns: ["id", "project_id", "run_id", "step", "attempt", "effect_state", "output_digest", "error_class", "reconcile_receipt", "payload", "created_at", "updated_at"], keys: ["id"], sort: "updated_at" },
+  operator_perception_structures: { columns: ["id", "project_id", "machine_id", "source_generation", "schema_version", "structure_revision_id", "structure_digest", "labels", "capture_receipt", "payload", "created_at", "updated_at"], keys: ["id"], sort: "updated_at" },
+  operator_script_bindings: { columns: ["id", "project_id", "script_version_id", "entry", "structure_revision_id", "compatibility_digest", "verified_by", "verified_at", "payload", "created_at", "updated_at"], keys: ["id"], sort: "updated_at" },
+  human_action_blockers: { columns: ["id", "business_id", "project_id", "machine_id", "run_id", "attempt", "resource_kind", "message_digest", "state", "foreman_receipt", "user_receipt", "payload", "created_at", "updated_at"], keys: ["id"], sort: "updated_at" },
+  professor_archive_rebind_tasks: { columns: ["id", "project_id", "archive_path", "resource_kind", "state", "payload", "created_at", "updated_at"], keys: ["id"], sort: "updated_at" },
 } as const;
 type TableName = keyof typeof tableConfigs;
 const tableName = (table: string): TableName => {
@@ -140,6 +180,15 @@ export class ProfessorDevelopmentRepository {
   async saveProfessorRunEvent(entity: PersistedEntity) { return this.save("professor_run_events", entity, { run_id: String(entity.payload.runId ?? ""), event_type: String(entity.payload.eventType ?? "") }); }
   async saveProfessorMessage(entity: PersistedEntity) { return this.save("professor_messages", entity, { sender_id: String(entity.payload.senderId ?? ""), recipient_id: String(entity.payload.recipientId ?? "") }); }
   async saveProfessorSkill(entity: PersistedEntity) { return this.save("professor_skills", entity, { scope: String(entity.payload.scope ?? "personal"), owner_id: entity.payload.ownerProfessorId ?? null }); }
+  async saveProfessorSkillVersion(entity: PersistedEntity) {
+    return this.save("professor_skill_versions", entity, {
+      skill_id: String(entity.payload.skillId ?? ""), version: String(entity.payload.version ?? ""),
+      content_digest: String(entity.payload.contentDigest ?? ""), source_digest: entity.payload.provenance && typeof entity.payload.provenance === "object" ? (entity.payload.provenance as Record<string, unknown>).sourceDigest ?? null : null,
+    });
+  }
+  async saveProfessorSkillTrash(entity: PersistedEntity) { return this.save("professor_skill_trash", entity, { skill_id: String(entity.payload.skillId ?? ""), actor_id: String(entity.payload.actorId ?? ""), reason: entity.payload.reason ?? null, restore_status: String(entity.payload.restoreStatus ?? "draft") }); }
+  async saveProfessorSkillReview(entity: PersistedEntity) { return this.save("professor_skill_reviews", entity, { skill_id: String(entity.payload.skillId ?? ""), version_id: String(entity.payload.versionId ?? ""), reviewer_id: String(entity.payload.reviewerId ?? ""), decision: String(entity.payload.decision ?? "pending"), receipt_id: entity.payload.receiptId ?? null }); }
+  async saveProfessorSkillDependency(entity: PersistedEntity) { return this.save("professor_skill_dependencies", entity, { skill_id: String(entity.payload.skillId ?? ""), dependency: String(entity.payload.dependency ?? ""), status: String(entity.payload.status ?? "required") }); }
   async saveProfessorSkillBinding(entity: PersistedEntity) {
     return this.save("professor_skill_bindings", entity, { professor_id: String(entity.payload.professorId ?? ""), skill_id: String(entity.payload.skillId ?? "") });
   }
@@ -155,6 +204,17 @@ export class ProfessorDevelopmentRepository {
   async saveActionEvent(entity: PersistedEntity) { return this.save("mao_action_events", entity, { run_id: String(entity.payload.runId ?? ""), event_type: String(entity.payload.eventType ?? "") }); }
   async saveExpertMeeting(entity: PersistedEntity) { return this.save("expert_meetings", entity, { project_id: entity.payload.projectId ?? null, work_item_id: entity.payload.workItemId ?? null }); }
   async saveExpertMeetingFork(entity: PersistedEntity) { return this.save("expert_meeting_forks", entity, { meeting_id: String(entity.payload.meetingId ?? ""), professor_id: String(entity.payload.professorId ?? ""), fork_digest: String(entity.payload.forkDigest ?? "") }); }
+  async saveExpertMeetingMessage(entity: PersistedEntity) { return this.save("expert_meeting_messages", entity, { meeting_id: String(entity.payload.meetingId ?? ""), fork_id: String(entity.payload.forkId ?? ""), author_professor_id: String(entity.payload.authorProfessorId ?? ""), sequence: Number(entity.payload.sequence ?? 0), body_digest: String(entity.payload.bodyDigest ?? ""), receipt_id: String(entity.payload.receiptId ?? entity.id) }); }
+  async saveExpertMeetingDecisionReceipt(entity: PersistedEntity) { return this.save("expert_meeting_decision_receipts", entity, { meeting_id: String(entity.payload.meetingId ?? ""), work_item_id: entity.payload.workItemId ?? null, decision_digest: String(entity.payload.decisionDigest ?? ""), receipt_digest: String(entity.payload.receiptDigest ?? "") }); }
+  async saveProfessorAuditEvent(entity: PersistedEntity) { return this.save("professor_audit_events", entity, { project_id: entity.payload.projectId ?? null, actor_id: String(entity.payload.actorId ?? ""), action: String(entity.payload.action ?? ""), target: String(entity.payload.target ?? ""), before_revision: entity.payload.beforeRevision ?? null, after_revision: entity.payload.afterRevision ?? null, receipt_id: entity.payload.receiptId ?? null, digest: String(entity.payload.digest ?? "") }); }
+  async saveProfessorRunClaim(entity: PersistedEntity) { return this.save("professor_run_claims", entity, { run_id: String(entity.payload.runId ?? ""), generation: Number(entity.payload.generation ?? 1), lease_token: String(entity.payload.leaseToken ?? ""), worker_id: String(entity.payload.workerId ?? ""), lease_until: entity.payload.leaseUntil ?? null, terminal_receipt: entity.payload.terminalReceipt ?? null }); }
+  async saveSubscriptionDelivery(entity: PersistedEntity) { return this.save("development_subscription_deliveries", entity, { event_id: String(entity.payload.eventId ?? ""), claim_key: String(entity.payload.claimKey ?? ""), attempt: Number(entity.payload.attempt ?? 1), lease_until: entity.payload.leaseUntil ?? null }); }
+  async saveGitProviderSession(entity: PersistedEntity) { return this.save("git_provider_sessions", entity, { project_id: entity.payload.projectId ?? null, provider: String(entity.payload.provider ?? ""), remote: entity.payload.remote ?? null, state_hash: String(entity.payload.stateHash ?? ""), cookie_hash: entity.payload.cookieHash ?? null, verifier_ref: entity.payload.verifierRef ?? null, expires_at: entity.payload.expiresAt ?? null, callback_receipt: entity.payload.callbackReceipt ?? null }); }
+  async saveActionReceipt(entity: PersistedEntity) { return this.save("mao_action_receipts", entity, { project_id: entity.payload.projectId ?? null, run_id: String(entity.payload.runId ?? ""), step: String(entity.payload.step ?? ""), attempt: Number(entity.payload.attempt ?? 1), effect_state: String(entity.payload.effectState ?? "unknown"), output_digest: entity.payload.outputDigest ?? null, error_class: entity.payload.errorClass ?? null, reconcile_receipt: entity.payload.reconcileReceipt ?? null }); }
+  async savePerceptionStructure(entity: PersistedEntity) { return this.save("operator_perception_structures", entity, { project_id: entity.payload.projectId ?? null, machine_id: String(entity.payload.machineId ?? ""), source_generation: String(entity.payload.sourceGeneration ?? ""), schema_version: String(entity.payload.schemaVersion ?? ""), structure_revision_id: String(entity.payload.structureRevisionId ?? ""), structure_digest: String(entity.payload.structureDigest ?? ""), labels: JSON.stringify(entity.payload.labels ?? {}), capture_receipt: entity.payload.captureReceipt ?? null }); }
+  async saveScriptBinding(entity: PersistedEntity) { return this.save("operator_script_bindings", entity, { project_id: entity.payload.projectId ?? null, script_version_id: String(entity.payload.scriptVersionId ?? ""), entry: String(entity.payload.entry ?? ""), structure_revision_id: String(entity.payload.structureRevisionId ?? ""), compatibility_digest: String(entity.payload.compatibilityDigest ?? ""), verified_by: entity.payload.verifiedBy ?? null, verified_at: entity.payload.verifiedAt ?? null }); }
+  async saveHumanActionBlocker(entity: PersistedEntity) { return this.save("human_action_blockers", entity, { business_id: entity.payload.businessId ?? null, project_id: entity.payload.projectId ?? null, machine_id: entity.payload.machineId ?? null, run_id: entity.payload.runId ?? null, attempt: entity.payload.attempt ?? null, resource_kind: String(entity.payload.resourceKind ?? "resource_required"), message_digest: String(entity.payload.messageDigest ?? ""), state: String(entity.payload.state ?? "pending"), foreman_receipt: entity.payload.foremanReceipt ?? null, user_receipt: entity.payload.userReceipt ?? null }); }
+  async saveArchiveRebindTask(entity: PersistedEntity) { return this.save("professor_archive_rebind_tasks", entity, { project_id: entity.payload.projectId ?? null, archive_path: String(entity.payload.archivePath ?? ""), resource_kind: String(entity.payload.resourceKind ?? "credential"), state: String(entity.payload.state ?? "pending") }); }
 }
 
 function identifier(value: string): string {

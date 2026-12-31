@@ -4,7 +4,8 @@ import { AsyncBusinessStore } from "../src/async-db";
 import { AsyncProviderStateDatabase } from "../src/state-database";
 import { BunSqliteStateProvider } from "../src/storage-bun-sql";
 import { professorDevelopmentRepository } from "../src/professor-development-store";
-import { captureProfessorDevelopmentArchiveSync, restoreProfessorDevelopmentArchiveSync, captureProfessorDevelopmentArchive, restoreProfessorDevelopmentArchive } from "../src/professor-development-archive";
+import { captureProfessorDevelopmentArchiveSync, restoreProfessorDevelopmentArchiveSync, captureProfessorDevelopmentArchive, restoreProfessorDevelopmentArchive, PROFESSOR_DEVELOPMENT_ARCHIVE_LEGACY_SCHEMA } from "../src/professor-development-archive";
+import { canonicalBytes, digestBytes } from "../src/legacy/foundation";
 
 const entity = (id: string, payload: Record<string, unknown>, status = "active") => ({ id, status, payload });
 
@@ -20,6 +21,10 @@ describe("Professor development persistence", () => {
     await repo.saveProfessorRunEvent(entity("run-event-1", { runId: "run-1", eventType: "queued" }));
     await repo.saveProfessorMessage(entity("msg-1", { senderId: "prof-1", recipientId: "prof-2", body: "hello" }));
     await repo.saveProfessorSkill(entity("skill-1", { scope: "personal", ownerProfessorId: "prof-1", name: "testing" }));
+    await repo.saveProfessorSkillVersion(entity("skill-version-1", { skillId: "skill-1", version: "1", contentDigest: "sha256:test", provenance: { sourceDigest: "sha256:source" } }));
+    await repo.saveProfessorSkillTrash(entity("skill-trash-1", { skillId: "skill-1", actorId: "prof-1", restoreStatus: "draft" }));
+    await repo.saveProfessorSkillReview(entity("skill-review-1", { skillId: "skill-1", versionId: "skill-version-1", reviewerId: "prof-2", decision: "approved", receiptId: "receipt-1" }));
+    await repo.saveProfessorSkillDependency(entity("skill-dep-1", { skillId: "skill-1", dependency: "cursor-team-kit", status: "unverified" }));
     await repo.saveProfessorSkillBinding(entity("binding-1", { professorId: "prof-1", skillId: "skill-1" }));
     await repo.saveWorkItem(entity("wi-1", { projectId: "project-1", type: "epic", title: "Build" }, "suspend"));
     await repo.saveWorkItemEvent(entity("event-1", { workItemId: "wi-1", eventType: "created" }));
@@ -36,6 +41,10 @@ describe("Professor development persistence", () => {
     expect((await repo.list("development_work_items", "project_id=?", ["project-1"])).length).toBe(1);
     expect((await repo.get("mao_action_runs", "action-run-1"))?.status).toBe("queued");
     expect((await repo.list("professor_skill_bindings", "professor_id=?", ["prof-1"])).length).toBe(1);
+    expect((await repo.list("professor_skill_versions", "skill_id=?", ["skill-1"])).length).toBe(1);
+    expect((await repo.list("professor_skill_trash", "skill_id=?", ["skill-1"])).length).toBe(1);
+    expect((await repo.list("professor_skill_reviews", "skill_id=?", ["skill-1"])).length).toBe(1);
+    expect((await repo.list("professor_skill_dependencies", "skill_id=?", ["skill-1"])).length).toBe(1);
     expect((await repo.list("development_work_item_events", "work_item_id=?", ["wi-1"])).length).toBe(1);
     expect((await repo.list("expert_meeting_forks", "meeting_id=?", ["meeting-1"])).length).toBe(1);
   });
@@ -104,5 +113,30 @@ describe("Professor development persistence", () => {
     expect((await target.db.query<{ project_id: string }>("SELECT project_id FROM development_work_items WHERE id=?").get("async-wi-archive"))?.project_id).toBe("async-project-target");
     await sourceDb.close();
     await targetDb.close();
+  });
+
+  test("archive v2 captures operational proof tables and creates durable rebind tasks", async () => {
+    const source = new SqliteStore(":memory:", ":memory:");
+    await source.professorDevelopment.savePerceptionStructure(entity("perception-1", { projectId: "project-source", machineId: "machine-1", sourceGeneration: "g1", schemaVersion: "1", structureRevisionId: "r1", structureDigest: "sd", labels: { app: "video" }, captureReceipt: "receipt-1" }));
+    await source.professorDevelopment.saveHumanActionBlocker(entity("blocker-1", { projectId: "project-source", resourceKind: "payment", messageDigest: "md", state: "pending" }));
+    await source.professorDevelopment.saveGitProviderSession(entity("session-1", { projectId: "project-source", provider: "github", stateHash: "state", verifierRef: "vault://verifier" }));
+    const archive = captureProfessorDevelopmentArchiveSync(source.db, ["project-source"], "2026-12-31T00:00:00.000Z");
+    expect(archive?.schema).toBe("mao.professor-development/2");
+    expect(archive?.rows.some(row => row.table === "operator_perception_structures")).toBe(true);
+    expect(JSON.stringify(archive)).not.toContain("vault://verifier");
+    const target = new SqliteStore(":memory:", ":memory:");
+    const restored = restoreProfessorDevelopmentArchiveSync(target.db, archive, new Map([["project-source", "project-target"]]));
+    expect(restored.rebindTasks.length).toBeGreaterThan(0);
+    expect(target.db.query("SELECT COUNT(*) AS count FROM professor_archive_rebind_tasks").get() as { count: number }).toMatchObject({ count: restored.rebindTasks.length });
+  });
+
+  test("archive v1 remains importable and is upgraded during restore", () => {
+    const source = new SqliteStore(":memory:", ":memory:");
+    const rows = [{ table: "development_work_items", columns: { id: "legacy-wi", project_id: "legacy-project", parent_id: null, item_type: "task", status: "suspend", revision: 1, payload: "{}", created_at: "2026-12-31T00:00:00.000Z", updated_at: "2026-12-31T00:00:00.000Z" } }];
+    const base = { schema: PROFESSOR_DEVELOPMENT_ARCHIVE_LEGACY_SCHEMA, exportedAt: "2026-12-31T00:00:00.000Z", projectIds: ["legacy-project"], rows, requiredCredentialRebinds: [] };
+    const archive = { ...base, digest: digestBytes(canonicalBytes(base)) };
+    const restored = restoreProfessorDevelopmentArchiveSync(source.db, archive, new Map([["legacy-project", "new-project"]]));
+    expect(restored.restored).toBe(1);
+    expect((source.db.query<{ project_id: string }>("SELECT project_id FROM development_work_items WHERE id=?").get("legacy-wi"))?.project_id).toBe("new-project");
   });
 });

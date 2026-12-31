@@ -1,7 +1,8 @@
 import type { AsyncStateDatabase, StateDatabase } from "./state-database";
 import { canonicalBytes, digestBytes } from "./legacy/foundation";
 
-export const PROFESSOR_DEVELOPMENT_ARCHIVE_SCHEMA = "mao.professor-development/1" as const;
+export const PROFESSOR_DEVELOPMENT_ARCHIVE_SCHEMA = "mao.professor-development/2" as const;
+export const PROFESSOR_DEVELOPMENT_ARCHIVE_LEGACY_SCHEMA = "mao.professor-development/1" as const;
 
 type Json = Record<string, unknown>;
 type ArchiveRow = { table: string; columns: Record<string, unknown> };
@@ -16,9 +17,11 @@ export type ProfessorDevelopmentArchive = {
 
 const tables = [
   "professor_agents", "professor_groups", "professor_grants", "professor_prompt_revisions", "professor_runs", "professor_run_events", "professor_messages",
-  "professor_skills", "professor_skill_bindings", "development_work_items", "development_work_item_events", "professor_subscriptions",
-  "development_work_item_claims", "project_repositories", "project_repository_auth", "project_environments", "mao_action_definitions", "mao_action_runs", "mao_action_events", "expert_meetings", "expert_meeting_forks",
+  "professor_skills", "professor_skill_versions", "professor_skill_trash", "professor_skill_reviews", "professor_skill_dependencies", "professor_skill_bindings", "development_work_items", "development_work_item_events", "professor_subscriptions",
+  "development_work_item_claims", "project_repositories", "project_repository_auth", "project_environments", "mao_action_definitions", "mao_action_runs", "mao_action_events", "expert_meetings", "expert_meeting_forks", "expert_meeting_messages", "expert_meeting_decision_receipts",
   "operator_skill_versions", "operator_skill_heads", "operator_skill_attempts", "operator_skill_publications", "operator_skill_promotion_proofs",
+  "professor_audit_events", "professor_run_claims", "development_subscription_deliveries", "git_provider_sessions", "mao_action_receipts",
+  "operator_perception_structures", "operator_script_bindings", "human_action_blockers", "professor_archive_rebind_tasks",
 ] as const;
 const secretKey = /(secret|token|password|private[_-]?key|authorization|cookie|credential|vault)/i;
 
@@ -79,7 +82,7 @@ export async function captureProfessorDevelopmentArchive(
       const columns: Record<string, unknown> = {};
       for (const [key, value] of Object.entries(raw)) {
         if (key === "payload") columns[key] = JSON.stringify(sanitize(parsePayload(value), rebinds, `${safeTable}.${String(raw.id ?? "")}.payload`));
-        else if (secretKey.test(key)) { rebinds.add(`${safeTable}.${String(raw.id ?? "")}.${key}`); columns[key] = null; }
+        else if ((secretKey.test(key) && value !== null && value !== undefined && value !== "") || (typeof value === "string" && (value.startsWith("vault://") || value.startsWith("secret://")))) { rebinds.add(`${safeTable}.${String(raw.id ?? "")}.${key}`); columns[key] = null; }
         else columns[key] = value;
       }
       rows.push({ table, columns });
@@ -109,7 +112,7 @@ export function captureProfessorDevelopmentArchiveSync(
       const columns: Record<string, unknown> = {};
       for (const [key, value] of Object.entries(raw)) {
         if (key === "payload") columns[key] = JSON.stringify(sanitize(parsePayload(value), rebinds, `${safeTable}.${String(raw.id ?? "")}.payload`));
-        else if (secretKey.test(key)) { rebinds.add(`${safeTable}.${String(raw.id ?? "")}.${key}`); columns[key] = null; }
+        else if ((secretKey.test(key) && value !== null && value !== undefined && value !== "") || (typeof value === "string" && (value.startsWith("vault://") || value.startsWith("secret://")))) { rebinds.add(`${safeTable}.${String(raw.id ?? "")}.${key}`); columns[key] = null; }
         else columns[key] = value;
       }
       rows.push({ table, columns });
@@ -133,10 +136,10 @@ export async function restoreProfessorDevelopmentArchive(
   archive: unknown,
   projectIds: ReadonlyMap<string, string>,
   now: string,
-): Promise<{ restored: number; requiredCredentialRebinds: string[] }> {
-  if (!archive || typeof archive !== "object" || Array.isArray(archive)) return { restored: 0, requiredCredentialRebinds: [] };
+): Promise<{ restored: number; requiredCredentialRebinds: string[]; rebindTasks: Array<{ id: string; path: string; state: string }> }> {
+  if (!archive || typeof archive !== "object" || Array.isArray(archive)) return { restored: 0, requiredCredentialRebinds: [], rebindTasks: [] };
   const input = archive as Partial<ProfessorDevelopmentArchive>;
-  if (input.schema !== PROFESSOR_DEVELOPMENT_ARCHIVE_SCHEMA || !Array.isArray(input.rows)) throw new Error("invalid Professor development archive");
+  if ((input.schema !== PROFESSOR_DEVELOPMENT_ARCHIVE_SCHEMA && input.schema !== PROFESSOR_DEVELOPMENT_ARCHIVE_LEGACY_SCHEMA) || !Array.isArray(input.rows)) throw new Error("invalid Professor development archive");
   const expected = digestBytes(canonicalBytes({ schema: input.schema, exportedAt: input.exportedAt, projectIds: input.projectIds, rows: input.rows, requiredCredentialRebinds: input.requiredCredentialRebinds }));
   if (input.digest !== expected) throw new Error("Professor development archive digest mismatch");
   const allowed = new Set(tables);
@@ -168,7 +171,18 @@ export async function restoreProfessorDevelopmentArchive(
       // migration normally creates them, but restore remains best-effort per row.
     }
   }
-  return { restored, requiredCredentialRebinds: Array.isArray(input.requiredCredentialRebinds) ? input.requiredCredentialRebinds.filter(item => typeof item === "string") : [] };
+  const requiredCredentialRebinds = Array.isArray(input.requiredCredentialRebinds) ? input.requiredCredentialRebinds.filter(item => typeof item === "string") : [];
+  const rebindTasks: Array<{ id: string; path: string; state: string }> = [];
+  for (const path of requiredCredentialRebinds) {
+    const id = `rebind-${digestBytes(canonicalBytes({ path, projectIds: [...projectIds.entries()] })).slice(-24)}`;
+    const task = { id, path, state: "pending" } as const;
+    try {
+      await db.query("INSERT OR IGNORE INTO professor_archive_rebind_tasks(id,project_id,archive_path,resource_kind,state,payload,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?)")
+        .run(id, projectIds.get(input.projectIds?.[0] ?? "") ?? null, path, "credential", "pending", JSON.stringify({ schema: input.schema, path }), now, now);
+    } catch { /* additive migration may be absent on an old target */ }
+    rebindTasks.push(task);
+  }
+  return { restored, requiredCredentialRebinds, rebindTasks };
 }
 
 /** Synchronous counterpart used by the legacy SQLite portability path. */
@@ -176,10 +190,10 @@ export function restoreProfessorDevelopmentArchiveSync(
   db: StateDatabase,
   archive: unknown,
   projectIds: ReadonlyMap<string, string>,
-): { restored: number; requiredCredentialRebinds: string[] } {
-  if (!archive || typeof archive !== "object" || Array.isArray(archive)) return { restored: 0, requiredCredentialRebinds: [] };
+): { restored: number; requiredCredentialRebinds: string[]; rebindTasks: Array<{ id: string; path: string; state: string }> } {
+  if (!archive || typeof archive !== "object" || Array.isArray(archive)) return { restored: 0, requiredCredentialRebinds: [], rebindTasks: [] };
   const input = archive as Partial<ProfessorDevelopmentArchive>;
-  if (input.schema !== PROFESSOR_DEVELOPMENT_ARCHIVE_SCHEMA || !Array.isArray(input.rows)) throw new Error("invalid Professor development archive");
+  if ((input.schema !== PROFESSOR_DEVELOPMENT_ARCHIVE_SCHEMA && input.schema !== PROFESSOR_DEVELOPMENT_ARCHIVE_LEGACY_SCHEMA) || !Array.isArray(input.rows)) throw new Error("invalid Professor development archive");
   const expected = digestBytes(canonicalBytes({ schema: input.schema, exportedAt: input.exportedAt, projectIds: input.projectIds, rows: input.rows, requiredCredentialRebinds: input.requiredCredentialRebinds }));
   if (input.digest !== expected) throw new Error("Professor development archive digest mismatch");
   const allowed = new Set(tables);
@@ -205,5 +219,15 @@ export function restoreProfessorDevelopmentArchiveSync(
       // Optional Professor tables may not exist on an older installation.
     }
   }
-  return { restored, requiredCredentialRebinds: Array.isArray(input.requiredCredentialRebinds) ? input.requiredCredentialRebinds.filter(item => typeof item === "string") : [] };
+  const requiredCredentialRebinds = Array.isArray(input.requiredCredentialRebinds) ? input.requiredCredentialRebinds.filter(item => typeof item === "string") : [];
+  const rebindTasks: Array<{ id: string; path: string; state: string }> = [];
+  for (const path of requiredCredentialRebinds) {
+    const id = `rebind-${digestBytes(canonicalBytes({ path, projectIds: [...projectIds.entries()] })).slice(-24)}`;
+    try {
+      db.query("INSERT OR IGNORE INTO professor_archive_rebind_tasks(id,project_id,archive_path,resource_kind,state,payload,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?)")
+        .run(id, projectIds.get(input.projectIds?.[0] ?? "") ?? null, path, "credential", "pending", JSON.stringify({ schema: input.schema, path }), input.exportedAt, input.exportedAt);
+    } catch { /* additive migration may be absent on an old target */ }
+    rebindTasks.push({ id, path, state: "pending" });
+  }
+  return { restored, requiredCredentialRebinds, rebindTasks };
 }

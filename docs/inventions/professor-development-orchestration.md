@@ -1131,3 +1131,1090 @@ MAO 不能假定这些 Cursor 专用能力在生产环境一定存在。需要�
 - 跨主机、跨平台和真实外部 Machine 验收仍需单独取得证据
 
 因此，当前仓库已经具备 Operator script-primary 和有限异常覆盖的部分基线，但还没有完成 Professor 驱动的完整研发编排系统。
+
+## 19. 实现合同
+
+后续实现必须遵守以下合同。它们把本设计从概念描述变成可以分阶段交付的系统约束。
+
+### 19.1 一个领域服务，两套存储适配
+
+MAO 同时有同步 SQLite 路径和异步 SQL 路径。Professor、看板、仓库、环境、Action 和会议不能只实现其中一条路径。
+
+实现应采用以下结构。
+
+```text
+HTTP route
+→ shared domain service
+→ sync repository 或 async repository
+→ shared event and audit projection
+```
+
+同步和异步接口的 JSON 字段、状态机、权限判断、错误码和事件名称必须一致。差异只能存在于存储适配和执行调度方式。
+
+当前实现的主要接入点是 `backend/src/db.ts`、`backend/src/async-db.ts`、`backend/src/server.ts` 和 `backend/src/async-server.ts`。新的功能必须在两套存储中拥有相同的迁移、索引、回滚和重启行为。
+
+### 19.2 持久事实和运行时状态分开
+
+以下内容属于持久事实。
+
+- Professor 身份、组、作用域和启用状态
+- Prompt 版本和生效范围
+- Skill 版本、来源、digest、屏蔽和回收站状态
+- 项目工作项、标签、订阅和状态变更
+- 仓库绑定和 Git 授权状态
+- 环境、tag 映射和 Action 定义
+- 专家会议及状态 fork
+- script promotion proof、作者上下文和审计记录
+
+以下内容属于运行时状态。
+
+- 当前 Professor turn
+- 当前专家会议参与者进程
+- 当前 Action worker
+- 当前脚本尝试
+- 当前人工阻塞卡片
+- 当前 Git OAuth 浏览器流程
+
+运行时状态必须引用持久事实的 revision 或 digest。运行时重启后只允许恢复仍然匹配的 revision。
+
+### 19.3 所有写入都有稳定身份
+
+所有创建、修改、状态转换、授权、Action 执行、Git 外部调用和人工回答都必须携带以下身份。
+
+- `requestId`
+- `actorId`
+- `actorRole`
+- `scope`
+- `expectedRevision` 或 `expectedGeneration`
+- `idempotencyKey`
+
+写入使用现有的持久事件和回执模式。重复请求返回原回执，不能重新发起外部副作用。
+
+### 19.4 Snapshot 是唯一的 Agent 运行输入
+
+Professor turn、专家会议、Operator script promotion 和 MAO Action 都必须冻结输入快照。快照至少包含 prompt digest、skill digest、权限 digest、代码 revision、工作项 revision 和环境 revision。
+
+快照生成后，后续配置变更只影响新运行。已经开始的运行不能读取更新后的隐式配置。
+
+### 19.5 生产写入必须可证明地经过治理
+
+读生产状态和写生产状态必须使用不同的 capability。Professor 的默认 capability 只包含生产读取。
+
+任何生产写入都必须同时满足以下条件。
+
+- 生产 revision 已冻结
+- Action 验证回执存在
+- Foreman 治理或审批回执存在
+- Operator 领取了当前 revision
+- 当前执行代次和 Machine 绑定仍然匹配
+- 回滚目标已记录
+
+缺少其中任何一项时，API 返回明确的阻塞错误，并保留当前状态。
+
+## 20. 缺口登记
+
+下面的缺口以当前仓库为基线。目标模块名称是实现建议，不表示这些模块已经存在。
+
+| 编号 | 当前基线 | 缺口 | 目标交付 | 完成条件 |
+| --- | --- | --- | --- | --- |
+| G-01 | `server.ts` 和 `async-server.ts` 只有 `admin`、`foreman`、`operator`、`viewer` | 没有 Professor principal、作用域和常驻权限模板 | Professor 身份和 capability resolver | 两条 HTTP 路径都能校验 Professor 读写边界，生产写入被拒绝 |
+| G-02 | `harness_profiles` 主要服务 Foreman 和 Operator | 没有 Professor runtime、prompt snapshot 和 turn 恢复 | Professor runtime service | Professor 可启动、暂停、恢复和审计一个 turn |
+| G-03 | `a2a` 主要建模 Foreman 和 Operator | Professor 之间不能直接通信 | Professor mailbox 和 peer protocol | Professor 可直接通信，消息仍保留 scope、来源和回执 |
+| G-04 | `operator_skill_*` 只绑定 Operator unit | 没有平台、组、项目和个人 skill registry | Professor skill registry | skill 可导入、绑定、屏蔽、回收和恢复 |
+| G-05 | 当前 skill 只保留有限运行证据 | 没有外部来源 provenance、依赖和质量评价 | skill provenance and evaluation | 每个 skill 可追溯来源、版本、digest、使用和评价 |
+| G-06 | pstack 只存在于外部本地目录 | 没有 MAO 内的可版本化 pstack importer | pinned skill pack importer | 导入固定 pstack 版本，排除未打包依赖和 node_modules |
+| G-07 | `projects` 和 `project_sources` 只表示项目源码 | 没有 Epic 到 Sub-task 工作项 | development work item service | 工作项层级、标签、状态、来源和审计可查询 |
+| G-08 | 没有 Professor 订阅规则 | todo 工作项不能按组或个体分发 | subscription matcher and claims | 事件命中一次，领取有租约，重复事件不重复派发 |
+| G-09 | 没有专家会议实体 | 没有提出者状态 fork 和审核决议 | expert meeting service | 会议输入不可变，决议可审计，会议产物可回链 |
+| G-10 | `project_sources` 可以保存多个源码来源，但没有仓库用途和环境绑定 | 多仓库配置没有专用模型 | project repository service | 主仓库、辅助仓库、用途、分支和环境映射可查询 |
+| G-11 | `git-identities.ts` 已有 token 身份，`git-authorization.ts` 已有部分 OAuth 和 GitHub App 逻辑 | 没有项目级 GitHub OAuth2 默认流程和仓库创建授权 | provider connection service | OAuth2 和 token 都能验证、刷新、撤销和生成回执 |
+| G-12 | 没有 development、test、production 环境实体 | tag 映射和回滚目标没有统一模型 | project environment service | 环境可声明、验证、晋升、阻塞和回滚 |
+| G-13 | 现有 Action、Machine 和生产回执分散在多个模块 | 没有 MAO 内置项目 Action 定义和执行记录 | MAO Action service | Action 不依赖外部 GitHub Actions，输入和输出可复现 |
+| G-14 | 前端有 compose 和 Operator 页面，没有开发页面 | 看板、仓库、环境、Professor 和 Action 无统一入口 | DevelopmentPage | `/development` 页面展示项目研发全貌并保持权限投影 |
+| G-15 | `operator-perception.ts`、`perception-runtime.ts` 和桌面感知已存在 | 没有脚本对结构化感知的版本依赖 | perception binding service | script 绑定结构 revision，结构漂移进入维护路径 |
+| G-16 | `exceptionCoverage.agent` 仍是自由字符串 | proof 不能证明真实编写者 | host author context | 晋升 proof 绑定真实作者上下文，伪造作者被拒绝 |
+| G-17 | 当前 coverage proof 只证明异常枚举和安全动作 | 不能证明异常分类正确和输出满足后置条件 | semantic promotion gate | 输出后置条件、分类证据和 handler digest 都有验证记录 |
+| G-18 | 现有 business events、action receipts 和 human cards 可复用 | 新领域对象没有统一事件、指标和审计投影 | development observability | 每个状态转换都有事件、回执、指标和可追溯来源 |
+| G-19 | `spec/system/operator.md` 已描述 Operator 基线 | 没有 Professor、看板、环境和 Action 规格 | component specifications and acceptance map | 新组件登记到规格目录，验收文件登记到测试映射 |
+| G-20 | 现有数据必须继续支持旧 Operator 和旧 project source | 新迁移可能破坏旧快照和导出 | additive migration and compatibility layer | 旧数据库可启动，旧脚本可运行，导出和恢复保留旧语义 |
+
+## 21. 目标数据模型
+
+以下字段是实现所需的最小形状。字段名可以在编码时调整，但语义不能缩减。
+
+### 21.1 Professor 身份和权限
+
+```ts
+type ProfessorAgent = {
+  id: string
+  name: string
+  kind: "developer" | "researcher" | "architect" | "specialist" | "custom"
+  status: "active" | "paused" | "disabled" | "retired"
+  scope: "platform" | "organization" | "project"
+  projectId?: string
+  groupIds: string[]
+  defaultPromptRevision: string
+  defaultSkillPackRevision: string
+  effort: string
+  subagentsEnabled: boolean
+  permissionTemplate: string
+  createdBy: string
+  createdAt: string
+  updatedAt: string
+}
+
+type ProfessorGrant = {
+  professorId: string
+  businessSystemIds: string[] | "*"
+  projectIds: string[] | "*"
+  capabilities: string[]
+  productionRead: boolean
+  productionWrite: false
+  externalGit: "bound-only" | "foreman-approved"
+  revision: string
+  grantedBy: string
+  expiresAt?: string
+}
+```
+
+`productionWrite` 必须是类型和运行时都不可变的 false。生产写入使用 Foreman 和 Operator 的独立 capability，不能依靠 Professor grant 中的字符串判断。
+
+### 21.2 Prompt 和运行快照
+
+```ts
+type PromptLayer = {
+  id: string
+  scope: "global" | "group" | "professor" | "project" | "repository" | "work-item"
+  scopeId?: string
+  body: string
+  digest: string
+  revision: number
+  enabled: boolean
+  updatedBy: string
+  updatedAt: string
+}
+
+type ProfessorRunSnapshot = {
+  professorId: string
+  taskId?: string
+  promptDigest: string
+  skillDigests: string[]
+  permissionDigest: string
+  effort: string
+  codeRevisions: Record<string, string>
+  workItemRevision?: string
+  environmentRevision?: string
+  createdAt: string
+}
+```
+
+分层合并顺序固定为全局、组、个体、项目、仓库、工作项和任务上下文。每次合并都生成 digest，运行时只读取 digest 对应的内容。
+
+### 21.3 Professor skill
+
+```ts
+type ProfessorSkill = {
+  id: string
+  name: string
+  scope: "platform" | "group" | "project" | "personal"
+  ownerProfessorId?: string
+  ownerGroupId?: string
+  projectId?: string
+  sourceKind: "pstack" | "web" | "professor" | "meeting" | "project" | "research"
+  sourceRef?: string
+  version: string
+  contentDigest: string
+  status: "draft" | "trial" | "active" | "blocked" | "trash" | "retired"
+  createdBy: string
+  createdAt: string
+  updatedAt: string
+}
+
+type ProfessorSkillBinding = {
+  professorId: string
+  skillId: string
+  enabled: boolean
+  hiddenByProfessor: boolean
+  pinnedVersion: string
+  reason?: string
+  updatedAt: string
+}
+```
+
+平台和组级 skill 的源不可由个人删除。个人屏蔽使用 binding 记录，不改变 skill 源状态。
+
+### 21.4 工作项和订阅
+
+```ts
+type DevelopmentWorkItem = {
+  id: string
+  projectId: string
+  parentId?: string
+  type: "epic" | "feature" | "user_story" | "task" | "sub_task"
+  title: string
+  description: string
+  status: "suspend" | "todo" | "in_progress" | "review" | "done" | "failed" | "cancelled"
+  labels: string[]
+  priority: number
+  repositoryIds: string[]
+  assigneeProfessorId?: string
+  assigneeGroupId?: string
+  revision: number
+  createdBy: string
+  createdAt: string
+  updatedAt: string
+}
+
+type ProfessorSubscription = {
+  id: string
+  professorId?: string
+  groupId?: string
+  projectId?: string
+  type?: DevelopmentWorkItem["type"]
+  statuses?: DevelopmentWorkItem["status"][]
+  labels?: string[]
+  repositoryIds?: string[]
+  eventTypes?: string[]
+  enabled: boolean
+  priority: number
+  revision: number
+}
+```
+
+父子关系必须形成有向无环图。一个工作项只能有一个层级父项。额外的关联使用单独的 `relates_to` 或 `derived_from` 边，不能复用父项字段。
+
+### 21.5 仓库、环境和 Action
+
+```ts
+type ProjectRepository = {
+  id: string
+  projectId: string
+  provider: "github" | "gitlab"
+  host: string
+  owner: string
+  name: string
+  remoteUrl: string
+  purpose: "main" | "frontend" | "backend" | "infrastructure" | "docs" | "other"
+  defaultBranch: string
+  currentRevision?: string
+  private: boolean
+  identityId?: string
+  writeAllowed: boolean
+  verifiedAt?: string
+  verificationStatus: "unverified" | "verified" | "failed" | "reauthorize"
+}
+
+type ProjectEnvironment = {
+  id: string
+  projectId: string
+  kind: "development" | "test" | "production"
+  enabled: boolean
+  tagName: string
+  repositoryIds: string[]
+  currentRevision?: string
+  previousRevision?: string
+  status: "declared" | "building" | "ready" | "blocked" | "promoted" | "rolled_back"
+  configDigest?: string
+  dataPolicy: "read-only" | "action-managed"
+}
+
+type MaoActionDefinition = {
+  id: string
+  projectId: string
+  name: string
+  revision: string
+  environment: "development" | "test" | "production"
+  steps: ActionStep[]
+  inputSchema: JsonSchema
+  outputSchema: JsonSchema
+  rollbackActionId?: string
+  enabled: boolean
+}
+
+type ActionRun = {
+  id: string
+  definitionId: string
+  definitionRevision: string
+  projectId: string
+  environment: string
+  repositoryRevisions: Record<string, string>
+  status: "queued" | "running" | "succeeded" | "failed" | "unknown" | "cancelled"
+  inputDigest: string
+  outputDigest?: string
+  receiptId?: string
+  error?: string
+  rollbackTarget?: string
+}
+```
+
+Action steps使用 argv 数组、声明的工作目录、受管环境变量和受管 Machine capability。Action 不接受任意 shell 字符串，不使用 `shell=True`，不从项目输入直接拼接命令。
+
+### 21.6 专家会议和状态 fork
+
+```ts
+type ExpertMeeting = {
+  id: string
+  projectId?: string
+  workItemId?: string
+  topic: string
+  status: "draft" | "active" | "deliberating" | "decision_pending" | "approved" | "rejected" | "archived"
+  proposerProfessorId: string
+  proposerForkId: string
+  budget: Record<string, number>
+  decision?: Record<string, unknown>
+  createdAt: string
+  updatedAt: string
+}
+
+type ProfessorStateFork = {
+  id: string
+  professorId: string
+  taskId?: string
+  promptDigest: string
+  skillDigests: string[]
+  blockedSkillIds: string[]
+  memoryDigest?: string
+  effort: string
+  permissionDigest: string
+  repositoryRevisions: Record<string, string>
+  artifactRefs: string[]
+  immutableDigest: string
+  createdAt: string
+}
+```
+
+会议开始后，fork 只能读。会议参与者如果需要新的信息，必须生成新的会议消息或会议证据，不能悄悄改变 fork。
+
+### 21.7 感知结构和脚本绑定
+
+```ts
+type PerceptionStructureRevision = {
+  id: string
+  machineId: string
+  sourceGeneration: string
+  schemaVersion: string
+  structureDigest: string
+  labels: string[]
+  createdAt: string
+}
+
+type ScriptPerceptionBinding = {
+  scriptVersionId: string
+  entry: string
+  structureRevisionId: string
+  requiredLabels: string[]
+  compatibilityDigest: string
+  verifiedBy: string
+  verifiedAt: string
+}
+```
+
+脚本只能读取与当前 Machine generation 和 structure digest 匹配的结构。结构失配进入 `schema_drift` 维护路径，不能自动降级为视觉点击。
+
+## 22. 权限矩阵
+
+| 能力 | Foreman | Professor | Operator | 用户 | Viewer |
+| --- | --- | --- | --- | --- | --- |
+| 读取平台数据 | 全部 | 默认大部分，按 grant 限定 | 任务范围 | 用户范围 | 授权范围 |
+| 读取生产状态 | 是 | 是 | 当前运行需要的范围 | 通过 Foreman 或页面 | 只读范围 |
+| 写项目代码 | 可治理 | 已绑定仓库可写 | 仅脚本试用或执行目录 | 通过页面或 Foreman | 否 |
+| 写开发环境 | 是 | 是 | 运行时需要的范围 | 通过页面 | 否 |
+| 写测试环境 | 是 | 是 | 受 Action 约束 | 通过页面 | 否 |
+| 写生产配置 | 治理或审批 | 否 | 仅已审批 Action | 通过明确用户流程 | 否 |
+| 写生产数据 | 治理或审批 | 否 | 仅已审批 Machine | 通过明确用户流程 | 否 |
+| 访问新外部 Git | 可许可 | 需 Foreman grant | 绑定范围 | 通过 OAuth 或 token | 否 |
+| 创建私有仓库 | 可授权 | 需已授权 provider | 否 | 可通过页面 | 否 |
+| 修改 Professor prompt | 是 | 只改自己允许的层 | 否 | 是 | 否 |
+| 修改共享 skill | 是 | 组或个人范围 | 仅 Operator 私有 skill | 可治理 | 否 |
+| 屏蔽自己的 skill | 是 | 是 | 私有 Operator skill | 可治理 | 否 |
+| 创建专家会议 | 是 | 是 | 否 | 可请求 | 否 |
+| 直接联系 Professor | 是 | 是 | 否 | 通过 Foreman | 否 |
+| 修改 `suspend → todo` | 是 | 通过会议决议 | 否 | 是，记录手动覆盖 | 否 |
+| 调整 effort | 是 | 是 | 按运行配置 | 可配置默认值 | 否 |
+
+新增 `professor` principal 时必须同时保留现有 `admin`、`foreman`、`operator` 和 `viewer` 的行为。不能把 `professor` 直接映射成 `admin`。
+
+## 23. 关键状态机
+
+### 23.1 Professor
+
+```text
+provisioned → active → paused → active
+active → disabled → active
+disabled → retired
+```
+
+`provisioned` 创建时即获得默认 grant，不需要额外初始化授权。`disabled` 只停止新任务，已经开始的运行根据当前安全点完成或进入暂停。
+
+### 23.2 Skill
+
+```text
+draft → trial → active → blocked
+active → trash → restored → active
+active → retired
+```
+
+个人屏蔽不改变共享 skill 的状态，只生成当前 Professor 的 disabled binding。个人删除进入 trash。共享 skill 的 trash 需要 Foreman 或治理权限。
+
+### 23.3 工作项
+
+```text
+suspend → todo → in_progress → review → done
+              ↓           ↓          ↓
+            failed      failed    failed
+
+任何非终态 → cancelled
+```
+
+`suspend → todo` 只能由专家会议通过或用户手动覆盖。Professor 不能用自己的生成权限直接完成这次转换。
+
+### 23.4 专家会议
+
+```text
+draft → active → deliberating → decision_pending
+decision_pending → approved
+decision_pending → rejected
+approved → archived
+rejected → archived
+```
+
+只有 `approved` 会议才能把关联产物从 `suspend` 推进到 `todo`。用户手动覆盖会生成一条独立的 `manual_override` 事件。
+
+### 23.5 环境和 Action
+
+```text
+declared → building → ready → promoted
+building → blocked
+ready → blocked
+promoted → rolled_back → ready
+running → succeeded
+running → failed
+running → unknown → reconciled
+```
+
+`unknown` 不能自动重试。它必须先读取 Machine 回执、Git 状态或外部 provider 状态，生成 reconcile 结果后才能决定恢复、回滚或交给 Foreman。
+
+### 23.6 脚本晋升
+
+```text
+draft → trial → verified → promoted
+trial → failed → maintenance
+promoted → blocked → maintenance
+maintenance → repaired → trial
+```
+
+脚本晋升需要同时满足业务收货、异常覆盖、作者上下文、输出后置条件、感知结构兼容和 immutable bundle digest。
+
+## 24. API 计划
+
+同步 API 使用 `/api/v1`，异步 API 使用 `/api/async`。两者使用相同的资源路径和 JSON 形状。
+
+### 24.1 Professor
+
+```text
+GET    /professors
+POST   /professors
+GET    /professors/:id
+PATCH  /professors/:id
+POST   /professors/:id/enable
+POST   /professors/:id/disable
+POST   /professors/:id/effort
+GET    /professor-groups
+POST   /professor-groups
+PATCH  /professor-groups/:id
+GET    /professors/:id/prompts
+PUT    /professors/:id/prompts/:layer
+GET    /professors/:id/subscriptions
+PUT    /professors/:id/subscriptions
+POST   /professors/:id/messages
+GET    /professors/:id/runs
+GET    /professor-runs/:id
+POST   /professor-runs/:id/pause
+POST   /professor-runs/:id/resume
+```
+
+`POST /professors/:id/effort` 只修改未来 turn 或当前 turn 的可恢复边界。正在执行的 Harness 不能被无证据地强制替换。
+
+### 24.2 Skill
+
+```text
+GET    /professor-skills
+POST   /professor-skills/import
+POST   /professor-skills/:id/trial
+POST   /professor-skills/:id/activate
+POST   /professor-skills/:id/hide
+POST   /professor-skills/:id/trash
+POST   /professor-skills/:id/restore
+GET    /professors/:id/skills
+PUT    /professors/:id/skills/:skillId
+GET    /professor-skills/:id/versions
+GET    /professor-skills/:id/usage
+```
+
+外部 skill 导入必须先保存来源和 digest，再进行内容验证。导入接口不直接执行 skill。
+
+### 24.3 看板和工作项
+
+```text
+GET    /development/projects/:projectId
+GET    /development/projects/:projectId/work-items
+POST   /development/projects/:projectId/work-items
+GET    /development/work-items/:id
+PATCH  /development/work-items/:id
+POST   /development/work-items/:id/claim
+POST   /development/work-items/:id/status
+GET    /development/work-items/:id/events
+GET    /development/projects/:projectId/subscriptions
+PUT    /development/projects/:projectId/subscriptions
+POST   /development/work-items/:id/manual-todo
+```
+
+`POST /development/work-items/:id/status` 必须检查状态转换表和 `expectedRevision`。`manual-todo` 单独记录用户或 Foreman 的覆盖理由。
+
+### 24.4 专家会议
+
+```text
+POST   /expert-meetings
+GET    /expert-meetings/:id
+POST   /expert-meetings/:id/participants
+POST   /expert-meetings/:id/messages
+GET    /expert-meetings/:id/forks
+POST   /expert-meetings/:id/decision
+POST   /expert-meetings/:id/approve
+POST   /expert-meetings/:id/reject
+```
+
+创建会议时必须在同一个事务中保存提出者 fork。没有 fork digest 的会议不能进入 `active`。
+
+### 24.5 仓库和 Git
+
+```text
+GET    /development/projects/:projectId/repositories
+POST   /development/projects/:projectId/repositories
+PATCH  /development/repositories/:id
+POST   /development/repositories/:id/verify
+POST   /development/repositories/:id/oauth/start
+GET    /git/oauth/:id/callback
+POST   /development/repositories/:id/token
+POST   /development/repositories/:id/create-remote
+POST   /development/repositories/:id/request-external-access
+```
+
+`create-remote` 默认提交 `private=true`。新的 provider API 写入必须有 Foreman grant、稳定 request ID 和 provider 回执。
+
+### 24.6 环境和 Action
+
+```text
+GET    /development/projects/:projectId/environments
+PUT    /development/projects/:projectId/environments/:kind
+POST   /development/environments/:id/verify
+POST   /development/environments/:id/promote
+POST   /development/environments/:id/rollback
+GET    /development/projects/:projectId/actions
+POST   /development/projects/:projectId/actions
+PATCH  /development/actions/:id
+POST   /development/actions/:id/run
+GET    /development/action-runs/:id
+POST   /development/action-runs/:id/reconcile
+```
+
+Professor 只能调用 development 和 test 的 Action。production Action 的创建可以由 Professor 提案，但执行必须经过 Foreman 治理和 Operator 绑定。
+
+## 25. 分阶段实现计划
+
+每一阶段都要单独提交、单独验证和保留回滚点。阶段之间的依赖如下。
+
+```text
+P0 契约和迁移
+├── P1 身份和权限
+│   ├── P2 Professor runtime
+│   ├── P3 Skill registry
+│   └── P7 专家会议
+├── P4 工作项和订阅
+├── P5 仓库和 Git OAuth
+└── P6 环境和 MAO Action
+        └── P8 MCU 与脚本晋升整合
+
+P1 + P2 + P3 + P4 + P5 + P6
+→ P9 开发页面
+→ P10 端到端验收和逐步启用
+```
+
+### P0 契约、迁移和共享基础
+
+目标是先建立两套存储的共同基础，不改变现有 Foreman 和 Operator 行为。
+
+实现任务如下。
+
+1. 增加共享类型和错误码。
+2. 为 sync 和 async 数据库增加同名的 additive migration。
+3. 增加 revision、digest、actor、scope 和 requestId 的公共校验器。
+4. 增加开发领域事件的写入和分页读取。
+5. 增加所有新表的业务系统、项目、状态和时间索引。
+6. 增加迁移回滚检查和旧数据库启动测试。
+
+建议的新增存储表如下。
+
+- `professor_agents`
+- `professor_groups`
+- `professor_group_members`
+- `professor_grants`
+- `professor_prompt_revisions`
+- `professor_subscriptions`
+- `professor_runs`
+- `professor_messages`
+- `professor_skills`
+- `professor_skill_versions`
+- `professor_skill_bindings`
+- `professor_skill_events`
+- `development_work_items`
+- `development_work_item_events`
+- `project_repositories`
+- `project_environments`
+- `mao_action_definitions`
+- `mao_action_runs`
+- `expert_meetings`
+- `expert_meeting_forks`
+
+验收重点如下。
+
+- 旧数据库可以重复初始化
+- sync 和 async 表结构、索引和唯一约束等价
+- 迁移失败不会切换当前 provider
+- 新事件不会泄露 secret、宿主路径或 token
+
+### P1 身份、权限和 A2A
+
+目标是让 Professor 成为受控的第三类 Agent，同时保持默认高权限和生产只读。
+
+实现任务如下。
+
+1. 将 `AuthRole` 扩展为 `professor`，保留旧 token 解释方式。
+2. 增加 `ProfessorGrant` 解析器和 capability registry。
+3. 在 `server.ts` 和 `async-server.ts` 共用生产读写分离判断。
+4. 将 Professor 的默认 grant 设为平台或组织范围的读平台、读生产、写研发。
+5. 把生产配置和生产数据写入 capability 从 Professor principal 中排除。
+6. 扩展 A2A actor、review 和 mailbox 协议，允许 Professor 对 Professor 直接通信。
+7. 记录 grant revision、permission digest 和撤销事件。
+8. 在所有异步恢复点重新读取 grant，拒绝旧权限恢复新运行。
+
+验收重点如下。
+
+- Professor 不需要初始化时再次申请基础权限
+- Professor 可以读取其范围内的生产状态
+- Professor 写生产配置和数据得到 403 或结构化 capability denial
+- Professor A2A 消息不能跨项目越权
+- grant 撤销会阻止新写入并唤醒等待中的运行
+- admin、Foreman、Operator 和 viewer 既有测试保持通过
+
+### P2 Professor Runtime
+
+目标是实现常驻 Professor、分层 prompt、effort、自主 subagent 和可恢复 turn。
+
+实现任务如下。
+
+1. 创建 Professor runtime service，输入是 task、snapshot 和 selected harness profile。
+2. 复用现有 Harness 适配器，但将 `professor` 作为独立 owner 和 session namespace。
+3. 先解析 prompt layers，再固定 prompt digest。
+4. 读取 skill bindings，排除当前 Professor 屏蔽的 skill。
+5. 生成 `ProfessorRunSnapshot`，再启动 Harness。
+6. 记录 turn、subagent、工具调用、产物和费用。
+7. 允许 Professor 在安全边界内修改未来 turn 的 effort。
+8. 允许 Professor 直接向其他 Professor mailbox 发消息。
+9. 将暂停、恢复、超时、取消和宿主重启纳入 durable recovery。
+10. 将项目工作项作为任务上下文传入，不把看板状态只放进 prompt。
+
+验收重点如下。
+
+- 同一 snapshot 恢复后 prompt、skill 和权限 digest 不变
+- prompt 修改只影响后续 turn
+- Professor 可以自主调用 subagent，subagent 继承受限 snapshot
+- 一个 Professor 不能读取另一个项目的私有 fork
+- Professor turn 失败不会把工作项错误标记为 done
+- 重启后不重复执行已经有 terminal receipt 的动作
+
+### P3 Skill Registry 和 pstack 导入
+
+目标是把 pstack 和其他 skill 变成 MAO 可审计、可屏蔽、可恢复的长期能力。
+
+实现任务如下。
+
+1. 写 pstack manifest importer，输入是固定目录和版本 digest。
+2. 只导入 `.cursor-plugin/plugin.json`、`plugin.json`、agents、skills、docs 和 automations 中的声明文件。
+3. 排除 pstack 的 `node_modules`、生成产物和未声明依赖。
+4. 记录 MIT license、来源路径、版本 `0.15.51` 和每个文件 digest。
+5. 将 22 个 playbook、24 个原则和相关 agents 导入平台级 skill pack。
+6. 对引用 `deslop`、`control-ui`、`control-cli` 或 Cursor 内置能力的 skill 标为 external dependency，不允许假装已满足。
+7. 实现 Professor 私有 skill、组 skill、项目 skill 和平台 skill 的绑定优先级。
+8. 实现个人 hide、trash、restore 和共享源治理。
+9. 记录每次使用、成功、失败、屏蔽和恢复证据。
+10. 为 skill trial 增加真实验证和盲测入口。
+
+验收重点如下。
+
+- Professor 可以使用 pstack 默认 skill pack
+- 个人屏蔽不影响其他 Professor
+- 删除个人 skill 进入 trash，恢复后版本和依赖仍然存在
+- 外部引用和 license 都可查询
+- skill 版本固定后不会被后台更新悄悄替换
+
+### P4 工作项、订阅和研发流转
+
+目标是建立 Jira 风格的持久研发流程。
+
+实现任务如下。
+
+1. 增加 Epic、Feature、User Story、Task 和 Sub-task 的类型检查。
+2. 增加单父项和无环校验。
+3. 增加标签、优先级、仓库绑定和产物来源关系。
+4. 增加 group 或 individual subscription matcher。
+5. 工作项进入 `todo` 时创建可领取 assignment。
+6. assignment 使用 claim lease，重复事件不重复派发。
+7. Professor 生成的下一阶段工作项默认是 `suspend`。
+8. 专家会议批准后才允许 `suspend → todo`。
+9. 用户手动 `todo` 生成 `manual_override` 事件。
+10. Developer Professor 完成代码后进入 `review`，验证 Professor 通过后才能进入 `done`。
+11. Commit、push、Action、review 和发布候选都作为工作项产物关联。
+
+验收重点如下。
+
+- 架构组可以订阅 `标签=架构、类型=Epic、状态=todo`
+- 前端组和后端组可以按标签领取 Task
+- 一个工作项不会被同一订阅重复领取
+- Professor 不能自行把自己的 `suspend` 产物改成 `todo`
+- 用户覆盖有明确操作者、时间、理由和前后 revision
+
+### P5 多仓库和 Git 授权
+
+目标是把现有 `project_sources` 和 Git 身份提升为项目仓库配置。
+
+实现任务如下。
+
+1. 从 `project_sources` 兼容读取 repo URL，新增 `project_repositories` 作为权威仓库记录。
+2. 一个项目允许一个 main repository 和多个 auxiliary repository。
+3. 记录用途、provider、owner、分支、当前 revision、环境映射和写权限。
+4. 将现有 Git identity 与 project repository 建立显式 binding。
+5. 增加 GitHub OAuth2 PKCE 流程，默认 scope 只申请项目所需权限。
+6. 保留 token 登录，并在保存后执行 remote、account、权限和可写性验证。
+7. 复用 GitLab self-hosted host 配置和 empty account 的 `oauth2` Basic 兼容语义。
+8. 增加 provider create repository API，默认 private。
+9. 新外部仓库先创建 Foreman access request，获得 grant 后才能 fetch、push 或 create。
+10. 所有 OAuth、token、fetch、push 和 create 结果写入 redacted receipt。
+
+验收重点如下。
+
+- OAuth 回调 state、PKCE verifier、cookie 和 expiry 都被校验
+- token 不出现在 SQL、事件、页面或错误日志
+- 绑定仓库可以被 Professor 使用，不重复申请 Foreman 许可
+- 新外部仓库没有 grant 时读取和写入都被拒绝
+- 创建仓库的默认 visibility 是 private
+- OAuth 和 token 连接失败都会进入 `reauthorize`，不会伪装成未验证成功
+
+### P6 环境和 MAO Action
+
+目标是实现不依赖外部 GitHub Actions 的项目环境和晋升链。
+
+实现任务如下。
+
+1. 增加 development、test、production 环境记录。
+2. 默认写入 `mao/dev`、`mao/test`、`mao/prod`，但允许项目自定义 tag。
+3. 绑定环境到仓库、revision、配置 digest 和 Action definition。
+4. 以 argv、环境变量白名单和 Machine capability 描述 Action step。
+5. Action run 冻结 action revision、repository revisions 和 input digest。
+6. 记录 stdout、stderr、artifact、verification 和 receipt digest。
+7. development Action 由 Professor 可直接运行。
+8. test Action 由 Professor 可直接运行，项目可以禁用 test 环境。
+9. production candidate 需要 Foreman governance，再由 Operator 执行。
+10. 生产配置和生产数据写入只通过受管 Action capability。
+11. 保存 previous revision 作为 rollback target。
+12. Action unknown 必须进入 reconcile，不得盲目重试。
+
+验收重点如下。
+
+- 无 test 环境的项目仍然可以从 development 生成 production candidate
+- 自定义 tag 映射不会改变逻辑环境身份
+- 同一个 Action revision 和 input digest 可重放到同样的结果
+- Action 失败不会替换当前 ready revision
+- production Action 没有 Foreman receipt 时不能执行
+- rollback 使用记录中的 previous revision，而不是当前分支头部
+
+### P7 专家会议和状态 fork
+
+目标是让 Professor 可以直接组建可审计的专家组。
+
+实现任务如下。
+
+1. 创建会议时事务性写入议题、提出者、提出者 fork 和参与者列表。
+2. 每个参与者都保存自己的 prompt、skill、permission、effort 和代码 fork digest。
+3. 会议消息只能引用 fork 和新增证据，不能改变 fork。
+4. 支持架构、研究、开发、测试、安全、形式化验证和发布角色。
+5. 允许会议成员直接通信，消息仍保留发送者和接收者。
+6. 会议决议必须列出支持证据、反对意见、条件和后续工作项。
+7. 只有通过会议才能把生成产物从 `suspend` 推进到 `todo`。
+8. 会议结束后保存参与者快照和产物 lineage。
+
+验收重点如下。
+
+- 提出者后续修改 skill 不改变已开始会议
+- 会议记录能重建每个参与者当时的 prompt、effort 和权限
+- 会议不能直接写生产配置或数据
+- 会议批准的工作项状态转换只有一次 terminal winner
+- 会议 reject 不会丢失提出者产物和反对意见
+
+### P8 MCU、感知结构和脚本晋升
+
+目标是让脚本控制 Machine 的路径真正依赖结构化感知和形式化晋升门槛。
+
+实现任务如下。
+
+1. 从 MCU host 接收结构 revision、source generation 和 structure digest。
+2. 记录脚本 entry 对结构 revision 和 required labels 的依赖。
+3. 让 script-only Machine capability 只在 script turn 暴露。
+4. 普通 Agent turn 继续使用原有感知和受管 MCP 路径。
+5. 试运行时同时记录结构证据、脚本输入、脚本输出和业务回执。
+6. 晋升时校验 immutable bundle、entry digest、structure compatibility、business output contract 和 exception coverage。
+7. host 注入 `authorContext`，并把它纳入 proof digest。
+8. 为每个 exception handler 记录 handler map digest 和测试证据 digest。
+9. 增加输出后置条件，防止 `completed` 结果带着错误诊断进入成功状态。
+10. schema drift、unknown effect 和 resource required 都进入明确维护或 Foreman handoff。
+11. 旧 inline source 继续兼容，但不自动获得 managed promotion。
+
+验收重点如下。
+
+- 感知结构 revision 变化会阻止旧脚本继续写入
+- script-only capability 不出现在普通 Agent turn
+- 所有八类异常都有安全动作和负责 Agent
+- `authorContext` 不匹配时晋升被拒绝
+- 未确认的 Machine effect 不会自动 retry
+- 业务输出后置条件失败时脚本不能报告成功
+- Agent 只在后台维护脚本，不重新接管正常业务输入输出
+
+### P9 开发页面
+
+目标是在前端编排下增加统一开发页面，同时保持现有 compose 和 Operator 页面。
+
+实现任务如下。
+
+1. 在 `frontend/src/App.tsx` 的 Page union 和导航中增加 `development`。
+2. 新建 DevelopmentPage 和拆分的项目、看板、Professor、仓库、环境、Action、会议组件。
+3. 通过 API 读取分页的工作项、事件、仓库、环境和 Action run。
+4. 页面只显示当前 principal 有权看到的投影。
+5. 提供工作项拖动或状态按钮，但状态变更必须提交 expected revision。
+6. 展示仓库 provider、用途、授权状态、最近验证和环境映射。
+7. 展示 Professor 订阅、当前工作、skill 状态和会议链接。
+8. 展示 Action log、测试、形式化验证、commit、push、review、merge、发布和回滚目标。
+9. 对 payment、login、captcha、reauthorize 和 unknown effect 使用现有人类动作卡和本地化状态。
+10. 保持桌面和普通浏览器共享的 tab、地址栏和 viewport 结构不变。
+
+验收重点如下。
+
+- 页面在没有 Professor 数据时显示明确的空状态
+- 生产数据只读控件没有写入入口
+- 用户手动 `todo` 覆盖能显示审计来源
+- Git OAuth 和 token 错误不会显示 secret
+- 页面刷新和 SSE 重连不会重复提交状态变更
+- 移动端可以从工作项详情返回列表，桌面 compose 布局不回归
+
+### P10 端到端验收和逐步启用
+
+目标是按照能力开关逐步启用，不影响现有生产单元。
+
+实现任务如下。
+
+1. 默认关闭 Professor production write capability。
+2. 先启用 Professor read-only、项目看板和 skill registry。
+3. 再启用 development Action 和 test Action。
+4. 再启用 Git OAuth 和多仓库绑定。
+5. 再启用专家会议和 `suspend → todo` 审核。
+6. 通过真实项目试运行脚本感知绑定和 managed promotion。
+7. 只在跨平台、跨主机和真实 Machine 证据齐全后启用生产晋升。
+8. 为每个阶段保留 feature flag、回滚 migration 和审计查询。
+
+## 26. 迁移和兼容策略
+
+### 26.1 旧项目和源码
+
+旧 `projects` 和 `project_sources` 继续可读。读取项目仓库时先检查 `project_repositories`，没有专用记录时从现有 repo source 生成只读兼容投影。
+
+首次编辑项目仓库时，系统把兼容投影提升为正式仓库记录，并保存迁移事件。迁移失败时保留原 project source，不删除旧记录。
+
+### 26.2 旧 Operator skill
+
+旧的 `operator_skill_versions`、inline source 和没有 authorContext 的版本继续可执行，但标记为 legacy。legacy 版本不能直接进入新的生产 promotion gate。
+
+只有在生成新的 immutable bundle、补齐异常 coverage、作者上下文和业务输出证明后，才可以进入 managed promotion。
+
+### 26.3 旧 Harness profile
+
+不把 Professor profile 强行写进现有只服务 Foreman 和 Operator 的 profile 逻辑。第一阶段使用独立 Professor runtime binding，复用 Harness adapter 和 secret provider。等 Professor turn、费用和恢复协议稳定后，再决定是否把 profile role 扩展为共享枚举。
+
+这样可以避免现有 `role === "foreman"` 和 `role === "operator"` 分支被隐式改变。
+
+### 26.4 导出和恢复
+
+项目归档必须包含以下内容。
+
+- Professor agent 和 group 配置
+- prompt revision
+- skill metadata、来源和固定版本
+- 工作项、事件和订阅
+- 仓库绑定，但不包含 token 或 OAuth secret
+- 环境和 Action definition
+- 专家会议 fork digest 和产物引用
+- script promotion proof 和回执引用
+
+恢复时重新绑定 Git secret 和外部 provider。生产配置和生产数据仍然不能从归档直接写入。
+
+## 27. 失败、恢复和审计要求
+
+### 27.1 Professor turn
+
+- Harness 启动失败时保留 queued turn 和失败回执
+- 运行中断时保留 snapshot，不重新读取最新 prompt
+- subagent 结果晚到时按 turn generation 丢弃
+- Professor 被禁用时停止新 claim，当前任务进入暂停或安全结束
+- 直接 Professor 消息必须保留发送、接收和投递回执
+
+### 27.2 看板和订阅
+
+- 状态写入冲突返回当前 revision，不覆盖后来修改
+- 同一个工作项的同一订阅只允许一个 active claim
+- 订阅规则修改后只影响新事件，不改变已有 claim
+- Professor 生成的 `suspend` 产物不能因为重试自动变成 `todo`
+
+### 27.3 Git
+
+- OAuth callback 重放返回原结果，不再次交换 token
+- token 验证失败进入 reauthorize，不自动切换到未知 identity
+- push 返回不明时先读取远端 ref，再决定是否 reconcile
+- provider create repository 返回不明时不重复创建同名仓库
+
+### 27.4 Action
+
+- Action worker 丢失时保留 `unknown`，等待 reconcile
+- 输出 digest 不匹配时不发布环境 revision
+- production Action 失败时保留当前生产 revision
+- rollback 失败时保持 blocked，并把责任交给 Foreman
+
+### 27.5 Skill 和脚本
+
+- skill 内容 digest 不匹配时拒绝加载
+- script bundle digest 不匹配时拒绝启动
+- 感知结构代次变化时进入 schema drift
+- unknown effect 先 reconcile，不直接 repair
+- resource required 进入 Foreman human action card
+- authorContext 不匹配时拒绝 repair 和 promotion
+
+## 28. 观测、指标和安全投影
+
+至少增加以下指标。
+
+- `mao_professor_runs_total`
+- `mao_professor_run_duration_seconds`
+- `mao_professor_skill_uses_total`
+- `mao_development_work_item_transitions_total`
+- `mao_development_subscription_claims_total`
+- `mao_expert_meeting_decisions_total`
+- `mao_git_verifications_total`
+- `mao_action_runs_total`
+- `mao_action_unknown_total`
+- `mao_script_promotions_total`
+- `mao_script_maintenance_total`
+- `mao_foreman_handoffs_total`
+- `mao_human_blockers_total`
+
+公开页面和普通 Professor projection 不得包含以下内容。
+
+- Git token、OAuth refresh token、PKCE verifier 和 private key
+- 生产 secret 或 Vault 明文
+- 宿主绝对路径
+- 其他项目的私有 prompt、fork、skill content 和研究材料
+- 原始桌面图像或未授权 perception evidence
+
+审计记录应包含 digest、引用和责任人，不要复制 secret 或大段原文。
+
+## 29. 验收测试计划
+
+新增验收文件建议按领域拆分，并注册到 `spec/system/testing.md`。
+
+| 验收文件 | 主要覆盖 |
+| --- | --- |
+| 拟新增 professor-permissions.test.ts | Professor 默认权限、生产只读、grant 撤销和跨项目隔离 |
+| 拟新增 professor-runtime.test.ts | prompt snapshot、effort、subagent、暂停、恢复和重启 |
+| 拟新增 professor-a2a.test.ts | Professor 直连、消息 scope、回执和重复投递 |
+| 拟新增 professor-skills.test.ts | import、绑定、hide、trash、restore、依赖和 digest |
+| 拟新增 pstack-import.test.ts | pstack 版本、文件 allowlist、license 和未打包依赖 |
+| 拟新增 development-work-items.test.ts | 层级、无环、状态机、revision 和手动覆盖 |
+| 拟新增 development-subscriptions.test.ts | 组订阅、个体订阅、claim lease 和事件去重 |
+| 拟新增 expert-meetings.test.ts | fork 冻结、参与者快照、决议和产物 lineage |
+| 拟新增 project-repositories.test.ts | 多仓库、用途、分支、环境映射和兼容迁移 |
+| 拟新增 project-git-oauth.test.ts | GitHub OAuth2、token、PKCE、回调重放和撤销 |
+| 拟新增 project-environments.test.ts | 三环境、可选 test、tag 映射、晋升和回滚 |
+| 拟新增 mao-actions.test.ts | Action schema、argv、输入 digest、receipt、unknown 和 reconcile |
+| 拟新增 mcu-script-binding.test.ts | structure revision、schema drift、script-only capability 和恢复 |
+| 拟新增 operator-professor-promotion.test.ts | authorContext、handler digest、后置条件和唯一晋升链 |
+| 拟新增 development-page.test.ts | 页面空状态、权限投影、状态提交、移动端详情和回归 |
+
+每个新测试同时运行 sync 和 async store。只测试一个入口的结果不能作为跨模式通过。
+
+测试之外还需要以下真实验证。
+
+- 一个真实项目绑定两个 Git 仓库
+- GitHub OAuth2 登录和 token 登录各完成一次验证
+- 一个项目启用 test，另一个项目不启用 test
+- 一个 Professor 生成架构文档并由专家会议批准
+- 一个 Developer Professor 完成 Task、提交和推送代码
+- 一个真实 Machine 完成 MCU 结构绑定和脚本试运行
+- 触发一次 payment required 并通过浏览器完成用户 handoff
+- 制造一次 unknown effect，确认没有盲重放
+- 让脚本发生 schema drift，确认进入维护 Agent
+- 在 Professor prompt、skill 和权限变化后恢复一个旧会议，确认 fork 不变
+
+## 30. 交付和提交顺序
+
+实现使用英文 Conventional Commit。每个阶段完成后先提交和定向验证，再进入下一阶段。
+
+建议顺序如下。
+
+1. `feat(professor): add shared identity and permission contracts`
+2. `feat(professor): add durable runtime and prompt snapshots`
+3. `feat(professor): add skill registry and pstack importer`
+4. `feat(development): add work items and subscription claims`
+5. `feat(git): add project repositories and oauth verification`
+6. `feat(development): add environments and mao actions`
+7. `feat(professor): add expert meetings and immutable forks`
+8. `feat(operator): bind perception revisions and author context`
+9. `feat(frontend): add development orchestration page`
+10. `test(platform): add end to end professor development acceptance`
+
+每个提交的最低验证要求如下。
+
+- 变更对应的定向 Bun tests
+- `bun run docs:check` 在规格或文档变化后通过
+- sync 和 async 入口都运行
+- Git status 只包含当前阶段文件
+- 不把生成的 `frontend/dist` 或测试输出混入不相关提交
+
+最后一个阶段完成后运行 `bun run verify:bun`。如果出现与当前阶段无关的既有时序失败，先按项目规则单独重跑受影响测试，再把完整结果和隔离结果一起记录。
+
+## 31. 完成定义
+
+这项设计只有在以下条件全部满足后才能称为实现完成。
+
+- Professor 是持久、可恢复、可审计的第三类 Agent
+- Professor 默认高权限，但生产配置和生产数据始终只读
+- Professor 可以直接通信、召集会议、自主调整 effort 和使用 subagent
+- Professor skill 可以来自 pstack、网络和项目自身，并支持屏蔽、回收和恢复
+- 专家会议冻结提出者和参与者的当时状态 fork
+- 项目看板支持完整的 Epic 到 Sub-task 层级和订阅流转
+- `suspend → todo` 只有专家批准或用户手动覆盖可以完成
+- 一个项目可以绑定多个经过验证的 Git 仓库
+- GitHub OAuth2 默认可用，token 兼容且两者都经过验证
+- development、test、production 环境和可自定义 tag 映射可运行
+- MAO Action 在平台内完成构建、测试、验证、发布候选和回滚
+- Operator 重复任务只通过唯一 script promotion 链路进入生产
+- Agent 只在脚本幕后维护，不重新成为正常重复业务的输入输出路径
+- MCU 感知结构、脚本版本、Machine generation 和输出后置条件全部绑定
+- 所有八类脚本异常都有安全责任路径和可验证的编写 Agent
+- unknown effect、resource required 和 schema drift 都有明确恢复边界
+- sync、async、HTTP、前端、导出恢复和真实 Machine 验收全部通过

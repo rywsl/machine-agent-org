@@ -221,6 +221,24 @@ function normalizeDevelopmentPage(payload: Record<string, unknown>, projectId: s
   const promotionProofs = list("promotionProofs", "operator_skill_promotion_proofs").map((item: any) => ({ ...item, skill: item.skill ?? item.skillId, decision: String(item.decision ?? item.status ?? "pending"), revision: item.revision ?? item.boundaryRevision, receiptId: item.receiptId ?? item.decisionReceiptId }));
   const blockers = list("blockers", "human_action_blockers").map((item: any) => ({ ...item, kind: String(item.kind ?? item.type ?? "resource_required"), summary: String(item.summary ?? item.message ?? item.id), status: item.status ?? "pending" }));
   const rebindTasks = list("rebindTasks", "credential_rebind_tasks").map((item: any) => ({ ...item, kind: String(item.kind ?? item.provider ?? "credential"), summary: String(item.summary ?? item.message ?? item.id), status: item.status ?? "pending" }));
+  const auditRows = list("audit", "audit_events").length
+    ? list("audit", "audit_events")
+    : [...list("workItemEvents", "work_item_events"), ...list("actionEvents", "action_events"), ...actionRows];
+  const audit = auditRows.map((item: any) => {
+    const payload = item.payload && typeof item.payload === "object" && !Array.isArray(item.payload) ? item.payload : {};
+    const status = String(item.status ?? payload.status ?? payload.state ?? payload.effectState ?? "");
+    const eventType = String(item.eventType ?? payload.eventType ?? payload.action ?? payload.kind ?? "event");
+    const tone = /failed|blocked|rejected|cancelled|error/i.test(status) ? "danger" : /unknown|pending|needs[_-]?reconcile|resource[_-]?required/i.test(status) ? "warning" : /succeeded|completed|approved|done/i.test(status) ? "success" : "neutral";
+    const detail = [payload.detail ?? payload.summary ?? payload.target, payload.receiptId ?? item.receiptId, item.revision ?? payload.revision].filter(value => value !== undefined && value !== null && value !== "").join(" · ");
+    return {
+      ...item,
+      id: String(item.id ?? `${eventType}-${item.createdAt ?? item.updatedAt ?? "unknown"}`),
+      label: String(item.label ?? payload.label ?? eventType),
+      detail: detail || status || "状态变更",
+      at: String(item.at ?? item.createdAt ?? item.updatedAt ?? ""),
+      tone,
+    };
+  });
   return {
     projectName: String(payload.projectName ?? payload.project_name ?? project.name ?? project.title ?? projectId),
     projectDescription: typeof (payload.projectDescription ?? payload.project_description ?? project.description) === "string"
@@ -239,7 +257,7 @@ function normalizeDevelopmentPage(payload: Record<string, unknown>, projectId: s
     promotionProofs: promotionProofs as DevelopmentPageData["promotionProofs"],
     blockers: blockers as DevelopmentPageData["blockers"],
     rebindTasks: rebindTasks as DevelopmentPageData["rebindTasks"],
-    audit: list("audit", "audit_events") as DevelopmentPageData["audit"],
+    audit: audit as DevelopmentPageData["audit"],
   };
 }
 

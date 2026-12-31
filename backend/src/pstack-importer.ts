@@ -6,7 +6,7 @@ import { canonicalBytes, digestBytes } from "./legacy/foundation";
 
 const allowedRootFiles = new Set(["plugin.json", "README.md"]);
 const allowedDirectories = new Set([".cursor-plugin", "agents", "automations", "docs", "skills"]);
-const excludedSegments = new Set(["node_modules", ".git", "assets"]);
+const excludedSegments = new Set(["node_modules", ".git", "assets", "scripts"]);
 const externalMarkers = [
   { marker: "cursor-team-kit", dependency: "cursor-team-kit" },
   { marker: "control-ui", dependency: "control-ui" },
@@ -27,12 +27,22 @@ function allowedPath(path: string): boolean {
   return segments.length === 1 ? allowedRootFiles.has(segments[0]) || allowedDirectories.has(segments[0]) : allowedDirectories.has(segments[0]);
 }
 
+function allowedFile(path: string): boolean {
+  const normalized = safeRelative(path);
+  if (!allowedPath(normalized)) return false;
+  if (normalized === "plugin.json" || normalized === "README.md" || normalized === ".cursor-plugin/plugin.json") return true;
+  if (normalized.startsWith("skills/") || normalized.startsWith("agents/") || normalized.startsWith("docs/") || normalized.startsWith("automations/")) {
+    return /\.(?:md|json|ya?ml)$/i.test(normalized);
+  }
+  return false;
+}
+
 async function walk(root: string, current: string, output: string[], excluded: string[]): Promise<void> {
   const entries = await readdir(current, { withFileTypes: true });
   for (const entry of entries.sort((left, right) => left.name.localeCompare(right.name))) {
     const full = join(current, entry.name);
     const rel = safeRelative(relative(root, full));
-    if (!allowedPath(rel)) {
+    if (!allowedPath(rel) || !entry.isDirectory() && !allowedFile(rel)) {
       excluded.push(rel);
       if (entry.isDirectory()) continue;
       continue;

@@ -223,9 +223,9 @@
 | `backend/tests/ssh-machine.test.ts` | SSH server/Machine 注册合同、skill operation 的任意 shell 拒绝、ProjectTransferService 暂存校验与原子 rename、unknown transfer 和 reconcile 边界。 |
 | `backend/tests/ssh-machine-archive.test.ts` | SSH server、Machine 和 transfer 归档的 Vault/lease 脱敏、项目 ID 重写、恢复后的 unknown 状态和 rebind placeholder。 |
 | `backend/tests/ssh-cli.test.ts` | 结构化 SSH CLI 的 project upload、server health/inspect 命令合同，确认 CLI 只转发 typed HTTP 参数并拒绝任意 shell。 |
-| `backend/tests/ssh-machine-http.test.ts` | SSH server/Machine HTTP 注册、Vault-only credential、skill binding、machine call receipt、项目 scope 和 sync/async 路由一致性。 |
+| `backend/tests/ssh-machine-http.test.ts` | SSH server/Machine HTTP 注册、Vault-only credential、skill binding、machine call receipt、项目 scope 和同步/异步 typed call parity。 |
 | `backend/tests/human-lock.test.ts` | Human Lock 的 Principal 决策边界、继承规则、revision fencing 和 durable decision receipt。 |
-| `backend/tests/human-lock-http.test.ts` | Human Lock 的同步 HTTP 创建、项目范围、人工最终决策、继承解析、解锁和 receipt。 |
+| `backend/tests/human-lock-http.test.ts` | Human Lock 的同步/异步 HTTP 创建、项目范围、人工最终决策、继承解析、解锁和 receipt parity。 |
 | `backend/tests/git-ssh-git-transport.test.ts` | SSH upload-pack/receive-pack duplex advertisement、pack fetch、receive-pack report-status、远端引用观察和 push 结果校验。 |
 | `backend/tests/git-connections-ssh.test.ts` | 未绑定主机的 deploy-key direct SSH connection 通过 GitConnections 进入 TypeScript transport，覆盖 fetch 拒绝边界、push、远端 observe 和 reconcile 语义。 |
 | `backend/tests/capability-resolution.test.ts` | 同步和异步 SANDBOX_GRANT_UNSUPPORTED capability resolution 的结构化动作、运行恢复和无镜像权限边界 |

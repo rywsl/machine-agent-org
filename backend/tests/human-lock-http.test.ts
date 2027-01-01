@@ -13,6 +13,33 @@ const saveWorkItem = async (repository: any, item: ReturnType<typeof createDevel
 });
 
 describe("human lock HTTP", () => {
+  test("sync and async prefixes preserve human lock creation and final decision semantics", async () => {
+    const invoke = async (prefix: "/api/v1" | "/api/async") => {
+      const repository = professorDevelopmentRepository(new SqliteStore(":memory:", ":memory:").db);
+      const createPath = "/human-locks";
+      const create = await handleHumanLockHttp(request("POST", createPath, {
+        projectId: "project-parity", selectorType: "subject", subjectType: "task", subjectId: `${prefix}:task`,
+        selector: { subjectType: "task", subjectId: `${prefix}:task` }, reason: "parity lock", requestId: `${prefix}:create`,
+      }), `${prefix}${createPath}`, human, repository, response, prefix);
+      const lock = (await create!.json() as any).lock;
+      const decidePath = `/human-locks/${lock.lockId}/decide`;
+      const decided = await handleHumanLockHttp(request("POST", decidePath, {
+        decision: "human_approved", subjectId: `${prefix}:task`, subjectRevision: 1, reason: "parity approval", requestId: `${prefix}:decide`,
+      }), `${prefix}${decidePath}`, human, repository, response, prefix);
+      return { createStatus: create?.status, decideStatus: decided?.status, body: await decided!.json(), repository };
+    };
+    const sync = await invoke("/api/v1");
+    const asyncResult = await invoke("/api/async");
+    expect(sync.createStatus).toBe(201);
+    expect(asyncResult.createStatus).toBe(201);
+    expect(sync.decideStatus).toBe(201);
+    expect(asyncResult.decideStatus).toBe(201);
+    expect(sync.body.decision).toBe("human_approved");
+    expect(asyncResult.body.decision).toBe("human_approved");
+    expect((await sync.repository.list("human_lock_receipts"))).toHaveLength(1);
+    expect((await asyncResult.repository.list("human_lock_receipts"))).toHaveLength(1);
+  });
+
   test("human creates a project item lock and professor cannot final approve", async () => {
     const repository = professorDevelopmentRepository(new SqliteStore(":memory:", ":memory:").db);
     const create = await handleHumanLockHttp(request("POST", "/human-locks", { projectId: "project-1", selectorType: "project_item_type", selector: { projectId: "project-1", itemType: "user_story" }, reason: "Human review required" }), "/api/v1/human-locks", human, repository, response, "/api/v1");

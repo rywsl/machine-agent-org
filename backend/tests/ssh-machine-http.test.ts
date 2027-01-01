@@ -91,4 +91,25 @@ describe("SSH Machine HTTP", () => {
     expect(response?.status).toBe(200);
     expect((await response!.json()).servers).toEqual([]);
   });
+
+  test("sync and async prefixes preserve SSH registration and typed call semantics", async () => {
+    const invoke = async (prefix: "/api/v1" | "/api/async") => {
+      const repository = open();
+      const call = (method: string, path: string, body?: unknown, actor = principal, service?: any) =>
+        handleSshMachineHttp(new Request(`http://localhost${prefix}${path}`, { method, headers: { "content-type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) }), `${prefix}${path}`, actor, repository, (value, status = 200) => new Response(JSON.stringify(value), { status }), prefix, { uuid: () => "fixed", service });
+      const serverResponse = await call("POST", "/ssh/servers", { projectId: "project-parity", host: "example.test", user: "mao", credentialRef: "vault://ssh/test", hostKeyPin: { host: "example.test", port: 22, algorithm: "ssh-ed25519", fingerprint: "SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA" } });
+      const serverId = ((await serverResponse!.json()) as any).server.serverId;
+      const machineResponse = await call("POST", "/ssh/machines", { projectId: "project-parity", serverId });
+      const machineId = ((await machineResponse!.json()) as any).machine.machineId;
+      await call("POST", `/ssh/machines/${machineId}/skills`, { skillId: "linux.audit", skillVersion: "1.0.0", operation: "check_ssh_config" });
+      const result = await call("POST", `/ssh/machines/${machineId}/call`, { skillId: "linux.audit", skillVersion: "1.0.0", operation: "check_ssh_config", scriptVersionId: "script:daily:v1", leaseToken: "lease-1", generation: 1, requestId: `${prefix}:call` }, principal, { call: async (_machine: any, input: any) => ({ operation: input.operation, findings: [] }) });
+      return { serverStatus: serverResponse?.status, machineStatus: machineResponse?.status, callStatus: result?.status, repository };
+    };
+    const sync = await invoke("/api/v1");
+    const asyncResult = await invoke("/api/async");
+    expect(sync).toMatchObject({ serverStatus: 201, machineStatus: 201, callStatus: 201 });
+    expect(asyncResult).toMatchObject({ serverStatus: 201, machineStatus: 201, callStatus: 201 });
+    expect((await sync.repository.list("ssh_call_receipts"))).toHaveLength(1);
+    expect((await asyncResult.repository.list("ssh_call_receipts"))).toHaveLength(1);
+  });
 });

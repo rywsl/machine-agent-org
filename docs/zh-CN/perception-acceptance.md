@@ -68,6 +68,8 @@ bun --no-env-file tools/validate-dsh-mcu-perception.ts output/validation/xcalc-r
 
 如果报告返回 `PERCEPTION_FAILED`、`EBUSY` 或 `missing on-demand visual evidence`，应保留 `report.json`、`timeline.jsonl` 和 `trace.json`，把它们记录为真实宿主或模型 ABI 未满足的外部验收缺口。不能将这类结果记为离线模拟通过。
 
+CrossDesk 发行宿主可以单独做不打开桌面的真实预检。设置 `MAO_CROSSDESK_PREFLIGHT_HOST` 后运行 `bun test --no-env-file backend/tests/crossdesk-local.test.ts`。本机 `0.1.0-rc.5` 宿主预检已通过，结果为 31 pass / 0 fail。这个预检不等同于真实窗口采集，窗口采集仍需额外的 `MAO_CROSSDESK_TEST_WINDOW` 和安全的可见窗口夹具。
+
 核对 `report.json` 中的结论、`requests.jsonl` 中的原生请求尝试与消息接收记录、`timeline.jsonl` 中的采样和工具回执。将同目录的 PNG、页面 JSON 与清单回执交叉核对。30 次变化采样期间不应新增模型请求。两种模式均需自行定位错误、修订、复读和提交清单。持续任务还要切回按需模式独立复读。等待任务需恢复原会话并只确认一次已处理的事件。结果仅覆盖这些录制帧和本次租约。
 
 ## 离线检查

@@ -191,6 +191,8 @@ export type DevelopmentPageProps = {
   onQaRerun?: (qa: DevelopmentQaVerificationSummary) => void | Promise<void>;
   onRebindTask?: (task: DevelopmentRebindTaskSummary, body: Record<string, unknown>) => void | Promise<void>;
   onCommentCreate?: (body: { subjectType: string; subjectId: string; body: string; parentCommentId?: string; subjectRevision?: number | string; reviewCycleId?: string }) => void | Promise<void>;
+  onCommentReply?: (body: { subjectType: string; subjectId: string; body: string; parentCommentId: string; subjectRevision?: number | string; reviewCycleId?: string }) => void | Promise<void>;
+  onCommentEdit?: (comment: DevelopmentCommentSummary, body: string) => void | Promise<void>;
   onReviewSubmit?: (body: { reviewCycleId: string; decision: string; recommendationCommentIds?: string[] }) => void | Promise<void>;
   onForemanTakeover?: (blocker: DevelopmentHumanReviewSummary) => void | Promise<void>;
 };
@@ -343,6 +345,8 @@ export function DevelopmentPage({
   onQaRerun,
   onRebindTask,
   onCommentCreate,
+  onCommentReply,
+  onCommentEdit,
   onReviewSubmit,
   onForemanTakeover,
 }: DevelopmentPageProps) {
@@ -433,6 +437,7 @@ export function DevelopmentPage({
 
   const empty = local("暂无记录");
   const [commentDraft, setCommentDraft] = useState("");
+  const [commentMode, setCommentMode] = useState<{ kind: "create" | "reply" | "edit"; comment?: DevelopmentCommentSummary }>({ kind: "create" });
   const defaultCommentSubject = workItems[0] ? { subjectType: "work_item", subjectId: workItems[0].id, subjectRevision: workItems[0].revision } : reviews[0] ? { subjectType: reviews[0].subjectType, subjectId: reviews[0].subjectId, subjectRevision: reviews[0].subjectRevision } : undefined;
   const renderReviews = () => {
     const sortedComments = [...comments].sort((left, right) => String(right.createdAt ?? right.updatedAt ?? "").localeCompare(String(left.createdAt ?? left.updatedAt ?? "")));
@@ -445,10 +450,11 @@ export function DevelopmentPage({
           <p>{comment.body}</p>
           <CardMeta id={comment.id} revision={comment.revision} digest={comment.bodyDigest}/>
           <small>{comment.subjectType} · {comment.subjectId}{comment.subjectRevision !== undefined ? ` · revision ${comment.subjectRevision}` : ""}{comment.parentCommentId ? ` · 回复 ${comment.parentCommentId}` : ""}</small>
+          {!readOnly && <div className="development-comment-actions">{onCommentReply && <button type="button" onClick={() => { setCommentMode({ kind: "reply", comment }); setCommentDraft(""); }}>{local("回复")}</button>}{onCommentEdit && <button type="button" onClick={() => { setCommentMode({ kind: "edit", comment }); setCommentDraft(comment.body); }}>{local("编辑 revision")}</button>}</div>}
         </li>)}</ol> : <EmptyBlock>{local("还没有评论")}</EmptyBlock>}
-        {!readOnly && <form className="development-comment-form" onSubmit={(event) => { event.preventDefault(); if (!commentDraft.trim() || !defaultCommentSubject || !onCommentCreate) return; void onCommentCreate({ ...defaultCommentSubject, body: commentDraft.trim() }); setCommentDraft(""); }}>
-          <label>{local("添加评论")}</label><textarea value={commentDraft} onChange={event => setCommentDraft(event.target.value)} placeholder={local("写入结构化评论或修改建议")}/>
-          <button type="submit" disabled={!commentDraft.trim() || !defaultCommentSubject || !onCommentCreate}>{local("提交评论")}</button>
+        {!readOnly && <form className="development-comment-form" onSubmit={(event) => { event.preventDefault(); if (!commentDraft.trim()) return; if (commentMode.kind === "edit" && commentMode.comment && onCommentEdit) void onCommentEdit(commentMode.comment, commentDraft.trim()); else if (commentMode.kind === "reply" && commentMode.comment && onCommentReply) void onCommentReply({ subjectType: commentMode.comment.subjectType, subjectId: commentMode.comment.subjectId, parentCommentId: commentMode.comment.id, subjectRevision: commentMode.comment.subjectRevision, reviewCycleId: commentMode.comment.reviewCycleId, body: commentDraft.trim() }); else if (defaultCommentSubject && onCommentCreate) void onCommentCreate({ ...defaultCommentSubject, body: commentDraft.trim() }); setCommentDraft(""); setCommentMode({ kind: "create" }); }}>
+          <label>{commentMode.kind === "reply" ? local("回复评论") : commentMode.kind === "edit" ? local("编辑评论并生成新 revision") : local("添加评论")}</label><textarea value={commentDraft} onChange={event => setCommentDraft(event.target.value)} placeholder={local("写入结构化评论或修改建议")}/>
+          <div className="development-comment-actions"><button type="submit" disabled={!commentDraft.trim() || (commentMode.kind === "create" ? !defaultCommentSubject || !onCommentCreate : commentMode.kind === "reply" ? !commentMode.comment || !onCommentReply : !commentMode.comment || !onCommentEdit)}>{local("提交")}</button>{commentMode.kind !== "create" && <button type="button" onClick={() => { setCommentMode({ kind: "create" }); setCommentDraft(""); }}>{local("取消")}</button>}</div>
         </form>}
       </section>
       <section className="development-review-panel">
@@ -529,7 +535,7 @@ export function DevelopmentPage({
   const renderGroups = () => groups.length ? <div className="development-skill-grid">{groups.map(group => <article className="development-skill-card" key={group.id}><strong>{group.name}</strong><span>{group.memberCount ?? 0} 位成员 · {group.status || "active"}</span><CardMeta id={group.id} digest={group.promptDigest}/></article>)}</div> : <EmptyBlock>{local("当前项目还没有 Professor 组")}</EmptyBlock>;
   const renderPrompts = () => prompts.length ? <div className="development-skill-grid">{prompts.map(prompt => <article className="development-skill-card" key={prompt.id}><strong>{prompt.scope}{prompt.scopeId ? ` · ${prompt.scopeId}` : ""}</strong><span>revision {prompt.revision ?? 0} · {prompt.status || "active"}</span><CardMeta id={prompt.id} revision={prompt.revision} digest={prompt.digest}/></article>)}</div> : <EmptyBlock>{local("当前项目还没有提示词版本")}</EmptyBlock>;
   const renderProofs = () => promotionProofs.length ? <div className="development-action-list">{promotionProofs.map(proof => <article className="development-action-row" key={proof.id}><span><strong>{proof.skill || proof.id}</strong><small>{proof.decision}{proof.revision !== undefined ? ` · revision ${proof.revision}` : ""}{proof.receiptId ? ` · receipt ${proof.receiptId}` : ""}</small></span><StatusBadge status={proof.decision}/></article>)}</div> : <EmptyBlock>{local("当前项目还没有脚本晋升证明")}</EmptyBlock>;
-  const renderBlockers = () => blockers.length || rebindTasks.length ? <div className="development-action-list">{[...blockers.map(item => ({ ...item, category: "blocker" as const })), ...rebindTasks.map(item => ({ ...item, category: "rebind" as const, owner: undefined }))].map(item => <article className="development-action-row" key={`${item.category}-${item.id}`}><span><strong>{item.summary}</strong><small>{item.category} · {item.kind}{item.owner ? ` · ${item.owner}` : ""}</small><CardMeta id={item.id}/></span><StatusBadge status={item.status}/></article>)}</div> : <EmptyBlock>{local("没有阻塞或待重新绑定任务")}</EmptyBlock>;
+  const renderBlockers = () => blockers.length || rebindTasks.length ? <div className="development-action-list">{[...blockers.map(item => ({ ...item, category: "blocker" as const })), ...rebindTasks.map(item => ({ ...item, category: "rebind" as const, owner: undefined }))].map(item => <article className="development-action-row" key={`${item.category}-${item.id}`}><span><strong>{item.summary}</strong><small>{item.category} · {item.kind}{item.owner ? ` · ${item.owner}` : ""}</small><CardMeta id={item.id}/></span><span className="development-action-controls"><StatusBadge status={item.status}/>{item.category === "rebind" && item.status !== "completed" && onRebindTask && !readOnly && <button type="button" className="secondary-button" onClick={() => { const vaultRef = window.prompt(local("输入已保存的 Vault reference")); if (vaultRef?.trim()) void onRebindTask(item, { state: "completed", vaultRef: vaultRef.trim() }); }}>{local("完成重新绑定")}</button>}</span></article>)}</div> : <EmptyBlock>{local("没有阻塞或待重新绑定任务")}</EmptyBlock>;
   const renderAudit = (limit?: number) => {
     const items = limit ? audit.slice(0, limit) : audit;
     if (!items.length) return <EmptyBlock>{local("暂无审计记录")}</EmptyBlock>;

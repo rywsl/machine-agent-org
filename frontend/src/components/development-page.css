@@ -122,4 +122,5 @@
 .development-comment-form textarea { min-height: 70px; resize: vertical; padding: 8px; border: 1px solid var(--border-default); border-radius: 7px; color: var(--text-primary); background: var(--surface-raised); font: inherit; }
 .development-comment-form button, .development-review-actions button, .development-human-review button { width: fit-content; padding: 6px 9px; border: 1px solid var(--border-default); border-radius: 7px; color: var(--text-primary); background: var(--surface-raised); cursor: pointer; font: inherit; font-size: 11px; }
 .development-comment-form button:disabled, .development-human-review button:disabled { cursor: not-allowed; opacity: .55; }
+.development-comment-actions { display: flex; flex-wrap: wrap; gap: 6px; }
 .development-review-actions { display: flex; flex-wrap: wrap; gap: 6px; }

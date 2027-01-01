@@ -87,3 +87,20 @@ describe("Unified comments and reviews HTTP", () => {
     expect(response?.status).toBe(403);
   });
 });
+
+test("sync and async review HTTP preserve comment semantics", async () => {
+  const invoke = async (prefix: "/api/v1" | "/api/async") => {
+    const repository = open();
+    const path = "/review/subjects/task/task-parity/comments";
+    const body = { projectId: "project-parity", subjectRevision: 1, body: "parity", requestId: `${prefix}:comment` };
+    const response = await handleUnifiedReviewHttp(req("POST", path, body), `${prefix}${path}`, principal, repository, (value, status = 200) => new Response(JSON.stringify(value), { status }), prefix, { repository, principal, now: () => "2027-01-01T00:00:00.000Z", uuid: () => `${prefix}:id` });
+    return { status: response?.status, body: await response!.json(), repository };
+  };
+  const sync = await invoke("/api/v1");
+  const asyncResult = await invoke("/api/async");
+  expect(sync.status).toBe(201);
+  expect(asyncResult.status).toBe(201);
+  expect(sync.body.comment.subjectId).toBe(asyncResult.body.comment.subjectId);
+  expect((await sync.repository.list("review_receipts", "project_id=?", ["project-parity"]))).toHaveLength(1);
+  expect((await asyncResult.repository.list("review_receipts", "project_id=?", ["project-parity"]))).toHaveLength(1);
+});

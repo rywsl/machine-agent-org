@@ -96,6 +96,28 @@ export type DevelopmentQaQuestionSummary = { id: string; targetKind?: string; ta
 export type DevelopmentQaVerificationSummary = { id?: string; status: string; professorId?: string; professorName?: string; taskId?: string; prId?: string; publisherForkId?: string; publisherForkDigest?: string; reviewerForkId?: string; reviewerForkDigest?: string; publisherFork?: { forkId?: string; forkDigest?: string }; reviewerFork?: { forkId?: string; forkDigest?: string }; qaSnapshotDigest?: string; qaRunSnapshotDigest?: string; headCommit?: string; diffDigest?: string; testReceiptId?: string; testRunReceiptId?: string; reviewReceiptId?: string; verificationReceiptId?: string; acceptanceCriteriaDigest?: string; criteriaCoverage?: number | string; report?: string; questions?: DevelopmentQaQuestionSummary[]; blockers?: DevelopmentBlockerSummary[]; updatedAt?: string };
 export type DevelopmentOrchestrationSummary = { id: string; name?: string; kind?: string; status: string; projectId?: string; revision?: number | string; digest?: string; receiptId?: string; detail?: string; environment?: string; createdAt?: string; updatedAt?: string };
 
+export type DevelopmentCommentSummary = {
+  id: string;
+  subjectType: string;
+  subjectId: string;
+  projectId?: string;
+  authorPrincipalId?: string;
+  authorKind?: string;
+  reviewCycleId?: string;
+  subjectRevision?: number | string;
+  parentCommentId?: string;
+  body: string;
+  bodyDigest?: string;
+  revision?: number | string;
+  status: string;
+  createdAt?: string;
+  updatedAt?: string;
+};
+export type DevelopmentReviewCycleSummary = { id: string; subjectType: string; subjectId: string; subjectRevision?: number | string; status: string; attempt?: number | string; createdAt?: string; updatedAt?: string; digest?: string };
+export type DevelopmentReviewSummary = { id: string; reviewCycleId: string; subjectType: string; subjectId: string; subjectRevision?: number | string; reviewerPrincipalId?: string; reviewerKind?: string; reviewerForkDigest?: string; criteriaDigest?: string; workItemRevision?: number | string; previousReviewId?: string; attempt?: number | string; decision: string; recommendationCommentIds?: string[]; reviewReceiptId?: string; createdAt?: string; updatedAt?: string };
+export type DevelopmentReworkTaskSummary = { id: string; reviewId?: string; reviewCycleId?: string; subjectType?: string; subjectId?: string; subjectRevision?: number | string; publisherPrincipalId?: string; publisherForkDigest?: string; runSnapshotDigest?: string; recommendationCommentId?: string; status: string; updatedAt?: string };
+export type DevelopmentHumanReviewSummary = { id: string; reviewCycleId?: string; subjectType?: string; subjectId?: string; status: string; summary?: string; attempt?: number | string; owner?: string; updatedAt?: string; receiptId?: string };
+
 export type DevelopmentAuditEvent = {
   id: string;
   label: string;
@@ -141,6 +163,11 @@ export type DevelopmentPageData = {
   releaseApprovals?: DevelopmentOrchestrationSummary[];
   releasePublications?: DevelopmentOrchestrationSummary[];
   releaseEmergencyActions?: DevelopmentOrchestrationSummary[];
+  comments?: DevelopmentCommentSummary[];
+  reviewCycles?: DevelopmentReviewCycleSummary[];
+  reviews?: DevelopmentReviewSummary[];
+  reworkTasks?: DevelopmentReworkTaskSummary[];
+  humanReviewBlockers?: DevelopmentHumanReviewSummary[];
 };
 
 export type DevelopmentPageProps = {
@@ -162,9 +189,13 @@ export type DevelopmentPageProps = {
   onProfessorRuns?: (professor: DevelopmentProfessorSummary) => void;
   onQaQuestion?: (question: DevelopmentQaQuestionSummary, body: Record<string, unknown>) => void | Promise<void>;
   onQaRerun?: (qa: DevelopmentQaVerificationSummary) => void | Promise<void>;
+  onRebindTask?: (task: DevelopmentRebindTaskSummary, body: Record<string, unknown>) => void | Promise<void>;
+  onCommentCreate?: (body: { subjectType: string; subjectId: string; body: string; parentCommentId?: string; subjectRevision?: number | string; reviewCycleId?: string }) => void | Promise<void>;
+  onReviewSubmit?: (body: { reviewCycleId: string; decision: string; recommendationCommentIds?: string[] }) => void | Promise<void>;
+  onForemanTakeover?: (blocker: DevelopmentHumanReviewSummary) => void | Promise<void>;
 };
 
-type Section = "overview" | "work-items" | "repositories" | "environments" | "professors" | "groups" | "prompts" | "skills" | "subscriptions" | "actions" | "meetings" | "proofs" | "blockers" | "audit" | "qa-verification" | "research" | "factory" | "release";
+type Section = "overview" | "work-items" | "repositories" | "environments" | "professors" | "groups" | "prompts" | "skills" | "subscriptions" | "actions" | "meetings" | "proofs" | "blockers" | "audit" | "qa-verification" | "research" | "factory" | "release" | "reviews";
 
 const workItemTypeLabel: Record<DevelopmentWorkItemSummary["type"], string> = {
   epic: "Epic",
@@ -209,6 +240,7 @@ const statusLabels: Record<string, string> = {
   needs_clarification: "需要澄清",
   testing: "测试中",
   changes_requested: "需要修改",
+  human_review_required: "需要人工接管",
   accepted: "已验收",
   ready_for_review: "待审核",
   unknown: "未确认",
@@ -309,6 +341,10 @@ export function DevelopmentPage({
   onProfessorSkillUpdate,
   onQaQuestion,
   onQaRerun,
+  onRebindTask,
+  onCommentCreate,
+  onReviewSubmit,
+  onForemanTakeover,
 }: DevelopmentPageProps) {
   useLocale();
   const [section, setSection] = useState<Section>("overview");
@@ -343,6 +379,11 @@ export function DevelopmentPage({
   const releaseApprovals = data.releaseApprovals ?? [];
   const releasePublications = data.releasePublications ?? [];
   const releaseEmergencyActions = data.releaseEmergencyActions ?? [];
+  const comments = data.comments ?? [];
+  const reviewCycles = data.reviewCycles ?? [];
+  const reviews = data.reviews ?? [];
+  const reworkReviewTasks = data.reworkTasks ?? [];
+  const humanReviewBlockers = data.humanReviewBlockers ?? [];
   const sectionCounts = useMemo(() => ({
     "work-items": workItems.length,
     repositories: repositories.length,
@@ -361,7 +402,8 @@ export function DevelopmentPage({
     research: researchTasks.length + researchReports.length + researchDelegations.length,
     factory: factorySandboxes.length + factoryUnits.length + factoryLines.length + factoryExperiments.length + factoryCandidates.length,
     release: releaseCandidates.length + releaseApprovals.length + releasePublications.length + releaseEmergencyActions.length,
-  }), [actions.length, audit.length, blockers.length, environments.length, factoryCandidates.length, factoryExperiments.length, factoryLines.length, factorySandboxes.length, factoryUnits.length, groups.length, meetings.length, professors.length, promotionProofs.length, prompts.length, rebindTasks.length, releaseApprovals.length, releaseCandidates.length, releaseEmergencyActions.length, releasePublications.length, repositories.length, researchDelegations.length, researchReports.length, researchTasks.length, skills.length, subscriptions.length, workItems.length]);
+    reviews: comments.length + reviewCycles.length + reviews.length + reworkReviewTasks.length + humanReviewBlockers.length,
+  }), [actions.length, audit.length, blockers.length, comments.length, environments.length, factoryCandidates.length, factoryExperiments.length, factoryLines.length, factorySandboxes.length, factoryUnits.length, groups.length, humanReviewBlockers.length, meetings.length, professors.length, promotionProofs.length, prompts.length, rebindTasks.length, releaseApprovals.length, releaseCandidates.length, releaseEmergencyActions.length, releasePublications.length, repositories.length, researchDelegations.length, researchReports.length, researchTasks.length, reviewCycles.length, reviews.length, reworkReviewTasks.length, skills.length, subscriptions.length, workItems.length]);
   const sectionLabel: Record<Section, string> = {
     overview: "概览",
     "work-items": "工作项",
@@ -381,14 +423,51 @@ export function DevelopmentPage({
     research: "Research Professor",
     factory: "Factory Systems",
     release: "自动发布",
+    reviews: "评论与评审",
   };
-  const tabs: Section[] = ["overview", "work-items", "repositories", "environments", "professors", "groups", "prompts", "skills", "subscriptions", "actions", "meetings", "proofs", "blockers", "audit", "qa-verification", "research", "factory", "release"];
+  const tabs: Section[] = ["overview", "work-items", "repositories", "environments", "professors", "groups", "prompts", "skills", "subscriptions", "actions", "meetings", "proofs", "blockers", "audit", "qa-verification", "research", "factory", "release", "reviews"];
   const selectSection = (next: Section) => {
     setSection(next);
     setMobileDetailOpen(next !== "overview");
   };
 
   const empty = local("暂无记录");
+  const [commentDraft, setCommentDraft] = useState("");
+  const defaultCommentSubject = workItems[0] ? { subjectType: "work_item", subjectId: workItems[0].id, subjectRevision: workItems[0].revision } : reviews[0] ? { subjectType: reviews[0].subjectType, subjectId: reviews[0].subjectId, subjectRevision: reviews[0].subjectRevision } : undefined;
+  const renderReviews = () => {
+    const sortedComments = [...comments].sort((left, right) => String(right.createdAt ?? right.updatedAt ?? "").localeCompare(String(left.createdAt ?? left.updatedAt ?? "")));
+    const sortedReviews = [...reviews].sort((left, right) => String(right.createdAt ?? right.updatedAt ?? "").localeCompare(String(left.createdAt ?? left.updatedAt ?? "")));
+    return <div className="development-review-surface">
+      <section className="development-review-panel">
+        <SectionHeader title={local("评论时间线")} count={comments.length}/>
+        {sortedComments.length ? <ol className="development-comment-timeline">{sortedComments.map(comment => <li key={`${comment.id}:${comment.revision ?? 1}`} className="development-comment-entry">
+          <div className="development-comment-heading"><strong>{comment.authorPrincipalId || local("未知 Principal")}</strong><StatusBadge status={comment.status}/><small>{comment.authorKind || "principal"}{comment.reviewCycleId ? ` · cycle ${comment.reviewCycleId}` : ""}</small></div>
+          <p>{comment.body}</p>
+          <CardMeta id={comment.id} revision={comment.revision} digest={comment.bodyDigest}/>
+          <small>{comment.subjectType} · {comment.subjectId}{comment.subjectRevision !== undefined ? ` · revision ${comment.subjectRevision}` : ""}{comment.parentCommentId ? ` · 回复 ${comment.parentCommentId}` : ""}</small>
+        </li>)}</ol> : <EmptyBlock>{local("还没有评论")}</EmptyBlock>}
+        {!readOnly && <form className="development-comment-form" onSubmit={(event) => { event.preventDefault(); if (!commentDraft.trim() || !defaultCommentSubject || !onCommentCreate) return; void onCommentCreate({ ...defaultCommentSubject, body: commentDraft.trim() }); setCommentDraft(""); }}>
+          <label>{local("添加评论")}</label><textarea value={commentDraft} onChange={event => setCommentDraft(event.target.value)} placeholder={local("写入结构化评论或修改建议")}/>
+          <button type="submit" disabled={!commentDraft.trim() || !defaultCommentSubject || !onCommentCreate}>{local("提交评论")}</button>
+        </form>}
+      </section>
+      <section className="development-review-panel">
+        <SectionHeader title={local("评审历史")} count={reviewCycles.length + reviews.length}/>
+        {reviewCycles.length || sortedReviews.length ? <div className="development-review-history">
+          {reviewCycles.map(cycle => <article key={cycle.id} className="development-review-cycle"><div><strong>{cycle.subjectType} · {cycle.subjectId}</strong><StatusBadge status={cycle.status}/></div><small>cycle {cycle.id} · revision {cycle.subjectRevision ?? "?"} · attempt {cycle.attempt ?? 0}</small><CardMeta id={cycle.id} digest={cycle.digest}/></article>)}
+          {sortedReviews.map(review => <article key={review.id} className="development-review-record"><div><strong>{statusLabel(review.decision)}</strong><StatusBadge status={review.decision}/></div><small>{review.subjectType} · {review.subjectId} · reviewer {review.reviewerPrincipalId || local("未知 Principal")} · attempt {review.attempt ?? 0}</small><small>fork {review.reviewerForkDigest || "—"} · criteria {review.criteriaDigest || "—"}</small><CardMeta id={review.id} revision={review.subjectRevision} receiptId={review.reviewReceiptId}/>{review.recommendationCommentIds?.length ? <small>{local("修改建议评论")} · {review.recommendationCommentIds.join(", ")}</small> : null}{!readOnly && onReviewSubmit && review.reviewCycleId && <div className="development-review-actions"><button type="button" onClick={() => void onReviewSubmit({ reviewCycleId: review.reviewCycleId, decision: "changes_requested", recommendationCommentIds: review.recommendationCommentIds })}>{local("要求修改")}</button><button type="button" onClick={() => void onReviewSubmit({ reviewCycleId: review.reviewCycleId, decision: "accepted" })}>{local("接受")}</button></div>}</article>)}
+        </div> : <EmptyBlock>{local("还没有评审记录")}</EmptyBlock>}
+      </section>
+      <section className="development-review-panel">
+        <SectionHeader title={local("返工任务")} count={reworkReviewTasks.length}/>
+        {reworkReviewTasks.length ? <div className="development-review-history">{reworkReviewTasks.map(task => <article key={task.id} className="development-rework-record"><div><strong>{task.subjectType || "subject"} · {task.subjectId || task.id}</strong><StatusBadge status={task.status}/></div><small>review {task.reviewId || "—"} · cycle {task.reviewCycleId || "—"} · revision {task.subjectRevision ?? "—"}</small><small>publisher {task.publisherPrincipalId || "—"} · fork {task.publisherForkDigest || "—"}</small><CardMeta id={task.id} digest={task.runSnapshotDigest}/></article>)}</div> : <EmptyBlock>{local("没有待返工任务")}</EmptyBlock>}
+      </section>
+      <section className="development-review-panel">
+        <SectionHeader title={local("人工接管")} count={humanReviewBlockers.length}/>
+        {humanReviewBlockers.length ? <div className="development-review-history">{humanReviewBlockers.map(blocker => <article key={blocker.id} className="development-human-review"><div><strong>{blocker.summary || local("评审达到人工接管门槛")}</strong><StatusBadge status={blocker.status}/></div><small>cycle {blocker.reviewCycleId || "—"} · attempt {blocker.attempt ?? 3} · owner {blocker.owner || local("Foreman")}</small><CardMeta id={blocker.id} receiptId={blocker.receiptId}/>{!readOnly && <button type="button" onClick={() => onForemanTakeover && void onForemanTakeover(blocker)} disabled={!onForemanTakeover}>{local("交给 Foreman 人工接管")}</button>}</article>)}</div> : <EmptyBlock>{local("当前没有人工接管事项")}</EmptyBlock>}
+      </section>
+    </div>;
+  };
   const renderWorkItems = (limit?: number) => {
     const items = limit ? workItems.slice(0, limit) : workItems;
     if (!items.length) return <EmptyBlock>{local("当前项目还没有工作项")}</EmptyBlock>;
@@ -526,6 +605,7 @@ export function DevelopmentPage({
         <section className="development-panel"><SectionHeader title={local("Research Professor") } count={researchTasks.length + researchReports.length} onView={() => selectSection("research")}/>{renderResearch()}</section>
         <section className="development-panel"><SectionHeader title={local("Factory Systems") } count={factorySandboxes.length + factoryCandidates.length} onView={() => selectSection("factory")}/>{renderFactory()}</section>
         <section className="development-panel"><SectionHeader title={local("自动发布") } count={releaseCandidates.length + releasePublications.length} onView={() => selectSection("release")}/>{renderRelease()}</section>
+        <section className="development-panel"><SectionHeader title={local("评论与评审") } count={sectionCounts.reviews} onView={() => selectSection("reviews")}/>{renderReviews()}</section>
       </div>
       <section className="development-panel"><SectionHeader title={local("最近审计") } count={audit.length} onView={() => selectSection("audit")}/>{renderAudit(5)}</section>
     </div>}
@@ -547,7 +627,8 @@ export function DevelopmentPage({
     {section === "research" && <section className="development-panel development-single-panel"><SectionHeader title={local("Research Professor") } count={sectionCounts.research}/>{renderResearch()}</section>}
     {section === "factory" && <section className="development-panel development-single-panel"><SectionHeader title={local("Factory Systems") } count={sectionCounts.factory}/>{renderFactory()}</section>}
     {section === "release" && <section className="development-panel development-single-panel"><SectionHeader title={local("自动发布") } count={sectionCounts.release}/>{renderRelease()}</section>}
-    {!workItems.length && !repositories.length && !environments.length && !professors.length && !groups.length && !prompts.length && !skills.length && !subscriptions.length && !actions.length && !meetings.length && !promotionProofs.length && !blockers.length && !rebindTasks.length && !audit.length && !researchTasks.length && !factorySandboxes.length && !releaseCandidates.length && <div className="development-first-run" role="status"><strong>{local("项目开发视图已准备就绪")}</strong><span>{empty} · {local("连接项目数据后，这里会显示工作项、仓库、环境和 Agent 活动")}</span></div>}
+    {section === "reviews" && <section className="development-panel development-single-panel"><SectionHeader title={local("评论与评审") } count={sectionCounts.reviews}/>{renderReviews()}</section>}
+    {!workItems.length && !repositories.length && !environments.length && !professors.length && !groups.length && !prompts.length && !skills.length && !subscriptions.length && !actions.length && !meetings.length && !promotionProofs.length && !blockers.length && !rebindTasks.length && !audit.length && !researchTasks.length && !factorySandboxes.length && !releaseCandidates.length && !comments.length && !reviewCycles.length && !reviews.length && !reworkReviewTasks.length && !humanReviewBlockers.length && <div className="development-first-run" role="status"><strong>{local("项目开发视图已准备就绪")}</strong><span>{empty} · {local("连接项目数据后，这里会显示工作项、仓库、环境和 Agent 活动")}</span></div>}
   </section>;
 }
 

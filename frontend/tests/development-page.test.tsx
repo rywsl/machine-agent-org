@@ -140,3 +140,16 @@ test("development page exposes Research, Factory Systems and automatic release e
   }} />);
   for (const text of ["Research Professor", "Factory Systems", "自动发布", "Compare codecs", "Development sandbox", "Decode unit", "Video line", "Stress replay", "Release candidate", "Foreman approval", "Automatic publication", "Emergency stop"]) expect(html).toContain(text);
 });
+
+test("development page exposes unified comments, review history, rework and human takeover", () => {
+  const html = renderToStaticMarkup(<DevelopmentPage data={{
+    projectName: "Review project",
+    workItems: [{ id: "task-1", type: "task", title: "Implement review flow", status: "changes_requested", revision: 2 }],
+    comments: [{ id: "comment-1", subjectType: "work_item", subjectId: "task-1", authorPrincipalId: "professor.backend", authorKind: "professor", body: "请补充回滚证据", status: "active", reviewCycleId: "cycle-1", subjectRevision: 2, revision: 1 }],
+    reviewCycles: [{ id: "cycle-1", subjectType: "work_item", subjectId: "task-1", subjectRevision: 2, status: "human_review_required", attempt: 3 }],
+    reviews: [{ id: "review-1", reviewCycleId: "cycle-1", subjectType: "work_item", subjectId: "task-1", subjectRevision: 2, reviewerPrincipalId: "professor.qa_verification", reviewerForkDigest: "sha256:fork", criteriaDigest: "sha256:criteria", decision: "changes_requested", attempt: 3, recommendationCommentIds: ["comment-1"], reviewReceiptId: "receipt-review" }],
+    reworkTasks: [{ id: "rework-1", reviewId: "review-1", reviewCycleId: "cycle-1", subjectType: "work_item", subjectId: "task-1", subjectRevision: 2, publisherPrincipalId: "professor.backend", publisherForkDigest: "sha256:publisher", runSnapshotDigest: "sha256:run", status: "rework_assigned" }],
+    humanReviewBlockers: [{ id: "human-1", reviewCycleId: "cycle-1", subjectType: "work_item", subjectId: "task-1", status: "human_review_required", summary: "三次有效评审失败后交给 Foreman", attempt: 3, owner: "foreman-1", receiptId: "receipt-human" }],
+  }} />);
+  for (const text of ["评论与评审", "请补充回滚证据", "评审历史", "需要修改", "返工任务", "rework-1", "人工接管", "三次有效评审失败后交给 Foreman", "需要人工接管", "sha256:fork", "receipt-review"]) expect(html).toContain(text);
+});

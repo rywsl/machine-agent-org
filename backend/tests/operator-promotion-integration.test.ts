@@ -13,9 +13,9 @@ const coverage = (agent = "author") => {
   return { ...value, proof: scriptExceptionCoverageProof(value) };
 };
 
-async function fixture() {
-  const store = new SqliteStore(":memory:", ":memory:");
-  const root = `tmp/operator-promotion-${Date.now()}-${Math.random()}`;
+async function fixture(databasePath = ":memory:") {
+  const store = new SqliteStore(databasePath, databasePath);
+  const root = databasePath === ":memory:" ? `tmp/operator-promotion-${Date.now()}-${Math.random()}` : `${databasePath}.blobs`;
   const skills = new OperatorSkills(store.db, new LocalBlobProvider(root), () => store.timestamp());
   const scope = { businessSystemId: "business", unitId: "operator", runId: "author-run", unitRunId: "author-unit", attempt: 1 };
   const now = store.timestamp();
@@ -81,4 +81,49 @@ test("publish rejects a binding after the machine moves to a newer structure rev
     await f.store.db.query("INSERT INTO operator_perception_structures(id,project_id,machine_id,source_generation,schema_version,structure_revision_id,structure_digest,labels,capture_receipt,payload,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)").run(next.id, f.scope.businessSystemId, next.machineId, next.sourceGeneration, next.schemaVersion, next.id, next.structureDigest, JSON.stringify(next.labels), payload.captureReceipt, JSON.stringify(payload), next.createdAt, next.createdAt);
     await expect(f.skills.publish(f.scope, f.versionId, "target", f.promotion)).rejects.toThrow("OPERATOR_SKILL_PERCEPTION_STRUCTURE_DRIFT");
   } finally { f.store.close(); }
+});
+
+test("production trial replay survives a control-plane restart and publication is idempotent", async () => {
+  const root = `tmp/operator-production-trial-${Date.now()}-${Math.random()}`;
+  const databasePath = `${root}.db`;
+  const first = await fixture(databasePath);
+  const versionId = first.versionId;
+  const scope = first.scope;
+  const promotion = first.promotion;
+  try {
+    await seedRegistry(first);
+    const published = await first.skills.publish(scope, versionId, "target", promotion);
+    expect(published).toMatchObject({ published: true, duplicate: false, versionId, targetSystemId: "target" });
+    const proofBefore = first.store.db.query<{ decision_digest: string; decision: string }>(
+      "SELECT decision_digest,decision FROM operator_skill_promotion_proofs WHERE version_id=? AND business_system_id=? AND target_system_id=?",
+    ).get(versionId, scope.businessSystemId, "target");
+    expect(proofBefore?.decision_digest).toMatch(/^sha256:[0-9a-f]{64}$/);
+    expect(JSON.parse(proofBefore!.decision).trialReceiptDigest).toBeTruthy();
+  } finally {
+    first.store.close();
+  }
+
+  const reopened = new SqliteStore(databasePath, databasePath);
+  try {
+    const replaySkills = new OperatorSkills(reopened.db, new LocalBlobProvider(`${databasePath}.blobs`), () => reopened.timestamp());
+    const replay = await replaySkills.publish(scope, versionId, "target", promotion);
+    expect(replay).toMatchObject({ published: true, duplicate: true, versionId, targetSystemId: "target" });
+    const publications = reopened.db.query<{ count: number }>(
+      "SELECT COUNT(*) AS count FROM operator_skill_publications WHERE version_id=? AND business_system_id=?",
+    ).get(versionId, "target");
+    expect(Number(publications?.count)).toBe(1);
+    const proofs = reopened.db.query<{ count: number }>(
+      "SELECT COUNT(*) AS count FROM operator_skill_promotion_proofs WHERE version_id=? AND business_system_id=? AND target_system_id=?",
+    ).get(versionId, scope.businessSystemId, "target");
+    expect(Number(proofs?.count)).toBe(1);
+  } finally {
+    reopened.close();
+    try {
+      const fs = await import("node:fs/promises");
+      await Promise.all([
+        fs.rm(databasePath, { recursive: true, force: true }),
+        fs.rm(`${databasePath}.blobs`, { recursive: true, force: true }),
+      ]);
+    } catch { /* fixture cleanup is best effort */ }
+  }
 });

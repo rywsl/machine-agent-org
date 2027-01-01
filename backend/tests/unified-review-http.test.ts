@@ -42,7 +42,7 @@ describe("Unified comments and reviews HTTP", () => {
     const created = await handleUnifiedReviewHttp(req("POST", "/review/subjects/task/task-1/comments", { projectId: "project-1", subjectRevision: 1, body: "Please update this" }), "/api/v1/review/subjects/task/task-1/comments", principal, repository, (body, status = 200) => new Response(JSON.stringify(body), { status }), "/api/v1", options);
     expect(created?.status).toBe(201);
     const comment = await created!.json() as { comment: { commentId: string } };
-    const reply = await handleUnifiedReviewHttp(req("POST", `/review/comments/${comment.comment.commentId}/replies`, { projectId: "project-1", subjectType: "task", subjectId: "task-1", subjectRevision: 1, body: "I will fix it" }), "/api/v1/review/comments/${comment.comment.commentId}/replies", principal, repository, (body, status = 200) => new Response(JSON.stringify(body), { status }), "/api/v1", options);
+    const reply = await handleUnifiedReviewHttp(req("POST", `/review/comments/${comment.comment.commentId}/replies`, { projectId: "project-1", subjectType: "task", subjectId: "task-1", subjectRevision: 1, body: "I will fix it" }), `/api/v1/review/comments/${comment.comment.commentId}/replies`, principal, repository, (body, status = 200) => new Response(JSON.stringify(body), { status }), "/api/v1", options);
     expect(reply?.status).toBe(201);
     const edited = await handleUnifiedReviewHttp(req("PATCH", `/review/comments/${comment.comment.commentId}`, { expectedRevision: 1, body: "Please update this urgently" }), `/api/v1/review/comments/${comment.comment.commentId}`, principal, repository, (body, status = 200) => new Response(JSON.stringify(body), { status }), "/api/v1", options);
     expect(edited?.status).toBe(200);

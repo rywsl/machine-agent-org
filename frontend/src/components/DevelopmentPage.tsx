@@ -555,6 +555,7 @@ export function DevelopmentPage({
   const empty = local("暂无记录");
   const [commentDraft, setCommentDraft] = useState("");
   const [commentMode, setCommentMode] = useState<{ kind: "create" | "reply" | "edit"; comment?: DevelopmentCommentSummary }>({ kind: "create" });
+  const [humanLockCycleSelections, setHumanLockCycleSelections] = useState<Record<string, string>>({});
   const reviewSubjectOptions = useMemo(() => {
     const options: Array<{ key: string; subjectType: string; subjectId: string; label: string; subjectRevision?: number | string }> = [];
     const add = (subjectType: string, subjectId: string | undefined, label: string, subjectRevision?: number | string) => {
@@ -612,9 +613,10 @@ export function DevelopmentPage({
       <section className="development-review-panel">
         <SectionHeader title={local("Human Lock 人工审批锁")} count={humanLocks.length}/>
         {humanLocks.length ? <div className="development-review-history">{humanLocks.map(lock => {
-          const currentCycle = reviewCycles
-            .filter(cycle => (!lock.subjectId || cycle.subjectId === lock.subjectId) && (!lock.subjectType || cycle.subjectType === lock.subjectType))
-            .sort((left, right) => Number(right.attempt ?? 0) - Number(left.attempt ?? 0))[0];
+          const lockCandidates = reviewCycles
+            .filter(cycle => (!lock.subjectType || cycle.subjectType === lock.subjectType) && (!lock.subjectId || cycle.subjectId === lock.subjectId) && (!lock.selector?.itemType || cycle.subjectType === lock.selector.itemType))
+            .sort((left, right) => Number(right.attempt ?? 0) - Number(left.attempt ?? 0));
+          const currentCycle = lockCandidates.find(cycle => cycle.id === humanLockCycleSelections[lock.id]) || lockCandidates[0];
           const selectorText = lock.selector && Object.keys(lock.selector).length ? JSON.stringify(lock.selector) : "—";
           const principalRole = String(data.principalRole ?? "").toLowerCase();
           const humanPrincipal = data.principalKind === "human" && (!principalRole || ["user", "human", "admin"].includes(principalRole));
@@ -634,6 +636,9 @@ export function DevelopmentPage({
           <small>{lock.reason || local("最终决定必须由人类 Principal 作出")}</small>
           <small>{local("锁定 Principal")} · {lock.createdByPrincipalId || local("未知 Principal")}{lock.createdByPrincipalKind ? ` · ${lock.createdByPrincipalKind}` : ""}{lock.expiresAt ? ` · ${local("到期")} ${lock.expiresAt}` : ""}</small>
           {currentCycle && <small>{local("当前 review cycle")} · {currentCycle.id} · {local("attempt")} {currentCycle.attempt ?? 0} · <StatusBadge status={currentCycle.status}/></small>}
+          {!lock.subjectId && lockCandidates.length > 1 && <label className="development-review-subject">{local("选择要处理的锁定对象")}
+            <select value={currentCycle?.id ?? ""} onChange={event => setHumanLockCycleSelections(current => ({ ...current, [lock.id]: event.target.value }))} aria-label={local("选择锁定对象")}>{lockCandidates.map(cycle => <option key={cycle.id} value={cycle.id}>{cycle.subjectType} · {cycle.subjectId} · cycle {cycle.id}</option>)}</select>
+          </label>}
           <CardMeta id={lock.lockId || lock.id} revision={lock.revision} digest={lock.digest} receiptId={lock.auditReceiptId}/>
           <small>{local("Professor、Foreman、QA 和专家组只能提供 advisory review，不能替代人类最终批准")}</small>
           {humanPrincipal && lock.enabled !== false && !readOnly && <div className="development-comment-actions">

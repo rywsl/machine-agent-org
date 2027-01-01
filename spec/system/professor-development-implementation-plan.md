@@ -47,9 +47,9 @@ Foreman 负责一次性判断、生产治理、人工阻塞、付款、登录、
 
 - 实现：`backend/src/development-subscription-dispatcher.ts#professorSubscriptionDispatcher`
 
-### 2.2 当前缺口基线
+### 2.2 历史缺口基线
 
-本计划以仓库提交 `3751825c` 为基线。该提交已经接入 Professor runtime worker 的同步和异步生命周期、订阅 todo 分发的幂等 claim 与 lease fencing、typed MAO Action 的 receipt 和 revision fencing、Git OAuth/token 路由、归档脱敏与项目 ID 重写，以及 Operator managed script 的唯一 promotion gate。下表中的“未闭环”表示仍缺跨入口、跨进程、恢复、真实 provider 或用户界面的证据，不能因为领域单测通过而标记完成。
+本计划以仓库提交 `3751825c` 为历史基线。该提交已经接入 Professor runtime worker 的同步和异步生命周期、订阅 todo 分发的幂等 claim 与 lease fencing、typed MAO Action 的 receipt 和 revision fencing、Git OAuth/token 路由、归档脱敏与项目 ID 重写，以及 Operator managed script 的唯一 promotion gate。下表记录当时的未闭环状态，仅用于解释缺口登记册的来源，不能作为当前实现状态。当前代码和本地验收状态以第 2.4 节为准，真实 provider、跨进程和生产环境证据以第 2.5 节为准。
 
 | 领域 | 当前状态 | 必须补齐 |
 |---|---|---|

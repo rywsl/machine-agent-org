@@ -210,11 +210,9 @@ ProjectTransferService 是 CLI 和 SSH Machine 共用的上传服务。project.u
 
 领域测试通过只代表合同有效，不能证明 HTTP、数据库、worker、真实 Git provider、CrossDesk、浏览器或生产发布已经闭环。完成声明必须同时有同步/异步端到端测试、前端 served dist 验证、`bun run docs:check` 和 `bun run verify:bun` 结果。
 
-实现顺序固定为
-
 实现顺序固定为：同步/异步持久化和事件；Professor principal 与双 HTTP 入口；常驻 runtime 和 durable receipts；skill registry 与 pstack；工作项订阅和 claims；Git OAuth/token 与多仓库；环境和 MAO Action worker；专家会议；MCU/script 晋升接入 Operator；前端开发页面；导出恢复和完整验收。
 
-当前领域模块已提供合同，但数据库、运行时、worker、完整 API、前端接线和备份恢复仍需逐步接入。Professor 的高权限必须保持默认可用，同时继续禁止生产写入。Operator 的正常重复业务必须维持 script-primary，Agent 只能在幕后维护和接管异常。
+上述顺序是历史实施顺序。当前代码已经接入对应的数据库、运行时、worker、双 HTTP 入口、前端投影和归档恢复路径。`closed-code` 只表示本地代码和定向验收闭合，真实 provider、跨进程、真实桌面窗口、真实 SSHD 和生产 publication 仍按实施计划标记为 `external-pending`。Professor 的高权限必须保持默认可用，同时继续禁止生产写入。Operator 的正常重复业务必须维持 script-primary，Agent 只能在幕后维护和接管异常。
 
 
 

@@ -47,6 +47,7 @@ describe("locale settings and prompt catalog", () => {
     const policy = prompts.get("shared.professor-runtime");
     expect(policy.metadata.category).toBe("runtime");
     expect(policy.content["en-US"]).toContain("highest effort supported by the selected Harness");
+    expect(policy.content["en-US"]).toContain("highest effort tier compatible with that mode");
     expect(policy.content["en-US"]).toContain("Ordinary Foreman or Professor delegation");
     expect(policy.content["zh-CN"]).toContain("复杂实现");
   });

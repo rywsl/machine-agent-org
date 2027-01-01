@@ -211,6 +211,17 @@ test("Human Lock workflow actions remain hidden for agent or professor roles", (
   }
 });
 
+test("Human Lock displays durable action requests and targets", () => {
+  const html = renderToStaticMarkup(<DevelopmentPage data={{
+    projectName: "Action requests",
+    principalKind: "human",
+    principalRole: "user",
+    humanLocks: [{ id: "lock-action", lockId: "lock-action", subjectType: "task", subjectId: "task-action", enabled: true }],
+    humanLockActionRequests: [{ id: "action-request-1", lockId: "lock-action", subjectId: "task-action", action: "qa_review_requested", targetKind: "professor", targetId: "professor.qa_verification", status: "pending", receiptId: "receipt-action" }],
+  }} />);
+  for (const text of ["人工请求", "qa_review_requested", "professor.qa_verification", "pending", "receipt-action"]) expect(html).toContain(text);
+});
+
 test("unified review composer can target reviewable subjects and shows lifecycle states", () => {
   const html = renderToStaticMarkup(<DevelopmentPage data={{
     projectName: "Subject project",

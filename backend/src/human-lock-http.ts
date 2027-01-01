@@ -10,7 +10,7 @@ import {
   type HumanPrincipal,
 } from "./human-lock";
 import type { PersistedEntity, ProfessorDevelopmentRepository } from "./professor-development-store";
-import { randomUuid, SystemClock, type Clock } from "./legacy/foundation";
+import { canonicalBytes, digestBytes, randomUuid, SystemClock, type Clock } from "./legacy/foundation";
 
 type Principal = { role?: string; principalId?: string; principalKind?: string; professorId?: string; projects?: ReadonlySet<string>; scoped?: boolean };
 type Respond = (body: unknown, status?: number) => Response;
@@ -51,6 +51,19 @@ const payloadLabel = (payload: Record<string, unknown>): string | undefined => {
     return labels.length ? labels.join(",") : undefined;
   }
   return typeof value === "string" && value.trim() ? value.trim() : undefined;
+};
+
+const actionTarget = (decision: HumanLockDecision, cycle: Record<string, unknown> | undefined, input: Record<string, unknown>) => {
+  if (decision === "qa_review_requested") return { targetKind: "professor", targetId: "professor.qa_verification" };
+  if (decision === "expert_review_requested" || decision === "expert_modify_requested") {
+    const targetId = typeof input.expertGroupId === "string" && input.expertGroupId.trim() ? input.expertGroupId.trim() : "professor-group.expert_review";
+    return { targetKind: "expert_group", targetId };
+  }
+  if (decision === "rework_requested") {
+    const targetId = typeof cycle?.publisherPrincipalId === "string" && cycle.publisherPrincipalId.trim() ? cycle.publisherPrincipalId : "publisher:unknown";
+    return { targetKind: "publisher", targetId };
+  }
+  return undefined;
 };
 
 /** Build a subject context from host-owned work-item rows. Query/body ancestor
@@ -220,14 +233,30 @@ export async function handleHumanLockHttp(request: Request, pathname: string, pr
       const resolution = resolveHumanLock(allLocks, context, now());
       if (!resolution.locked) return fail(respond, "HUMAN_LOCK_NOT_ACTIVE_FOR_SUBJECT", 409);
       if (!resolution.matchedLocks.some(lock => lock.lockId === id)) return fail(respond, "HUMAN_LOCK_NOT_ACTIVE_FOR_SUBJECT", 409);
+      const cycleRow = typeof input.reviewCycleId === "string" ? await one(repository, "review_cycles", input.reviewCycleId) : undefined;
+      const cycle = cycleRow?.payload as Record<string, unknown> | undefined;
+      const target = actionTarget(decision, cycle, input);
+      const actionIdentity = target ? {
+        lockId: resolution.lock!.lockId,
+        subjectId: context.subjectId,
+        subjectRevision: Number(input.subjectRevision ?? 1),
+        reviewCycleId: typeof input.reviewCycleId === "string" ? input.reviewCycleId : "",
+        action: decision,
+      } : undefined;
+      const actionDigest = actionIdentity ? digestBytes(canonicalBytes(actionIdentity)) : undefined;
+      const actionId = actionDigest ? `human-lock-action:${actionDigest.slice("sha256:".length)}` : undefined;
+      if (actionId) {
+        const existingAction = await one(repository, "human_lock_action_requests", actionId);
+        if (existingAction) return json(respond, { lock: current, actionRequest: existingAction.payload, idempotent: true }, 200);
+      }
       const receipt = createHumanLockDecisionReceipt({ lockId: resolution.lock!.lockId, principal: principalValue, subjectId: context.subjectId, subjectRevision: Number(input.subjectRevision ?? 1), reviewCycleId: typeof input.reviewCycleId === "string" ? input.reviewCycleId : undefined, reviewerForkDigest: typeof input.reviewerForkDigest === "string" ? input.reviewerForkDigest : undefined, criteriaDigest: typeof input.criteriaDigest === "string" ? input.criteriaDigest : undefined, decision, reason: String(input.reason ?? ""), recommendationCommentIds: Array.isArray(input.recommendationCommentIds) ? input.recommendationCommentIds.filter((value): value is string => typeof value === "string") : [], previousRevision: input.previousRevision === undefined ? undefined : Number(input.previousRevision), nextRevision: input.nextRevision === undefined ? undefined : Number(input.nextRevision), createdAt: now() });
       assertHumanLockAllowsDecision(resolution, decision, principalValue);
       await save(repository, "saveHumanLockReceipt", entity(receipt.receiptId, { ...receipt, ...(typeof input.requestId === "string" ? { requestId: input.requestId } : {}) } as unknown as Record<string, unknown>, "completed", now()));
       if (receipt.reviewCycleId && (decision === "human_approved" || decision === "human_rejected")) {
-        const cycleRow = await one(repository, "review_cycles", receipt.reviewCycleId);
-        if (cycleRow) {
-          const cycle = { ...(cycleRow.payload as Record<string, unknown>), status: decision, updatedAt: now() };
-          await save(repository, "saveReviewCycle", entity(receipt.reviewCycleId, cycle, decision, now()));
+        const currentCycleRow = await one(repository, "review_cycles", receipt.reviewCycleId);
+        if (currentCycleRow) {
+          const nextCycle = { ...(currentCycleRow.payload as Record<string, unknown>), status: decision, updatedAt: now() };
+          await save(repository, "saveReviewCycle", entity(receipt.reviewCycleId, nextCycle, decision, now()));
         }
       }
       if (receipt.reviewCycleId && decision === "rework_requested") {
@@ -238,8 +267,39 @@ export async function handleHumanLockHttp(request: Request, pathname: string, pr
           await save(repository, "saveReviewReworkTask", entity(taskId, { reworkTaskId: taskId, projectId: cycle.projectId, subjectType: cycle.subjectType, subjectId: cycle.subjectId, subjectRevision: receipt.subjectRevision, reviewCycleId: receipt.reviewCycleId, reviewId: receipt.receiptId, recommendationCommentIds: receipt.recommendationCommentIds, publisherPrincipalId: cycle.publisherPrincipalId, publisherKind: cycle.publisherKind, assignedPrincipalId: cycle.publisherPrincipalId, status: "assigned", attempt: Number(cycle.attempt ?? 0) + 1, humanLockReceiptId: receipt.receiptId, createdAt: now(), updatedAt: now() }, "assigned", now()));
         }
       }
+      let actionRequest: Record<string, unknown> | undefined;
+      if (actionId && actionIdentity && target && actionDigest) {
+        actionRequest = {
+          actionRequestId: actionId,
+          lockId: resolution.lock!.lockId,
+          projectId: current.projectId,
+          subjectType: context.subjectType,
+          subjectId: context.subjectId,
+          subjectRevision: actionIdentity.subjectRevision,
+          reviewCycleId: actionIdentity.reviewCycleId,
+          action: decision,
+          requestedByPrincipalId: principalValue.principalId,
+          requestedByPrincipalKind: principalValue.principalKind,
+          targetKind: target.targetKind,
+          targetId: target.targetId,
+          status: "pending",
+          receiptId: receipt.receiptId,
+          reason: receipt.reason,
+          digest: actionDigest,
+          createdAt: now(),
+          updatedAt: now(),
+        };
+        await save(repository, "saveHumanLockActionRequest", entity(actionId, actionRequest, "pending", now()));
+        if (receipt.reviewCycleId && ["rework_requested", "qa_review_requested", "expert_review_requested", "expert_modify_requested"].includes(decision)) {
+          const currentCycleRow = await one(repository, "review_cycles", receipt.reviewCycleId);
+          if (currentCycleRow) {
+            const nextCycle = { ...(currentCycleRow.payload as Record<string, unknown>), status: decision, updatedAt: now() };
+            await save(repository, "saveReviewCycle", entity(receipt.reviewCycleId, nextCycle, decision, now()));
+          }
+        }
+      }
       await audit(repository, principalValue, "human_lock." + decision, current, receipt.receiptId, current.projectId, now());
-      return json(respond, { lock: current, receipt, decision }, 201);
+      return json(respond, { lock: current, receipt, decision, ...(actionRequest ? { actionRequest } : {}) }, 201);
     }
     if (item && method === "PATCH") {
       if (!isHuman(principal)) return fail(respond, "HUMAN_LOCK_HUMAN_PRINCIPAL_REQUIRED", 403);

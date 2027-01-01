@@ -3,6 +3,7 @@ import { SqliteStore } from "../src/db";
 import { professorDevelopmentRepository } from "../src/professor-development-store";
 import { handleHumanLockHttp } from "../src/human-lock-http";
 import { createDevelopmentWorkItem } from "../src/development-work-items";
+import { createReviewCycle } from "../src/unified-review";
 
 const request = (method: string, path: string, body?: unknown) => new Request("http://localhost/api/v1" + path, { method, headers: { "content-type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
 const response = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
@@ -121,5 +122,31 @@ describe("human lock HTTP", () => {
     const approved = await handleHumanLockHttp(request("POST", path, { decision: "human_approved", subjectId: task.id, subjectRevision: 1, reason: "Reviewed" }), "/api/v1" + path, human, repository, response, "/api/v1");
     expect(approved?.status).toBe(201);
     expect((await approved!.json() as any).receipt.lockId).toBe(lock.lockId);
+  });
+
+  test("human QA and expert actions create durable requests and advance the review cycle", async () => {
+    const repository = professorDevelopmentRepository(new SqliteStore(":memory:", ":memory:").db);
+    const cycle = createReviewCycle({
+      reviewCycleId: "cycle:human-actions", subjectType: "task", subjectId: "task-actions", projectId: "project-actions", subjectRevision: 3,
+      publisher: { principalId: "professor.backend_developer", principalKind: "professor" },
+      criteriaDigest: "criteria:human-actions", reviewerForkDigest: "fork:qa-actions", createdAt: "2027-01-01T00:00:00.000Z",
+    });
+    await repository.saveReviewCycle({ id: cycle.reviewCycleId, payload: cycle, status: cycle.status, revision: 1, createdAt: cycle.createdAt, updatedAt: cycle.updatedAt });
+    const create = await handleHumanLockHttp(request("POST", "/human-locks", { projectId: "project-actions", selectorType: "subject", subjectType: "task", subjectId: "task-actions", selector: { subjectType: "task", subjectId: "task-actions" }, reason: "human gate" }), "/api/v1/human-locks", human, repository, response, "/api/v1");
+    const lock = (await create!.json() as any).lock;
+    const path = "/human-locks/" + lock.lockId + "/decide";
+    const qa = await handleHumanLockHttp(request("POST", path, { decision: "qa_review_requested", subjectId: "task-actions", subjectRevision: 3, reviewCycleId: cycle.reviewCycleId, reason: "independent QA" }), "/api/v1" + path, human, repository, response, "/api/v1");
+    expect(qa?.status).toBe(201);
+    const qaBody = await qa!.json() as any;
+    expect(qaBody.actionRequest.targetId).toBe("professor.qa_verification");
+    expect(qaBody.actionRequest.status).toBe("pending");
+    expect((await repository.get("review_cycles", cycle.reviewCycleId))?.payload.status).toBe("qa_review_requested");
+    const repeat = await handleHumanLockHttp(request("POST", path, { decision: "qa_review_requested", subjectId: "task-actions", subjectRevision: 3, reviewCycleId: cycle.reviewCycleId, reason: "independent QA" }), "/api/v1" + path, human, repository, response, "/api/v1");
+    expect(repeat?.status).toBe(200);
+    expect((await repository.list("human_lock_action_requests"))).toHaveLength(1);
+    const expert = await handleHumanLockHttp(request("POST", path, { decision: "expert_modify_requested", subjectId: "task-actions", subjectRevision: 3, reviewCycleId: cycle.reviewCycleId, expertGroupId: "professor-group.architecture", reason: "expert patch" }), "/api/v1" + path, human, repository, response, "/api/v1");
+    expect(expert?.status).toBe(201);
+    expect((await expert!.json() as any).actionRequest.targetId).toBe("professor-group.architecture");
+    expect((await repository.list("human_lock_action_requests"))).toHaveLength(2);
   });
 });

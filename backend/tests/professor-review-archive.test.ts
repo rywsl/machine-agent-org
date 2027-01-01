@@ -56,18 +56,23 @@ test("Professor review archive preserves comments, history, rework, blockers and
     reviewReceiptId: "review-receipt-1", projectId, subjectType: "task", subjectId: "task-1", reviewCycleId: "cycle-1",
     reviewId: "review-1", status: "completed", receiptDigest: "sha256:receipt",
   }));
+  await sourceRepo.saveHumanLockActionRequest(entity("human-action-1", {
+    actionRequestId: "human-action-1", lockId: "lock-1", projectId, subjectType: "task", subjectId: "task-1", subjectRevision: 2,
+    reviewCycleId: "cycle-1", action: "qa_review_requested", requestedByPrincipalId: "user:1", requestedByPrincipalKind: "human",
+    targetKind: "professor", targetId: "professor.qa_verification", status: "pending", receiptId: "human-receipt-1", digest: "sha256:human-action",
+  }));
 
   const archive = captureProfessorDevelopmentArchiveSync(source.db, [projectId], "2027-01-01T00:00:00.000Z");
   expect(archive).toBeDefined();
   expect(archive!.rows.map(row => row.table)).toEqual(expect.arrayContaining([
     "review_comments", "review_comment_revisions", "review_cycles", "review_records",
-    "review_rework_tasks", "human_review_blockers", "review_receipts",
+    "review_rework_tasks", "human_review_blockers", "review_receipts", "human_lock_action_requests",
   ]));
   expect(JSON.stringify(archive)).not.toContain("sha256:secret");
 
   const restored = restoreProfessorDevelopmentArchiveSync(target.db, archive, new Map([[projectId, "review-project-target"]]));
-  expect(restored.restored).toBeGreaterThanOrEqual(7);
-  for (const table of ["review_comments", "review_comment_revisions", "review_cycles", "review_records", "review_rework_tasks", "human_review_blockers", "review_receipts"]) {
+  expect(restored.restored).toBeGreaterThanOrEqual(8);
+  for (const table of ["review_comments", "review_comment_revisions", "review_cycles", "review_records", "review_rework_tasks", "human_review_blockers", "review_receipts", "human_lock_action_requests"]) {
     expect((target.db.query<{ count: number }>(`SELECT COUNT(*) AS count FROM ${table}`).get() as { count: number }).count).toBe(1);
   }
   expect((target.db.query<{ project_id: string }>("SELECT project_id FROM review_comments WHERE id=?").get("comment-1"))?.project_id).toBe("review-project-target");
@@ -114,17 +119,23 @@ test("async Professor review archive preserves the same review closure across pr
     reviewReceiptId: "async-review-receipt-1", projectId, subjectType: "task", subjectId: "async-task-1", reviewCycleId: "async-cycle-1",
     reviewId: "async-review-1", status: "completed", receiptDigest: "sha256:receipt",
   }));
+  await source.professorDevelopment.saveHumanLockActionRequest(entity("async-human-action-1", {
+    actionRequestId: "async-human-action-1", lockId: "async-lock-1", projectId, subjectType: "task", subjectId: "async-task-1", subjectRevision: 2,
+    reviewCycleId: "async-cycle-1", action: "expert_review_requested", requestedByPrincipalId: "user:1", requestedByPrincipalKind: "human",
+    targetKind: "expert_group", targetId: "professor-group.expert_review", status: "pending", receiptId: "async-human-receipt-1", digest: "sha256:async-human-action",
+  }));
 
   const { captureProfessorDevelopmentArchive, restoreProfessorDevelopmentArchive } = await import("../src/professor-development-archive");
   const archive = await captureProfessorDevelopmentArchive(source.db, [projectId], "2027-01-01T00:00:00.000Z");
   expect(archive?.rows.map(row => row.table)).toEqual(expect.arrayContaining([
-    "review_comments", "review_comment_revisions", "review_cycles", "review_records", "review_rework_tasks", "human_review_blockers", "review_receipts",
+    "review_comments", "review_comment_revisions", "review_cycles", "review_records", "review_rework_tasks", "human_review_blockers", "review_receipts", "human_lock_action_requests",
   ]));
   const restored = await restoreProfessorDevelopmentArchive(target.db, archive, new Map([[projectId, "async-review-target"]]), "2027-01-02T00:00:00.000Z");
-  expect(restored.restored).toBeGreaterThanOrEqual(7);
+  expect(restored.restored).toBeGreaterThanOrEqual(8);
   expect((await target.professorDevelopment.list("review_comments", "project_id=?", ["async-review-target"]))).toHaveLength(1);
   expect((await target.professorDevelopment.list("review_records", "project_id=?", ["async-review-target"]))).toHaveLength(1);
   expect((await target.professorDevelopment.list("review_rework_tasks", "project_id=?", ["async-review-target"]))).toHaveLength(1);
+  expect((await target.professorDevelopment.list("human_lock_action_requests", "project_id=?", ["async-review-target"]))).toHaveLength(1);
   await sourceDb.close();
   await targetDb.close();
 });

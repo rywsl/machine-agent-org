@@ -1246,7 +1246,7 @@ export async function handleProfessorDevelopmentHttp(
   if (developmentProject && method === "GET") {
     const projectId = idOf(developmentProject[1]);
     if (!projectAllowed(principal, projectId)) return respond({ code: "FORBIDDEN_SCOPE" }, 403);
-    const [workItems, repositories, environments, actions, meetings, professors, subscriptions, allSkills, workItemEvents, actionRuns, allStructures, allBindings, toolBindings, qaAcceptances, qaPublications, qaReviewers, qaQuestions, qaReceipts, qaBlockers, rebindTasks, sshServers, sshMachines, sshTransfers, sshCalls, researchTasks, researchReports, researchDelegations, factorySandboxes, factoryUnits, factoryLines, factoryExperiments, factoryCandidates, factoryReceipts, releaseCandidates, releaseApprovals, releasePublications, releaseEmergencyActions, reviewComments, reviewCycles, reviewRecords, reviewReworkTasks, humanReviewBlockers, reviewReceipts, humanLocks] = await Promise.all([
+    const [workItems, repositories, environments, actions, meetings, professors, subscriptions, allSkills, workItemEvents, actionRuns, allStructures, allBindings, toolBindings, qaAcceptances, qaPublications, qaReviewers, qaQuestions, qaReceipts, qaBlockers, rebindTasks, sshServers, sshMachines, sshTransfers, sshCalls, researchTasks, researchReports, researchDelegations, factorySandboxes, factoryUnits, factoryLines, factoryExperiments, factoryCandidates, factoryReceipts, releaseCandidates, releaseApprovals, releasePublications, releaseEmergencyActions, reviewComments, reviewCycles, reviewRecords, reviewReworkTasks, humanReviewBlockers, reviewReceipts, humanLocks, humanLockActionRequests] = await Promise.all([
       repository.list("development_work_items", "project_id=?", [projectId]), repository.list("project_repositories", "project_id=?", [projectId]),
       repository.list("project_environments", "project_id=?", [projectId]), repository.list("mao_action_definitions", "project_id=?", [projectId]), repository.list("expert_meetings", "project_id=?", [projectId]),
       repository.list("professor_agents", "project_id=? OR project_id IS NULL", [projectId]),
@@ -1291,6 +1291,7 @@ export async function handleProfessorDevelopmentHttp(
       repository.list("human_review_blockers", "project_id=?", [projectId]).catch(() => []),
       repository.list("review_receipts", "project_id=?", [projectId]).catch(() => []),
       repository.list("human_locks", "project_id=? OR project_id IS NULL", [projectId]).catch(() => []),
+      repository.list("human_lock_action_requests", "project_id=?", [projectId]).catch(() => []),
     ]);
     const skills = allSkills.filter((skill) => {
       const payload = skill.payload ?? {};
@@ -1347,6 +1348,7 @@ export async function handleProfessorDevelopmentHttp(
       humanReviewBlockers: projectRows(humanReviewBlockers),
       reviewReceipts: projectRows(reviewReceipts),
       humanLocks: projectRows(humanLocks),
+      humanLockActionRequests: projectRows(humanLockActionRequests),
       ...(qaVerification ? { qaVerification } : {}) });
   }
   if (developmentRebindTasks || developmentRebindTask) {

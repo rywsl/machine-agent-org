@@ -112,11 +112,11 @@ Foreman 负责一次性判断、生产治理、人工阻塞、付款、登录、
 
 ### 2.5 外部验收记录
 
-本节记录在当前提交 `9fc9a144` 上执行的外部验收。外部验收使用已安装的 Chrome，不下载或安装额外软件。
+本节记录在当前提交 `eca59f1d` 上执行的外部验收。外部验收使用已安装的 Chrome，不下载或安装额外软件。
 
 | 验收面 | 命令 | 结果 | 边界 |
 |---|---|---|---|
-| 标记外部套件、真实 Chrome、CrossDesk/浏览器/原生 Git | `$env:MAO_TEST_GIT_HOSTED='1'; bun run acceptance:external` | 347 pass、2 skip、0 fail，349 tests、33 files | OpenSSH 用例因未设置 `MAO_TEST_SSHD` 跳过，Windows named-pipe agent 因未设置 `MAO_TEST_SSH_PIPE_AGENT` 跳过 |
+| 标记外部套件、真实 Chrome、CrossDesk/浏览器/原生 Git | `$env:MAO_BUDGET_USD=''; $env:MAO_TEST_GIT_HOSTED='1'; bun --env-file=.env.m17.local run acceptance:external` | 347 pass、2 skip、0 fail，349 tests、33 files | 清空全局预算覆盖以保留 M17 fixture 自身预算。OpenSSH 用例因未设置 `MAO_TEST_SSHD` 跳过，Windows named-pipe agent 因未设置 `MAO_TEST_SSH_PIPE_AGENT` 跳过 |
 | Web served build 浏览器验收 | `bun test --preload ./tools/test-windows.ts --timeout=15000 ./backend/tests/web-runtime-settings.test.ts` | 31 pass、0 fail，真实 Chrome | 覆盖九语切换、bootstrap 失败恢复、移动视口、浏览器授权、Machine 浏览、Git 表单和 Foreman 页面 |
 | 公共 Git hosted fetch | `MAO_TEST_GIT_HOSTED=1` 下由 `acceptance:external` 执行 | GitHub 和 GitLab 公共 v2 fetch 通过 | 这不是 GitHub/GitLab OAuth、create-remote 或在线 provider reconcile 验收 |
 | CrossDesk/MCU fixture 和 perception | `acceptance:external` 中的 CrossDesk、desktop、perception 文件 | 相关标记用例通过 | 这是仓库夹具证据，不替代下面的真实 host capture |
@@ -126,7 +126,7 @@ Foreman 负责一次性判断、生产治理、人工阻塞、付款、登录、
 | proof/recovery 领域验收 | `bun run verify:bun` | Latest run: 2914 pass、1 fail，343 files. The only failure was the newly added `Professor Harness adapter does not let a saved profile effort downgrade policy defaults` test from a suite started before the Harness fix `f97e2934`; the affected file was rerun after the fix with 5 pass、0 fail | This full run is retained as evidence, but is not called green. The isolated rerun covers the changed policy path. |
 | 外部 Lean checker | `LEAN_EXE=D:/Desktop/machine_agent_org/.factory/lean/elan-home/toolchains/leanprover--lean4---v4.19.0/bin/lean.exe bun test --no-env-file --preload ./tools/test-windows.ts ./backend/tests/machine-proof.test.ts` | 9 pass、0 fail，真实 Lean 4.19.0 证明和反例通过 | 只验证已提交 proof artifact 与 Lean checker 的一致性，不等于生产 publication endpoint replay |
 | durable production trial replay | `bun test --no-env-file --preload ./tools/test-windows.ts ./backend/tests/operator-promotion-integration.test.ts` | 4 pass、0 fail | 构造本地 durable trial，关闭并重新打开控制面，验证 proof 保持、publication 只写一次、重复 replay 返回 duplicate |
-| 本轮外部软件验收 | `bun run acceptance:external` | 345 pass、4 skip、0 fail，349 tests、33 files | 真实 Chrome、CrossDesk/MCU 相关夹具、Git HTTP/SHA-256、浏览器和外部边界通过。GitHub/GitLab hosted fetch、OpenSSH/SSHD 和 Windows named-pipe agent 因未配置对应环境而跳过 |
+| 本轮外部软件验收 | `$env:MAO_BUDGET_USD=''; $env:MAO_TEST_GIT_HOSTED='1'; bun --env-file=.env.m17.local run acceptance:external` | 347 pass、2 skip、0 fail，349 tests、33 files | 真实 Chrome、CrossDesk/MCU 相关夹具、GitHub/GitLab hosted fetch、Git HTTP/SHA-256、浏览器和外部边界通过。OpenSSH/SSHD 和 Windows named-pipe agent 因未配置对应环境而跳过 |
 
 仓库当前没有 `playwright.config.*`、Playwright spec 文件或 `@playwright/test` 依赖。`.playwright-cli` 和 `.playwright-mcp` 仅包含录制产物。因此本次没有可执行的 Playwright 测试可运行，浏览器外部证据来自 `rebrowser-puppeteer-core` 标记测试，不能将其表述为 Playwright 通过。
 

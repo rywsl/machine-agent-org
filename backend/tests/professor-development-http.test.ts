@@ -48,6 +48,7 @@ describe("Professor development HTTP adapter", () => {
     await store.save("review_records", { id: "review-1", payload: { reviewId: "review-1", projectId: "proj", reviewCycleId: "cycle-1", subjectType: "task", subjectId: "task-1", decision: "changes_requested" }, status: "changes_requested", revision: 1 });
     await store.save("review_rework_tasks", { id: "rework-1", payload: { reworkTaskId: "rework-1", projectId: "proj", reviewCycleId: "cycle-1", subjectType: "task", subjectId: "task-1", status: "assigned" }, status: "assigned", revision: 1 });
     await store.save("human_review_blockers", { id: "blocker-1", payload: { blockerId: "blocker-1", projectId: "proj", reviewCycleId: "cycle-1", subjectType: "task", subjectId: "task-1", state: "pending" }, status: "pending", revision: 1 });
+    await store.save("human_locks", { id: "lock-1", payload: { lockId: "lock-1", projectId: "proj", selectorType: "subject", subjectType: "task", subjectId: "task-1", enabled: true, reason: "human gate", createdByPrincipalId: "human:owner", createdByPrincipalKind: "human" }, status: "active", revision: 1 });
     const response = await handleProfessorDevelopmentHttp(new Request("http://localhost/api/v1/development/projects/proj"), "/api/v1/development/projects/proj", { role: "foreman" }, store, respond, "/api/v1");
     expect(response?.status).toBe(200);
     const body = await parse(response!);
@@ -56,6 +57,8 @@ describe("Professor development HTTP adapter", () => {
     expect(body.reviews).toHaveLength(1);
     expect(body.reworkTasks).toHaveLength(1);
     expect(body.humanReviewBlockers).toHaveLength(1);
+    expect(body.humanLocks).toHaveLength(1);
+    expect(body.principal).toMatchObject({ kind: "agent", role: "foreman" });
   });
 });
 

@@ -67,7 +67,7 @@ describe("default Professor catalog seed", () => {
     const store = new SqliteStore(":memory:", ":memory:");
     seedDefaultProfessorsSync(store.db, fixedClock);
     const qa = JSON.parse(store.db.query<{ payload: string }>("SELECT payload FROM professor_agents WHERE id=?").get("professor.qa_verification")!.payload);
-    expect(qa.name).toBe("QA and Verification Professor");
+    expect(qa.name).toBe("QA/Verification Professor");
     expect(qa.kind).toBe("qa");
     expect(qa.groupIds).toContain("professor-group.qa_verification");
     const subscriptions = store.db.query<{ group_id: string; payload: string }>("SELECT group_id,payload FROM professor_subscriptions WHERE group_id=? ORDER BY id").all("professor-group.qa_verification");
@@ -93,6 +93,7 @@ describe("default Professor catalog seed", () => {
     expect((await store.db.query<{ count: number }>("SELECT COUNT(*) AS count FROM professor_tool_bindings").get())?.count).toBeGreaterThan(100);
   });
 });
+
 
 
 

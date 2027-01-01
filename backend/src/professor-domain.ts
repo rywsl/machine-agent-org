@@ -8,6 +8,15 @@ export const professorStatuses = ["provisioned", "active", "paused", "disabled",
 export type ProfessorStatus = typeof professorStatuses[number];
 const professorClock = new SystemClock();
 
+export const legacyProfessorIdAliases: Readonly<Record<string, string>> = {
+  "professor.chief-architect": "professor.chief_architect",
+  "professor.frontend-developer": "professor.frontend_developer",
+  "professor.backend-developer": "professor.backend_developer",
+  "professor.devops-release": "professor.devops_release",
+  "professor.product-documentation": "professor.product_documentation",
+};
+export function canonicalProfessorId(id: string): string { return legacyProfessorIdAliases[id] ?? id; }
+
 export const professorCapabilities = [
   "platform.read",
   "production.read",
@@ -36,6 +45,9 @@ export type ProfessorAgent = {
   groupIds: string[];
   defaultPromptRevision: string;
   defaultSkillPackRevision: string;
+  localizedNames?: Record<string, string>;
+  toolPackRevision?: string;
+  toolBindings?: string[];
   effort: string;
   subagentsEnabled: boolean;
   permissionTemplate: string;
@@ -219,7 +231,7 @@ export function normalizeProfessorAgentPayload(
   defaults: { id: string; actorId: string; now: string; existing?: Partial<ProfessorAgent> },
 ): ProfessorAgent {
   const existing = defaults.existing;
-  const id = nonEmpty(defaults.id || input.id, "id");
+  const id = canonicalProfessorId(nonEmpty(defaults.id || input.id, "id"));
   const rawKind = input.kind ?? input.role ?? existing?.kind;
   if (typeof rawKind !== "string" || !kindSet.has(rawKind)) throw new Error("PROFESSOR_KIND_REQUIRED");
   const scope = (input.scope ?? existing?.scope ?? "platform") as ProfessorScope;
@@ -237,6 +249,9 @@ export function normalizeProfessorAgentPayload(
     groupIds: Array.isArray(rawGroups) ? rawGroups as string[] : [],
     defaultPromptRevision: nonEmpty(input.defaultPromptRevision ?? input.default_prompt_revision ?? existing?.defaultPromptRevision ?? `prompt:${id}:1`, "prompt_revision"),
     defaultSkillPackRevision: nonEmpty(input.defaultSkillPackRevision ?? input.default_skill_pack_revision ?? existing?.defaultSkillPackRevision ?? `skillpack:${id}:1`, "skill_pack_revision"),
+    ...(input.localizedNames && typeof input.localizedNames === "object" && !Array.isArray(input.localizedNames)
+      ? { localizedNames: Object.fromEntries(Object.entries(input.localizedNames).filter(([key, value]) => typeof key === "string" && typeof value === "string")) }
+      : existing?.localizedNames ? { localizedNames: existing.localizedNames } : {}),
     effort: nonEmpty(input.effort ?? existing?.effort ?? "high", "effort", 128),
     subagentsEnabled: typeof input.subagentsEnabled === "boolean" ? input.subagentsEnabled : existing?.subagentsEnabled ?? true,
     permissionTemplate: nonEmpty(input.permissionTemplate ?? input.permission_template ?? existing?.permissionTemplate ?? "professor.standard", "permission_template"),

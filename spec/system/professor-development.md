@@ -30,6 +30,16 @@ Professor 负责持续研究、开发、验证、文档和技能维护。Operato
 - 实现：`backend/src/operator-promotion-gate.ts#assertPerceptionCompatible`
 - 实现：`backend/src/professor-development-archive.ts#captureProfessorDevelopmentArchive`
 - 实现：`backend/src/professor-development-archive.ts#restoreProfessorDevelopmentArchive`
+- 实现：`backend/src/professor-defaults.ts#seedDefaultProfessorsSync`
+- 实现：`backend/src/research-professor.ts#createResearchReport`
+- 实现：`backend/src/research-professor-http.ts#handleResearchProfessorHttp`
+- 实现：`backend/src/factory-systems-professor.ts#createFactorySandbox`
+- 实现：`backend/src/factory-systems-professor.ts#createFactoryProductionLine`
+- 实现：`backend/src/factory-systems-professor.ts#createFactoryProductionCandidate`
+- 实现：`backend/src/factory-systems-professor-http.ts#handleFactorySystemsProfessorHttp`
+- 实现：`backend/src/factory-release-pipeline.ts#FactoryReleasePipeline`
+- 实现：`backend/src/factory-release-pipeline-http.ts#handleFactoryReleasePipelineHttp`
+- 实现：`backend/src/foreman-delegation-policy.ts#decideForemanExecution`
 
 同步和异步数据库、HTTP 路由、Professor 常驻运行时、订阅分发、Git 凭据保管、Action 执行器和前端页面必须复用这些领域合同。尚未接入的部分不能被视为生产闭环。
 
@@ -64,6 +74,8 @@ Professor 生命周期为 provisioned、active、paused、disabled、retired。�
 订阅收到 `todo` 事件后创建 claim。Professor 产出研究文档、设计、任务或代码时默认写入 `suspend`，并记录 lineage、evidence 和审计事件。专家组批准或用户手动 override 后，事件才可重新分发给下一个订阅者。Professor 可推送已绑定且已授权的仓库，不能未经 Foreman grant 访问新的外部仓库。
 
 Operator 的重复任务必须经过唯一晋升链路：视觉观察、MCU 结构化感知、标注和校正、脚本绑定、试运行、业务验收、异常覆盖证明、不可变 bundle、输出后置条件、晋升审核和 production receipt。脚本必须绑定感知结构 revision，结构漂移进入 `schema_drift`。未知效果先交给 reconcile，资源不足统一产生 `resource_required`，由 Foreman 向用户传递付款、登录、验证码或授权信息，收到 human action receipt 并对账后恢复脚本。
+
+QA/Verification Professor 的稳定平台实例为 `professor.qa_verification`。它负责最终编码 PR 验收，默认绑定 QA 内置 skills/tools、QA 组和工作项、PR review、验收事件订阅。任务发布和审核阶段分别冻结 publisher/reviewer fork，验收结论同时绑定两份 fork、QA run snapshot、PR head commit、diff digest、work-item revision、验收标准 digest、测试回执、review receipt 和 verification receipt。缺少任一证据、存在未回答的 blocking question、目标 fork 或 PR/work-item revision 漂移时，结论只能保持 `needs_clarification`、`blocked`、`stale` 或 `needs_reconcile`。编码 Professor 不能自我验收。面向用户的 `human_user` 问题必须生成 `human_action_blocker`，由 Foreman 传递并回收带 fork digest 的回答。
 
 脚本晋升的异常覆盖必须由编写脚本的 Agent author context 证明，并覆盖 machine、application、schema、resource 和 unknown effect 类别。每个类别的处理动作必须符合安全规则，未覆盖或错误归类直接拒绝晋升。legacy inline source 仅保留兼容读取，不能绕过 managed promotion。
 
@@ -105,6 +117,16 @@ Foreman 介入新外部 Git、生产发布、生产变更、人工阻塞、权�
 - 验收：`backend/tests/expert-meetings.test.ts#only an approved meeting can authorize the work-item transition`
 - 验收：`backend/tests/operator-promotion-gate.test.ts#perception revisions and script bindings reject structure drift`
 - 验收：`backend/tests/operator-promotion-gate.test.ts#script promotion requires author-bound coverage, immutable bundle, MCU binding, output proof and trial receipt`
+- 验收：`backend/tests/professor-defaults.test.ts#QA/Verification Professor is grouped and receives QA work subscriptions`
+- 验收：`backend/tests/qa-professor.test.ts#blocking questions require the target fork and prevent acceptance until answered`
+- 验收：`backend/tests/qa-professor-http.test.ts#persists publisher/reviewer forks, blocks wrong answers, and returns an acceptance receipt`
+- 验收：`backend/tests/research-professor.test.ts#requires evidence and freezes source/report/receipt digests`
+- 验收：`backend/tests/factory-systems-professor.test.ts#creates an isolated development sandbox and fences production writes`
+- 验收：`backend/tests/factory-systems-professor-store.test.ts#sync Professor repository persists Factory Systems sandbox, topology, experiments, candidates and receipts`
+- 验收：`backend/tests/factory-release-pipeline.test.ts#candidate requires QA evidence and Foreman approval before publication`
+- 验收：`backend/tests/factory-release-pipeline.test.ts#publication unknown requires reconciliation and cannot be retried blindly`
+- 验收：`backend/tests/foreman-delegation-policy.test.ts#heavy Foreman work defaults to ordered delegation while light and explicit direct work remain direct`
+- 验收：`backend/tests/foreman-injection-and-factory.test.ts#Foreman CLI catalogue stays compact while exposing research and factory operations`
 
 ## 8. 错误示范与正确示范
 

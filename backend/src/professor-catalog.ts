@@ -7,7 +7,10 @@ export const professorToolIds = [
   "code.read", "code.edit", "git.status", "git.diff", "git.commit", "git.branch",
   "test.run", "build.run", "playwright", "docs.read", "docs.write", "board.read", "board.write",
   "skill.manage", "professor.message", "expert.meeting", "research.read", "mao.action.read",
-  "mao.action.execute", "production.read",
+  "mao.action.execute", "production.read", "factory.sandbox.manage", "factory.unit.design",
+  "factory.line.design", "factory.machine.compose", "factory.operator.compose", "factory.experiment.run",
+  "factory.replay.run", "factory.stress.run", "factory.production.project", "factory.candidate.create",
+  "factory.risk.analyze", "factory.emergency.stop", "factory.rollback",
 ] as const;
 export type ProfessorToolId = typeof professorToolIds[number];
 
@@ -53,7 +56,10 @@ const commonToolPermissions: Record<ProfessorToolId, ProfessorToolBinding["permi
   "code.read": "read", "code.edit": "write", "git.status": "read", "git.diff": "read", "git.commit": "write", "git.branch": "write",
   "test.run": "execute", "build.run": "execute", playwright: "execute", "docs.read": "read", "docs.write": "write", "board.read": "read", "board.write": "write",
   "skill.manage": "write", "professor.message": "execute", "expert.meeting": "execute", "research.read": "read", "mao.action.read": "read",
-  "mao.action.execute": "execute", "production.read": "read",
+  "mao.action.execute": "execute", "production.read": "read", "factory.sandbox.manage": "write", "factory.unit.design": "write",
+  "factory.line.design": "write", "factory.machine.compose": "write", "factory.operator.compose": "write", "factory.experiment.run": "execute",
+  "factory.replay.run": "execute", "factory.stress.run": "execute", "factory.production.project": "write", "factory.candidate.create": "write",
+  "factory.risk.analyze": "read", "factory.emergency.stop": "execute", "factory.rollback": "execute",
 };
 
 const roleToolExtras: Record<string, readonly ProfessorToolId[]> = {
@@ -62,10 +68,11 @@ const roleToolExtras: Record<string, readonly ProfessorToolId[]> = {
   qa: ["code.read", "git.status", "git.diff", "test.run", "build.run", "playwright", "mao.action.read"],
   devops: ["code.read", "git.status", "git.diff", "git.commit", "git.branch", "build.run", "mao.action.read", "mao.action.execute", "production.read"],
   product: ["docs.read", "docs.write", "board.read", "board.write", "research.read"],
+  specialist: ["factory.sandbox.manage", "factory.unit.design", "factory.line.design", "factory.machine.compose", "factory.operator.compose", "factory.experiment.run", "factory.replay.run", "factory.stress.run", "factory.production.project", "factory.candidate.create", "factory.risk.analyze", "factory.emergency.stop", "factory.rollback"],
 };
 
 export function defaultProfessorToolIds(kind: string): ProfessorToolId[] {
-  const role = kind === "architect" || kind === "researcher" || kind === "backend" || kind === "qa" || kind === "devops" || kind === "product" ? kind : "developer";
+  const role = kind === "architect" || kind === "researcher" || kind === "backend" || kind === "qa" || kind === "devops" || kind === "product" || kind === "specialist" ? kind : "developer";
   return [...new Set<ProfessorToolId>(["code.read", "docs.read", "board.read", "skill.manage", "professor.message", "expert.meeting", "production.read", ...roleToolExtras[role]])];
 }
 
@@ -161,12 +168,28 @@ const roleSkills: Record<string, readonly [string, string, string][]> = {
     ["mao.skill.product.changelog", "Change notes", "Summarize user impact, migration, compatibility, and verification evidence."],
     ["mao.skill.product.board", "Board states and subscriptions", "Use todo, suspend, blocked, and done semantics with explicit subscription rules."],
   ],
+  specialist: [
+    ["mao.skill.factory.orchestration", "MAO factory orchestration", "Translate a business objective into bounded MAO production units and a production line with explicit ownership and receipts."],
+    ["mao.skill.factory.production-unit", "Production Unit design", "Design production units with Machine, Operator, Action, port, retry, and replacement boundaries."],
+    ["mao.skill.factory.production-line", "Production Line design", "Compose production units into a deterministic line with explicit edges, material contracts, and join policy."],
+    ["mao.skill.factory.machine-compose", "Machine composition", "Compose existing MAO, open-source, web, CLI, and API Machines without crossing environment boundaries."],
+    ["mao.skill.factory.operator-compose", "Operator composition", "Bind Operators to Machines and preserve the agent-to-script replacement contract."],
+    ["mao.skill.factory.sandbox", "Development sandbox management", "Create isolated development sandboxes with repository, configuration, credential, and data boundaries."],
+    ["mao.skill.factory.experiment", "Experiment and replay", "Run bounded experiments, replay recorded inputs, and preserve receipts for every outcome."],
+    ["mao.skill.factory.stress", "Stress testing", "Exercise multi-unit lines under load and classify failures, timeouts, and unknown effects."],
+    ["mao.skill.factory.environments", "Environment isolation", "Keep development, optional test, and production revisions and mutable state separate."],
+    ["mao.skill.factory.production-read", "Production projection reads", "Read redacted production projections and historical snapshots without writing production state."],
+    ["mao.skill.factory.action-recipe", "Action recipes", "Define safe MAO Action recipes with input, output, receipt, cancellation, and reconcile contracts."],
+    ["mao.skill.factory.capability-profile", "Capability profiles", "Record Machine, Operator, Action, environment, and compatibility capabilities with evidence."],
+    ["mao.skill.factory.candidate", "Immutable production candidates", "Freeze source revisions, configuration, permissions, evidence, risks, and rollback data into an immutable candidate."],
+    ["mao.skill.factory.risk-rollback", "Risk and rollback analysis", "Identify promotion risks and prepare a rollback target using generation and lease fencing."],
+  ],
 };
 
 function builtinContent(name: string, description: string): string { return `# ${name}\n\n${description}\n\nThis is a platform builtin skill. Its version is immutable and its provenance is recorded by MAO.`; }
 
 export function builtinProfessorSkills(now: string, createdBy = "mao.platform.catalog"): ProfessorSkill[] {
-  const all = new Map<string, [string, string, string]>();
+  const all = new Map<string, readonly [string, string, string]>();
   for (const skill of commonSkills) all.set(skill[0], skill);
   for (const skills of Object.values(roleSkills)) for (const skill of skills) all.set(skill[0], skill);
   return [...all.values()].map(([id, name, description]) => createProfessorSkill({
@@ -176,7 +199,7 @@ export function builtinProfessorSkills(now: string, createdBy = "mao.platform.ca
 }
 
 export function builtinSkillIdsForProfessorKind(kind: string): string[] {
-  const role = kind === "architect" ? "architect" : kind === "researcher" ? "researcher" : kind === "qa" ? "qa" : kind === "devops" ? "devops" : kind === "product" ? "product" : kind === "backend" ? "backend" : kind === "developer" || kind === "specialist" ? "developer" : undefined;
+  const role = kind === "architect" ? "architect" : kind === "researcher" ? "researcher" : kind === "qa" ? "qa" : kind === "devops" ? "devops" : kind === "product" ? "product" : kind === "backend" ? "backend" : kind === "specialist" ? "specialist" : kind === "developer" ? "developer" : undefined;
   return [...commonSkills.map(skill => skill[0]), ...(role ? (roleSkills[role] ?? []).map(skill => skill[0]) : [])];
 }
 

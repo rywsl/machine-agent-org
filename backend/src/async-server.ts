@@ -1162,7 +1162,7 @@ export function createAsyncApp(options: AsyncBusinessAppOptions = {}): AsyncBusi
           return response({ code: "AUTH_REQUIRED", message: "需要本地身份或 Bearer token" }, 401);
         }
         if (principal) {
-          const researchRoute = await handleResearchProfessorHttp(request, { repository: business.professorDevelopment, principal });
+          const researchRoute = await handleResearchProfessorHttp(request, { repository: business.professorDevelopment, principal, researchGateway: foremanResearch });
           if (researchRoute) return researchRoute;
           const factoryRoute = await handleFactorySystemsProfessorHttp(request, url.pathname, principal, business.professorDevelopment, response, "/api/async", { clock: business.clock, uuid: business.uuid });
           if (factoryRoute) return factoryRoute;

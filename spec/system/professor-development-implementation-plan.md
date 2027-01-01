@@ -153,6 +153,14 @@ Professor 的默认高权限由 host 根据 Professor ID、scope、project 和 g
 
 所有转换都要求 expected revision 或 generation。旧代次回执不能更新新代次。
 
+### 3.3 Research、Factory 和自动发布入口
+
+Research Professor 使用 `handleResearchProfessorHttp` 接收研究问题、保存来源和证据、生成报告及 research receipt。外部搜索必须通过 host-owned `ForemanResearchGateway`，缺少 gateway 返回 `RESEARCH_GATEWAY_UNAVAILABLE`，不会伪造来源。同步 `/api/v1` 和异步 `/api/async` 使用同一 repository contract，并忽略调用方提交的 Professor、Foreman 和 run snapshot 身份字段。
+
+Factory Systems Professor 只能创建 development sandbox、Production Unit、Production Line、experiment/replay/stress 和 development candidate。其 candidate 是内部实验产物，不是第二条生产发布链路。生产发布必须进入 `FactoryReleasePipeline`，验证 QA receipt、acceptance criteria、source environment revision、repository/configuration/permission digest 后才允许 Foreman 或 admin 审批。审批命令默认调用 `approveAndPublish`，自动进入 publication。发布 adapter 返回未知效果时持久化 `unknown`，只能通过 reconcile receipt 恢复，不能盲目重放。
+
+`factory-systems-professor-http.ts` 的 emergency stop/rollback 只接受预定义动作，并要求 generation 与 lease token。Factory Systems Professor 可以在安全故障时执行停止和回滚，但不能通过这些动作修改任意 production 配置或数据。Factory release pipeline 的 publication adapter 必须由 host 注入，未提供真实 adapter 时保持 fail-closed 并记录明确的未完成外部验证边界。
+
 ## 4. 数据格式
 
 ### 4.1 必须存在的持久化对象
@@ -170,6 +178,9 @@ Professor 的默认高权限由 host 根据 Professor ID、scope、project 和 g
 - `operator_script_bindings`，保存 scriptVersionId、entry、structureRevisionId、compatibilityDigest、verifiedBy 和 verifiedAt
 - `operator_skill_promotion_proofs`，保存 boundaryRevision、authorContextDigest、coverageDigest、perceptionBindingDigest、structureDigest、outputContractDigest、outputEvidenceDigest、trialReceiptDigest、gateDecisionDigest 和 decision
 - `human_action_blockers`，保存 businessId、projectId、machineId、runId、attempt、resourceKind、messageDigest、state、foremanReceipt 和 userReceipt
+- `research_tasks`、`research_sources`、`research_evidence`、`research_reports`、`research_receipts`、`research_delegations`，保存外部研究问题、原始来源、证据、报告、source digest 和委派回执
+- `factory_sandboxes`、`factory_production_units`、`factory_production_lines`、`factory_experiments`、`factory_production_candidates`、`factory_receipts`、`factory_emergency_states`，保存 development 工厂实验及 generation/lease 回执
+- `production_candidates`、`candidate_approvals`、`production_publications_pipeline`、`production_emergency_actions`，保存 QA 绑定的不可变发布候选、Foreman 审批、自动发布和 reconcile/emergency 状态
 
 每个对象都有稳定 ID、revision、createdAt、updatedAt 和 canonical digest。跨服务关系使用显式 ID，不能依赖时间窗口、相邻序号或哈希推断。
 
@@ -427,9 +438,11 @@ Each drill must run against sync HTTP, async HTTP, direct worker invocation and 
 
 在前端编排下新增开发页面，展示看板、仓库、多环境、Action、Professor/组、提示词、skill registry、订阅、专家会议、晋升证明和审计时间线。生产只读，离线、空、blocked、unknown 和 pending 状态明确显示。验证 served dist。
 
+QA/Verification Professor 还必须在开发页展示当前验收状态、publisher/reviewer/QA fork、PR head、diff digest、测试/审核/验收回执、验收标准覆盖率、问题、回答、human blocker 和重新验收入口。后端使用 `qa_task_publications`、`qa_reviewer_snapshots`、`qa_questions`、`qa_acceptances` 和 `qa_verification_receipts`，同步与异步入口共用 host-owned fork resolver，禁止调用方伪造 fork 或 run snapshot。
+
 ### Phase 11  归档和全量验收
 
-扩展 archive schema 覆盖新表和 proof。恢复只写元数据，不含 secret，不自动执行 run，生成 credential rebind task，重建索引和 generation。运行 sync、async、HTTP、worker、前端和外部 provider 验收矩阵。
+扩展 archive schema 覆盖新表和 proof，包括 QA publication、reviewer snapshot、question、acceptance 和 verification receipt。恢复只写元数据，不含 secret，不自动执行 run，生成 credential rebind task，重建索引和 generation。运行 sync、async、HTTP、worker、前端和外部 provider 验收矩阵。
 
 ### Phase 12  交付编排和回归证据
 

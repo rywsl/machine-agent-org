@@ -17,11 +17,15 @@ export type ProfessorDevelopmentArchive = {
 
 const tables = [
   "professor_agents", "professor_groups", "professor_grants", "professor_prompt_revisions", "professor_runs", "professor_run_events", "professor_messages",
-  "professor_skills", "professor_skill_versions", "professor_skill_trash", "professor_skill_reviews", "professor_skill_dependencies", "professor_skill_bindings", "development_work_items", "development_work_item_events", "professor_subscriptions",
+  "professor_skills", "professor_skill_versions", "professor_skill_trash", "professor_skill_reviews", "professor_skill_dependencies", "professor_skill_bindings", "professor_tool_bindings", "development_work_items", "development_work_item_events", "professor_subscriptions",
   "development_work_item_claims", "project_repositories", "project_repository_auth", "project_environments", "mao_action_definitions", "mao_action_runs", "mao_action_events", "expert_meetings", "expert_meeting_forks", "expert_meeting_messages", "expert_meeting_decision_receipts",
   "operator_skill_versions", "operator_skill_heads", "operator_skill_attempts", "operator_skill_publications", "operator_skill_promotion_proofs",
   "professor_audit_events", "professor_development_outbox", "professor_run_claims", "development_subscription_deliveries", "git_provider_sessions", "mao_action_receipts",
   "operator_perception_structures", "operator_script_bindings", "human_action_blockers", "professor_archive_rebind_tasks",
+  "qa_task_publications", "qa_reviewer_snapshots", "qa_questions", "qa_acceptances", "qa_verification_receipts",
+  "research_tasks", "research_sources", "research_evidence", "research_reports", "research_receipts", "research_delegations",
+  "factory_sandboxes", "factory_production_units", "factory_production_lines", "factory_experiments", "factory_production_candidates", "factory_receipts", "factory_emergency_states",
+  "production_candidates", "candidate_approvals", "production_publications_pipeline", "production_emergency_actions",
 ] as const;
 const secretKey = /(secret|token|password|private[_-]?key|authorization|cookie|credential|vault)/i;
 
@@ -51,11 +55,25 @@ function parsePayload(value: unknown): Json {
   catch { return {}; }
 }
 
-function related(row: Record<string, unknown>, projects: Set<string>): boolean {
+function related(row: Record<string, unknown>, projects: Set<string>, table?: string): boolean {
   if (typeof row.project_id === "string") return projects.has(row.project_id);
   const payload = parsePayload(row.payload);
   const project = payload.projectId ?? payload.project_id;
-  return typeof project !== "string" || projects.has(project);
+  if (typeof project === "string") return projects.has(project);
+  // Shared platform catalog rows are not part of a project archive. Keep
+  // credential/auth rows without a project reference so their rebind markers
+  // remain available during restore.
+  const id = String(row.id ?? "");
+  const platformCatalog = payload.builtin === true || payload.sourceKind === "builtin"
+    || (table === "professor_agents" && id.startsWith("professor."))
+    || (table === "professor_groups" && id.startsWith("professor-group."))
+    || (table === "professor_grants" && id.startsWith("grant:professor."))
+    || (table === "professor_prompt_revisions" && id.startsWith("prompt:professor."))
+    || (table === "professor_skill_bindings" && String(payload.professorId ?? "").startsWith("professor."))
+    || (table === "professor_skill_versions" && String(payload.skillId ?? "").startsWith("mao.skill."))
+    || (table === "professor_tool_bindings" && String(payload.professorId ?? "").startsWith("professor."))
+    || (table === "professor_subscriptions" && id.startsWith("subscription:qa:"));
+  return !platformCatalog;
 }
 
 /** Captures only Professor/development metadata. Secret-shaped fields become rebind markers. */
@@ -78,7 +96,7 @@ export async function captureProfessorDevelopmentArchive(
       continue;
     }
     for (const raw of result) {
-      if (!related(raw, projects)) continue;
+      if (!related(raw, projects, table)) continue;
       const columns: Record<string, unknown> = {};
       for (const [key, value] of Object.entries(raw)) {
         if (key === "payload") columns[key] = JSON.stringify(sanitize(parsePayload(value), rebinds, `${safeTable}.${String(raw.id ?? "")}.payload`));
@@ -108,7 +126,7 @@ export function captureProfessorDevelopmentArchiveSync(
     try { result = db.query<Record<string, unknown>>(`SELECT * FROM ${safeTable}`).all(); }
     catch { continue; }
     for (const raw of result) {
-      if (!related(raw, projects)) continue;
+      if (!related(raw, projects, table)) continue;
       const columns: Record<string, unknown> = {};
       for (const [key, value] of Object.entries(raw)) {
         if (key === "payload") columns[key] = JSON.stringify(sanitize(parsePayload(value), rebinds, `${safeTable}.${String(raw.id ?? "")}.payload`));

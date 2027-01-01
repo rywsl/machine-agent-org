@@ -23,10 +23,14 @@ import { assertEnvironmentPromotionOrder, transitionEnvironment, type Environmen
 import { assertActionPermission, transitionActionRun, validateActionDefinition, type ActionRun } from "./mao-actions";
 import { randomUuid, SystemClock, type Clock } from "./legacy/foundation";
 import { addProfessorSkillVersion, assertProfessorSkillCanTrash, createProfessorSkill, createProfessorSkillFromPstackCandidate, hideProfessorSkill, restoreProfessorSkill, transitionProfessorSkillStatus, validateProfessorSkill, type ProfessorSkill } from "./professor-skills";
+import { defaultProfessorToolBindings, professorSkillDigests, updateProfessorToolBinding, validateProfessorToolBinding, type ProfessorToolBinding } from "./professor-catalog";
+import { normalizeProfessorAgentPayload, transitionProfessorStatus, validateProfessorAgent, type ProfessorAgent } from "./professor-domain";
 import { importPstack, pstackSkillCandidates, PROFESSOR_PSTACK_ROOT } from "./pstack-importer";
 import { createGitProviderAdapter, GitProviderTransportError } from "./git-provider-adapter";
 import { handleOperatorPerceptionHttp, type OperatorPerceptionHttpOptions } from "./operator-perception-http";
 import { projectPerceptionStructure, projectScriptBinding } from "./operator-perception-registry";
+import { handleQaProfessorHttp, type QaProfessorHttpOptions } from "./qa-professor-http";
+import { handleFactorySystemsProfessorHttp } from "./factory-systems-professor-http";
 import {
   assertExternalGitGrant,
   createGitOAuthPkceStart,
@@ -106,9 +110,9 @@ export type GitRepositoryHttpOptions = {
   reconcileCreateRemote?: (input: { repository: ProjectRepository; request: ReturnType<typeof repositoryCreateRequest>; requestId: string; identityId?: string }) => Promise<{ remoteId: string; remoteUrl: string; private: boolean; providerReceiptId: string; defaultBranch?: string }>;
   foremanGrant?: (input: { repository: ProjectRepository; action: "read" | "write" | "create"; principal: Principal }) => Promise<ExternalGitGrant | undefined>;
 };
-type ProfessorDevelopmentHttpOptions = { clock?: Clock; uuid?: () => string; subscriptionDispatcher?: DevelopmentSubscriptionDispatcher; runtimeWorker?: ProfessorRuntimeWorker; claimWorker?: ProfessorClaimWorker; perception?: OperatorPerceptionHttpOptions } & GitRepositoryHttpOptions;
+type ProfessorDevelopmentHttpOptions = { clock?: Clock; uuid?: () => string; subscriptionDispatcher?: DevelopmentSubscriptionDispatcher; runtimeWorker?: ProfessorRuntimeWorker; claimWorker?: ProfessorClaimWorker; perception?: OperatorPerceptionHttpOptions; qa?: QaProfessorHttpOptions } & GitRepositoryHttpOptions;
 
-type OAuthFlow = { id: string; repositoryId: string; projectId: string; start: OAuthPkceStart; consumed?: { identityId?: string; verified: boolean; repositoryId: string }; failed?: { code: string } };
+type OAuthFlow = { id: string; repositoryId: string; projectId: string; start: OAuthPkceStart; returnTo?: string; consumed?: { identityId?: string; verified: boolean; repositoryId: string }; failed?: { code: string } };
 const oauthFlows = new Map<string, OAuthFlow>();
 const fallbackOAuthVault = new Map<string, string>();
 
@@ -129,6 +133,8 @@ export async function handleProfessorDevelopmentHttp(
   const method = request.method.toUpperCase();
   const perceptionRoute = await handleOperatorPerceptionHttp(request, pathname, principal, repository, respond, prefix, options.perception);
   if (perceptionRoute) return perceptionRoute;
+  const factoryRoute = await handleFactorySystemsProfessorHttp(request, pathname, principal, repository, respond, prefix, options);
+  if (factoryRoute) return factoryRoute;
   const clock = options.clock ?? defaultClock;
   const uuid = options.uuid ?? randomUuid;
   const now = () => clock.now().toISOString();
@@ -158,6 +164,21 @@ export async function handleProfessorDevelopmentHttp(
     const save = (repository as unknown as { saveActionReceipt?: (value: PersistedEntity) => Promise<unknown> }).saveActionReceipt;
     if (typeof save === "function") await save.call(repository, record);
   };
+  const saveProfessorTool = async (record: PersistedEntity) => {
+    const save = (repository as unknown as { saveProfessorToolBinding?: (value: PersistedEntity) => Promise<unknown> }).saveProfessorToolBinding;
+    if (typeof save === "function") return save.call(repository, record);
+    return repository.save("professor_tool_bindings", record);
+  };
+  const saveProfessorAudit = async (record: PersistedEntity) => {
+    const save = (repository as unknown as { saveProfessorAuditEvent?: (value: PersistedEntity) => Promise<unknown> }).saveProfessorAuditEvent;
+    if (typeof save === "function") return save.call(repository, record);
+    return repository.save("professor_audit_events", record);
+  };
+  const auditProfessorChange = async (action: string, target: string, actor: Principal, beforeRevision: number | undefined, afterRevision: number, payload: Record<string, unknown> = {}) => {
+    const at = now();
+    const body = { action, target, actorId: principalActorId(actor), beforeRevision, afterRevision, ...payload };
+    await saveProfessorAudit(entity(`${target}:${afterRevision}:${at}`, body, { projectId: payload.projectId ?? null, actorId: principalActorId(actor), action, target, beforeRevision, afterRevision, digest: digestValue(body) }));
+  };
   const repositoryReceipt = async (input: {
     id: string; repositoryId: string; projectId: string; action: string; status: string; payload?: Record<string, unknown>;
   }) => {
@@ -185,7 +206,8 @@ export async function handleProfessorDevelopmentHttp(
   const subscriptions = new RegExp("^/projects/([^/]+)/subscriptions$").exec(relative);
   const claims = new RegExp("^/work-items/([^/]+)/claims$").exec(relative);
   const professorGroups = new RegExp("^/professor-groups(?:/([^/]+))?$").exec(relative);
-  const professorAction = new RegExp("^/professors/([^/]+)/(enable|disable|effort)$").exec(relative);
+  const professorAction = new RegExp("^/professors/([^/]+)/(enable|disable|pause|effort)$").exec(relative);
+  const professorTools = new RegExp("^/professors/([^/]+)/tools(?:/([^/]+))?$ ".trim()).exec(relative);
   const professorPrompts = new RegExp("^/professors/([^/]+)/prompts(?:/([^/]+))?$").exec(relative);
   const professorOwnedSkills = new RegExp("^/professors/([^/]+)/skills(?:/([^/]+))?$").exec(relative);
   const skillAction = new RegExp("^/professor-skills/([^/]+)/(trial|activate|hide|trash|restore|versions|usage)$").exec(relative);
@@ -200,6 +222,7 @@ export async function handleProfessorDevelopmentHttp(
   const developmentRepositoryAction = new RegExp("^/development/repositories/([^/]+)/(verify|token|request-external-access|create-remote)$").exec(relative);
   const developmentRepositoryReconcile = new RegExp("^/development/repositories/([^/]+)/create-remote/reconcile$").exec(relative);
   const developmentRepositoryOAuthStart = new RegExp("^/development/repositories/([^/]+)/oauth/start$").exec(relative);
+  const developmentRepositoryInventory = new RegExp("^/development/repositories/([^/]+)/provider-repositories$").exec(relative);
   const gitOAuthCallback = new RegExp("^/git/oauth/([^/]+)/callback$").exec(relative);
   const developmentEnvironmentAction = new RegExp("^/development/environments/([^/]+)/(verify|promote|rollback)$").exec(relative);
   const forbidden = () => respond({ code: "FORBIDDEN_ROLE" }, 403);
@@ -241,10 +264,18 @@ export async function handleProfessorDevelopmentHttp(
     const skills = await repository.list("professor_skills");
     const skillIds = bindings.filter(row => String(row.payload.professorId ?? row.payload.professor_id ?? "") === professorId && row.payload.enabled !== false && row.payload.hiddenByProfessor !== true)
       .map(row => String(row.payload.skillId ?? row.payload.skill_id ?? ""));
-    const skillDigests = skillIds.map(skillId => {
-      const skill = skills.find(row => row.id === skillId);
-      return digestOrHash(skill?.payload.digest ?? skill?.payload.versionDigest ?? skillId, { skillId, skill: skill?.payload ?? {} });
-    });
+    let skillDigests: string[];
+    try {
+      skillDigests = professorSkillDigests(
+        skills.map(row => row.payload as never),
+        bindings.filter(row => skillIds.includes(String(row.payload.skillId ?? row.payload.skill_id ?? ""))).map(row => row.payload as never),
+      );
+    } catch {
+      skillDigests = skillIds.map(skillId => {
+        const skill = skills.find(row => row.id === skillId);
+        return digestOrHash(skill?.payload.digest ?? skill?.payload.versionDigest ?? skillId, { skillId, skill: skill?.payload ?? {} });
+      });
+    }
     const grants = await repository.list("professor_grants", "professor_id=?", [professorId]);
     const grantPayloads = grants.filter(row => String(row.payload.professorId ?? row.payload.professor_id ?? "") === professorId).map(row => row.payload);
     const permissionDigest = digestOrHash(grantPayloads[0]?.digest ?? grantPayloads[0]?.revision, { professorId, grants: grantPayloads });
@@ -269,6 +300,42 @@ export async function handleProfessorDevelopmentHttp(
     }, `fork:${meetingId}:${professorId}`);
     return fork;
   };
+  const qaFork = async (actorId: string, projectId: string, taskId: string) => {
+    const workItem = taskId ? await repository.get("development_work_items", taskId) : undefined;
+    const fork = await professorFork(actorId, projectId, taskId, workItem, `qa:${taskId || actorId}`);
+    return {
+      forkId: fork.id,
+      forkDigest: fork.immutableDigest,
+      actorId: fork.professorId,
+      actorKind: "professor" as const,
+      promptDigest: fork.promptDigest,
+      skillsDigest: digestValue(fork.skillDigests),
+      permissionDigest: fork.permissionDigest,
+      effort: fork.effort,
+      subagentsEnabled: fork.subagentConfig?.enabled === true,
+      createdAt: fork.createdAt,
+    };
+  };
+  const qaRunSnapshot = async (qaProfessorId: string, taskId: string) => {
+    const rows = await repository.list("professor_runs", "professor_id=?", [qaProfessorId]);
+    const candidates = rows.filter(row => {
+      const payload = row.payload ?? {};
+      const snapshot = payload.snapshot && typeof payload.snapshot === "object" ? payload.snapshot as Record<string, unknown> : undefined;
+      return (!payload.taskId || String(payload.taskId) === taskId) && (typeof payload.snapshotDigest === "string" || typeof snapshot?.snapshotDigest === "string");
+    }).sort((a, b) => String(b.updatedAt ?? b.createdAt ?? "").localeCompare(String(a.updatedAt ?? a.createdAt ?? "")));
+    const latest = candidates[0]?.payload ?? {};
+    const snapshot = latest.snapshot && typeof latest.snapshot === "object" ? latest.snapshot as Record<string, unknown> : undefined;
+    return typeof latest.snapshotDigest === "string" ? latest.snapshotDigest : typeof snapshot?.snapshotDigest === "string" ? snapshot.snapshotDigest : undefined;
+  };
+  const qaRoute = await handleQaProfessorHttp(request, pathname, principal, repository, respond, prefix, {
+    clock,
+    uuid,
+    ...(options.qa ?? {}),
+    resolveFork: options.qa?.resolveFork ?? qaFork,
+    resolveRunSnapshot: options.qa?.resolveRunSnapshot ?? qaRunSnapshot,
+    allowCallerFork: false,
+  });
+  if (qaRoute) return qaRoute;
   const meetingFromRecord = (record: PersistedEntity): ExpertMeeting | undefined => {
     const payload = record.payload ?? {};
     if (!payload.proposerFork || !payload.proposerProfessorId || !payload.topic) return undefined;
@@ -298,6 +365,7 @@ export async function handleProfessorDevelopmentHttp(
       verifierRef: `vault://git/oauth/${flow.id}/pkce`,
       expiresAt: flow.start.expiresAt,
       status,
+      ...(flow.returnTo ? { returnTo: flow.returnTo } : {}),
       ...extra,
     };
     const record: PersistedEntity = {
@@ -323,6 +391,7 @@ export async function handleProfessorDevelopmentHttp(
         verifierRef: payload.verifierRef,
         expiresAt: flow.start.expiresAt,
         callbackReceipt: extra.callbackReceipt ?? extra.receiptId ?? undefined,
+        ...(flow.returnTo ? { returnTo: flow.returnTo } : {}),
         ...extra,
       },
       createdAt: record.createdAt,
@@ -349,14 +418,14 @@ export async function handleProfessorDevelopmentHttp(
     if (!serialized && (consumed || failed)) {
       // The PKCE verifier is deleted after a terminal callback. Keep enough
       // durable state to replay either success or failure after a restart.
-      const flow: OAuthFlow = { id: flowId, repositoryId: String(payload.repositoryId ?? ""), projectId: String(payload.projectId ?? ""), start: {} as OAuthPkceStart, ...(consumed ? { consumed } : {}), ...(failed ? { failed } : {}) };
+      const flow: OAuthFlow = { id: flowId, repositoryId: String(payload.repositoryId ?? ""), projectId: String(payload.projectId ?? ""), start: {} as OAuthPkceStart, ...(typeof payload.returnTo === "string" ? { returnTo: payload.returnTo } : {}), ...(consumed ? { consumed } : {}), ...(failed ? { failed } : {}) };
       oauthFlows.set(flowId, flow);
       return flow;
     }
     if (!serialized) return undefined;
     let start: OAuthPkceStart;
     try { start = JSON.parse(serialized) as OAuthPkceStart; } catch { return undefined; }
-    const flow: OAuthFlow = { id: flowId, repositoryId: String(payload.repositoryId ?? ""), projectId: String(payload.projectId ?? ""), start, ...(consumed ? { consumed } : {}), ...(failed ? { failed } : {}) };
+    const flow: OAuthFlow = { id: flowId, repositoryId: String(payload.repositoryId ?? ""), projectId: String(payload.projectId ?? ""), start, ...(typeof payload.returnTo === "string" ? { returnTo: payload.returnTo } : {}), ...(consumed ? { consumed } : {}), ...(failed ? { failed } : {}) };
     oauthFlows.set(flowId, flow);
     return flow;
   };
@@ -446,8 +515,8 @@ export async function handleProfessorDevelopmentHttp(
     const flow = await loadOAuthFlow(idOf(gitOAuthCallback[1]));
     if (!flow) return respond({ code: "PROJECT_REPOSITORY_OAUTH_FLOW_NOT_FOUND" }, 404);
     if (!projectAllowed(principal, flow.projectId)) return respond({ code: "FORBIDDEN_SCOPE" }, 403);
-    if (flow.consumed) return respond(flow.consumed, 200);
-    if (flow.failed) return respond({ code: flow.failed.code }, 400);
+    if (flow.consumed) return respond({ ...flow.consumed, ...(flow.returnTo ? { returnTo: flow.returnTo } : {}) }, 200);
+    if (flow.failed) return respond({ code: flow.failed.code, ...(flow.returnTo ? { returnTo: flow.returnTo } : {}) }, 400);
     const current = await repository.get("project_repositories", flow.repositoryId);
     if (!current) return respond({ code: "PROJECT_REPOSITORY_NOT_FOUND" }, 404);
     try { await requireExternalGitGrant(repositoryFromEntity(current), "write"); }
@@ -476,11 +545,11 @@ export async function handleProfessorDevelopmentHttp(
       await saveOAuthSession(flow, "consumed", { vaultRef: exchanged.identityId, callbackResult: flow.consumed, credentialKind: "oauth2", callbackReceipt: `git-oauth:${flow.id}` });
       await repositoryReceipt({ id: `git-oauth:${flow.id}`, repositoryId: flow.repositoryId, projectId: flow.projectId, action: "oauth-callback", status: "succeeded", payload: { receiptId: `git-oauth:${flow.id}`, verified: exchanged.verified === true } });
       await vaultDelete(`vault://git/oauth/${flow.id}/pkce`);
-      return respond(flow.consumed, 200);
+      return respond({ ...flow.consumed, ...(flow.returnTo ? { returnTo: flow.returnTo } : {}) }, 200);
     } catch (error) {
       await saveOAuthSession(flow, "failed", { failureCode: error instanceof Error ? error.message : "PROJECT_REPOSITORY_OAUTH_EXCHANGE_FAILED", callbackReceipt: `git-oauth:${flow.id}` });
       await repositoryReceipt({ id: `git-oauth:${flow.id}`, repositoryId: flow.repositoryId, projectId: flow.projectId, action: "oauth-callback", status: "failed", payload: { receiptId: `git-oauth:${flow.id}`, failureCode: error instanceof Error ? error.message : "PROJECT_REPOSITORY_OAUTH_EXCHANGE_FAILED" } });
-      return respond({ code: error instanceof Error ? error.message : "PROJECT_REPOSITORY_OAUTH_EXCHANGE_FAILED" }, 400);
+      return respond({ code: error instanceof Error ? error.message : "PROJECT_REPOSITORY_OAUTH_EXCHANGE_FAILED", ...(flow.returnTo ? { returnTo: flow.returnTo } : {}) }, 400);
     }
   }
   if (developmentRepositoryOAuthStart) {
@@ -498,20 +567,45 @@ export async function handleProfessorDevelopmentHttp(
     const clientId = String(body.clientId ?? configured?.clientId ?? "");
     const authorizationUrl = String(body.authorizationUrl ?? configured?.authorizationUrl ?? "");
     const redirectUri = String(body.redirectUri ?? options.oauth?.redirectUri ?? "");
+    const returnTo = typeof body.returnTo === "string" ? body.returnTo.trim() : undefined;
+    if (returnTo && (!returnTo.startsWith("/") || returnTo.startsWith("//") || returnTo.length > 2048)) return respond({ code: "PROJECT_REPOSITORY_RETURN_TO_INVALID" }, 400);
     if (!clientId || !authorizationUrl || !redirectUri) return respond({ code: "PROJECT_REPOSITORY_OAUTH_CONFIG_REQUIRED" }, 503);
     try {
       const start = createGitOAuthPkceStart({ provider: repo.provider, clientId, authorizationUrl, redirectUri, scopes: Array.isArray(body.scopes) ? body.scopes.filter((scope): scope is string => typeof scope === "string") : options.oauth?.scopes, now: clock.now().getTime(), ttlMs: typeof body.ttlMs === "number" ? body.ttlMs : options.oauth?.ttlMs });
       const flowId = nextId(body);
-      const flow: OAuthFlow = { id: flowId, repositoryId, projectId: repo.projectId, start };
+      const flow: OAuthFlow = { id: flowId, repositoryId, projectId: repo.projectId, start, ...(returnTo ? { returnTo } : {}) };
       oauthFlows.set(flowId, flow);
       await vaultPut(`vault://git/oauth/${flowId}/pkce`, JSON.stringify(start));
       await saveOAuthSession(flow, "pending");
       await repositoryReceipt({ id: `git-oauth:${flowId}:start`, repositoryId, projectId: repo.projectId, action: "oauth-start", status: "pending", payload: { receiptId: `git-oauth:${flowId}:start`, flowId, expiresAt: start.expiresAt } });
-      return jsonWithHeaders({ flowId, repositoryId, provider: repo.provider, authorizationUrl: start.authorizationUrl, state: start.state, expiresAt: start.expiresAt }, 201, {
+      return jsonWithHeaders({ flowId, repositoryId, projectId: repo.projectId, provider: repo.provider, authorizationUrl: start.authorizationUrl, state: start.state, expiresAt: start.expiresAt, ...(returnTo ? { returnTo } : {}) }, 201, {
         "set-cookie": `mao_git_oauth=${start.cookieValue}; HttpOnly; SameSite=Lax; Path=${prefix}/git/oauth/${encodeURIComponent(flowId)}`,
       });
     } catch (error) {
       return respond({ code: error instanceof Error ? error.message : "PROJECT_REPOSITORY_OAUTH_START_FAILED" }, 400);
+    }
+  }
+  if (developmentRepositoryInventory) {
+    const repositoryId = idOf(developmentRepositoryInventory[1]);
+    if (method !== "GET") return respond({ code: "METHOD_NOT_ALLOWED" }, 405);
+    const current = await repository.get("project_repositories", repositoryId);
+    if (!current) return respond({ code: "PROJECT_REPOSITORY_NOT_FOUND" }, 404);
+    const repo = repositoryFromEntity(current);
+    if (!projectAllowed(principal, repo.projectId)) return respond({ code: "FORBIDDEN_SCOPE" }, 403);
+    try { await requireExternalGitGrant(repo, "read"); }
+    catch (error) { return respond({ code: error instanceof Error ? error.message : "PROJECT_REPOSITORY_FOREMAN_GRANT_REQUIRED" }, 403); }
+    if (!repo.identityId || !options.gitCredentialVault) return respond({ code: "PROJECT_REPOSITORY_PROVIDER_CREDENTIAL_UNAVAILABLE" }, 409);
+    const query = new URL(request.url).searchParams.get("q")?.trim() ?? "";
+    try {
+      const items = await providerAdapter.listRepositories(repo, query);
+      const receiptId = `git-provider-list:${repositoryId}:${query || "all"}`;
+      await repositoryReceipt({ id: receiptId, repositoryId, projectId: repo.projectId, action: "provider-list", status: "succeeded", payload: { receiptId, query, count: items.length } });
+      return respond({ repositoryId, projectId: repo.projectId, provider: repo.provider, query, items, receiptId });
+    } catch (error) {
+      const code = error instanceof Error ? error.message : "PROJECT_REPOSITORY_PROVIDER_LIST_FAILED";
+      const receiptId = `git-provider-list:${repositoryId}:${query || "all"}`;
+      await repositoryReceipt({ id: receiptId, repositoryId, projectId: repo.projectId, action: "provider-list", status: "failed", payload: { receiptId, query, code } });
+      return respond({ code, receiptId }, 502);
     }
   }
   if (professorGroups) {
@@ -525,27 +619,70 @@ export async function handleProfessorDevelopmentHttp(
     const record = entity(id, body, existing?.payload ?? { id, scope: "platform", enabled: true }); record.revision = existing ? Number(existing.revision ?? 0) + 1 : 1; record.createdAt = existing?.createdAt ?? record.createdAt;
     await repository.saveProfessorGroup(record); return respond(record, existing ? 200 : 201);
   }
+  if (professorTools) {
+    const professorId = idOf(professorTools[1]);
+    const toolId = professorTools[2] ? idOf(professorTools[2]) : undefined;
+    const currentProfessor = await repository.get("professor_agents", professorId);
+    if (!currentProfessor) return respond({ code: "PROFESSOR_NOT_FOUND" }, 404);
+    if (principal.role === "professor" && principal.professorId !== professorId) return respond({ code: "PROFESSOR_ID_MISMATCH" }, 403);
+    if (method === "GET") {
+      const rows = await repository.list("professor_tool_bindings", "professor_id=?", [professorId]);
+      return respond(toolId ? rows.find(row => String(row.payload.toolId ?? row.payload.tool_id ?? row.id.split(":").at(-1)) === toolId) ?? { code: "PROFESSOR_TOOL_NOT_FOUND" } : rows, toolId && !rows.some(row => String(row.payload.toolId ?? row.payload.tool_id ?? row.id.split(":").at(-1)) === toolId) ? 404 : 200);
+    }
+    if (method !== "PUT" && method !== "PATCH" || !canWrite(principal)) return method === "PUT" || method === "PATCH" ? forbidden() : respond({ code: "METHOD_NOT_ALLOWED" }, 405);
+    const body = await readCommandBody(request, principal);
+    const id = toolId ?? String(body.toolId ?? body.tool_id ?? "");
+    if (!id) return respond({ code: "PROFESSOR_TOOL_ID_REQUIRED" }, 400);
+    const existing = (await repository.list("professor_tool_bindings", "professor_id=?", [professorId])).find(row => String(row.payload.toolId ?? row.payload.tool_id ?? row.id.split(":").at(-1)) === id);
+    try {
+      const at = now();
+      const fallback = defaultProfessorToolBindings(professorId, String(currentProfessor.payload.kind ?? currentProfessor.payload.role ?? "developer"), at, principalActorId(principal)).find(binding => binding.toolId === id);
+      const current = (existing?.payload ?? fallback) as unknown as ProfessorToolBinding | undefined;
+      if (!current) return respond({ code: "PROFESSOR_TOOL_ID_INVALID" }, 400);
+      const next = existing
+        ? updateProfessorToolBinding(current, { enabled: typeof body.enabled === "boolean" ? body.enabled : undefined, permission: body.permission as ProfessorToolBinding["permission"] | undefined, expectedRevision: Number(body.expectedRevision ?? existing.revision ?? current.revision), updatedBy: principalActorId(principal), updatedAt: at })
+        : validateProfessorToolBinding({ ...current, ...(typeof body.enabled === "boolean" ? { enabled: body.enabled } : {}), ...(body.permission ? { permission: body.permission } : {}), updatedBy: principalActorId(principal), updatedAt: at });
+      const record = entity(existing?.id ?? `${professorId}:${id}`, next as unknown as Record<string, unknown>, { professorId, toolId: id, status: next.enabled ? "active" : "disabled" });
+      record.revision = next.revision;
+      record.createdAt = existing?.createdAt ?? at;
+      await saveProfessorTool(record);
+      await auditProfessorChange("professor.tool_binding.update", record.id, principal, existing?.revision, record.revision, { professorId, toolId: id });
+      return respond(record, existing ? 200 : 201);
+    } catch (error) { return respond({ code: error instanceof Error ? error.message : "PROFESSOR_TOOL_BINDING_INVALID" }, 409); }
+  }
   if (professorAction) {
     const professorId = idOf(professorAction[1]); if (!canWrite(principal)) return forbidden();
     if (principal.role === "professor" && principal.professorId !== professorId) return respond({ code: "PROFESSOR_ID_MISMATCH" }, 403);
     const current = await repository.get("professor_agents", professorId); if (!current) return respond({ code: "PROFESSOR_NOT_FOUND" }, 404);
     const body = await readCommandBody(request, principal); const action = professorAction[2];
-    current.payload = { ...current.payload, ...(action === "effort" ? { effort: body.effort } : { status: action === "enable" ? "active" : "disabled" }) };
-    current.status = String(current.payload.status ?? current.status); current.revision = Number(current.revision ?? 0) + 1; current.updatedAt = now(); await repository.saveProfessorAgent(current); return respond(current);
+    const beforeRevision = Number(current.revision ?? 1);
+    const status = action === "enable" ? "active" : action === "pause" ? "paused" : action === "disable" ? "disabled" : undefined;
+    if (status) {
+      try { transitionProfessorStatus(String(current.payload.status ?? current.status) as never, status as never); }
+      catch (error) { return respond({ code: error instanceof Error ? error.message : "PROFESSOR_STATUS_TRANSITION_INVALID" }, 409); }
+    }
+    current.payload = { ...current.payload, ...(action === "effort" ? { effort: body.effort } : { status }) };
+    current.status = String(current.payload.status ?? current.status); current.revision = beforeRevision + 1; current.updatedAt = now();
+    try { validateProfessorAgent(current.payload as unknown as ProfessorAgent); } catch (error) { return respond({ code: error instanceof Error ? error.message : "PROFESSOR_AGENT_INVALID" }, 400); }
+    await repository.saveProfessorAgent(current); await auditProfessorChange(`professor.${action}`, professorId, principal, beforeRevision, current.revision); return respond(current);
   }
   if (professorPrompts) {
     const professorId = idOf(professorPrompts[1]); if (principal.role === "professor" && principal.professorId !== professorId) return respond({ code: "PROFESSOR_ID_MISMATCH" }, 403);
     if (method === "GET") return respond(await repository.list("professor_prompt_revisions", "scope_id=?", [professorId]));
     if (method !== "PUT" || !canWrite(principal)) return method === "PUT" ? forbidden() : respond({ code: "METHOD_NOT_ALLOWED" }, 405);
-    const body = await readCommandBody(request, principal); const layer = idOf(professorPrompts[2]) || String(body.id ?? "default"); const record = entity(`${professorId}:${layer}`, body, { id: `${professorId}:${layer}`, scope: "professor", scopeId: professorId, digest: String(body.digest ?? "") });
-    await repository.saveProfessorPromptRevision(record); return respond(record, 200);
+    const body = await readCommandBody(request, principal); const layer = idOf(professorPrompts[2]) || String(body.id ?? "default"); const promptId = `${professorId}:${layer}`;
+    const existing = await repository.get("professor_prompt_revisions", promptId);
+    if (existing && body.expectedRevision !== undefined && Number(body.expectedRevision) !== Number(existing.revision ?? 1)) return respond({ code: "PROFESSOR_PROMPT_REVISION_CONFLICT" }, 409);
+    const record = entity(promptId, body, { id: promptId, scope: "professor", scopeId: professorId, digest: String(body.digest ?? "") });
+    record.revision = existing ? Number(existing.revision ?? 0) + 1 : 1; record.createdAt = existing?.createdAt ?? record.createdAt;
+    await repository.saveProfessorPromptRevision(record); await auditProfessorChange("professor.prompt.update", promptId, principal, existing?.revision, record.revision, { professorId, layer }); return respond(record, existing ? 200 : 201);
   }
   if (professorOwnedSkills) {
     const professorId = idOf(professorOwnedSkills[1]); if (principal.role === "professor" && principal.professorId !== professorId) return respond({ code: "PROFESSOR_ID_MISMATCH" }, 403);
     if (method === "GET") return respond(await repository.list("professor_skill_bindings", "professor_id=?", [professorId]));
     if (method !== "PUT" || !canWrite(principal)) return method === "PUT" ? forbidden() : respond({ code: "METHOD_NOT_ALLOWED" }, 405);
     const body = await readCommandBody(request, principal); const skillId = idOf(professorOwnedSkills[2]) || String(body.skillId ?? ""); if (!skillId) return respond({ code: "PROFESSOR_SKILL_ID_REQUIRED" }, 400);
-    const record = entity(`${professorId}:${skillId}`, { ...body, professorId, skillId }, { professorId, skillId, enabled: body.enabled !== false, hiddenByProfessor: body.hiddenByProfessor === true, pinnedVersion: String(body.pinnedVersion ?? body.version ?? "") });
+    const record = entity(`${professorId}:${skillId}`, { ...body, professorId, skillId }, { professorId, skillId, enabled: body.enabled !== false, hiddenByProfessor: body.hiddenByProfessor === true, pinnedVersion: String(body.pinnedVersion ?? body.version ?? ""), revision: 1, updatedBy: principalActorId(principal) });
     await repository.saveProfessorSkillBinding(record); return respond(record, 200);
   }
   if (skillAction) {
@@ -573,7 +710,7 @@ export async function handleProfessorDevelopmentHttp(
         const updated = action === "hide"
           ? hideProfessorSkill(binding.payload as never, professorId, String(body.reason ?? "hidden by professor"), now())
           : restoreProfessorSkill(binding.payload as never, professorId, now());
-        binding.payload = updated as unknown as Record<string, unknown>; binding.revision = Number(binding.revision ?? 0) + 1; binding.updatedAt = now();
+        binding.payload = updated as unknown as Record<string, unknown>; binding.revision = Number(updated.revision ?? Number(binding.revision ?? 0) + 1); binding.updatedAt = now();
         await repository.saveProfessorSkillBinding(binding); return respond(binding);
       }
       if (action === "trash") {
@@ -999,7 +1136,7 @@ export async function handleProfessorDevelopmentHttp(
   if (developmentProject && method === "GET") {
     const projectId = idOf(developmentProject[1]);
     if (!projectAllowed(principal, projectId)) return respond({ code: "FORBIDDEN_SCOPE" }, 403);
-    const [workItems, repositories, environments, actions, meetings, professors, subscriptions, allSkills, workItemEvents, actionRuns, allStructures, allBindings] = await Promise.all([
+    const [workItems, repositories, environments, actions, meetings, professors, subscriptions, allSkills, workItemEvents, actionRuns, allStructures, allBindings, toolBindings, qaAcceptances, qaPublications, qaReviewers, qaQuestions, qaReceipts, qaBlockers] = await Promise.all([
       repository.list("development_work_items", "project_id=?", [projectId]), repository.list("project_repositories", "project_id=?", [projectId]),
       repository.list("project_environments", "project_id=?", [projectId]), repository.list("mao_action_definitions", "project_id=?", [projectId]), repository.list("expert_meetings", "project_id=?", [projectId]),
       repository.list("professor_agents", "project_id=? OR project_id IS NULL", [projectId]),
@@ -1012,6 +1149,13 @@ export async function handleProfessorDevelopmentHttp(
       repository.list("mao_action_runs", "project_id=?", [projectId]),
       repository.list("operator_perception_structures", "project_id=?", [projectId]),
       repository.list("operator_script_bindings", "project_id=?", [projectId]),
+      repository.list("professor_tool_bindings"),
+      repository.list("qa_acceptances", "project_id=?", [projectId]).catch(() => []),
+      repository.list("qa_task_publications", "project_id=?", [projectId]).catch(() => []),
+      repository.list("qa_reviewer_snapshots", "project_id=?", [projectId]).catch(() => []),
+      repository.list("qa_questions", "project_id=?", [projectId]).catch(() => []),
+      repository.list("qa_verification_receipts", "project_id=?", [projectId]).catch(() => []),
+      repository.list("human_action_blockers", "project_id=?", [projectId]).catch(() => []),
     ]);
     const skills = allSkills.filter((skill) => {
       const payload = skill.payload ?? {};
@@ -1026,13 +1170,38 @@ export async function handleProfessorDevelopmentHttp(
       id: row.id, runId: row.payload.runId, step: row.payload.step, effectState: row.payload.effectState,
       outputDigest: row.payload.outputDigest, createdAt: row.createdAt, updatedAt: row.updatedAt,
     }));
-    return respond({ projectId, workItems, repositories, environments, actions, actionRuns, meetings, professors, subscriptions, skills, structures, bindings, perceptionReceipts, audit });
+    const visibleProfessorIds = new Set(professors.map(professor => professor.id));
+    const visibleTools = toolBindings.filter(binding => visibleProfessorIds.has(String(binding.payload.professorId ?? binding.payload.professor_id ?? "")));
+    const latestQa = [...qaAcceptances].sort((a, b) => String(b.updatedAt ?? b.createdAt ?? "").localeCompare(String(a.updatedAt ?? a.createdAt ?? "")))[0];
+    const qaPayload = latestQa?.payload;
+    const qaVerification = latestQa && qaPayload ? {
+      ...qaPayload,
+      id: latestQa.id,
+      updatedAt: latestQa.updatedAt,
+      publisherFork: qaPayload.publication?.publisherFork,
+      reviewerFork: qaPayload.reviewer?.reviewerFork,
+      publisherForkId: qaPayload.publication?.publisherFork?.forkId,
+      publisherForkDigest: qaPayload.publication?.publisherFork?.forkDigest,
+      reviewerForkId: qaPayload.reviewer?.reviewerFork?.forkId,
+      reviewerForkDigest: qaPayload.reviewer?.reviewerFork?.forkDigest,
+      qaRunSnapshotDigest: qaPayload.qaRunSnapshotDigest,
+      headCommit: qaPayload.reviewer?.headCommit,
+      diffDigest: qaPayload.reviewer?.diffDigest,
+      acceptanceCriteriaDigest: qaPayload.currentAcceptanceCriteriaDigest,
+      professorName: professors.find(professor => String(professor.payload.id ?? professor.id) === String(qaPayload.qaProfessorId ?? "professor.qa_verification"))?.payload.name ?? "QA/Verification Professor",
+      publisher: qaPublications.find(row => row.id === String(qaPayload.publicationId ?? qaPayload.publication?.id))?.payload,
+      reviewer: qaReviewers.find(row => row.id === String(qaPayload.reviewerId ?? qaPayload.reviewer?.id))?.payload,
+      questions: qaQuestions.filter(row => String(row.payload.taskId ?? row.payload.task_id ?? "") === String(qaPayload.taskId ?? "")).map(row => ({ id: row.id, ...row.payload })),
+      blockers: qaBlockers.filter(row => String(row.payload.taskId ?? row.payload.task_id ?? "") === String(qaPayload.taskId ?? "")).map(row => ({ id: row.id, ...row.payload })),
+      receipts: qaReceipts.filter(row => String(row.payload.acceptanceId ?? row.payload.acceptance_id ?? "") === latestQa.id).map(row => ({ id: row.id, ...row.payload })),
+    } : undefined;
+    return respond({ projectId, workItems, repositories, environments, actions, actionRuns, meetings, professors, subscriptions, skills, toolBindings: visibleTools, structures, bindings, perceptionReceipts, audit, ...(qaVerification ? { qaVerification } : {}) });
   }
   if (subscriptions) {
     const projectId = idOf(subscriptions[1]); if (!projectAllowed(principal, projectId)) return respond({ code: "FORBIDDEN_SCOPE" }, 403);
     if (method === "GET") return respond(await repository.list("professor_subscriptions", "project_id=?", [projectId]));
     if (!canWrite(principal)) return forbidden(); const body = await readCommandBody(request, principal); const id = nextId(body);
-    const record = entity(id, body, { id, projectId, status: "active" }); await repository.saveSubscription(record); return respond(record, 201);
+    const record = entity(id, body, { id, projectId, status: "active" }); await repository.saveSubscription(record); await auditProfessorChange("professor.subscription.create", id, principal, undefined, record.revision, { projectId }); return respond(record, 201);
   }
   if (claims) {
     const workItemId = idOf(claims[1]); const item = await repository.get("development_work_items", workItemId);
@@ -1174,9 +1343,20 @@ export async function handleProfessorDevelopmentHttp(
     if (!["POST", "PUT", "PATCH"].includes(method) || !canWrite(principal)) return method === "GET" ? respond({ code: "METHOD_NOT_ALLOWED" }, 405) : forbidden();
     const body = await readCommandBody(request, principal); const id = professorId || nextId(body);
     if (principal.role === "professor" && principal.professorId && id !== principal.professorId) return respond({ code: "PROFESSOR_ID_MISMATCH" }, 403);
-    const existing = await repository.get("professor_agents", id); const record = entity(id, body, existing?.payload ?? { id, role: "developer", enabled: true });
-    record.revision = existing ? Number(existing.revision ?? 0) + 1 : 1; record.createdAt = existing?.createdAt ?? record.createdAt;
-    await repository.saveProfessorAgent(record); return respond(record, existing ? 200 : 201);
+    const existing = await repository.get("professor_agents", id);
+    try {
+      const normalized = normalizeProfessorAgentPayload({ ...(existing?.payload ?? {}), ...body, id }, {
+        id, actorId: principalActorId(principal), now: now(), existing: existing?.payload as never,
+      });
+      if (normalized.scope === "project" && !projectAllowed(principal, normalized.projectId)) return respond({ code: "FORBIDDEN_SCOPE" }, 403);
+      const record = entity(id, normalized as unknown as Record<string, unknown>, normalized as unknown as Record<string, unknown>);
+      record.revision = existing ? Number(existing.revision ?? 0) + 1 : 1; record.createdAt = existing?.createdAt ?? record.createdAt;
+      await repository.saveProfessorAgent(record);
+      await auditProfessorChange(existing ? "professor.update" : "professor.create", id, principal, existing?.revision, record.revision, { scope: normalized.scope, projectId: normalized.projectId });
+      return respond(record, existing ? 200 : 201);
+    } catch (error) {
+      return respond({ code: error instanceof Error ? error.message : "PROFESSOR_AGENT_INVALID" }, 400);
+    }
   }
   if (skills) {
     const skillId = idOf(skills[1]);

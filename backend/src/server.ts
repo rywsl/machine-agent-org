@@ -1580,7 +1580,7 @@ export function createApp(options: BackendAppOptions = {}): BackendApp {
     const machineCallback = Boolean(interactiveInterfaceReceiptPath && machineCallbackToken && request.headers.get("x-mao-machine-callback-token") === machineCallbackToken);
     if (url.pathname.startsWith("/api/") && !publicIngress && !crossdeskRegistration && !trustedMailbox && !machineCallback && (!principal || !authorizedRequest(request))) return response({ code: "AUTH_REQUIRED", message: "需要本地身份或 Bearer token" }, 401);
     if (principal) {
-      const researchRoute = await handleResearchProfessorHttp(request, { repository: store.professorDevelopment, principal });
+      const researchRoute = await handleResearchProfessorHttp(request, { repository: store.professorDevelopment, principal, researchGateway: foremanResearch });
       if (researchRoute) return researchRoute;
       const factoryRoute = await handleFactorySystemsProfessorHttp(request, url.pathname, principal, store.professorDevelopment, response, "/api/v1", { clock: store.clock, uuid: store.uuid });
       if (factoryRoute) return factoryRoute;

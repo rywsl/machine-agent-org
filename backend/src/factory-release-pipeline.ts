@@ -115,6 +115,14 @@ export class FactoryReleasePipeline {
   private entity(id: string, payload: Record<string, unknown>, status: string): PersistedEntity { const at = this.now(); return { id, status, revision: 1, payload, createdAt: at, updatedAt: at }; }
   async saveCandidate(candidate: ProductionCandidate) { await this.repository.saveProductionCandidate(this.entity(candidate.id, candidate as unknown as Record<string, unknown>, candidate.status)); return candidate; }
   async getCandidate(id: string) { const row = await this.repository.get("production_candidates", id); return row?.payload as unknown as ProductionCandidate | undefined; }
+  async listCandidates(projectId?: string) {
+    const rows = await this.repository.list("production_candidates", projectId ? "project_id=?" : "1=1", projectId ? [projectId] : []);
+    return rows.map(row => row.payload as unknown as ProductionCandidate);
+  }
+  async getPublication(id: string) {
+    const row = await this.repository.get("production_publications_pipeline", id);
+    return row?.payload as unknown as PublicationAttempt | undefined;
+  }
   async saveApproval(approval: CandidateApproval) { await this.repository.saveCandidateApproval(this.entity(approval.id, approval as unknown as Record<string, unknown>, "approved")); return approval; }
   async create(candidate: ProductionCandidate) { if (await this.getCandidate(candidate.id)) fail("RELEASE_CANDIDATE_EXISTS", "candidate 已存在"); return this.saveCandidate(candidate); }
   async verify(candidateId: string, evidence: QaVerificationEvidence) { const current = await this.getCandidate(candidateId); if (!current) fail("RELEASE_CANDIDATE_NOT_FOUND", "candidate 不存在"); return this.saveCandidate(verifyProductionCandidate(current, evidence)); }

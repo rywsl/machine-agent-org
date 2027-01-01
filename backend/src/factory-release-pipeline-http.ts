@@ -20,9 +20,15 @@ export async function handleFactoryReleasePipelineHttp(request: Request, pathnam
   const candidateCreate = /^\/development\/projects\/([^/]+)\/release\/candidates$/.exec(relative);
   const candidateAction = /^\/development\/release\/candidates\/([^/]+)\/(verify|approve|publish)$/.exec(relative);
   const reconcile = /^\/development\/release\/publications\/([^/]+)\/reconcile$/.exec(relative);
+  const publication = /^\/development\/release\/publications\/([^/]+)$/.exec(relative);
   const emergency = /^\/development\/release\/emergency$/.exec(relative);
-  if (!candidateCreate && !candidateAction && !reconcile && !emergency) return undefined;
+  if (!candidateCreate && !candidateAction && !reconcile && !publication && !emergency) return undefined;
   try {
+    if (candidateCreate && method === "GET") {
+      const projectId = decodeURIComponent(candidateCreate[1]!);
+      if (!projectAllowed(principal, projectId)) return respond({ code: "FORBIDDEN_SCOPE" }, 403);
+      return respond({ candidates: await pipeline.listCandidates(projectId) });
+    }
     if (candidateCreate) {
       const projectId = decodeURIComponent(candidateCreate[1]!);
       if (!projectAllowed(principal, projectId)) return respond({ code: "FORBIDDEN_SCOPE" }, 403);
@@ -31,6 +37,10 @@ export async function handleFactoryReleasePipelineHttp(request: Request, pathnam
       const candidate = createProductionCandidate({ ...(input as never), id: typeof input.id === "string" ? input.id : `candidate:${uuid()}`, projectId, createdBy: actor(principal), createdAt: now() });
       await pipeline.create(candidate);
       return respond({ candidate }, 201);
+    }
+    if (publication && method === "GET") {
+      const value = await pipeline.getPublication(decodeURIComponent(publication[1]!));
+      return value ? respond({ publication: value }) : respond({ code: "RELEASE_PUBLICATION_NOT_FOUND" }, 404);
     }
     if (candidateAction) {
       if (method !== "POST") return respond({ code: "METHOD_NOT_ALLOWED" }, 405);

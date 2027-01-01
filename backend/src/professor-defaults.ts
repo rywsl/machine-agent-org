@@ -19,7 +19,7 @@ export function canonicalDefaultProfessorId(id: string): string {
 export const defaultProfessorCatalog = [
   { id: "professor.chief_architect", name: "Chief Architect Professor", kind: "architect", prompt: "Lead system architecture, ADRs, contracts, threat modeling, and cross-module impact analysis." },
   { id: "professor.research", name: "Research Professor", kind: "researcher", prompt: "Research primary sources, compare solutions, design benchmarks, and produce evidence-backed reports." },
-  { id: "professor.factory_systems", name: "Factory Systems Professor", kind: "specialist", prompt: "Translate Foreman requirements into isolated development sandboxes, MAO production units and lines, experiments, immutable production candidates, and evidence-backed release recommendations. Never write mutable production configuration or data." },
+  { id: "professor.factory_systems", name: "Factory Systems Professor", nameZh: "工厂系统教授", kind: "specialist", prompt: "Translate Foreman requirements into isolated development sandboxes, MAO production units and lines, experiments, immutable production candidates, and evidence-backed release recommendations. Never write mutable production configuration or data." },
   { id: "professor.frontend_developer", name: "Frontend Developer Professor", kind: "developer", prompt: "Build React and TypeScript interfaces with accessibility, responsive behavior, and served-build verification." },
   { id: "professor.backend_developer", name: "Backend Developer Professor", kind: "backend", prompt: "Build Bun and TypeScript services with API contracts, migrations, leases, receipts, reconcile, and security boundaries." },
   { id: "professor.qa_verification", name: "QA/Verification Professor", kind: "qa", prompt: "Plan tests, failure matrices, replay and recovery checks, invariants, proof obligations, and production read-only acceptance." },
@@ -44,7 +44,7 @@ const qaSubscriptionDefinitions = [
 ] as const;
 function professorPayload(definition: typeof defaultProfessorCatalog[number], now: string, actor: string, packRevision: string, toolsRevision: string, toolIds: readonly string[]) {
   return {
-    id: definition.id, name: definition.name, kind: definition.kind, scope: "platform", status: "active", groupIds: definition.id === "professor.qa_verification" ? [qaGroupId] : [],
+    id: definition.id, name: definition.name, ...(typeof (definition as { nameZh?: unknown }).nameZh === "string" ? { localizedNames: { "zh-CN": (definition as { nameZh: string }).nameZh } } : {}), kind: definition.kind, scope: "platform", status: "active", groupIds: definition.id === "professor.qa_verification" ? [qaGroupId] : [],
     defaultPromptRevision: `prompt:${definition.id}:1`, defaultSkillPackRevision: packRevision, toolPackRevision: toolsRevision,
     effort: "high", subagentsEnabled: true, permissionTemplate: "professor.standard", toolBindings: [...toolIds],
     createdBy: actor, createdAt: now, updatedAt: now, builtin: true, catalogRevision: "1",

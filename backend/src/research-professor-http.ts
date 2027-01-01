@@ -25,6 +25,9 @@ export type ResearchProfessorHttpOptions = {
   /** Host-owned facts. Request bodies cannot override these values. */
   researchProfessorId?: string;
   runSnapshotDigest?: string;
+  promptDigest?: string;
+  skillsDigest?: string;
+  permissionDigest?: string;
   foremanId?: string;
   researchGateway?: ForemanResearchGateway;
   now?: () => string;
@@ -171,9 +174,9 @@ export async function handleResearchProfessorHttp(request: Request, options: Res
           requestedBy: task.requestedBy,
           status: "completed",
           runSnapshotDigest: options.runSnapshotDigest || task.runSnapshotDigest || "snapshot:missing",
-          promptDigest: stringValue(input.promptDigest, "prompt:unknown"),
-          skillsDigest: stringValue(input.skillsDigest, "skills:unknown"),
-          permissionDigest: stringValue(input.permissionDigest, "permissions:unknown"),
+          promptDigest: options.promptDigest || "prompt:unknown",
+          skillsDigest: options.skillsDigest || "skills:unknown",
+          permissionDigest: options.permissionDigest || "permissions:unknown",
           sourceDigest: report.sourceDigest,
           evidenceDigest: report.evidenceDigest,
           reportDigest: report.reportDigest,

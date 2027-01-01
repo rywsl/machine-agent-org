@@ -34,6 +34,7 @@ describe("default Professor catalog seed", () => {
       expect(payload.defaultPromptRevision).toContain(`prompt:${row.id}:1`);
       expect(payload.defaultSkillPackRevision).toMatch(/^sha256:/);
       expect(payload.toolPackRevision).toMatch(/^sha256:/);
+      if (row.id === "professor.factory_systems") expect(payload.localizedNames).toEqual({ "zh-CN": "工厂系统教授" });
     }
     expect(store.db.query("SELECT COUNT(*) AS count FROM professor_prompt_revisions").get<{ count: number }>()?.count).toBe(defaultProfessorCatalog.length);
     expect(store.db.query("SELECT COUNT(*) AS count FROM professor_grants").get<{ count: number }>()?.count).toBe(defaultProfessorCatalog.length);

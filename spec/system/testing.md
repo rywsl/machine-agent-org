@@ -131,7 +131,7 @@
 | `backend/tests/a2a-turns.test.ts` | 外部轮次的会话隔离、事务去重与回复范围 |
 | `backend/tests/sqlite-event-log.test.ts` | 同步、异步 SQLite 的事件索引升级、稀疏历史、分类、作用域、当前归属与游标翻页 |
 | `backend/tests/api.test.ts` | 业务系统和项目接收、密钥保险箱与资源恢复、source-tool 资源就绪后的 UnitRun 恢复、资产限量与归档排序、对话入队及取消、SSE 分页回放与跨进程写入、业务运行外部 ID 与幂等键冲突拒绝 |
-| `backend/tests/prompt-catalog.test.ts` | 界面和提示词语言独立设置、九语模板完整性、兼容输出、角色与项目条件、历史边界、用户文本不重复展开及按需技能入口 |
+| `backend/tests/prompt-catalog.test.ts` | 界面和提示词语言独立设置、九语模板完整性、兼容输出、角色与项目条件、历史边界、用户文本不重复展开、按需技能入口及 `prompts/professor/*.yaml` 静态 Professor identity/delegation/runtime prompt 记录 |
 | `backend/tests/storage-providers.test.ts` | 默认本地 provider 选择、远程生产状态的同步 `createApp` 拒绝、OpenBao KV/Transit HTTP 边界、S3 凭据错误、幂等读写与回滚删除、同步生产状态 provider 注入兼容，以及本地应用 provider 状态投影 |
 | `backend/tests/storage-cutover.test.ts` | 冻结工厂迁移、跨存储内容核验、旧授权失效、会话与回执延续、三连接接管与代次隔离 |
 | `backend/tests/legacy-authority.test.ts` | 异步和本地仓储在冻结与切换后的会话隔离、只读查询和嵌套事务 |

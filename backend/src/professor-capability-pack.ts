@@ -50,6 +50,11 @@ export type ProfessorToolCatalogEntry = {
   toolId: ProfessorToolId;
   summary: string;
   permission: ProfessorToolBinding["permission"];
+  effect: "read" | "write" | "execute";
+  environmentScope: "development" | "test" | "production-read";
+  inputContract: "structured-object";
+  outputContract: "structured-result";
+  receiptContract: "durable-receipt";
   enabled: boolean;
   revision: number;
   bound: boolean;
@@ -202,6 +207,11 @@ export function summarizeProfessorTools(
       toolId: binding.toolId,
       summary: toolSummaries[binding.toolId] ?? "Authorized Professor capability.",
       permission: binding.permission,
+      effect: binding.permission,
+      environmentScope: binding.toolId === "production.read" ? "production-read" : "development",
+      inputContract: "structured-object",
+      outputContract: "structured-result",
+      receiptContract: "durable-receipt",
       enabled: binding.enabled,
       revision: binding.revision,
       bound: true,

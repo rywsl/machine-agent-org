@@ -8,6 +8,7 @@ import { controlPlaneMode } from "../src/index";
 import { PodmanProvider } from "../runtime/podman";
 import { RunPlan } from "../src/legacy/runplan";
 import { importAsyncBusinessSystem } from "../src/async-portability";
+import { FactoryReleasePipeline } from "../src/factory-release-pipeline";
 
 test("production defaults to the complete control loop and opts into async workers explicitly", () => {
   expect(() => controlPlaneMode({ MAO_STORAGE_MODE: "production" })).toThrow(/MAO_ASYNC_SQL=1/);
@@ -232,6 +233,20 @@ test("createAsyncApp exposes Promise-only business and Foreman routes", async ()
     expect(talk.status).toBe(202);
     const inbox = await app.fetch(new Request("http://localhost/api/async/foreman/inbox"));
     expect((await inbox.json() as { items: unknown[] }).items).toHaveLength(1);
+  } finally { await app.shutdown(); rmSync(root, { recursive: true, force: true }); }
+});
+
+test("async release route uses the resolved business store clock and UUID", async () => {
+  const root = mkdtempSync(join(tmpdir(), "mao-async-release-route-"));
+  const pipeline = new FactoryReleasePipeline({ list: async () => [], get: async () => undefined } as any, {
+    publish: async () => ({ receiptId: "receipt", receiptDigest: "sha256:" + "a".repeat(64) }),
+    rollback: async () => ({ receiptId: "rollback", receiptDigest: "sha256:" + "b".repeat(64) }),
+  });
+  const app = createAsyncApp({ root, releasePipeline: pipeline, env: { MAO_STORAGE_MODE: "local", FACTORY_ROOT: root, MAO_SQLITE_DSN: "sqlite://:memory:" } });
+  try {
+    const response = await app.fetch(new Request("http://localhost/api/async/development/projects/project-1/release/candidates"));
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ candidates: [] });
   } finally { await app.shutdown(); rmSync(root, { recursive: true, force: true }); }
 });
 

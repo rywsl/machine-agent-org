@@ -11,7 +11,7 @@ type Options = { clock?: Clock; uuid?: () => string };
 
 /** Optional HTTP adapter for the durable release pipeline. The app mounts it only when a host-owned pipeline is supplied. */
 export async function handleFactoryReleasePipelineHttp(request: Request, pathname: string, principal: Principal, pipeline: FactoryReleasePipeline | undefined, respond: Respond, prefix: "/api/v1" | "/api/async", options: Options = {}): Promise<Response | undefined> {
-  if (!pipeline || !pathname.startsWith(`${prefix}/`) || !allowed(principal)) return undefined;
+  if (!pathname.startsWith(`${prefix}/`) || !allowed(principal)) return undefined;
   const relative = pathname.slice(prefix.length);
   const method = request.method.toUpperCase();
   const clock = options.clock ?? new SystemClock();
@@ -23,6 +23,7 @@ export async function handleFactoryReleasePipelineHttp(request: Request, pathnam
   const publication = /^\/development\/release\/publications\/([^/]+)$/.exec(relative);
   const emergency = /^\/development\/release\/emergency$/.exec(relative);
   if (!candidateCreate && !candidateAction && !reconcile && !publication && !emergency) return undefined;
+  if (!pipeline) return respond({ code: "RELEASE_PIPELINE_UNAVAILABLE", message: "未配置生产发布适配器，发布请求已安全拒绝" }, 503);
   try {
     if (candidateCreate && method === "GET") {
       const projectId = decodeURIComponent(candidateCreate[1]!);

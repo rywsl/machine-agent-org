@@ -66,16 +66,16 @@ describe("default Professor catalog seed", () => {
   test("QA/Verification Professor is grouped and receives QA work subscriptions", () => {
     const store = new SqliteStore(":memory:", ":memory:");
     seedDefaultProfessorsSync(store.db, fixedClock);
-    const qa = JSON.parse(store.db.query<{ payload: string }>("SELECT payload FROM professor_agents WHERE id=?").get("professor.qa-verification")!.payload);
+    const qa = JSON.parse(store.db.query<{ payload: string }>("SELECT payload FROM professor_agents WHERE id=?").get("professor.qa_verification")!.payload);
     expect(qa.name).toBe("QA and Verification Professor");
     expect(qa.kind).toBe("qa");
-    expect(qa.groupIds).toContain("professor-group.qa-verification");
-    const subscriptions = store.db.query<{ group_id: string; payload: string }>("SELECT group_id,payload FROM professor_subscriptions WHERE group_id=? ORDER BY id").all("professor-group.qa-verification");
+    expect(qa.groupIds).toContain("professor-group.qa_verification");
+    const subscriptions = store.db.query<{ group_id: string; payload: string }>("SELECT group_id,payload FROM professor_subscriptions WHERE group_id=? ORDER BY id").all("professor-group.qa_verification");
     expect(subscriptions.length).toBeGreaterThanOrEqual(3);
     expect(subscriptions.map(row => JSON.parse(row.payload).eventTypes).flat()).toEqual(expect.arrayContaining(["acceptance.requested", "work_item.todo"]));
-    const skills = store.db.query<{ skill_id: string }>("SELECT skill_id FROM professor_skill_bindings WHERE professor_id=?").all("professor.qa-verification").map(row => row.skill_id);
+    const skills = store.db.query<{ skill_id: string }>("SELECT skill_id FROM professor_skill_bindings WHERE professor_id=?").all("professor.qa_verification").map(row => row.skill_id);
     expect(skills).toEqual(expect.arrayContaining(["mao.skill.qa.acceptance-criteria", "mao.skill.qa.pr-diff-review", "mao.skill.qa.proofs", "mao.skill.qa.acceptance-report"]));
-    const tools = store.db.query<{ tool_id: string; payload: string }>("SELECT tool_id,payload FROM professor_tool_bindings WHERE professor_id=?").all("professor.qa-verification");
+    const tools = store.db.query<{ tool_id: string; payload: string }>("SELECT tool_id,payload FROM professor_tool_bindings WHERE professor_id=?").all("professor.qa_verification");
     expect(tools.map(row => row.tool_id)).toEqual(expect.arrayContaining(["test.run", "playwright", "git.diff", "production.read"]));
     expect(tools.every(row => row.tool_id !== "production.read" || JSON.parse(row.payload).permission === "read")).toBe(true);
   });

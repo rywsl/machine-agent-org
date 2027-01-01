@@ -1367,13 +1367,13 @@ body:has(.app-shell.sidebar-open.dock-right)::before {
 .workarea-compose-page .compose-head {
   padding: 30px clamp(24px, 4.5vw, 68px) 22px;
 }
-.workarea-compose-page .page-reference-title h1 > .ask-foreman-btn {
+.workarea-compose-page .page-reference-title > .ask-foreman-btn {
   position: relative;
   align-self: auto;
-  margin-top: 0;
+  margin-top: 6px;
 }
 /* Extend into the gutter and down, clear of the back button above. */
-.workarea-compose-page .page-reference-title h1 > .ask-foreman-btn::after {
+.workarea-compose-page .page-reference-title > .ask-foreman-btn::after {
   content: "";
   position: absolute;
   inset: -4px -2px -12px -18px;

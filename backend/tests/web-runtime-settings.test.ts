@@ -322,8 +322,8 @@ if (chrome) {
         expect((await post("accounts/workspace-default/tabs/fake/claim", {clientId:"browser-test",takeover:true})).status).toBe(403);
         const enter = async () => {
           await page.goto(url, { waitUntil:"domcontentloaded" });
-          await page.waitForSelector('button[aria-label="打开浏览器工作台"]');
-          await page.click('button[aria-label="打开浏览器工作台"]');
+          await page.waitForSelector("button.top-action-browser");
+          await page.click("button.top-action-browser");
           await page.waitForSelector(".browser-control button:enabled");
         };
         const take = async () => {
@@ -426,9 +426,13 @@ if (chrome) {
     await page.setViewport({ width: 1366, height: 800 });
     await page.goto(url, { waitUntil: "domcontentloaded" });
     await openSidebar(page);
-    const navigate = (index: number) => page.evaluate((i: number) => {
-      document.querySelectorAll<HTMLButtonElement>(".sidebar .nav-item")[i].click();
-    }, index);
+    const navigate = (target: number | string) => page.evaluate((value) => {
+      const buttons = Array.from(document.querySelectorAll<HTMLButtonElement>(".sidebar .nav-item"));
+      const button = typeof value === "number"
+        ? buttons[value]
+        : buttons.find(item => item.dataset.page === value || item.textContent?.includes(value));
+      button?.click();
+    }, target);
     const ui = 'select[name="ui_locale"]';
     const prompt = 'select[name="prompt_locale"]';
     const select = async (field: string, id: string) => {
@@ -441,7 +445,7 @@ if (chrome) {
         return element && !element.disabled && element.value === value;
       }, {}, field, id);
     };
-    await navigate(4);
+    await navigate("settings");
     await select(prompt, "ja-JP");
     for (const id of [...locales.slice(1), "zh-CN"] as const) {
       await select(ui, id);
@@ -468,7 +472,7 @@ if (chrome) {
         await page.waitForSelector(".overview-panel");
         expect(await page.$eval(".overview-panel", node => node.textContent)).toContain("名称");
         expect(await page.$eval(".dashboard-page h1", node => node.textContent)).toBe(t(id, "navDashboard"));
-        await navigate(4);
+        await navigate("settings");
       }
     }
     await page.reload({ waitUntil: "domcontentloaded" });
@@ -584,7 +588,7 @@ if (chrome) {
         Array.from(document.querySelectorAll(".metric-card")).every(card => card.getBoundingClientRect().top >= box.bottom);
     })).toBe(true);
     await openSidebar(page);
-    await page.click(".sidebar .nav-item:nth-child(3)");
+    await page.click('.sidebar .nav-item[data-page="compose"]');
     await page.waitForSelector(".filter-pill-group");
     await page.waitForSelector(".sidebar[inert]");
     expect(await page.$(".mao-float")).not.toBeNull();
@@ -842,7 +846,7 @@ if (chrome) {
     });
     await page.goto(url,{waitUntil:"domcontentloaded"});
     await openSidebar(page);
-    await page.evaluate(()=>document.querySelectorAll<HTMLButtonElement>(".sidebar .nav-item")[4].click());
+    await page.click('.sidebar .nav-item[data-page="settings"]');
     const root=".execution-hosts details.control-form";
     await page.waitForSelector(root+" summary");
     await page.click(root+" summary");
@@ -898,7 +902,7 @@ if (chrome) {
     await page.setViewport({width:375,height:800});
     await page.goto(url,{waitUntil:"domcontentloaded"});
     await openSidebar(page);
-    await page.evaluate(()=>document.querySelectorAll<HTMLButtonElement>(".sidebar .nav-item")[4].click());
+    await page.click('.sidebar .nav-item[data-page="settings"]');
     await page.waitForSelector(".git-connections summary");
     await page.click(".git-connections summary");
     const form=".git-connections .floor-form";

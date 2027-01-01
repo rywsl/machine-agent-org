@@ -586,6 +586,7 @@ function Sidebar({
         {NAV.filter((item) => item.id !== "operator" || activeOperatorCount > 0).map((item) => (
           <button
             className={`nav-item ${page === item.id ? "active" : ""}`}
+            data-page={item.id}
             aria-current={page === item.id ? "page" : undefined}
             key={item.id}
             onClick={() => onNavigate(item.id)}
@@ -1501,15 +1502,13 @@ function HarnessConfigPanel({
       </button>
       <span className="eyebrow">{tr(locale, "Harness 配置")}</span>
       <div className="config-panel-title">
-        <h2>
-          <AskForemanButton
-            compact
-            title={tr(locale, "引用当前 Harness 配置向厂长提问")}
-            reference={{ kind: "harness", id: `harness:${role}:${form.runtime || "new"}`, label: tr(locale, "{0} Harness 配置", role === "foreman" ? tr(locale, "厂长") : "Operator"), summary: `${form.runtime || tr(locale, "未选择运行器")} · ${form.model || tr(locale, "未填写模型")}` }}
-            onAsk={onAskForeman}
-          />
-          {role === "foreman" ? tr(locale, "配置厂长 Harness") : tr(locale, "配置 Operator Harness")}
-        </h2>
+        <AskForemanButton
+          compact
+          title={tr(locale, "引用当前 Harness 配置向厂长提问")}
+          reference={{ kind: "harness", id: `harness:${role}:${form.runtime || "new"}`, label: tr(locale, "{0} Harness 配置", role === "foreman" ? tr(locale, "厂长") : "Operator"), summary: `${form.runtime || tr(locale, "未选择运行器")} · ${form.model || tr(locale, "未填写模型")}` }}
+          onAsk={onAskForeman}
+        />
+        <h2>{role === "foreman" ? tr(locale, "配置厂长 Harness") : tr(locale, "配置 Operator Harness")}</h2>
       </div>
       <p className="config-intro">{tr(locale, "配置连接方式和访问凭据。运行上下文压缩与对话轮数由底层 Harness 管理。")}</p>
       {profiles.length > 0 && (
@@ -3319,19 +3318,17 @@ function ComposePage({
           )}
           {factory ? <h1>{tr(locale, "工厂")}</h1> : (
             <div className="inline-reference-title page-reference-title">
-              <h1>
-                <AskForemanButton
-                  compact
-                  reference={{
-                    kind: "workarea",
-                    id: graph.id,
-                    label: graph.title,
-                    businessSystemId: isBusinessSystem ? graph.id : undefined,
-                  }}
-                  onAsk={onAskForeman}
-                />
-                {graph.title}
-              </h1>
+              <AskForemanButton
+                compact
+                reference={{
+                  kind: "workarea",
+                  id: graph.id,
+                  label: graph.title,
+                  businessSystemId: isBusinessSystem ? graph.id : undefined,
+                }}
+                onAsk={onAskForeman}
+              />
+              <h1>{graph.title}</h1>
             </div>
           )}
           <div className="compose-head-context-row">
@@ -5913,7 +5910,7 @@ export function App(): ReactElement {
               onToggleForeman={() => {}} />
             <main className={`app-main ${page === "browser" ? "app-main-browser-loading" : ""}`}>
               {page === "browser" ? <ChromeWorkbench onClose={() => setPage("dashboard")} /> : (
-                <div className="app-bootstrap-loading">
+                <div className="app-bootstrap-loading boot-screen">
                   <div className="boot-mark"><img src={catBrand} alt="" /></div>
                   {loadFailure ?? <LoadingIndicator label={t(locale, "connectingFactory")} />}
                 </div>

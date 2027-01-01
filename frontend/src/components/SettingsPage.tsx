@@ -397,20 +397,18 @@ export function SettingsPage({
         <div>
           <span className="eyebrow">{tr(locale, "项目依赖与系统底座")}</span>
           <div className="inline-reference-title page-reference-title">
-            <h1>
-              <AskForemanButton
-                compact
-                label={tr(locale, "让厂长诊断或修改设置")}
-                reference={{
-                  kind: "setting",
-                  id: "platform:settings",
-                  label: tr(locale, "平台底层设置"),
-                  summary: tr(locale, "运行环境 {0}（{1}） · 厂长{2}", runtimeLabel, statusLabel(runtime.state, locale), bootstrap.foreman.configured ? tr(locale, "已配置") : tr(locale, "未配置")),
-                }}
-                onAsk={onAskForeman}
-              />
-              {t(locale, "settings")}
-            </h1>
+            <AskForemanButton
+              compact
+              label={tr(locale, "让厂长诊断或修改设置")}
+              reference={{
+                kind: "setting",
+                id: "platform:settings",
+                label: tr(locale, "平台底层设置"),
+                summary: tr(locale, "运行环境 {0}（{1}） · 厂长{2}", runtimeLabel, statusLabel(runtime.state, locale), bootstrap.foreman.configured ? tr(locale, "已配置") : tr(locale, "未配置")),
+              }}
+              onAsk={onAskForeman}
+            />
+            <h1>{t(locale, "settings")}</h1>
           </div>
         </div>
         <div className="compose-actions" />

@@ -294,6 +294,7 @@
 | `backend/tests/expert-meetings-http.test.ts` | 专家会议 HTTP 的 host fork、消息序列、批准回执、工作项 revision fencing 与同步/异步入口 |
 | `backend/tests/professor-development-store.test.ts` | Professor 研发域持久化、同步异步存储、归档凭据脱敏、digest 校验、project ID 重写、schema v1/v2 兼容、运营证明表覆盖和 durable rebind task |
 | `backend/tests/professor-development-archive-professor.test.ts` | Research、Factory 和 production release Professor 数据的归档脱敏、project ID 重写和恢复验证 |
+| `backend/tests/professor-review-archive.test.ts` | 统一评论、评论 revision、review cycle、review record、rework task、human review blocker 和 review receipt 的归档脱敏、project ID 重写与恢复验证 |
 | `backend/tests/professor-runtime.test.ts` | Professor 常驻 turn、effort、subagent、暂停恢复和 durable run 合同 |
 | `backend/tests/professor-claim-worker.test.ts` | subscription claim 到 Professor runtime 的绑定、claim-to-run receipt、完成/blocked/unknown 终态和恢复边界 |
 | `backend/tests/professor-harness.test.ts` | Host 注入的 Professor Harness executor 会话命名空间、结构化完成/阻塞/未知回执与控制面无模型调用 |
@@ -405,6 +406,9 @@
 | `backend/tests/factory-systems-professor.test.ts` | Factory Systems Professor development sandbox、生产单元/产线、实验状态、candidate 不可变性、生产只读与紧急围栏 |
 | `backend/tests/factory-systems-professor-store.test.ts` | Factory Systems Professor sandbox、unit/line、experiment、candidate、receipt 和 emergency 状态的同步/异步持久化合同 |
 | `backend/tests/factory-release-pipeline.test.ts` | QA 证据绑定、Foreman 审批、自动发布、unknown/reconcile、预定义 emergency action 与 rollback fencing |
+| `backend/tests/unified-review.test.ts` | 统一评论、回复、append-only 编辑 revision、subject revision 绑定、评审唯一性、recommendation comment、publisher-bound rework、有效失败计数、非业务故障排除、三次失败 human review blocker、人工/专家组新 revision 和历史保留 |
+| `backend/tests/unified-review-http.test.ts` | 同步 `/api/v1` 与异步 `/api/async` 评论、评审、返工、人工接管和专家组修改路由的 Principal/project/revision/fork/criteria/lease/requestId/receipt parity |
+| `backend/tests/professor-development-archive-professor.test.ts` | 统一 comments、comment revisions、review cycles、review records、recommendation comments、rework tasks、human review blockers 和 review receipts 的脱敏归档、project remap、恢复历史及不重放 run |
 | `backend/tests/research-browser.test.ts` | Foreman/Operator 共享浏览器工作台的账号 profile、动态导航和公开地址解析边界 |
 | `backend/tests/foreman-plans-api.test.ts` | 同步和异步服务的全局计划模式、持久化版本、轮次归属和幂等执行 |
 | `backend/tests/conversion-requests.test.ts` | 转换需求跨重启合并，按冻结契约结案和回滚恢复，厂长 CLI 状态筛选 |
@@ -515,6 +519,8 @@
 `frontend/tests/harness-credential.test.tsx` 检查凭据卡的目标、同 Harness 密钥复用、指定工位授权和选项请求。设置 `MAO_TEST_CHROME` 后，`backend/tests/web-runtime-settings.test.ts` 还验证真实弹窗提交及密钥隔离。
 
 `frontend/tests/foreman-draft.test.ts` 覆盖同一工厂内跨单元共享草稿、独立页面内存隔离、收起重开、在途编辑、新建会话后的草稿清理，以及厂长面板默认约 465px 宽度和现有 25vw 至 50vw 调整边界。`frontend/tests/foreman-talk-history.test.ts` 覆盖同一故障的修复、重跑与验收消息归并、跨单元追加的业务归属、历史对话续聊、计划执行合并、跨页暂停恢复、增量回复和新旧会话隔离。`frontend/tests/archive-import.test.ts` 覆盖验收参数快照与整包重开。`frontend/tests/harness-settings.test.ts` 覆盖角色和 Harness 切换、网络控件及验证状态。
+
+`frontend/tests/development-review.test.tsx` 覆盖 DevelopmentPage 的统一评论时间线、回复和编辑 revision、review history、attempt、changes_requested、needs_clarification、blocked、stale、needs_reconcile、human_review_required 状态、rework task、Foreman takeover 和专家组新 revision 记录。
 
 `backend/tests/principal.test.ts` 验证 Principal 的 human/agent 默认映射、责任主体归属、管理记录优先使用显式 `principal_id`，以及未知角色和主体类型的 fail-closed 规范。
 

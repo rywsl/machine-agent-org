@@ -77,11 +77,26 @@ test("resolves prompt layers in the declared precedence order", () => {
   expect(resolved.digest).toMatch(/^sha256:/);
 });
 
+test("keeps only the newest revision for each prompt scope and preserves lineage metadata", () => {
+  const layers: PromptLayer[] = [
+    { id: "global", scope: "global", body: "old global", digest: "digest-old", version: "1.0.0", revision: 1, enabled: true, updatedBy: "foreman", updatedAt: "2026-12-30T00:00:00Z", auditReceiptId: "receipt-old" },
+    { id: "global", scope: "global", body: "new global", digest: "digest-new", version: "1.1.0", revision: 2, enabled: true, updatedBy: "principal:user", updatedAt: "2026-12-31T00:00:00Z", auditReceiptId: "receipt-new" },
+    { id: "project", scope: "project", scopeId: "project:one", body: "project rule", digest: "digest-project", version: "2.0.0", revision: 3, enabled: true, updatedBy: "principal:user", updatedAt: "2026-12-31T00:00:00Z", auditReceiptId: "receipt-project" },
+  ];
+  const resolved = resolveProfessorPrompt(layers);
+  expect(resolved.layers.map(layer => layer.id)).toEqual(["global", "project"]);
+  expect(resolved.body).toBe("new global\n\nproject rule");
+  expect(resolved.layers[0]).toMatchObject({ version: "1.1.0", auditReceiptId: "receipt-new", revision: 2 });
+});
+
 test("creates immutable run snapshots and detects drift", () => {
   const input = {
     professorId: agent.id,
     taskId: "task:one",
     promptDigest: "sha256:prompt",
+    promptLayerIds: ["prompt:global:2", "prompt:professor:1"],
+    promptLayerRevisions: ["prompt:global:2@2", "prompt:professor:1@1"],
+    promptLayerVersions: ["1.1.0", "1.0.0"],
     skillDigests: ["sha256:b", "sha256:a"],
     skillVersionIds: ["version:b", "version:a"],
     skillProvenanceDigests: ["prov:b", "prov:a"],
@@ -98,5 +113,8 @@ test("creates immutable run snapshots and detects drift", () => {
   expect(first.skillDigests).toEqual(["sha256:a", "sha256:b"]);
   expect(first.skillVersionIds).toEqual(["version:a", "version:b"]);
   expect(first.skillProvenanceDigests).toEqual(["prov:a", "prov:b"]);
+  expect(first.promptLayerIds).toEqual(["prompt:global:2", "prompt:professor:1"]);
+  expect(first.promptLayerRevisions).toEqual(["prompt:global:2@2", "prompt:professor:1@1"]);
+  expect(first.promptLayerVersions).toEqual(["1.1.0", "1.0.0"]);
   expect(snapshotMatches(first, { ...second, effort: "high", snapshotDigest: first.snapshotDigest })).toBe(false);
 });

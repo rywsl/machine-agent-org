@@ -28,6 +28,16 @@ test("task classification recognizes work-item transformation and simple consult
   expect(classifyProfessorExecution({ task: "simple lookup" })).toBe("simple_work");
 });
 
+test("simple Professor work stays direct at the configured effort", () => {
+  const policy = resolveProfessorExecutionPolicy({
+    task: "simple lookup",
+    configuredEffort: "medium",
+    professorSubagentsEnabled: true,
+    harnessOptions: ["low", "medium", "high", "max"],
+  });
+  expect(policy).toMatchObject({ intent: "simple_work", effort: "medium", subagentsEnabled: false, effortSelection: "configured" });
+});
+
 test("a disabled Professor binding prevents default subagents even for complex work", () => {
   const policy = resolveProfessorExecutionPolicy({ intent: "complex_work", professorSubagentsEnabled: false, harnessOptions: ["high", "max", "ultra"] });
   expect(policy.subagentsEnabled).toBe(false);

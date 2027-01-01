@@ -71,6 +71,19 @@ test("development page gives operational meaning to exceptional statuses", () =>
   expect(html).toContain('title="需要人工资源"');
 });
 
+test("development page localizes Human Lock lifecycle statuses", () => {
+  const html = renderToStaticMarkup(<DevelopmentPage data={{
+    projectName: "Human states",
+    workItems: [
+      { id: "locked", type: "task", title: "Locked", status: "human_locked" },
+      { id: "pending", type: "task", title: "Pending", status: "human_approval_pending" },
+      { id: "approved", type: "task", title: "Approved", status: "human_approved" },
+      { id: "rejected", type: "task", title: "Rejected", status: "human_rejected" },
+    ],
+  }} />);
+  for (const text of ["已加人工锁", "等待人类批准", "人类已批准", "人类已拒绝"]) expect(html).toContain(text);
+});
+
 test("development page includes a mobile detail return affordance", () => {
   const source = readFileSync(resolve(import.meta.dir, "../src/components/DevelopmentPage.tsx"), "utf8");
   const css = readFileSync(resolve(import.meta.dir, "../src/components/development-page.css"), "utf8");

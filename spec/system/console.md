@@ -16,14 +16,15 @@
 - 实现：`backend/src/server.ts#authorizedRequest`
 - 实现：`backend/src/async-server.ts#authenticateRequest`
 - 实现：`backend/src/async-server.ts#authorizedRequest`
+- 实现：`backend/src/machine-web-http.ts#managementActor`
 
 ## 3. 接口
 
-`bun run build:web` 构建前端。`bun run factory web` 在回环地址启动控制面。首页读取 `/`，管理请求使用 `/api/web/` 和业务 API。公开入站由[各路由独立认证](ingress.md)，健康与就绪探针见[服务进程](daemon.md)。
+`bun run build:web` 构建前端。`bun run factory web` 在回环地址启动控制面。首页读取 `/`，管理请求使用 `/api/web/` 和业务 API。公开入站由[各路由独立认证](ingress.md)，健康与就绪探针见[服务进程](daemon.md)。认证上下文首先解析为稳定的 Principal。事件、人工事项、Machine 管理命令和生产治理记录优先使用 `principal_id` 作为责任引用，旧调用方没有显式主体时才回退到受凭据摘要保护的兼容标识。角色不能替代主体身份，Agent、脚本和设备不能把自身声明为 human Principal。
 
 ## 4. 数据格式
 
-静态目录默认 `frontend/dist`，可由 `MAO_WEB_DIST` 覆盖。部署可配置 `MAO_AUTH_SCOPES_JSON`，以令牌为键定义 `role`、`business_systems`、`projects`。未指定角色时按 viewer 处理。`MAO_AUTH_TOKEN` 是单令牌管理员模式。
+静态目录默认 `frontend/dist`，可由 `MAO_WEB_DIST` 覆盖。部署可配置 `MAO_AUTH_SCOPES_JSON`，以令牌为键定义 `principal_id`、`principal_kind`、`principal_name`、`role`、`business_systems`、`projects`。Principal 是请求背后承担责任的主事人，`role` 描述权限，`principal_kind` 描述主体类型，可选 `human`、`agent`、`service`、`device`。未指定 Principal 时，系统使用稳定的 role 级回退标识，`admin`、`foreman`、`viewer` 默认为 human，`operator`、`professor` 默认为 agent。`MAO_AUTH_TOKEN` 是单令牌管理员模式，对应本机 human Principal。
 
 ## 5. 行为
 

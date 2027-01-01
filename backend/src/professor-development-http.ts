@@ -39,7 +39,7 @@ import {
   type ProjectRepository,
 } from "./project-repositories";
 
-type Principal = { role?: string; professorId?: string; projects?: ReadonlySet<string>; scoped?: boolean; productionApproved?: boolean; boundOperator?: boolean };
+type Principal = { role?: string; principalId?: string; principalKind?: string; principalName?: string; professorId?: string; projects?: ReadonlySet<string>; scoped?: boolean; productionApproved?: boolean; boundOperator?: boolean };
 type Respond = (body: unknown, status?: number) => Response;
 
 const tableFor = (kind: string): string | undefined => ({
@@ -53,6 +53,8 @@ const tableFor = (kind: string): string | undefined => ({
 }[kind]);
 const projectAllowed = (principal: Principal, projectId?: string) => !projectId || !principal.scoped || principal.role === "admin" || Boolean(principal.projects?.has("*") || principal.projects?.has(projectId));
 const canWrite = (principal: Principal) => principal.role === "admin" || principal.role === "foreman" || principal.role === "professor";
+/** Stable accountability id for Professor records and work-item receipts. */
+const principalActorId = (principal: Principal, fallback = "unknown") => principal.principalId ?? principal.professorId ?? principal.role ?? fallback;
 const readBody = async (request: Request): Promise<Record<string, unknown>> => {
   const value = await request.json().catch(() => ({}));
   return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
@@ -426,7 +428,7 @@ export async function handleProfessorDevelopmentHttp(
           return provenance && typeof provenance === "object" && (provenance as Record<string, unknown>).sourceDigest === imported.sourceDigest && (provenance as Record<string, unknown>).originalPath === candidate.sourceRef.split("#")[1];
         });
         if (existing) { created.push(existing); continue; }
-        const skill = createProfessorSkillFromPstackCandidate({ id: nextId({}), candidate, imported, createdBy: principal.professorId ?? principal.role ?? "foreman", createdAt: now() });
+        const skill = createProfessorSkillFromPstackCandidate({ id: nextId({}), candidate, imported, createdBy: principalActorId(principal, "foreman"), createdAt: now() });
         const record = entity(skill.id, skill as unknown as Record<string, unknown>, { ...skill, status: skill.status });
         record.status = skill.status;
         await repository.saveProfessorSkill(record);
@@ -580,7 +582,7 @@ export async function handleProfessorDevelopmentHttp(
       }
       next = transitionProfessorSkillStatus(skill, action === "trial" ? "trial" : action === "activate" ? "active" : "trash", principal.professorId);
       current.payload = next as unknown as Record<string, unknown>; current.status = next.status; current.revision = Number(current.revision ?? 0) + 1; current.updatedAt = now(); await repository.saveProfessorSkill(current);
-      if (action === "trash") await repository.saveProfessorSkillTrash(entity(`${skillId}:${current.revision}`, { skillId, actorId: principal.professorId ?? principal.role ?? "unknown", reason: body.reason ?? "trashed", restoreStatus: "draft" }));
+      if (action === "trash") await repository.saveProfessorSkillTrash(entity(`${skillId}:${current.revision}`, { skillId, actorId: principalActorId(principal), reason: body.reason ?? "trashed", restoreStatus: "draft" }));
       return respond(current);
     } catch (error) { return respond({ code: error instanceof Error ? error.message : "PROFESSOR_SKILL_ACTION_INVALID" }, 409); }
   }
@@ -601,7 +603,7 @@ export async function handleProfessorDevelopmentHttp(
     if (existing && body.status && body.status !== previousStatus) {
       if (body.expectedRevision === undefined && body.revision === undefined) return respond({ code: "DEVELOPMENT_WORK_ITEM_REVISION_REQUIRED" }, 409);
       try {
-        const actor: WorkItemTransitionActor = { kind: principal.role === "foreman" ? "foreman" : principal.role === "professor" ? "professor" : "user", id: principal.professorId ?? principal.role ?? "user", ...(body.status === "todo" ? { reason: String(body.reason ?? "") } : {}) };
+        const actor: WorkItemTransitionActor = { kind: principal.role === "foreman" ? "foreman" : principal.role === "professor" ? "professor" : "user", id: principalActorId(principal, "user"), ...(body.status === "todo" ? { reason: String(body.reason ?? "") } : {}) };
         const transitioned = transitionDevelopmentWorkItem(persistedDevelopmentWorkItem(existing), body.status as DevelopmentWorkItemStatus, actor, expectedRevision(body, existing), now());
         existing.payload = { ...existing.payload, ...body, ...transitioned.item, projectId };
         existing.status = transitioned.item.status; existing.revision = transitioned.item.revision; existing.updatedAt = now();
@@ -632,9 +634,9 @@ export async function handleProfessorDevelopmentHttp(
     if (body.expectedRevision === undefined && body.revision === undefined) return respond({ code: "DEVELOPMENT_WORK_ITEM_REVISION_REQUIRED" }, 409);
     const previousStatus = String(current.payload.status ?? current.status ?? "suspend");
     try {
-      const actor: WorkItemTransitionActor = { kind: principal.role === "foreman" ? "foreman" : principal.role === "professor" ? "professor" : "user", id: principal.professorId ?? principal.role ?? "user", ...(action === "manual-todo" ? { reason: String(body.reason ?? "") } : {}) };
+      const actor: WorkItemTransitionActor = { kind: principal.role === "foreman" ? "foreman" : principal.role === "professor" ? "professor" : "user", id: principalActorId(principal, "user"), ...(action === "manual-todo" ? { reason: String(body.reason ?? "") } : {}) };
       const transitioned = transitionDevelopmentWorkItem(persistedDevelopmentWorkItem(current), nextStatus as DevelopmentWorkItemStatus, actor, expectedRevision(body, current), now());
-      current.payload = { ...current.payload, ...transitioned.item, ...(action === "manual-todo" ? { manualOverride: { by: principal.professorId ?? principal.role, reason: String(body.reason ?? "") } } : {}) };
+      current.payload = { ...current.payload, ...transitioned.item, ...(action === "manual-todo" ? { manualOverride: { by: principalActorId(principal), reason: String(body.reason ?? "") } } : {}) };
       current.status = transitioned.item.status; current.revision = transitioned.item.revision; current.updatedAt = now(); await repository.saveWorkItem(current);
       const event = entity(`${itemId}:${current.revision}`, transitioned.event as unknown as Record<string, unknown>, { workItemId: itemId, eventType: action }); await repository.saveWorkItemEvent(event);
     } catch (error) {
@@ -811,7 +813,7 @@ export async function handleProfessorDevelopmentHttp(
           actor,
           productionApproved: principal.productionApproved === true || principal.role === "foreman" || principal.role === "admin",
           boundOperator: principal.boundOperator === true,
-          input: { requestedBy: principal.role ?? "unknown" },
+          input: { requestedBy: principalActorId(principal) },
         });
         return respond({ ...run, status: rollback.status, payload: rollback });
       } catch (error) {
@@ -1188,20 +1190,20 @@ export async function handleProfessorDevelopmentHttp(
         assertProfessorSkillCanTrash(skill, principal.professorId ?? "", (await repository.list("professor_skill_bindings", "skill_id=?", [id])).map(reference => ({ kind: "binding", id: reference.id, active: reference.status !== "disabled" })));
         const trashed = transitionProfessorSkillStatus(skill, "trash", principal.professorId);
         current.status = trashed.status; current.payload = trashed as unknown as Record<string, unknown>; current.revision = Number(current.revision ?? 0) + 1; current.updatedAt = now(); await repository.saveProfessorSkill(current);
-        await repository.saveProfessorSkillTrash(entity(`${id}:${current.revision}`, { skillId: id, actorId: principal.professorId ?? principal.role ?? "unknown", reason: "deleted", restoreStatus: "draft" }));
+        await repository.saveProfessorSkillTrash(entity(`${id}:${current.revision}`, { skillId: id, actorId: principalActorId(principal), reason: "deleted", restoreStatus: "draft" }));
         return respond(current);
       } catch (error) { return respond({ code: error instanceof Error ? error.message : "PROFESSOR_SKILL_DELETE_FORBIDDEN" }, 409); }
     }
     const existing = await repository.get("professor_skills", id);
     try {
       if (!existing) {
-        const skill = createProfessorSkill({ id, name: String(body.name ?? id), scope: (body.scope as never) ?? "personal", ownerProfessorId: principal.professorId, ownerGroupId: typeof body.ownerGroupId === "string" ? body.ownerGroupId : undefined, projectId: typeof body.projectId === "string" ? body.projectId : undefined, sourceKind: (body.sourceKind as never) ?? "professor", sourceRef: typeof body.sourceRef === "string" ? body.sourceRef : undefined, status: "draft", createdBy: principal.professorId ?? principal.role ?? "unknown", createdAt: now(), version: String(body.version ?? "1"), content: String(body.content ?? ""), provenance: body.provenance as never });
+        const skill = createProfessorSkill({ id, name: String(body.name ?? id), scope: (body.scope as never) ?? "personal", ownerProfessorId: principal.professorId, ownerGroupId: typeof body.ownerGroupId === "string" ? body.ownerGroupId : undefined, projectId: typeof body.projectId === "string" ? body.projectId : undefined, sourceKind: (body.sourceKind as never) ?? "professor", sourceRef: typeof body.sourceRef === "string" ? body.sourceRef : undefined, status: "draft", createdBy: principalActorId(principal), createdAt: now(), version: String(body.version ?? "1"), content: String(body.content ?? ""), provenance: body.provenance as never });
         const record = entity(id, skill as unknown as Record<string, unknown>, { ...skill, status: skill.status }); record.status = skill.status; await repository.saveProfessorSkill(record);
         for (const version of skill.versions) await repository.saveProfessorSkillVersion({ id: version.id, status: "draft", revision: 1, payload: version, createdAt: version.createdAt, updatedAt: version.createdAt });
         return respond(record, 201);
       }
       const current = existing.payload as unknown as ProfessorSkill;
-      const next = body.content === undefined ? current : addProfessorSkillVersion(current, { version: String(body.version ?? `${current.versions.length + 1}`), content: String(body.content), createdBy: principal.professorId ?? principal.role ?? "unknown", createdAt: now(), provenance: body.provenance as never });
+      const next = body.content === undefined ? current : addProfessorSkillVersion(current, { version: String(body.version ?? `${current.versions.length + 1}`), content: String(body.content), createdBy: principalActorId(principal), createdAt: now(), provenance: body.provenance as never });
       const record = existing; record.payload = next as unknown as Record<string, unknown>; record.status = next.status; record.revision = Number(record.revision ?? 0) + 1; record.updatedAt = now(); await repository.saveProfessorSkill(record);
       if (next.versions.length > current.versions.length) { const version = next.versions[next.versions.length - 1]; await repository.saveProfessorSkillVersion({ id: version.id, status: "draft", revision: 1, payload: version, createdAt: version.createdAt, updatedAt: version.createdAt }); }
       return respond(record, 200);
@@ -1224,7 +1226,7 @@ export async function handleProfessorDevelopmentHttp(
       const previous = String(existing.payload.status ?? existing.status ?? "suspend");
       if (body.expectedRevision === undefined && body.revision === undefined) return respond({ code: "DEVELOPMENT_WORK_ITEM_REVISION_REQUIRED" }, 409);
       try {
-        const actor: WorkItemTransitionActor = { kind: principal.role === "foreman" ? "foreman" : principal.role === "professor" ? "professor" : "user", id: principal.professorId ?? principal.role ?? "user", ...(body.status === "todo" ? { reason: String(body.reason ?? "") } : {}) };
+        const actor: WorkItemTransitionActor = { kind: principal.role === "foreman" ? "foreman" : principal.role === "professor" ? "professor" : "user", id: principalActorId(principal, "user"), ...(body.status === "todo" ? { reason: String(body.reason ?? "") } : {}) };
         const transitioned = transitionDevelopmentWorkItem(persistedDevelopmentWorkItem(existing), body.status as DevelopmentWorkItemStatus, actor, expectedRevision(body, existing), now());
         existing.payload = { ...existing.payload, ...body, ...transitioned.item, projectId }; existing.status = transitioned.item.status; existing.revision = transitioned.item.revision; existing.updatedAt = now();
         await repository.saveWorkItemEvent(entity(`${id}:${existing.revision}`, transitioned.event as unknown as Record<string, unknown>, { workItemId: id, eventType: "status" }));

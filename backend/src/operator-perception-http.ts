@@ -1,7 +1,7 @@
 import type { ProfessorDevelopmentRepository } from "./professor-development-store";
 import { OperatorPerceptionRegistry, projectPerceptionStructure, projectScriptBinding, type OperatorPerceptionHost } from "./operator-perception-registry";
 
-type Principal = { role?: string; professorId?: string; projects?: ReadonlySet<string>; scoped?: boolean };
+type Principal = { role?: string; principalId?: string; professorId?: string; projects?: ReadonlySet<string>; scoped?: boolean };
 type Respond = (body: unknown, status?: number) => Response;
 export type OperatorPerceptionHttpOptions = { host?: OperatorPerceptionHost; registry?: OperatorPerceptionRegistry; clock?: import("./legacy/foundation").Clock; uuid?: () => string };
 const idOf = (value: string) => decodeURIComponent(value);
@@ -89,7 +89,7 @@ export async function handleOperatorPerceptionHttp(request: Request, pathname: s
       const structureRow = await registry.getStructure(structureRevisionId);
       if (!structureRow) return respond({ code: "PERCEPTION_STRUCTURE_NOT_FOUND" }, 404);
       if (!allowed(principal, structureRow.projectId)) return respond({ code: "FORBIDDEN_SCOPE" }, 403);
-      const result = await registry.bind({ scriptVersionId, entry: String(body.entry ?? ""), structureRevisionId, requiredLabels: Array.isArray(body.requiredLabels) ? body.requiredLabels.filter((item): item is string => typeof item === "string") : [], verifiedBy: principal.professorId ?? principal.role ?? "host", operationId: typeof body.operationId === "string" ? body.operationId : typeof body.idempotencyKey === "string" ? body.idempotencyKey : undefined });
+      const result = await registry.bind({ scriptVersionId, entry: String(body.entry ?? ""), structureRevisionId, requiredLabels: Array.isArray(body.requiredLabels) ? body.requiredLabels.filter((item): item is string => typeof item === "string") : [], verifiedBy: principal.principalId ?? principal.professorId ?? principal.role ?? "host", operationId: typeof body.operationId === "string" ? body.operationId : typeof body.idempotencyKey === "string" ? body.idempotencyKey : undefined });
       if (!allowed(principal, String((result.binding as Record<string, unknown>).projectId ?? "") || undefined)) return respond({ code: "FORBIDDEN_SCOPE" }, 403);
       return respond(result, result.duplicate ? 200 : 201);
     }

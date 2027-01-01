@@ -4,7 +4,7 @@ import { insertIgnore } from "./sql";
 import { bindScriptPerception, perceptionStructureRevision, type PerceptionStructureRevision, type ScriptPerceptionBinding } from "./operator-promotion-gate";
 
 type Database = StateDatabase | AsyncStateDatabase;
-type Principal = { role?: string; professorId?: string; projects?: ReadonlySet<string>; scoped?: boolean };
+type Principal = { role?: string; principalId?: string; professorId?: string; projects?: ReadonlySet<string>; scoped?: boolean };
 const isPromiseLike = (value: unknown): value is PromiseLike<unknown> => !!value && typeof (value as { then?: unknown }).then === "function";
 const text = (value: unknown, field: string, max = 512) => {
   if (typeof value !== "string" || !value.trim() || value.length > max) throw new Error(`${field}_INVALID`);
@@ -183,7 +183,7 @@ export class OperatorPerceptionRegistry {
     await this.db.query(insertIgnore(this.db.dialect ?? "sqlite", "operator_perception_structures", ["id", "project_id", "machine_id", "source_generation", "schema_version", "structure_revision_id", "structure_digest", "labels", "capture_receipt", "payload", "created_at", "updated_at"], ["id"]))
       .run(value.id, captured.projectId ?? null, value.machineId, value.sourceGeneration, value.schemaVersion, value.id, value.structureDigest, JSON.stringify(value.labels), receiptId, JSON.stringify(payload), at, at);
     await this.receipt(receiptId, captured.projectId, `operator-perception:${value.machineId}:${operationId}`, "capture", payload);
-    await this.commandMeta({ projectId: captured.projectId, actorId: input.principal.professorId ?? input.principal.role ?? "host", action: "operator_perception.capture", target: value.id, receiptId, payload, eventType: "perception.structure.captured" });
+    await this.commandMeta({ projectId: captured.projectId, actorId: input.principal.principalId ?? input.principal.professorId ?? input.principal.role ?? "host", action: "operator_perception.capture", target: value.id, receiptId, payload, eventType: "perception.structure.captured" });
     return { structure: projectPerceptionStructure({ id: value.id, projectId: captured.projectId, payload, createdAt: at, updatedAt: at, revision: 1 }), receiptId, duplicate: false };
   }
   async bind(input: { scriptVersionId: string; entry: string; structureRevisionId: string; requiredLabels: readonly string[]; verifiedBy: string; projectId?: string; operationId?: string }) {

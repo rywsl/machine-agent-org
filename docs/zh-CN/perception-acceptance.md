@@ -53,9 +53,9 @@
 
 [验收程序](../../tools/validate-dsh-mcu-perception.ts) 使用真实 dsh、默认 V1.4 INT8 和固定摘要的 XCalc 录制帧。每种模式使用独立的临时会话目录和 SQLite 数据库。程序向 DeepSeek 提交测试图文并可能产生费用。没有连接业务桌面。
 
-准备 `DEEPSEEK_API_KEY`、`MCU_HOST_ROOT`（MCU 仓库）、`MCU_HOST_DLL`、`MCU_HOST_RUNTIME`、`MCU_V5_TIMED_INPUT`（含原始 `s0-000.rgb` 与 `s0-006.rgb`）以及一组匹配的 V6 模型变量 `MCU_HOST_MODEL`、`MCU_HOST_MODEL_SHA256`。从 MAO 根目录运行，使用新输出目录。
+准备 `DEEPSEEK_API_KEY`、`MCU_HOST_ROOT`（MCU 仓库）、`MCU_HOST_DLL`、`MCU_HOST_RUNTIME`、`MCU_V5_TIMED_INPUT`（含原始 `s0-000.rgb` 与 `s0-006.rgb`）以及一组匹配的 V6 模型变量 `MCU_HOST_MODEL`、`MCU_HOST_MODEL_SHA256`。当前 CrossDesk 发行包中的 `mcu_core.dll` 是静态组合产物并包含 V6.2.1 模型摘要。默认 candidate receipt 仍必须与 DLL 身份一致。当前 DLL 与默认 receipt 不一致时，验证器要求显式提供这组已核验的模型变量，不会放宽原生身份检查，也不会接受未核验的外部模型。从 MAO 根目录运行，使用新输出目录。
 
-本机已经把这些外部资产记录在被忽略的 `.env.m17.local` 中，后续命令应直接复用该文件中的值。当前记录的资产包括 `D:/Desktop/mao-computer-use-runtime` 宿主、`D:/Desktop/crossdesk-mao/build/mao/mcu-runtime/windows-amd64/mcu_core.dll` 原生库、`D:/mcu-lab-20261220/gui/Lib/site-packages/onnxruntime/capi/onnxruntime.dll`、`D:/mcu-lab-20261220/v6/native-r2-30m/vision_v6.onnx` 及其 SHA-256 `cf1fe1a7d4f20601ca10aa7966e4664859908de971edab481d0f63eaf87aca52`、固定计时输入目录和 CrossDesk 发行宿主。默认 V6.2.1 候选还固定了旧原生库摘要 `456e7b...`，与当前 `mcu_core.dll` 不一致时必须显式提供这组模型变量，验证器不会放宽原生身份检查。
+本机已经把这些外部资产记录在被忽略的 `.env.m17.local` 中，后续命令应直接复用该文件中的值。当前记录的资产包括 `D:/Desktop/mao-computer-use-runtime` 宿主、`D:/Desktop/mao-computer-use-runtime/target/release/mcu_core.dll` 原生库、`D:/mcu-lab-20261220/gui/Lib/site-packages/onnxruntime/capi/onnxruntime.dll`、`D:/mcu-lab-20261220/v6/native-r2-30m/vision_v6.onnx` 及其 SHA-256 `cf1fe1a7d4f20601ca10aa7966e4664859908de971edab481d0f63eaf87aca52`、固定计时输入目录和 CrossDesk 发行宿主。`.factory/model-cache.txt` 也已固定 V6.2.1 默认模型缓存根，避免重复搜索。默认 candidate receipt 记录的原生摘要是 `456e7b...`。当它与当前 DLL 不匹配时，验证器安全拒绝默认路径，显式匹配模型路径才是允许的验收分支。
 
 PowerShell 可显式加载同一组路径后运行：
 
@@ -66,7 +66,7 @@ Get-Content .env.m17.local | ForEach-Object {
 bun --no-env-file tools/validate-dsh-mcu-perception.ts output/validation/xcalc-run
 ```
 
-2027 年 1 月 1 日使用上述本机资产完成真实 host capture。`output/external-mcu-20261231-c/report.json` 的 `passed` 为 `true`，连续、按需和唤醒三种场景均通过。连续场景采样 30 个不同帧且空闲期间新增模型请求为 0，按需场景完成纠正、fresh 复读和清单提交，唤醒场景在同一会话中收到 `VERIFIED` 并确认一次。报告 SHA-256 为 `fd92ab174cb96cf43b4c99f419252163eee455ba97c366c26d5e46b0517cd53f`。这是真实 MCU DLL、ONNX Runtime、固定 XCalc RGB 录制和官方 dsh 的联合验收，仍不等同于连接用户生产桌面的窗口采集。
+2027 年 1 月 1 日使用显式匹配的本机资产完成真实 host capture。`output/external-mcu-20261231-c/report.json` 的 `passed` 为 `true`，连续、按需和唤醒三种场景均通过。连续场景采样 30 个不同帧且空闲期间新增模型请求为 0，按需场景完成纠正、fresh 复读和清单提交，唤醒场景在同一会话中收到 `VERIFIED` 并确认一次。报告 SHA-256 为 `fd92ab174cb96cf43b4c99f419252163eee455ba97c366c26d5e46b0517cd53f`。这是真实 MCU DLL、ORT、固定 XCalc RGB 录制和官方 dsh 的联合验收，仍不等同于连接用户生产桌面的窗口采集。默认 candidate mismatch 的失败报告仍应保留并标记为安全拒绝，不能将其混写成通过证据。
 
 如果报告返回 `PERCEPTION_FAILED`、`EBUSY` 或 `missing on-demand visual evidence`，应保留 `report.json`、`timeline.jsonl` 和 `trace.json`，把它们记录为真实宿主或模型 ABI 未满足的外部验收缺口。不能将这类结果记为离线模拟通过。
 

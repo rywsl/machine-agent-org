@@ -40,6 +40,7 @@ import { webStaticResponse } from "./web-static";
 import { allowsManagementWrite } from "./management-origin";
 import { MachineWebPlatform } from "./machine-web-platform";
 import { handleMachineWebApi, machineWebApiPath, managementActor, waitsForMachineGateway } from "./machine-web-http";
+import { principalKind, principalRole, type PrincipalKind, type PrincipalRole } from "./principal";
 import { readOperatorEvidence, readRunWorkLog, workLogBefore } from "./run-work-log";
 import { EventBus } from "./event-bus";
 import { eventStreamResponse } from "./event-stream";
@@ -178,13 +179,19 @@ function isLoopbackHost(host: string): boolean {
 
 type AuthScope = {
   role?: "admin" | "foreman" | "operator" | "professor" | "viewer";
+  principal_id?: string;
+  principal_kind?: PrincipalKind;
+  principal_name?: string;
   professor_id?: string;
   business_systems?: string[];
   projects?: string[];
 };
 
 type AuthPrincipal = {
-  role: "admin" | "foreman" | "operator" | "professor" | "viewer";
+  role: PrincipalRole;
+  principalId: string;
+  principalKind: PrincipalKind;
+  principalName?: string;
   professorId?: string;
   businessSystems?: ReadonlySet<string>;
   projects?: ReadonlySet<string>;
@@ -201,10 +208,13 @@ function configuredAuthScopes(): Record<string, AuthScope> | undefined {
       if (!token || !value || typeof value !== "object" || Array.isArray(value)) return [];
       const scope = value as Record<string, unknown>;
       const role = scope.role === "admin" || scope.role === "foreman" || scope.role === "operator" || scope.role === "professor" || scope.role === "viewer" ? scope.role : "viewer";
-      const professorId = typeof scope.professor_id === "string" && scope.professor_id.length > 0 ? scope.professor_id : undefined;
+      const principalId = typeof scope.principal_id === "string" && scope.principal_id.trim().length > 0 ? scope.principal_id.trim() : undefined;
+      const principalKindValue = typeof scope.principal_kind === "string" ? scope.principal_kind : undefined;
+      const principalName = typeof scope.principal_name === "string" && scope.principal_name.trim().length > 0 ? scope.principal_name.trim() : undefined;
+      const professorId = typeof scope.professor_id === "string" && scope.professor_id.trim().length > 0 ? scope.professor_id.trim() : undefined;
       const systems = Array.isArray(scope.business_systems) ? scope.business_systems.filter((item): item is string => typeof item === "string" && item.length > 0) : [];
       const projects = Array.isArray(scope.projects) ? scope.projects.filter((item): item is string => typeof item === "string" && item.length > 0) : [];
-      return [[token, { role, ...(professorId ? { professor_id: professorId } : {}), business_systems: systems, projects }]];
+      return [[token, { role, ...(principalId ? { principal_id: principalId } : {}), ...(principalKindValue ? { principal_kind: principalKindValue } : {}), ...(principalName ? { principal_name: principalName } : {}), ...(professorId ? { professor_id: professorId } : {}), business_systems: systems, projects }]];
     })) as Record<string, AuthScope>;
   } catch {
     return {};
@@ -219,8 +229,12 @@ function authenticateRequest(request: Request): AuthPrincipal | undefined {
   if (scopes !== undefined) {
     const scope = presented ? scopes[presented] : undefined;
     if (!scope) return undefined;
+    const role = principalRole(scope.role);
     return {
-      role: scope.role ?? "viewer",
+      role,
+      principalId: scope.principal_id ?? managementActor(request, role),
+      principalKind: principalKind(scope.principal_kind, role),
+      ...(scope.principal_name ? { principalName: scope.principal_name } : {}),
       ...(scope.professor_id ? { professorId: scope.professor_id } : {}),
       businessSystems: new Set(scope.business_systems ?? []),
       projects: new Set(scope.projects ?? []),
@@ -229,9 +243,9 @@ function authenticateRequest(request: Request): AuthPrincipal | undefined {
   }
   if (configuredToken) {
     if (presented !== configuredToken) return undefined;
-    return { role: "admin", scoped: false };
+    return { role: "admin", principalId: "platform:admin", principalKind: "human", scoped: false };
   }
-  if (isLoopbackHost(new URL(request.url).hostname)) return { role: "admin", scoped: false };
+  if (isLoopbackHost(new URL(request.url).hostname)) return { role: "admin", principalId: "local:human", principalKind: "human", scoped: false };
   return undefined;
 }
 
@@ -1548,7 +1562,9 @@ export function createApp(options: BackendAppOptions = {}): BackendApp {
       && (foremanMailboxOperation(request) || browserMailboxInbox(request) || factoryLinksPath || authoredMachinePath || browserMachinePath || developerOperatorPath || foremanMailboxRunSystems(request) !== undefined || foremanMailboxPermissionGrantScope(request) !== undefined
         || foremanMailboxPermissionResponseInbox(request) !== undefined || foremanMailboxResourceScope(request) !== undefined
         || foremanMailboxConstitutionInbox(request) !== undefined);
-    const principal: AuthPrincipal | undefined = trustedMailbox ? { role: "admin", scoped: false } : authenticateRequest(request);
+    const principal: AuthPrincipal | undefined = trustedMailbox
+      ? { role: "admin", principalId: "mailbox:foreman", principalKind: "service", scoped: false }
+      : authenticateRequest(request);
     const publicIngress = request.method === "POST" && (url.pathname.startsWith("/api/v1/in/") || url.pathname.startsWith("/api/async/in/"));
     // Device bootstrap and authenticated self-projection calls intentionally
     // bypass the normal MAO Bearer guard. The handler authenticates these
@@ -1572,7 +1588,7 @@ export function createApp(options: BackendAppOptions = {}): BackendApp {
     if (a2aAdminRoute(url.pathname)) return a2aAdmin(request, a2a, !foremanMailboxRequests.has(request) && principal?.role === "admin");
     if (managementPath.test(new URL(request.url).pathname)) return management.admin(request, !foremanMailboxRequests.has(request) && principal?.role === "admin");
     if (principal && !foremanMailboxRequests.has(request) && machineWebApiPath.test(url.pathname)) {
-      return handleMachineWebApi(request,machineWeb,{role:principal.role,subject:managementActor(request,principal.role),
+      return handleMachineWebApi(request,machineWeb,{role:principal.role,subject:managementActor(request,principal.role,principal.principalId),
         system:id => canAccessSystem(principal,id)});
     }
     if (interactiveInterfaceReceiptPath && (principal || machineCallback)) {
@@ -1664,7 +1680,7 @@ export function createApp(options: BackendAppOptions = {}): BackendApp {
       if (interactiveInterfacePath[2] === "operations" && request.method === "POST") {
         try {
           const body = await readJson(request);
-          const actor = { id: managementActor(request, principal.role), role: principal.role } as const;
+          const actor = { id: managementActor(request, principal.role, principal.principalId), role: principal.role } as const;
           const result = await executeInteractiveInterfaceOperation({
             interfaceId,
             requestId: body.requestId,
@@ -2368,14 +2384,14 @@ export function createApp(options: BackendAppOptions = {}): BackendApp {
           configuration: body.configuration && typeof body.configuration === "object" ? portableValue(body.configuration) as Record<string, unknown> : {},
           patchSummary: patchSummary!,
           patchDigest: typeof body.patch_digest === "string" ? body.patch_digest : undefined,
-          createdBy: principal?.role ?? "foreman",
+          createdBy: principal?.principalId ?? principal?.role ?? "foreman",
           activate: true,
         });
         const scope = body.scope === "future" || body.scope === "running" ? body.scope : "queued";
         const control = runtimeRevisions.requestControl({
           businessSystemId: systemId, targetKind: patchTargetKind!, targetId: patchTargetId!, revisionId: revision.id,
           kind: "patch", scope, reason: redactText(typeof body.reason === "string" ? body.reason : `产物反馈改进：${current.feedback}`),
-          createdBy: principal?.role ?? "foreman",
+          createdBy: principal?.principalId ?? principal?.role ?? "foreman",
         });
         if (scope === "running") {
           if (patchTargetKind === "operator") await operator.restartUnit(patchTargetId!);
@@ -2407,7 +2423,7 @@ export function createApp(options: BackendAppOptions = {}): BackendApp {
       const sourceRunId = typeof body.source_run_id === "string" ? body.source_run_id : undefined;
       const sourceRun = sourceRunId ? store.getBusinessRun(sourceRunId) : undefined;
       if (sourceRunId && (!sourceRun || sourceRun.businessSystemId !== systemId)) return response({ error: "source run was not found in this business system" }, 404);
-      const requestRecord = runtimeRevisions.createImprovement({ businessSystemId: systemId, projectId, sourceRunId, artifactRefs, materialRefs, feedback, createdBy: principal?.role ?? "user" });
+      const requestRecord = runtimeRevisions.createImprovement({ businessSystemId: systemId, projectId, sourceRunId, artifactRefs, materialRefs, feedback, createdBy: principal?.principalId ?? principal?.role ?? "user" });
       let talk: ReturnType<SqliteStore["enqueueForemanTalk"]>;
       try {
         talk = store.enqueueForemanTalk({
@@ -2474,7 +2490,7 @@ export function createApp(options: BackendAppOptions = {}): BackendApp {
           scope: body.scope, signalId: body.signal_id, unitRunId: body.unit_run_id,
           reason: redactText(typeof body.reason === "string" ? body.reason : "Foreman permission grant"),
           patchSummary: redactText(typeof body.patch_summary === "string" && body.patch_summary.trim() ? body.patch_summary : "Operator permission grant"),
-          createdBy: principal?.role ?? "foreman",
+          createdBy: principal?.principalId ?? principal?.role ?? "foreman",
         });
         if (result && typeof result === "object" && "card" in result && "actionRequestId" in result) return response({ state: "needs_human", card: result.card, action_request_id: result.actionRequestId }, 202);
         const effects = result && typeof result === "object" ? result as { dispatchRunIds?: string[]; interrupted?: Array<{ runId: string; unitRunId: string; sessionId: string }> } : {};
@@ -2503,7 +2519,7 @@ export function createApp(options: BackendAppOptions = {}): BackendApp {
         if (body.target_kind !== "machine" && body.target_kind !== "operator" || typeof body.target_id !== "string" || typeof body.patch_summary !== "string") return response({ error: "target_kind, target_id and patch_summary are required" }, 400);
         const target = store.getBusinessUnit(body.target_id);
         if (!target || target.businessSystemId !== systemId || target.kind !== body.target_kind) return response({ error: "runtime revision target was not found in this business system" }, 404);
-        const revision = runtimeRevisions.createRevision({ businessSystemId: systemId, targetKind: body.target_kind, targetId: body.target_id, parentRevisionId: typeof body.parent_revision_id === "string" ? body.parent_revision_id : undefined, capabilities: body.capabilities && typeof body.capabilities === "object" ? portableValue(body.capabilities) as Record<string, unknown> : {}, configuration: body.configuration && typeof body.configuration === "object" ? portableValue(body.configuration) as Record<string, unknown> : {}, patchSummary: redactText(body.patch_summary), patchDigest: typeof body.patch_digest === "string" ? body.patch_digest : undefined, createdBy: principal?.role ?? "foreman", activate: body.activate !== false });
+        const revision = runtimeRevisions.createRevision({ businessSystemId: systemId, targetKind: body.target_kind, targetId: body.target_id, parentRevisionId: typeof body.parent_revision_id === "string" ? body.parent_revision_id : undefined, capabilities: body.capabilities && typeof body.capabilities === "object" ? portableValue(body.capabilities) as Record<string, unknown> : {}, configuration: body.configuration && typeof body.configuration === "object" ? portableValue(body.configuration) as Record<string, unknown> : {}, patchSummary: redactText(body.patch_summary), patchDigest: typeof body.patch_digest === "string" ? body.patch_digest : undefined, createdBy: principal?.principalId ?? principal?.role ?? "foreman", activate: body.activate !== false });
         events.publish("runtime.revision.created", revision);
         return response(revision, 201);
       }
@@ -2511,7 +2527,7 @@ export function createApp(options: BackendAppOptions = {}): BackendApp {
       const target = store.getBusinessUnit(body.target_id);
       if (!target || target.businessSystemId !== systemId || target.kind !== body.target_kind) return response({ error: "runtime control target was not found in this business system" }, 404);
       if (body.revision_id !== undefined && (typeof body.revision_id !== "string" || !runtimeRevisions.list(systemId, body.target_kind, body.target_id).some((item) => item.id === body.revision_id))) return response({ error: "runtime revision was not found for this target" }, 404);
-      const control = runtimeRevisions.requestControl({ businessSystemId: systemId, targetKind: body.target_kind, targetId: body.target_id, revisionId: typeof body.revision_id === "string" ? body.revision_id : undefined, kind: body.kind, scope: body.scope === "future" || body.scope === "running" ? body.scope : "queued", reason: redactText(typeof body.reason === "string" ? body.reason : "Foreman runtime control"), createdBy: principal?.role ?? "foreman" });
+      const control = runtimeRevisions.requestControl({ businessSystemId: systemId, targetKind: body.target_kind, targetId: body.target_id, revisionId: typeof body.revision_id === "string" ? body.revision_id : undefined, kind: body.kind, scope: body.scope === "future" || body.scope === "running" ? body.scope : "queued", reason: redactText(typeof body.reason === "string" ? body.reason : "Foreman runtime control"), createdBy: principal?.principalId ?? principal?.role ?? "foreman" });
       events.publish("runtime.control.requested", control);
       return response(control, 201);
     }
@@ -3412,7 +3428,7 @@ export function createApp(options: BackendAppOptions = {}): BackendApp {
       if (constitutionCard && (principal?.role !== "admin" || !authenticatedConstitutionAdministrator(request) || foremanMailboxRequests.has(request))) {
         return response({ code: "CONSTITUTION_HUMAN_REQUIRED" }, 403);
       }
-      const by = constitutionCard ? managementActor(request, "admin") : typeof input.by === "string" && input.by.trim() ? input.by.trim() : "human";
+      const by = constitutionCard ? managementActor(request, "admin", principal?.principalId) : typeof input.by === "string" && input.by.trim() ? input.by.trim() : "human";
       if (action === "claim") {
         const claimed = store.claimHumanActionCard(card.id, by);
         if (claimed) events.publish("human-action.updated", { id: claimed.id, kind: claimed.kind, status: claimed.status, businessSystemId: claimed.businessSystemId, projectId: claimed.projectId });
@@ -3880,7 +3896,7 @@ export function createApp(options: BackendAppOptions = {}): BackendApp {
       return response(await constitutionProjection(storageRoot, store));
     }
     const constitutionInbox = foremanMailboxConstitutionInbox(request);
-    const constitutionHuman = principal?.role === "admin" && authenticatedConstitutionAdministrator(request) && !foremanMailboxRequests.has(request) ? managementActor(request, "admin") : undefined;
+    const constitutionHuman = principal?.role === "admin" && authenticatedConstitutionAdministrator(request) && !foremanMailboxRequests.has(request) ? managementActor(request, "admin", principal.principalId) : undefined;
     if (url.pathname === "/api/v1/constitution" && request.method === "GET") {
       return response(await describedConstitution(store.db, constitutionView(storageRoot, store.getPlatformRecord(constitutionActiveKey), store.getPlatformRecord(constitutionDraftKey))));
     }

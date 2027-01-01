@@ -36,6 +36,7 @@ import { delegatedHarness } from "./host-service";
 import { ManagementPlane, gitIdleSeconds, gitRequestPath, managementPath, managementTLS, nodePath } from "./management-plane";
 import { viewerWebSocket, workbenchSocketPath } from "./browser-socket";
 import { browserMailboxInbox } from "./foreman-mailbox";
+import { principalKind, principalRole, type PrincipalKind, type PrincipalRole } from "./principal";
 import { foremanMailboxConfigurationTargets } from "./foreman-mailbox";
 import { configurationTaskAllowsProfile } from "./operator-binding";
 import { webStaticResponse } from "./web-static";
@@ -230,9 +231,9 @@ function validateAsyncGraph(value: unknown): string | undefined {
   return ready.length === incoming.size ? undefined : "graph must be acyclic";
 }
 
-type AuthRole = "admin" | "foreman" | "operator" | "professor" | "viewer";
-type AuthScope = { role?: AuthRole; professor_id?: string; business_systems?: string[]; projects?: string[] };
-type AuthPrincipal = { role: AuthRole; professorId?: string; businessSystems?: ReadonlySet<string>; projects?: ReadonlySet<string>; scoped: boolean };
+type AuthRole = PrincipalRole;
+type AuthScope = { role?: AuthRole; principal_id?: string; principal_kind?: PrincipalKind; principal_name?: string; professor_id?: string; business_systems?: string[]; projects?: string[] };
+type AuthPrincipal = { role: AuthRole; principalId: string; principalKind: PrincipalKind; principalName?: string; professorId?: string; businessSystems?: ReadonlySet<string>; projects?: ReadonlySet<string>; scoped: boolean };
 
 function isLoopbackHost(host: string): boolean {
   const value = host.replace(/^\[|\]$/g, "").split(":")[0].toLowerCase();
@@ -249,10 +250,13 @@ function configuredAuthScopes(): Record<string, AuthScope> | undefined {
       if (!token || !value || typeof value !== "object" || Array.isArray(value)) return [];
       const scope = value as Record<string, unknown>;
       const role = scope.role === "admin" || scope.role === "foreman" || scope.role === "operator" || scope.role === "professor" || scope.role === "viewer" ? scope.role : "viewer";
-      const professorId = typeof scope.professor_id === "string" && scope.professor_id.length > 0 ? scope.professor_id : undefined;
+      const principalId = typeof scope.principal_id === "string" && scope.principal_id.trim().length > 0 ? scope.principal_id.trim() : undefined;
+      const principalKindValue = typeof scope.principal_kind === "string" ? scope.principal_kind : undefined;
+      const principalName = typeof scope.principal_name === "string" && scope.principal_name.trim().length > 0 ? scope.principal_name.trim() : undefined;
+      const professorId = typeof scope.professor_id === "string" && scope.professor_id.trim().length > 0 ? scope.professor_id.trim() : undefined;
       const systems = Array.isArray(scope.business_systems) ? scope.business_systems.filter((item): item is string => typeof item === "string" && item.length > 0) : [];
       const projects = Array.isArray(scope.projects) ? scope.projects.filter((item): item is string => typeof item === "string" && item.length > 0) : [];
-      return [[token, { role, ...(professorId ? { professor_id: professorId } : {}), business_systems: systems, projects }]];
+      return [[token, { role, ...(principalId ? { principal_id: principalId } : {}), ...(principalKindValue ? { principal_kind: principalKindValue } : {}), ...(principalName ? { principal_name: principalName } : {}), ...(professorId ? { professor_id: professorId } : {}), business_systems: systems, projects }]];
     })) as Record<string, AuthScope>;
   } catch {
     return {};
@@ -267,10 +271,11 @@ function authenticateRequest(request: Request): AuthPrincipal | undefined {
   if (scopes !== undefined) {
     const scope = presented ? scopes[presented] : undefined;
     if (!scope) return undefined;
-    return { role: scope.role ?? "viewer", ...(scope.professor_id ? { professorId: scope.professor_id } : {}), businessSystems: new Set(scope.business_systems ?? []), projects: new Set(scope.projects ?? []), scoped: true };
+    const role = principalRole(scope.role);
+    return { role, principalId: scope.principal_id ?? managementActor(request, role), principalKind: principalKind(scope.principal_kind, role), ...(scope.principal_name ? { principalName: scope.principal_name } : {}), ...(scope.professor_id ? { professorId: scope.professor_id } : {}), businessSystems: new Set(scope.business_systems ?? []), projects: new Set(scope.projects ?? []), scoped: true };
   }
-  if (configuredToken) return presented === configuredToken ? { role: "admin", scoped: false } : undefined;
-  if (isLoopbackHost(new URL(request.url).hostname)) return { role: "admin", scoped: false };
+  if (configuredToken) return presented === configuredToken ? { role: "admin", principalId: "platform:admin", principalKind: "human", scoped: false } : undefined;
+  if (isLoopbackHost(new URL(request.url).hostname)) return { role: "admin", principalId: "local:human", principalKind: "human", scoped: false };
   return undefined;
 }
 
@@ -1133,7 +1138,9 @@ export function createAsyncApp(options: AsyncBusinessAppOptions = {}): AsyncBusi
       const deliveries = await deliveryPromise;
       const ingress = await ingressPromise;
         const mailboxRequest = Boolean(mailboxTransaction) || mailboxRequests.delete(request);
-        const principal: AuthPrincipal | undefined = mailboxRequest ? { role: "admin", scoped: false } : authenticateRequest(request);
+        const principal: AuthPrincipal | undefined = mailboxRequest
+          ? { role: "admin", principalId: "mailbox:foreman", principalKind: "service", scoped: false }
+          : authenticateRequest(request);
         const publicIngress = method === "POST" && url.pathname.startsWith("/api/async/in/");
         // Device bootstrap and authenticated self-projection calls intentionally
         // bypass the normal MAO Bearer guard. The handler authenticates these
@@ -1163,7 +1170,7 @@ export function createAsyncApp(options: AsyncBusinessAppOptions = {}): AsyncBusi
         if (a2aAdminRoute(originalPath)) return a2aAdmin(request, a2a, !mailboxRequest && principal?.role === "admin");
         if (managementPath.test(new URL(request.url).pathname)) return management.admin(request, !mailboxRequest && principal?.role === "admin");
         if (principal && !mailboxRequest && machineWebApiPath.test(url.pathname)) {
-          return handleMachineWebApi(request,await machineWeb,{role:principal.role,subject:managementActor(request,principal.role),
+          return handleMachineWebApi(request,await machineWeb,{role:principal.role,subject:managementActor(request,principal.role,principal.principalId),
             system:id => explicitSystemScope(principal,id)});
         }
         if (interactiveInterfaceReceiptPath && (principal || machineCallback)) {
@@ -1255,7 +1262,7 @@ export function createAsyncApp(options: AsyncBusinessAppOptions = {}): AsyncBusi
           if (interactiveInterfacePath[2] === "operations" && method === "POST") {
             try {
               const input = await textBody(request);
-              const actor = { id: managementActor(request, principal.role), role: principal.role } as const;
+              const actor = { id: managementActor(request, principal.role, principal.principalId), role: principal.role } as const;
               const result = await executeInteractiveInterfaceOperation({
                 interfaceId,
                 requestId: typeof input.requestId === "string" ? input.requestId : "",
@@ -3549,7 +3556,7 @@ export function createAsyncApp(options: AsyncBusinessAppOptions = {}): AsyncBusi
             scope: input.scope, signalId: input.signal_id, unitRunId: input.unit_run_id,
             reason: typeof input.reason === "string" && input.reason.trim() ? input.reason.trim() : "Foreman permission grant",
             patchSummary: typeof input.patch_summary === "string" && input.patch_summary.trim() ? input.patch_summary.trim() : "Operator permission grant",
-            createdBy: principal?.role ?? "foreman",
+            createdBy: principal?.principalId ?? principal?.role ?? "foreman",
           });
           if (result && typeof result === "object" && "card" in result && "actionRequestId" in result) return response({ state: "needs_human", card: result.card, action_request_id: result.actionRequestId }, 202);
           if (result && typeof result === "object") {
@@ -3676,7 +3683,7 @@ export function createAsyncApp(options: AsyncBusinessAppOptions = {}): AsyncBusi
          if (constitutionCard && (principal?.role !== "admin" || !authenticatedConstitutionAdministrator(request) || mailboxRequest)) {
            return response({ code: "CONSTITUTION_HUMAN_REQUIRED" }, 403);
          }
-         const by = constitutionCard ? managementActor(request, "admin") : typeof input.by === "string" && input.by.trim() ? input.by.trim() : "human";
+         const by = constitutionCard ? managementActor(request, "admin", principal?.principalId) : typeof input.by === "string" && input.by.trim() ? input.by.trim() : "human";
          if (humanActionPath[2] === "claim") {
            const claimed = await business.claimHumanActionCard(card.id, by);
            if (claimed) await business.appendEvent("human-action.updated", { id: claimed.id, kind: claimed.kind, status: claimed.status, businessSystemId: claimed.businessSystemId, projectId: claimed.projectId });
@@ -4349,7 +4356,7 @@ export function createAsyncApp(options: AsyncBusinessAppOptions = {}): AsyncBusi
         return response({ ...mergePlatformSettings(defaultPlatformSettings(env), mergedPatch, saved.updatedAt), affectedUnits, faultInboxIds: tasks.map(({ id }) => id) });
       }
       const constitutionInbox = mailboxTransaction?.inboxId === foremanMailboxConstitutionInbox(request) ? mailboxTransaction?.inboxId : undefined;
-      const constitutionHuman = principal?.role === "admin" && authenticatedConstitutionAdministrator(request) && !mailboxRequest ? managementActor(request, "admin") : undefined;
+      const constitutionHuman = principal?.role === "admin" && authenticatedConstitutionAdministrator(request) && !mailboxRequest ? managementActor(request, "admin", principal.principalId) : undefined;
       if ((url.pathname === "/api/async/constitution" || url.pathname === "/api/v1/constitution") && method === "GET") {
         return response(await describedConstitution(business.db, constitutionView(asyncRoot, await business.getPlatformRecord(constitutionActiveKey), await business.getPlatformRecord(constitutionDraftKey))));
       }

@@ -465,6 +465,7 @@
 | `backend/mrl/machine-v2-design.test.ts` | 对 `output/design/mao-machine-v2` 的 default/custom 生命周期、脚本作者责任和有限下一步执行组合证明 |
 | `backend/tests/mrl-responsibility-runtime.test.ts` | 生产责任适配器的 fail-closed、稳定诊断、unknown effect Foreman 归责以及 lease/generation/token 围栏 |
 | `tests/fakes/fakes.test.ts` | Bun validator、官方转录形状和模型上游夹具 |
+| `backend/tests/principal.test.ts` | Principal 的 human/agent 默认映射、责任主体归属、管理记录优先使用显式 principal_id，以及未知角色和主体类型的 fail-closed 规范 |
 
 ### 7.2 独立验证
 
@@ -500,6 +501,8 @@
 `frontend/tests/harness-credential.test.tsx` 检查凭据卡的目标、同 Harness 密钥复用、指定工位授权和选项请求。设置 `MAO_TEST_CHROME` 后，`backend/tests/web-runtime-settings.test.ts` 还验证真实弹窗提交及密钥隔离。
 
 `frontend/tests/foreman-draft.test.ts` 覆盖同一工厂内跨单元共享草稿、独立页面内存隔离、收起重开、在途编辑、新建会话后的草稿清理，以及厂长面板默认约 465px 宽度和现有 25vw 至 50vw 调整边界。`frontend/tests/foreman-talk-history.test.ts` 覆盖同一故障的修复、重跑与验收消息归并、跨单元追加的业务归属、历史对话续聊、计划执行合并、跨页暂停恢复、增量回复和新旧会话隔离。`frontend/tests/archive-import.test.ts` 覆盖验收参数快照与整包重开。`frontend/tests/harness-settings.test.ts` 覆盖角色和 Harness 切换、网络控件及验证状态。
+
+`backend/tests/principal.test.ts` 验证 Principal 的 human/agent 默认映射、责任主体归属、管理记录优先使用显式 `principal_id`，以及未知角色和主体类型的 fail-closed 规范。
 
 ## 8. 错误示范与正确示范
 

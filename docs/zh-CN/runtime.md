@@ -507,7 +507,7 @@ bun test --no-env-file ./backend/tests/perception-runtime.test.ts ./backend/test
 默认仅用于受信本机。未配置认证时，回环主机请求可获得管理员权限。对外开放或设置反向代理前启用 TLS 与认证，并限制管理端口。
 
 1. 为管理 API 配置 `MAO_AUTH_TOKEN` 和独立的 `MAO_CSRF_TOKEN`。读请求使用 `Authorization: Bearer …`，写请求还要带 `x-mao-csrf` 并满足来源检查。[Web 客户端](../../frontend/src/api.ts)可从运行时变量 `__MAO_AUTH_TOKEN__` 和 `__MAO_CSRF_TOKEN__` 取值。按用户安全下发，避免把共享密钥打进公开前端。
-2. 多用户场景可设置 `MAO_AUTH_SCOPES_JSON`，以令牌为键，值包含 `role`、`business_systems` 和 `projects`。配置后优先使用这张表，回环请求也要认证。保留 CSRF 配置。角色可选 `admin`、`foreman`、`operator`、`viewer`，管理员可跨范围访问。
+2. 多用户场景可设置 `MAO_AUTH_SCOPES_JSON`，以令牌为键，值可包含 `principal_id`、`principal_kind`、`principal_name`、`role`、`business_systems` 和 `projects`。Principal（主事人）是承担请求责任的人或执行主体，角色只描述权限。`principal_kind` 可选 `human`、`agent`、`service`、`device`。未提供时，管理员、厂长和查看者默认为 human，Operator 和 Professor 默认为 agent。配置后优先使用这张表，回环请求也要认证。保留 CSRF 配置。角色可选 `admin`、`foreman`、`operator`、`professor`、`viewer`，管理员可跨范围访问。
 3. 按需授权生产单元或项目。项目权限不能替代整条业务系统的管理授权。写入入站路由、控制请求和配置 Webhook 时检查目标业务系统及角色。Web Machine 的入口和凭据另见[应用网关](machine-web-gateway.md)。
 
 入站请求按路由限制最近 60 秒内的新请求数，重启后继续计数。重发请保留幂等键和原始正文，原样重发不重复计数。修改正文须使用新的幂等键和事件标识，否则会收到 409。收到 429 后请等待窗口释放再试。「最近投递记录」按创建时间倒序显示最新 8 条。

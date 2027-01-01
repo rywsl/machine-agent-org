@@ -20,7 +20,15 @@ export function waitsForMachineGateway(path: string, nodePath: string): boolean 
       || path === "/favicon.svg" || path === "/favicon.ico");
 }
 
-export function managementActor(request: Request, role: string) {
+/**
+ * Resolve the stable accountable subject for a management record.
+ *
+ * A configured Principal id is the authoritative identity.  The credential
+ * digest remains a compatibility fallback for callers that have not yet
+ * threaded the authenticated Principal through their command boundary.
+ */
+export function managementActor(request: Request, role: string, principalId?: string) {
+  if (typeof principalId === "string" && principalId.trim()) return principalId.trim();
   const credential = request.headers.get("authorization");
   return credential ? role + "-" + createHash("sha256").update(credential).digest("hex").slice(0,24) : "local-" + role;
 }

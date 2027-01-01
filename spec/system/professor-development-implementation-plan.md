@@ -97,12 +97,12 @@ Foreman 负责一次性判断、生产治理、人工阻塞、付款、登录、
 | G-04 | closed-code | Host Harness/ACP adapter、同步/异步 worker、恢复和 terminal receipt | 真实 Harness/ACP 进程重启演练 |
 | G-05 | closed-code | `ProfessorClaimWorker` 将 claim 绑定 runtime run，保存 claim-to-run delivery，处理 completed/failed/blocked/unknown 并接入 sync/async recovery | 真实跨进程 lease 过期演练 |
 | G-06 | closed-code | typed Action、unknown reconcile、revision fencing、环境顺序、HTTP cancel/rollback/reconcile、production permission、每 step output schema、stdout/stderr/artifact digest receipt、secret-safe event、cancel/abort/drain、rollback child run、queued/running recovery 和 sync/async startup recovery 已接入 | 跨进程 lease worker、真实 production approval、sync/async/restart/取消演练 |
-| G-07 | closed-code | promotion 从 durable trial 重建 output contract、output 和 receipt，拒绝 forged proof | 生产 trial 数据回放 |
-| G-08 | closed-code | `OperatorPerceptionRegistry`、host-owned capture、machine revision/generation fencing、operation 幂等、redacted structure/binding/receipt projection、sync/async canonical routes、项目聚合和 promotion 从 durable registry 重建已接入 | 真实 MCU/CrossDesk host capture、跨进程 drift replay 和生产 publication 回放 |
+| G-07 | closed-code | promotion 从 durable trial 重建 output contract、output 和 receipt，拒绝 forged proof。`operator-promotion-integration.test.ts#production trial replay survives a control-plane restart and publication is idempotent` 已构造 durable trial、重启控制面、重建 proof 并验证 publication/replay 幂等 | 真实生产基础设施中的 trial 数据和 publication endpoint 回放 |
+| G-08 | closed-code | `OperatorPerceptionRegistry`、host-owned capture、machine revision/generation fencing、operation 幂等、redacted structure/binding/receipt projection、sync/async canonical routes、项目聚合和 promotion 从 durable registry 重建已接入 | 固定 XCalc 录制上的真实 MCU host capture 已通过。真实用户桌面窗口采集、跨进程 drift replay 和生产 publication 回放仍需单独证据 |
 | G-09 | closed-code | archive v2、secret redaction、旧 schema restore 和 durable rebind task | 备份介质恢复演练 |
 | G-10 | partial | OAuth session、token identity、provider receipt、GitHub/GitLab fetch adapter 和 durable create-remote reconcile 已接入。创建请求以 `requestId` 作为 receipt 主键，transport 丢响应进入 `unknown`，恢复只执行 provider GET，不重发 POST。 | 真实 GitHub/GitLab OAuth、创建仓库、第三方幂等语义和在线 provider reconcile |
 | G-11 | closed-code | 开发看板覆盖 groups、prompts、skills、meetings、proofs、blockers、rebind、audit、稳定 ID/revision/digest/receipt、pending/resource_required/needs_reconcile/stale/offline 和移动详情返回。served dist 已构建并返回 HTTP 200 | 真实浏览器 bootstrap API、真实设备移动端交互和在线/离线切换演练 |
-| G-12 | closed-code | `operator-promotion-proof.ts` 生成并独立重算 `mao.operator-promotion-proof/1` artifact，穷举异常全集、动作互斥、责任归属、unknown sink、output contract、MCU binding 和 generation fence。artifact digest 与 scriptVersion、boundaryRevision、author context、trial receipt、bundle、structure 和 output evidence 绑定，并由 promotion gate 运行 | 真实生产 trial 回放、Lean 或等价外部证明器属于发布证据阶段。在线 provider/MCU/生产基础设施不可用时标记 external-pending |
+| G-12 | closed-code | `operator-promotion-proof.ts` 生成并独立重算 `mao.operator-promotion-proof/1` artifact，穷举异常全集、动作互斥、责任归属、unknown sink、output contract、MCU binding 和 generation fence。artifact digest 与 scriptVersion、boundaryRevision、author context、trial receipt、bundle、structure 和 output evidence 绑定，并由 promotion gate 运行。production trial restart/replay fixture 与真实 Lean 4.19.0 checker 均已通过 | 真实生产基础设施 publication replay 仍属于发布证据阶段 |
 
 ### 2.5 外部验收记录
 
@@ -113,16 +113,22 @@ Foreman 负责一次性判断、生产治理、人工阻塞、付款、登录、
 | 标记外部套件、真实 Chrome、CrossDesk/浏览器/原生 Git | `$env:MAO_TEST_GIT_HOSTED='1'; bun run acceptance:external` | 347 pass、2 skip、0 fail，349 tests、33 files | OpenSSH 用例因未设置 `MAO_TEST_SSHD` 跳过，Windows named-pipe agent 因未设置 `MAO_TEST_SSH_PIPE_AGENT` 跳过 |
 | Web served build 浏览器验收 | `bun test --preload ./tools/test-windows.ts --timeout=15000 ./backend/tests/web-runtime-settings.test.ts` | 31 pass、0 fail，真实 Chrome | 覆盖九语切换、bootstrap 失败恢复、移动视口、浏览器授权、Machine 浏览、Git 表单和 Foreman 页面 |
 | 公共 Git hosted fetch | `MAO_TEST_GIT_HOSTED=1` 下由 `acceptance:external` 执行 | GitHub 和 GitLab 公共 v2 fetch 通过 | 这不是 GitHub/GitLab OAuth、create-remote 或在线 provider reconcile 验收 |
-| CrossDesk/MCU fixture 和 perception | `acceptance:external` 中的 CrossDesk、desktop、perception 文件 | 相关标记用例通过 | 真实 MCU host capture 仍需要外部宿主变量 |
-| proof/recovery 领域验收 | `bun run verify:bun` | 2760 pass、0 fail，348 files | 通过的是 MAO 内置 checker、Lean decision-table 对照和恢复 fixture，不代表外部 Lean 可执行文件已运行 |
+| CrossDesk/MCU fixture 和 perception | `acceptance:external` 中的 CrossDesk、desktop、perception 文件 | 相关标记用例通过 | 这是仓库夹具证据，不替代下面的真实 host capture |
+| 真实 MCU host capture | `bun --no-env-file tools/validate-dsh-mcu-perception.ts output/external-mcu-20261231-c`，加载 `.env.m17.local` 中的 6 个路径变量 | `report.json` passed=true，continuous/on-demand/wake 全部通过。连续采样 30 个 distinct frames 且 idleRequests=0，按需纠正并 fresh 复读，wake 同会话 VERIFIED 且单次 ack。报告 SHA-256 `fd92ab174cb96cf43b4c99f419252163eee455ba97c366c26d5e46b0517cd53f` | 录制是固定 XCalc host capture。真实用户桌面窗口采集仍受 display-only 绑定策略约束 |
+| CrossDesk distribution host preflight | `$env:MAO_CROSSDESK_PREFLIGHT_HOST='D:/Desktop/crossdesk-mao/build/mao/acceptance2/0.1.0-rc.5/host/win32-x64/mao-crossdesk-host.exe'; bun test --no-env-file backend/tests/crossdesk-local.test.ts` | 31 pass、0 fail | 只验证发行 host preflight，不打开真实用户桌面 |
+| proof/recovery 领域验收 | `bun run verify:bun` | 2760 pass、0 fail，348 files | 这是 MAO 内置 checker、Lean decision-table 对照和恢复 fixture |
+| 外部 Lean checker | `LEAN_EXE=D:/Desktop/machine_agent_org/.factory/lean/elan-home/toolchains/leanprover--lean4---v4.19.0/bin/lean.exe bun test --no-env-file --preload ./tools/test-windows.ts ./backend/tests/machine-proof.test.ts` | 9 pass、0 fail，真实 Lean 4.19.0 证明和反例通过 | 只验证已提交 proof artifact 与 Lean checker 的一致性，不等于生产 publication endpoint replay |
+| durable production trial replay | `bun test --no-env-file --preload ./tools/test-windows.ts ./backend/tests/operator-promotion-integration.test.ts` | 4 pass、0 fail | 构造本地 durable trial，关闭并重新打开控制面，验证 proof 保持、publication 只写一次、重复 replay 返回 duplicate |
 
 仓库当前没有 `playwright.config.*`、Playwright spec 文件或 `@playwright/test` 依赖。`.playwright-cli` 和 `.playwright-mcp` 仅包含录制产物。因此本次没有可执行的 Playwright 测试可运行，浏览器外部证据来自 `rebrowser-puppeteer-core` 标记测试，不能将其表述为 Playwright 通过。
 
-外部环境仍保持显式 pending。真实 MCU/CrossDesk host capture 和 production publication replay 需要 `MCU_HOST_ROOT`、`MCU_HOST_DLL`、`MCU_HOST_RUNTIME`、`MCU_V5_TIMED_INPUT` 以及真实 CrossDesk host。真实 GitHub/GitLab OAuth、默认 private create-remote 和在线 reconcile 需要对应 provider OAuth 凭据与测试环境。真实 production trial replay 需要生产 trial 数据和 publication endpoint。Lean 外部 checker 需要 `lean`/`lake` 或等价 checker，并通过 `LEAN_EXE` 或项目约定的固定工具链启用。
+当前外部证据已关闭固定 XCalc MCU host capture、CrossDesk distribution host preflight、真实 Lean checker 和 durable production trial restart/replay。真实用户桌面窗口采集仍未关闭，因为当前发行 host 只接受受管 display，不接受 HWND/PID 窗口选择。真实 GitHub/GitLab OAuth、默认 private create-remote、在线 reconcile 和生产 publication endpoint replay 仍保持 external-pending，需要对应 provider 或生产环境授权。默认 V6.2.1 candidate 与当前 DLL 的旧 native pin 不匹配时会安全失败，成功证据使用显式匹配的 `MCU_HOST_MODEL` 与 `MCU_HOST_MODEL_SHA256`，这不是放宽校验。
 
 ## 3. 接口
 
 ### 3.1 角色约束
+
+系统中的人类参与者以 `Principal`（主事人）作为一等责任主体出现。Principal 与 Agent、Machine、service、device 等执行主体分离。`role` 只描述权限，`principal_kind` 描述主体类型，所有人工批准、资源阻塞答复、生产治理和脚本晋升都必须保留 `principal_id` 与不可伪造的审计归属。没有显式 Principal 的兼容请求只能使用受控的本机 human Principal，不能把 Agent 或脚本冒充为人。
 
 | 角色 | 可做 | 不可做 |
 |---|---|---|
@@ -133,6 +139,8 @@ Foreman 负责一次性判断、生产治理、人工阻塞、付款、登录、
 | User | 付款、登录、扫码、验证码、授权和确认人工阻塞 | 绕过 MAO receipt 直接改变生产状态 |
 
 Professor 的默认高权限由 host 根据 Professor ID、scope、project 和 group 计算。请求体中的 capabilities、productionWrite、author 或 grant 字段一律忽略或拒绝。Professor 对 production 只有结构化只读投影。
+
+同步和异步 HTTP 入口将认证得到的 `principalId`、`principalKind`、`principalName` 一并注入 Professor command boundary。技能版本、技能回收、work-item transition、Action rollback、人工事项和外部资源回执优先保存该 `principalId`，只有旧 mailbox 或未配置主体的兼容请求才回退到 Professor ID、角色或受凭据摘要保护的兼容标识。
 
 ### 3.2 状态机
 

@@ -1,0 +1,35 @@
+import { expect, test } from "bun:test";
+import { classifyProfessorExecution, resolveProfessorExecutionPolicy } from "../src/professor-execution-policy";
+
+test("complex Professor work selects the highest available effort and enables subagents", () => {
+  const policy = resolveProfessorExecutionPolicy({
+    intent: "complex_work",
+    configuredEffort: "high",
+    professorSubagentsEnabled: true,
+    harnessTarget: { runtime: "codex", model: "gpt-6.2-astra", base_url: "https://api.openai.com", execution_mode: "native_host" },
+  });
+  expect(policy).toMatchObject({ intent: "complex_work", effort: "ultra", subagentsEnabled: true, effortSelection: "highest_available" });
+});
+
+test("ordinary delegation keeps the highest non-subagent effort", () => {
+  const policy = resolveProfessorExecutionPolicy({
+    intent: "ordinary_delegation",
+    configuredEffort: "high",
+    professorSubagentsEnabled: true,
+    harnessTarget: { runtime: "codex", model: "gpt-6.2-astra", base_url: "https://api.openai.com", execution_mode: "native_host" },
+  });
+  expect(policy).toMatchObject({ intent: "ordinary_delegation", effort: "max", subagentsEnabled: false, effortSelection: "highest_without_subagent_tier" });
+});
+
+test("task classification recognizes work-item transformation and simple consultation", () => {
+  expect(classifyProfessorExecution({ workItemType: "user_story" })).toBe("complex_work");
+  expect(classifyProfessorExecution({ task: "convert this Epic into user stories" })).toBe("complex_work");
+  expect(classifyProfessorExecution({ source: "foreman", task: "advise on the architecture" })).toBe("ordinary_delegation");
+  expect(classifyProfessorExecution({ task: "simple lookup" })).toBe("simple_work");
+});
+
+test("a disabled Professor binding prevents default subagents even for complex work", () => {
+  const policy = resolveProfessorExecutionPolicy({ intent: "complex_work", professorSubagentsEnabled: false, harnessOptions: ["high", "max", "ultra"] });
+  expect(policy.subagentsEnabled).toBe(false);
+  expect(policy.effort).toBe("ultra");
+});

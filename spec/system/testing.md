@@ -131,7 +131,7 @@
 | `backend/tests/a2a-turns.test.ts` | 外部轮次的会话隔离、事务去重与回复范围 |
 | `backend/tests/sqlite-event-log.test.ts` | 同步、异步 SQLite 的事件索引升级、稀疏历史、分类、作用域、当前归属与游标翻页 |
 | `backend/tests/api.test.ts` | 业务系统和项目接收、密钥保险箱与资源恢复、source-tool 资源就绪后的 UnitRun 恢复、资产限量与归档排序、对话入队及取消、SSE 分页回放与跨进程写入、业务运行外部 ID 与幂等键冲突拒绝 |
-| `backend/tests/prompt-catalog.test.ts` | 界面和提示词语言独立设置、九语模板完整性、兼容输出、角色与项目条件、历史边界、用户文本不重复展开、按需技能入口及 `prompts/professor/*.yaml` 静态 Professor identity/delegation/runtime prompt 记录 |
+| `backend/tests/prompt-catalog.test.ts` | 界面和提示词语言独立设置、九语模板完整性、兼容输出、角色与项目条件、历史边界、用户文本不重复展开、按需技能入口及 `prompts/professor/*.yaml` 静态 Professor identity/runtime prompt 记录 |
 | `backend/tests/storage-providers.test.ts` | 默认本地 provider 选择、远程生产状态的同步 `createApp` 拒绝、OpenBao KV/Transit HTTP 边界、S3 凭据错误、幂等读写与回滚删除、同步生产状态 provider 注入兼容，以及本地应用 provider 状态投影 |
 | `backend/tests/storage-cutover.test.ts` | 冻结工厂迁移、跨存储内容核验、旧授权失效、会话与回执延续、三连接接管与代次隔离 |
 | `backend/tests/legacy-authority.test.ts` | 异步和本地仓储在冻结与切换后的会话隔离、只读查询和嵌套事务 |
@@ -302,6 +302,7 @@
 | `backend/tests/professor-development-archive-professor.test.ts` | Research、Factory 和 production release Professor 数据的归档脱敏、project ID 重写和恢复验证 |
 | `backend/tests/professor-review-archive.test.ts` | 统一评论、评论 revision、review cycle、review record、rework task、human review blocker 和 review receipt 的归档脱敏、project ID 重写与恢复验证 |
 | `backend/tests/professor-runtime.test.ts` | Professor 常驻 turn、effort、subagent、prompt layer IDs/revisions/versions、工具 lineage、暂停恢复和 durable run 合同 |
+| `backend/tests/professor-execution-policy.test.ts` | 复杂工作与普通委派的 Professor effort/subagents 默认策略、任务分类、Harness 最高 effort 选择和 Professor binding 限制 |
 | `backend/tests/professor-claim-worker.test.ts` | subscription claim 到 Professor runtime 的绑定、claim-to-run receipt、完成/blocked/unknown 终态和恢复边界 |
 | `backend/tests/professor-harness.test.ts` | Host 注入的 Professor Harness executor 会话命名空间、结构化完成/阻塞/未知回执与控制面无模型调用 |
 | `backend/tests/operator-promotion-gate.test.ts` | MCU 感知结构修订与脚本绑定、输出后置条件、作者上下文覆盖证明和 script-primary 晋升门槛 |
@@ -438,7 +439,7 @@
 | `backend/tests/harness-local-status.test.ts` | 本机完整受管包和仅补齐适配器的检测与缓存复用 |
 | `backend/tests/harness-image-upgrade.test.ts` | 动态发行包解析、校验与隔离构建 |
 | `backend/tests/harness-upgrade.test.ts` | 同步和异步容器升级、并发合并、失败回滚、冻结任务及重启后默认摘要 |
-| `backend/tests/harness.test.ts` | 八个官方 Harness 的目录、双语角色文件、MAO Markdown 提示区块（不重复官方系统提示词、原生工具或会话能力）、Claude/Codex 思考与预算参数、可信 Foreman 官方无人值守参数、Pi 与 Qwen Code CLI 参数、Windows 原生 Claude Code 路径、ACP 会话和执行参数协商、事件流、有界脱敏 stderr，以及可信 Foreman 的 root 工作区和隔离 bridge 网络边界 |
+| `backend/tests/harness.test.ts` | 八个官方 Harness 的目录、双语角色文件、MAO Markdown 提示区块（不重复官方系统提示词、原生工具或会话能力）、Claude/Codex 思考与预算参数、Professor subagents capability gating、可信 Foreman 官方无人值守参数、Pi 与 Qwen Code CLI 参数、Windows 原生 Claude Code 路径、ACP 会话和执行参数协商、事件流、有界脱敏 stderr，以及可信 Foreman 的 root 工作区和隔离 bridge 网络边界 |
 | `backend/tests/thinking-capabilities.test.ts` | Harness、模型和思考效果选项的能力映射与端点过滤 |
 | `backend/tests/trusted-foreman-image.test.ts` | 受管 Foreman 镜像按 Harness runtime 选择、拒绝 `mao-test/operator` 测试夹具，并清理历史错误镜像 |
 | `backend/tests/harness-verification.test.ts` | Harness 配置通过官方 CLI 和 ACP 验证，检查结果投影、运行时就绪、超时和配置更新 |

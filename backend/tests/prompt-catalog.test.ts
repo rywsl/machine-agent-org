@@ -18,10 +18,37 @@ describe("locale settings and prompt catalog", () => {
       expect(prompts.paths.get(id)).toBe(`prompts/professor/${id.replace("professor.", "")}.yaml`);
       expect(record.metadata.category).toBe("professor");
       expect(record.content["en-US"]).toContain("Identity:");
-      expect(record.content["en-US"]).toContain("Delegation and communication:");
+      expect(record.content["en-US"]).toContain("Responsibilities:");
       expect(record.content["en-US"]).toContain("Runtime constraints:");
+      expect(record.content["en-US"]).not.toContain("Delegation and communication:");
       expect(record.content["zh-CN"]).toMatch(/[\u4e00-\u9fff]/);
     }
+  });
+
+  test("keeps Professor prompt sources human-readable YAML", () => {
+    const ids = [
+      "professor.chief_architect", "professor.research", "professor.factory_systems",
+      "professor.frontend_developer", "professor.backend_developer", "professor.qa_verification",
+      "professor.devops_release", "professor.product_documentation",
+    ];
+    for (const id of ids) {
+      const path = `prompts/professor/${id.replace("professor.", "")}.yaml`;
+      const raw = promptResources[path];
+      expect(typeof raw).toBe("string");
+      expect(raw.trimStart().startsWith("{")).toBe(false);
+      expect(raw.split("\n").length).toBeGreaterThan(20);
+      expect(raw).toContain("content:");
+      expect(raw).toContain("en-US: |-");
+      expect(Bun.YAML.parse(raw).id).toBe(id);
+    }
+  });
+
+  test("ships the shared Professor execution policy prompt", () => {
+    const policy = prompts.get("shared.professor-runtime");
+    expect(policy.metadata.category).toBe("runtime");
+    expect(policy.content["en-US"]).toContain("highest effort supported by the selected Harness");
+    expect(policy.content["en-US"]).toContain("Ordinary Foreman or Professor delegation");
+    expect(policy.content["zh-CN"]).toContain("复杂实现");
   });
 
   test("defaults both locales to Simplified Chinese", () => {

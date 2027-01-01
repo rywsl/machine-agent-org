@@ -245,8 +245,9 @@ import p242 from "../../prompts/professor/research.yaml" with { type: "text" };
 import p243 from "../../prompts/shared/a2a.yaml" with { type: "text" };
 import p244 from "../../prompts/shared/continue.yaml" with { type: "text" };
 import p245 from "../../prompts/shared/harness.yaml" with { type: "text" };
-import p246 from "../../prompts/shared/run-already-rebuilt.yaml" with { type: "text" };
-import p247 from "../../prompts/shared/work-contract.yaml" with { type: "text" };
+import p246 from "../../prompts/shared/professor-runtime.yaml" with { type: "text" };
+import p247 from "../../prompts/shared/run-already-rebuilt.yaml" with { type: "text" };
+import p248 from "../../prompts/shared/work-contract.yaml" with { type: "text" };
 export const promptResources: Record<string, string> = {
   "prompts/auxiliary/archive-review.yaml": p0,
   "prompts/auxiliary/change-review-mailbox.yaml": p1,
@@ -494,6 +495,7 @@ export const promptResources: Record<string, string> = {
   "prompts/shared/a2a.yaml": p243,
   "prompts/shared/continue.yaml": p244,
   "prompts/shared/harness.yaml": p245,
-  "prompts/shared/run-already-rebuilt.yaml": p246,
-  "prompts/shared/work-contract.yaml": p247,
+  "prompts/shared/professor-runtime.yaml": p246,
+  "prompts/shared/run-already-rebuilt.yaml": p247,
+  "prompts/shared/work-contract.yaml": p248,
 };

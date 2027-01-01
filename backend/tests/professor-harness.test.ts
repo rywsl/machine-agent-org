@@ -55,3 +55,22 @@ test("Professor Harness adapter preserves artifact references and fences cancell
   controller.abort(new Error("cancelled"));
   await expect(executor({ ...context, signal: controller.signal })).rejects.toThrow("cancelled");
 });
+
+test("Professor Harness adapter selects Harness-specific highest effort for complex and ordinary runs", async () => {
+  let complexArgv: string[] = [];
+  const complex = professorHarnessExecutor({
+    profile: { runtime: "codex", model: "gpt-6.2-astra", baseUrl: "https://api.openai.com", interfaceType: "official-cli", cwd: process.cwd(), env: {} },
+    spawn: (command) => { complexArgv = command; return processFor([JSON.stringify({ type: "assistant", text: "done" }), JSON.stringify({ type: "result", result: "" })]); },
+  });
+  await complex({ ...context, snapshot: { ...context.snapshot, executionIntent: "complex_work", subagentsEnabled: true, effort: "high" } });
+  expect(complexArgv).toContain('-c');
+  expect(complexArgv).toContain('model_reasoning_effort="ultra"');
+
+  let consultationArgv: string[] = [];
+  const consultation = professorHarnessExecutor({
+    profile: { runtime: "codex", model: "gpt-6.2-astra", baseUrl: "https://api.openai.com", interfaceType: "official-cli", cwd: process.cwd(), env: {} },
+    spawn: (command) => { consultationArgv = command; return processFor([JSON.stringify({ type: "assistant", text: "done" }), JSON.stringify({ type: "result", result: "" })]); },
+  });
+  await consultation({ ...context, snapshot: { ...context.snapshot, executionIntent: "ordinary_delegation", subagentsEnabled: false, effort: "high" } });
+  expect(consultationArgv).toContain('model_reasoning_effort="max"');
+});

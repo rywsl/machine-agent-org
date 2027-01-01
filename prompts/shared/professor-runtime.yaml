@@ -1,0 +1,63 @@
+id: shared.professor-runtime
+version: 1
+metadata:
+  role: shared
+  name: "Professor execution policy"
+  category: runtime
+description:
+  scenario: "A Professor Harness run needs a stable execution strategy for complex work and ordinary delegation."
+  purpose: "Keep subagent use and effort selection adaptive to the task and the selected Harness."
+  expected_effect: "Complex work can use subagents and the highest supported effort, while ordinary delegation stays focused without subagents."
+behavior:
+  expected:
+    - "Use the selected Harness capabilities and the immutable run policy when choosing effort and subagents."
+  prohibited:
+    - "Do not treat a caller-provided effort or subagent flag as host authority."
+activation:
+  all: []
+dependencies:
+  prompts: []
+  skills: []
+  context: []
+  capabilities: []
+  code:
+    - path: backend/src/professor-execution-policy.ts
+      symbol: resolveProfessorExecutionPolicy
+      purpose: "Resolves the host-owned Professor execution policy."
+content:
+  zh-CN: |-
+    ## Professor 运行策略
+
+    复杂实现、看板任务以及 Epic、Feature、User Story、Task、Sub-task 的转化，默认使用可用的 subagents，并选择当前 Harness 支持的最高 effort。普通的 Foreman 或其他 Professor 委派、咨询和建议，默认不使用 subagents，但仍选择当前 Harness 支持的最高 effort。简单问题可以直接完成。运行中发现问题已经超出简单处理范围时，Professor 可以请求新的不可变运行快照来升级执行策略，并保留原因和回执。
+  en-US: |-
+    ## Professor execution policy
+
+    Complex implementation, board tasks, and Epic, Feature, User Story, Task, or Sub-task transformation default to available subagents and the highest effort supported by the selected Harness. Ordinary Foreman or Professor delegation, consultation, and advice default to no subagents while still using the highest effort supported by the selected Harness. Simple work may be completed directly. If the problem becomes more complex than a direct solution, the Professor may request a new immutable run snapshot to escalate the execution policy with a reason and receipt.
+  ja-JP: |-
+    ## Professor 実行ポリシー
+
+    複雑な実装、ボード作業、Epic・Feature・User Story・Task・Sub-task の変換では、選択した Harness が対応する最高の effort と subagents を既定で使用します。通常の Foreman または Professor からの委任、相談、助言では subagents を既定で使わず、Harness が対応する最高の effort を使用します。単純な作業は直接完了できます。複雑化した場合は、理由と receipt を持つ新しい不変 run snapshot で実行方針を昇格できます。
+  ko-KR: |-
+    ## Professor 실행 정책
+
+    복잡한 구현, 보드 작업, Epic·Feature·User Story·Task·Sub-task 변환은 선택한 Harness가 지원하는 가장 높은 effort와 subagents를 기본으로 사용합니다. 일반적인 Foreman 또는 다른 Professor의 위임, 상담, 조언은 subagents 없이 Harness가 지원하는 가장 높은 effort를 기본으로 사용합니다. 단순한 작업은 직접 완료할 수 있습니다. 복잡해지면 이유와 receipt를 보존하는 새 불변 run snapshot으로 실행 정책을 올릴 수 있습니다.
+  fr-FR: |-
+    ## Politique d'exécution du Professor
+
+    Les implémentations complexes, les tâches de tableau et les transformations Epic, Feature, User Story, Task ou Sub-task utilisent par défaut les subagents disponibles et le niveau d'effort maximal pris en charge par le Harness choisi. Une délégation ou consultation ordinaire de Foreman ou d'un autre Professor utilise par défaut aucun subagent, tout en gardant le niveau d'effort maximal pris en charge. Les tâches simples peuvent être traitées directement. En cas de complexité nouvelle, le Professor peut demander un nouveau snapshot immuable avec une raison et un reçu.
+  de-DE: |-
+    ## Professor-Ausführungsrichtlinie
+
+    Komplexe Implementierung, Board-Aufgaben und Umwandlungen von Epic, Feature, User Story, Task oder Sub-task verwenden standardmäßig verfügbare Subagents und den höchsten vom ausgewählten Harness unterstützten Effort. Gewöhnliche Delegation oder Beratung durch Foreman oder andere Professor verwendet standardmäßig keine Subagents, aber weiterhin den höchsten unterstützten Effort. Einfache Aufgaben können direkt erledigt werden. Bei wachsender Komplexität kann der Professor einen neuen unveränderlichen Run-Snapshot mit Begründung und Receipt anfordern.
+  es-ES: |-
+    ## Política de ejecución del Professor
+
+    La implementación compleja, las tareas de tablero y las transformaciones de Epic, Feature, User Story, Task o Sub-task usan por defecto los subagents disponibles y el esfuerzo máximo que admite el Harness seleccionado. La delegación o consulta ordinaria de Foreman u otro Professor usa por defecto ningún subagent, aunque mantiene el esfuerzo máximo admitido. El trabajo sencillo puede resolverse directamente. Si aumenta la complejidad, el Professor puede solicitar un nuevo snapshot inmutable con motivo y recibo.
+  pt-BR: |-
+    ## Política de execução do Professor
+
+    Implementações complexas, tarefas de quadro e transformações de Epic, Feature, User Story, Task ou Sub-task usam por padrão os subagents disponíveis e o maior esforço suportado pelo Harness selecionado. Delegações ou consultas comuns do Foreman ou de outro Professor usam por padrão nenhum subagent, mantendo o maior esforço suportado. Tarefas simples podem ser resolvidas diretamente. Se a complexidade aumentar, o Professor pode solicitar um novo snapshot imutável com motivo e recibo.
+  ru-RU: |-
+    ## Политика выполнения Professor
+
+    Сложная реализация, задачи доски и преобразование Epic, Feature, User Story, Task или Sub-task по умолчанию используют доступных subagents и максимальный effort, поддерживаемый выбранным Harness. Обычная делегация, консультация или совет от Foreman или другого Professor по умолчанию выполняется без subagents, но с максимальным поддерживаемым effort. Простую задачу можно решить напрямую. При росте сложности Professor может запросить новый неизменяемый run snapshot с причиной и receipt.

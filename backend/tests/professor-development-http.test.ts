@@ -98,13 +98,16 @@ test("Professor run snapshots rebuild effort, permission and tool lineage from h
   const runtime = { start: async (input: any) => { seen = input; return { id: "r-host", professorId: input.professorId, status: "queued", snapshot: { effort: input.effort, permissionDigest: input.permissionDigest, toolBindingIds: input.toolBindingIds, toolPackRevision: input.toolPackRevision } }; }, list: async () => [], get: async () => ({ id: "r-host", professorId: "p-host", status: "queued" }), pause: async () => ({ id: "r-host", professorId: "p-host", status: "paused" }), resume: async () => ({ id: "r-host", professorId: "p-host", status: "queued" }), cancel: async () => ({ id: "r-host", professorId: "p-host", status: "cancelled" }) } as unknown as ProfessorRuntime;
   const created = await handleProfessorDevelopmentHttp(new Request("http://localhost/api/v1/professors/p-host/runs", {
     method: "POST",
-    body: JSON.stringify({ promptLayers: [], permissionDigest: "forged-permission", effort: "forged-effort" }),
+    body: JSON.stringify({ promptLayers: [], permissionDigest: "forged-permission", effort: "forged-effort", subagentsEnabled: true, executionIntent: "complex_work" }),
   }), "/api/v1/professors/p-host/runs", { role: "professor", professorId: "p-host" }, store, respond, "/api/v1", runtime);
   expect(created?.status).toBe(201);
   expect(seen.effort).toBe("xhigh");
   expect(seen.permissionDigest).not.toBe("forged-permission");
   expect(seen.toolBindingIds).toEqual(["p-host:code.read"]);
   expect(seen.toolPackRevision).toMatch(/^sha256:/);
+  expect(seen.subagentsEnabled).toBe(false);
+  expect(seen.executionIntent).toBe("ordinary_delegation");
+  expect(seen.executionPolicyRevision).toBe("professor-execution-policy/1");
 });
 
 test("Professor request bodies cannot override host-owned identity, scope or capabilities", async () => {

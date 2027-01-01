@@ -127,6 +127,9 @@ export class ProfessorClaimWorker {
       skillDigests: [],
       permissionDigest: digestBytes(canonicalBytes({ professorId, projectId: workItem.projectId, subscriptionId: subscription.id })),
       effort: "high",
+      executionIntent: "complex_work",
+      executionSource: "work-item",
+      workItemType: workItem.type,
       workItemRevision: String(workItem.revision),
       input: { workItem, subscriptionId: subscription.id, claimId: claim.id },
     };

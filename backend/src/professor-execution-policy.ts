@@ -1,0 +1,85 @@
+import { thinkingCapabilities } from "./thinking-capabilities";
+
+export const professorExecutionIntents = ["complex_work", "ordinary_delegation", "simple_work"] as const;
+export type ProfessorExecutionIntent = typeof professorExecutionIntents[number];
+
+export const professorExecutionPolicyRevision = "professor-execution-policy/1";
+
+export type ProfessorExecutionPolicy = {
+  intent: ProfessorExecutionIntent;
+  effort: string;
+  subagentsEnabled: boolean;
+  allowAutonomousEscalation: boolean;
+  effortSelection: "highest_available" | "highest_without_subagent_tier" | "configured";
+  reason: string;
+  revision: string;
+};
+
+const effortRank = new Map([
+  ["disabled", 0], ["none", 0], ["off", 0], ["minimal", 1], ["low", 2], ["medium", 3],
+  ["high", 4], ["xhigh", 5], ["max", 6], ["ultra", 7], ["on", 3],
+]);
+
+const highest = (options: readonly string[], excludeUltra: boolean): string | undefined => {
+  const usable = options.filter(value => typeof value === "string" && value.trim() && (!excludeUltra || value !== "ultra"));
+  return [...usable].sort((a, b) => (effortRank.get(b) ?? -1) - (effortRank.get(a) ?? -1) || b.localeCompare(a))[0];
+};
+
+export function highestProfessorEffort(options: readonly string[], excludeUltra = false, fallback = "high"): string {
+  return highest(options, excludeUltra) ?? fallback;
+}
+
+export function classifyProfessorExecution(input: {
+  intent?: unknown;
+  source?: unknown;
+  task?: unknown;
+  workItemType?: unknown;
+  workItemId?: unknown;
+}): ProfessorExecutionIntent {
+  if (typeof input.intent === "string" && professorExecutionIntents.includes(input.intent as ProfessorExecutionIntent)) {
+    return input.intent as ProfessorExecutionIntent;
+  }
+  const source = typeof input.source === "string" ? input.source.toLowerCase() : "";
+  if (source === "foreman" || source === "professor" || source === "delegation" || source === "consultation") return "ordinary_delegation";
+  const type = typeof input.workItemType === "string" ? input.workItemType.toLowerCase().replaceAll("-", "_") : "";
+  if (["epic", "feature", "user_story", "task", "sub_task"].includes(type) || typeof input.workItemId === "string") return "complex_work";
+  const task = typeof input.task === "string" ? input.task.toLowerCase() : "";
+  if (/\b(epic|feature|user[ _-]?story|sub[ _-]?task|dashboard|kanban|implement|implementation|convert|conversion|transform|refactor|multi[- ]?step|experiment|pipeline)\b/.test(task)) return "complex_work";
+  if (/\b(consult|consultation|advice|question|explain|review only|lookup|simple|trivial)\b/.test(task)) return "simple_work";
+  return "ordinary_delegation";
+}
+
+export function resolveProfessorExecutionPolicy(input: {
+  intent?: unknown;
+  source?: unknown;
+  task?: unknown;
+  workItemType?: unknown;
+  workItemId?: unknown;
+  configuredEffort?: unknown;
+  professorSubagentsEnabled?: unknown;
+  harnessTarget?: { runtime?: unknown; model?: unknown; base_url?: unknown; execution_mode?: unknown; image?: unknown; transport?: unknown };
+  harnessOptions?: readonly string[];
+}): ProfessorExecutionPolicy {
+  const intent = classifyProfessorExecution(input);
+  const configuredEffort = typeof input.configuredEffort === "string" && input.configuredEffort.trim() ? input.configuredEffort.trim() : "high";
+  const options = input.harnessOptions ?? (input.harnessTarget ? thinkingCapabilities(input.harnessTarget).options : []);
+  const selection = intent === "complex_work" ? "highest_available" : intent === "ordinary_delegation" ? "highest_without_subagent_tier" : "configured";
+  const effort = selection === "configured"
+    ? configuredEffort
+    : highestProfessorEffort(options, selection === "highest_without_subagent_tier", configuredEffort);
+  const subagentsEnabled = intent === "complex_work" && input.professorSubagentsEnabled !== false;
+  const reason = intent === "complex_work"
+    ? "Complex implementation or work-item transformation defaults to the highest available effort with subagents when the Professor binding permits it."
+    : intent === "ordinary_delegation"
+      ? "Ordinary Foreman or Professor delegation defaults to the highest available consultation effort without subagents."
+      : "Simple work may be completed directly with the configured effort and without subagents by default.";
+  return {
+    intent,
+    effort,
+    subagentsEnabled,
+    allowAutonomousEscalation: true,
+    effortSelection: selection,
+    reason,
+    revision: professorExecutionPolicyRevision,
+  };
+}

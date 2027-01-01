@@ -26,6 +26,7 @@ import { addProfessorSkillVersion, assertProfessorSkillCanTrash, createProfessor
 import { defaultProfessorToolBindings, professorSkillDigests, professorToolBindingDigest, updateProfessorToolBinding, validateProfessorToolBinding, type ProfessorToolBinding } from "./professor-catalog";
 import { loadProfessorSkillDetails, summarizeProfessorSkills, summarizeProfessorTools } from "./professor-capability-pack";
 import { normalizeProfessorAgentPayload, resolveProfessorPrompt, transitionProfessorStatus, validateProfessorAgent, type ProfessorAgent } from "./professor-domain";
+import { resolveProfessorExecutionPolicy } from "./professor-execution-policy";
 import { importPstack, pstackSkillCandidates, PROFESSOR_PSTACK_ROOT } from "./pstack-importer";
 import { createGitProviderAdapter, GitProviderTransportError } from "./git-provider-adapter";
 import { handleOperatorPerceptionHttp, type OperatorPerceptionHttpOptions } from "./operator-perception-http";
@@ -77,6 +78,7 @@ const professorHostFields = new Set([
   "businessSystemId", "business_system_id", "businessSystemIds", "business_system_ids",
   "senderId", "recipientId", "principal", "fork", "forkDigest",
   "perceptionStructure", "outputProof", "promotionProof", "currentStructure",
+  "executionIntent", "executionSource", "workItemType", "subagentsEnabled", "allowAutonomousEscalation", "effortSelection", "executionPolicyRevision", "executionPolicyReason",
 ]);
 const readCommandBody = async (request: Request, principal: Principal): Promise<Record<string, unknown>> => {
   const body = await readBody(request);
@@ -212,8 +214,8 @@ export async function handleProfessorDevelopmentHttp(
     }
   };
   const professors = new RegExp("^/professors(?:/([^/]+))?(?:/(messages))?$").exec(relative);
-  const runs = new RegExp("^/professors/([^/]+)/runs(?:/([^/]+)(?:/(pause|resume|cancel))?)?$").exec(relative);
-  const professorRunAlias = new RegExp("^/professor-runs/([^/]+)(?:/(pause|resume|cancel))?$").exec(relative);
+  const runs = new RegExp("^/professors/([^/]+)/runs(?:/([^/]+)(?:/(pause|resume|cancel|escalate))?)?$").exec(relative);
+  const professorRunAlias = new RegExp("^/professor-runs/([^/]+)(?:/(pause|resume|cancel|escalate))?$").exec(relative);
   const skills = new RegExp("^/professor-skills(?:/([^/]+))?$").exec(relative);
   const workItems = new RegExp("^/projects/([^/]+)/work-items(?:/([^/]+))?$").exec(relative);
   const developmentProject = new RegExp("^/development/projects/([^/]+)$").exec(relative);
@@ -1461,6 +1463,16 @@ export async function handleProfessorDevelopmentHttp(
     if (method === "GET" && runId) { const run = await runtime.get(runId); return run ? respond(run) : respond({ code: "PROFESSOR_RUN_NOT_FOUND" }, 404); }
     if (action) {
       if (method !== "POST" || !canWrite(principal)) return method === "POST" ? forbidden() : respond({ code: "METHOD_NOT_ALLOWED" }, 405);
+      if (action === "escalate") {
+        const body = await readCommandBody(request, principal);
+        const next = await runtime.escalateToSubagents(runId, typeof body.reason === "string" ? body.reason : "complexity discovered", {
+          ...(typeof body.task === "string" ? { task: body.task } : {}),
+          ...(typeof body.taskId === "string" ? { taskId: body.taskId } : {}),
+          ...(typeof body.projectId === "string" ? { projectId: body.projectId } : {}),
+          input: body.input && typeof body.input === "object" && !Array.isArray(body.input) ? body.input as Record<string, unknown> : undefined,
+        });
+        return respond(next, 201);
+      }
       const run = action === "pause" ? await runtime.pause(runId) : action === "resume" ? await runtime.resume(runId) : await runtime.cancel(runId);
       return respond(run);
     }
@@ -1471,7 +1483,18 @@ export async function handleProfessorDevelopmentHttp(
     // grant and binding records for this run.
     const professorRecord = await repository.get("professor_agents", professorId);
     const professorPayload = professorRecord?.payload ?? {};
-    const effort = typeof professorPayload.effort === "string" && professorPayload.effort.trim() ? professorPayload.effort.trim() : "high";
+    const configuredEffort = typeof professorPayload.effort === "string" && professorPayload.effort.trim() ? professorPayload.effort.trim() : "high";
+    const executionSource = typeof body.workItemId === "string" || typeof body.taskId === "string"
+      ? "work-item" as const
+      : principal.role === "professor" ? "professor" as const : "foreman" as const;
+    const policy = resolveProfessorExecutionPolicy({
+      source: executionSource,
+      task: body.task,
+      workItemId: body.workItemId ?? body.taskId,
+      workItemType: body.workItemType,
+      configuredEffort,
+      professorSubagentsEnabled: professorPayload.subagentsEnabled,
+    });
     const grants = (await repository.list("professor_grants", "professor_id=?", [professorId]))
       .filter(row => String(row.payload.professorId ?? row.payload.professor_id ?? professorId) === professorId)
       .map(row => ({ id: row.id, revision: row.revision ?? 1, payload: row.payload }))
@@ -1528,7 +1551,15 @@ export async function handleProfessorDevelopmentHttp(
       toolBindingIds,
       toolPackRevision,
       permissionDigest,
-      effort,
+      effort: policy.effort,
+      executionIntent: policy.intent,
+      executionSource,
+      workItemType: typeof body.workItemType === "string" ? body.workItemType : undefined,
+      subagentsEnabled: policy.subagentsEnabled,
+      allowAutonomousEscalation: policy.allowAutonomousEscalation,
+      effortSelection: policy.effortSelection,
+      executionPolicyRevision: policy.revision,
+      executionPolicyReason: policy.reason,
       // Prompt layers are host-owned. Runtime resolves the effective global →
       // group → professor → project → repository → work-item chain from the
       // durable prompt revision table and ignores caller-supplied layers.
@@ -1551,6 +1582,11 @@ export async function handleProfessorDevelopmentHttp(
     if (principal.role === "professor" && principal.professorId !== run.professorId) return respond({ code: "PROFESSOR_ID_MISMATCH" }, 403);
     if (!action && method === "GET") return respond(run);
     if (!action || method !== "POST" || !canWrite(principal)) return respond({ code: method === "POST" ? "FORBIDDEN_ROLE" : "METHOD_NOT_ALLOWED" }, method === "POST" ? 403 : 405);
+    if (action === "escalate") {
+      const body = await readCommandBody(request, principal);
+      const next = await runtime.escalateToSubagents(runId, typeof body.reason === "string" ? body.reason : "complexity discovered");
+      return respond(next, 201);
+    }
     const next = action === "pause" ? await runtime.pause(runId) : action === "resume" ? await runtime.resume(runId) : await runtime.cancel(runId); return respond(next);
   }
   if (professors) {

@@ -894,6 +894,20 @@ describe("official Harness boundary", () => {
     expect(officialHarness("antigravity-cli")?.clientCapabilities).toBeUndefined();
   });
 
+  test("Professor subagent policy gates the advertised ACP capability", async () => {
+    const frames = [
+      frame({ jsonrpc: "2.0", id: 1, result: { protocolVersion: 1 } }),
+      frame({ jsonrpc: "2.0", id: 2, result: { sessionId: "professor" } }),
+      frame({ jsonrpc: "2.0", id: 3, result: { stopReason: "end_turn" } }),
+    ];
+    const disabled = terminalFixture(frames, false, officialHarness("codex")!);
+    await collectPrompt(await disabled.transport.start({ ...acpRequest, subagentsEnabled: false }));
+    expect(disabled.writes[0].params?.clientCapabilities).toEqual({});
+    const enabled = terminalFixture(frames, false, officialHarness("codex")!);
+    await collectPrompt(await enabled.transport.start({ ...acpRequest, subagentsEnabled: true }));
+    expect(enabled.writes[0].params?.clientCapabilities).toEqual({ subagents: {} });
+  });
+
   test("renders official CLI invocations without implementing a model loop", () => {
     const definition = officialHarness("codex")!;
     const argv = officialCliInvocation(definition, { task: "build", contract: "write tests", model: "codex", cwd: "/workspace" });

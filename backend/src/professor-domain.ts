@@ -1,4 +1,5 @@
 import { canonicalBytes, canonicalJson, clockTimestamp, digestBytes, SystemClock } from "./legacy/foundation";
+import type { ProfessorExecutionIntent } from "./professor-execution-policy";
 
 export const professorAgentKinds = ["developer", "researcher", "architect", "backend", "qa", "devops", "product", "specialist", "custom"] as const;
 export type ProfessorAgentKind = typeof professorAgentKinds[number];
@@ -105,6 +106,12 @@ export type ProfessorRunSnapshot = {
   toolPackRevision?: string;
   permissionDigest: string;
   effort: string;
+  executionIntent?: ProfessorExecutionIntent;
+  subagentsEnabled?: boolean;
+  allowAutonomousEscalation?: boolean;
+  effortSelection?: "highest_available" | "highest_without_subagent_tier" | "configured";
+  executionPolicyRevision?: string;
+  executionPolicyReason?: string;
   codeRevisions: Record<string, string>;
   workItemRevision?: string;
   environmentRevision?: string;
@@ -252,6 +259,12 @@ export function createProfessorRunSnapshot(input: Omit<ProfessorRunSnapshot, "sn
     ...(input.toolPackRevision ? { toolPackRevision: nonEmpty(input.toolPackRevision, "tool_pack_revision", 256) } : {}),
     permissionDigest,
     effort,
+    ...(input.executionIntent ? { executionIntent: input.executionIntent } : {}),
+    ...(input.subagentsEnabled === undefined ? {} : { subagentsEnabled: input.subagentsEnabled }),
+    ...(input.allowAutonomousEscalation === undefined ? {} : { allowAutonomousEscalation: input.allowAutonomousEscalation }),
+    ...(input.effortSelection ? { effortSelection: input.effortSelection } : {}),
+    ...(input.executionPolicyRevision ? { executionPolicyRevision: nonEmpty(input.executionPolicyRevision, "execution_policy_revision", 128) } : {}),
+    ...(input.executionPolicyReason ? { executionPolicyReason: nonEmpty(input.executionPolicyReason, "execution_policy_reason", 2000) } : {}),
     codeRevisions,
     ...(input.workItemRevision ? { workItemRevision: input.workItemRevision } : {}),
     ...(input.environmentRevision ? { environmentRevision: input.environmentRevision } : {}),

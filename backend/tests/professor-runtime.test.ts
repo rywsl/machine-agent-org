@@ -6,7 +6,7 @@ import { createApp } from "../src/server";
 import { seedDefaultProfessorsSync } from "../src/professor-defaults";
 
 const layer = (body = "Develop safely"): PromptLayer => ({ id: "global", scope: "global", body, digest: `digest-${body}`, revision: 1, enabled: true, updatedBy: "foreman", updatedAt: "2026-01-01T00:00:00Z" });
-const input = { professorId: "prof:one", task: "task", projectId: "project:one", promptLayers: [layer()], skillDigests: ["skill:v1"], permissionDigest: "perm:v1", effort: "high", codeRevisions: { repo: "abc" }, input: { issue: "one" } };
+const input = { professorId: "prof:one", task: "task", projectId: "project:one", promptLayers: [layer()], skillDigests: ["skill:v1"], permissionDigest: "perm:v1", effort: "high", executionIntent: "complex_work" as const, executionSource: "work-item" as const, codeRevisions: { repo: "abc" }, input: { issue: "one" } };
 
 test("Professor runtime persists immutable snapshots and terminal receipts", async () => {
   const store = new SqliteStore(":memory:", ":memory:");
@@ -97,6 +97,22 @@ test("subagents inherit the parent snapshot and direct messages are idempotent",
   const first = await runtime.sendMessage("prof:one", "prof:two", { text: "hello" }, { idempotencyKey: "msg-1" });
   const second = await runtime.sendMessage("prof:one", "prof:two", { text: "changed" }, { idempotencyKey: "msg-1" });
   expect(second).toEqual(first);
+  store.db.close();
+});
+
+test("ordinary delegation starts without subagents and escalates through a new immutable run", async () => {
+  const store = new SqliteStore(":memory:", ":memory:");
+  const runtime = new ProfessorRuntime(store.db);
+  const parent = await runtime.start({ ...input, executionIntent: "ordinary_delegation", executionSource: "foreman", task: "advise on the design" });
+  expect(parent.snapshot.subagentsEnabled).toBe(false);
+  await expect(runtime.spawnSubagent(parent.id!, { task: "unexpected child" })).rejects.toThrow("PROFESSOR_SUBAGENTS_DISABLED");
+  const child = await runtime.escalateToSubagents(parent.id!, "the design requires a multi-step implementation");
+  expect(child.parentRunId).toBe(parent.id);
+  expect(child.snapshot.subagentsEnabled).toBe(true);
+  expect(child.snapshot.executionIntent).toBe("complex_work");
+  expect(child.input.escalationReceiptId).toMatch(/^professor-escalation:/);
+  const event = store.db.query<{ payload: string }>("SELECT payload FROM professor_run_events WHERE run_id=? AND payload LIKE ? LIMIT 1").get(parent.id!, "%execution.escalated%");
+  expect(JSON.parse(event!.payload)).toMatchObject({ eventType: "execution.escalated", childRunId: child.id });
   store.db.close();
 });
 

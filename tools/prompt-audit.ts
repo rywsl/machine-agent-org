@@ -49,7 +49,7 @@ async function inspectCode(api: API, root: string, library: PromptLibrary) {
     }
     auxiliary.add(words.join(" "));
   }
-  const files = new Set(["platform-contract", "prompt-composition", "prompt-catalog", "operator-program", "foreman", "operator",
+  const files = new Set(["platform-contract", "prompt-composition", "prompt-catalog", "operator-program", "foreman", "operator", "professor-harness", "professor-execution-policy",
     "async-coordinators", "legacy/factoryctl", "objective-worker-mcp", "legacy/change-review", "acp", "harness"]
     .map(file => "backend/src/" + file + ".ts"));
   for (const record of library.records.values()) {

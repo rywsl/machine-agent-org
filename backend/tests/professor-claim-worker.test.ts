@@ -27,6 +27,9 @@ test("ProfessorClaimWorker binds a durable claim to one Professor run and termin
   const stored = await store.professorDevelopment.get("development_work_item_claims", claim.id);
   expect(stored?.status).toBe("completed");
   expect(stored?.payload.runId).toBe(result.runId);
+  const run = await runtime.get(result.runId!);
+  expect(run?.snapshot.executionIntent).toBe("complex_work");
+  expect(run?.snapshot.subagentsEnabled).toBe(true);
   const delivery = await store.professorDevelopment.get("development_subscription_deliveries", stored?.payload.dispatchReceiptId as string);
   expect(delivery?.payload.runId).toBe(result.runId);
   worker.stop();

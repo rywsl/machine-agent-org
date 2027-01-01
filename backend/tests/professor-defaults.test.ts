@@ -31,11 +31,11 @@ describe("default Professor catalog seed", () => {
     for (const [legacy, canonical] of Object.entries(defaultProfessorIdAliases)) expect(canonicalDefaultProfessorId(legacy)).toBe(canonical);
     expect(canonicalDefaultProfessorId("professor.research")).toBe("professor.research");
   });
-  test("default prompt content carries identity, delegation, and runtime boundaries", () => {
+  test("default prompt content carries identity, responsibilities, and runtime boundaries", () => {
     for (const definition of defaultProfessorCatalog) {
       expect(definition.prompt).toContain("Identity:");
       expect(definition.prompt).toContain("Responsibilities:");
-      expect(definition.prompt).toContain("Delegation and communication:");
+      expect(definition.prompt).not.toContain("Delegation and communication:");
       expect(definition.prompt).toContain("Runtime constraints:");
     }
   });

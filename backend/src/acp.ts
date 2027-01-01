@@ -11,7 +11,7 @@ import { zcodeBackendEnv } from "./zcode-harness";
 import { isLocalRuntime } from "../runtime/local-mode";
 import { officialHarness } from "./harness";
 import { getActivePlatformSettings } from "./platform-settings";
-import type { HarnessDefinition, HarnessEvent, HarnessPlanEntry, HarnessSession, HarnessSessionRequest, HarnessTransport } from "./harness";
+import type { HarnessClientCapabilities, HarnessDefinition, HarnessEvent, HarnessPlanEntry, HarnessSession, HarnessSessionRequest, HarnessTransport } from "./harness";
 import { decodeOfficialLine, harnessPrompt, officialAcpExecutable, spawnOfficialProcess } from "./harness";
 import { waitForHarness } from "./harness-turn";
 import { objectiveWorkerToolFromTitle, objectiveWorkerMcpBridge, objectiveWorkerMcpBun, objectiveWorkerMcpTarget, type ObjectiveWorkerMcp } from "./objective-worker-mcp";
@@ -545,10 +545,11 @@ class AcpSession implements HarnessSession {
     if (request.externalForeman) this.externalPermission = externalForemanPermission(request);
     else if (request.operatorPermissionActive && !request.foremanMode && !this.workerMcp) this.operatorPermission = operatorAcpPermission(request);
     this.foremanMode = request.foremanMode;
-    const clientCapabilities = {
+    const clientCapabilities: HarnessClientCapabilities = {
       ...(definition.clientCapabilities ?? {}),
       ...(request.foremanMode === "plan" ? { plan: {} } : {}),
     };
+    if (request.subagentsEnabled === false) delete clientCapabilities.subagents;
     const initialized = await this.request(1, "initialize", {
       protocolVersion: 1,
       clientInfo: { name: "machine-agent-org", version: "1" },

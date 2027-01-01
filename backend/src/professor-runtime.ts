@@ -1,5 +1,6 @@
 import { canonicalBytes, clockTimestamp, digestBytes, randomUuid, SystemClock } from "./legacy/foundation";
 import { createProfessorRunSnapshot, resolveProfessorPrompt, snapshotMatches, type ProfessorRunSnapshot, type PromptLayer } from "./professor-domain";
+import { resolveProfessorExecutionPolicy, type ProfessorExecutionIntent } from "./professor-execution-policy";
 import { professorDevelopmentRepository, type PersistedEntity, type ProfessorDevelopmentRepository } from "./professor-development-store";
 import type { AsyncStateDatabase, StateDatabase } from "./state-database";
 
@@ -21,6 +22,14 @@ export type ProfessorRunInput = {
   toolPackRevision?: string;
   permissionDigest: string;
   effort: string;
+  executionIntent?: ProfessorExecutionIntent;
+  workItemType?: string;
+  executionSource?: "foreman" | "professor" | "work-item" | "delegation" | "consultation" | "direct";
+  subagentsEnabled?: boolean;
+  allowAutonomousEscalation?: boolean;
+  executionPolicyRevision?: string;
+  executionPolicyReason?: string;
+  effortSelection?: "highest_available" | "highest_without_subagent_tier" | "configured";
   codeRevisions?: Record<string, string>;
   workItemRevision?: string;
   environmentRevision?: string;
@@ -155,6 +164,17 @@ export class ProfessorRuntime {
       if (parent.snapshot.professorId !== input.professorId) throw new Error("PROFESSOR_SUBAGENT_OWNER_MISMATCH");
       if (parent.status === "cancelled" || parent.status === "failed") throw new Error("PROFESSOR_PARENT_RUN_NOT_ACTIVE");
     }
+    const professor = await this.repository.get("professor_agents", input.professorId);
+    const professorPayload = asObject(professor?.payload);
+    const policy = resolveProfessorExecutionPolicy({
+      intent: input.executionIntent,
+      source: input.executionSource,
+      task: input.task,
+      workItemType: input.workItemType,
+      workItemId: input.workItemId ?? input.taskId,
+      configuredEffort: input.effort || professorPayload.effort,
+      professorSubagentsEnabled: input.subagentsEnabled ?? professorPayload.subagentsEnabled,
+    });
     const promptLayers = await resolveProfessorPromptLayers(this.repository, input);
     const resolved = resolveProfessorPrompt(promptLayers, this.now());
     const snapshot = createProfessorRunSnapshot({
@@ -170,7 +190,13 @@ export class ProfessorRuntime {
       ...(input.toolBindingIds ? { toolBindingIds: input.toolBindingIds } : {}),
       ...(input.toolPackRevision ? { toolPackRevision: input.toolPackRevision } : {}),
       permissionDigest: input.permissionDigest,
-      effort: input.effort,
+      effort: policy.effort,
+      executionIntent: policy.intent,
+      subagentsEnabled: policy.subagentsEnabled,
+      allowAutonomousEscalation: input.allowAutonomousEscalation ?? policy.allowAutonomousEscalation,
+      effortSelection: input.effortSelection ?? policy.effortSelection,
+      executionPolicyRevision: input.executionPolicyRevision ?? policy.revision,
+      executionPolicyReason: input.executionPolicyReason ?? policy.reason,
       codeRevisions: input.codeRevisions ?? {},
       ...(input.workItemRevision ? { workItemRevision: input.workItemRevision } : {}),
       ...(input.environmentRevision ? { environmentRevision: input.environmentRevision } : {}),
@@ -241,10 +267,47 @@ export class ProfessorRuntime {
 
   async spawnSubagent(parentRunId: string, input: Omit<ProfessorRunInput, "professorId" | "promptLayers" | "skillDigests" | "permissionDigest" | "effort" | "codeRevisions"> & { input?: Record<string, unknown> }): Promise<ProfessorRun> {
     const parent = await this.require(parentRunId);
+    if (parent.snapshot.subagentsEnabled !== true) throw new Error("PROFESSOR_SUBAGENTS_DISABLED");
     return this.start({ professorId: parent.professorId, task: input.task, taskId: input.taskId, projectId: input.projectId,
       promptLayers: [{ id: `inherited:${parentRunId}`, scope: "work-item", body: parent.prompt, digest: digestBytes(canonicalBytes(parent.prompt)), revision: parent.generation, enabled: true, updatedBy: parent.professorId, updatedAt: this.now() }],
       skillDigests: parent.snapshot.skillDigests, ...(parent.snapshot.toolBindingIds ? { toolBindingIds: parent.snapshot.toolBindingIds } : {}), ...(parent.snapshot.toolPackRevision ? { toolPackRevision: parent.snapshot.toolPackRevision } : {}), permissionDigest: parent.snapshot.permissionDigest, effort: parent.snapshot.effort,
+      executionIntent: parent.snapshot.executionIntent ?? "complex_work", executionSource: "professor", subagentsEnabled: true,
       codeRevisions: parent.snapshot.codeRevisions, workItemRevision: parent.snapshot.workItemRevision, environmentRevision: parent.snapshot.environmentRevision, input: input.input }, { parentRunId });
+  }
+
+  /** Create a new immutable run when a consultation discovers a complex problem. */
+  async escalateToSubagents(parentRunId: string, reason: string, input: Partial<Pick<ProfessorRunInput, "task" | "taskId" | "projectId" | "input">> = {}): Promise<ProfessorRun> {
+    const parent = await this.require(parentRunId);
+    if (terminal.has(parent.status)) throw new Error("PROFESSOR_RUN_NOT_ESCALATABLE");
+    if (parent.snapshot.subagentsEnabled === true) return parent;
+    if (parent.snapshot.allowAutonomousEscalation === false) throw new Error("PROFESSOR_AUTONOMOUS_ESCALATION_DISABLED");
+    const normalizedReason = typeof reason === "string" && reason.trim() ? reason.trim() : "complexity discovered";
+    const receiptId = `professor-escalation:${randomUuid()}`;
+    const child = await this.start({
+      professorId: parent.professorId,
+      task: input.task ?? parent.task,
+      taskId: input.taskId ?? parent.taskId,
+      projectId: input.projectId ?? parent.projectId,
+      skillDigests: parent.snapshot.skillDigests,
+      ...(parent.snapshot.skillVersionIds ? { skillVersionIds: parent.snapshot.skillVersionIds } : {}),
+      ...(parent.snapshot.skillProvenanceDigests ? { skillProvenanceDigests: parent.snapshot.skillProvenanceDigests } : {}),
+      ...(parent.snapshot.toolBindingIds ? { toolBindingIds: parent.snapshot.toolBindingIds } : {}),
+      ...(parent.snapshot.toolPackRevision ? { toolPackRevision: parent.snapshot.toolPackRevision } : {}),
+      permissionDigest: parent.snapshot.permissionDigest,
+      effort: parent.snapshot.effort,
+      executionIntent: "complex_work",
+      executionSource: "professor",
+      subagentsEnabled: true,
+      allowAutonomousEscalation: true,
+      executionPolicyReason: `${normalizedReason} [${receiptId}]`,
+      codeRevisions: parent.snapshot.codeRevisions,
+      workItemRevision: parent.snapshot.workItemRevision,
+      environmentRevision: parent.snapshot.environmentRevision,
+      input: { ...parent.input, ...(input.input ?? {}), escalationReceiptId: receiptId, escalationReason: normalizedReason },
+    }, { parentRunId });
+    await this.recordEvent(parentRunId, "execution.escalated", { generation: parent.generation, receiptId, childRunId: child.id, reason: normalizedReason });
+    await this.recordAudit(parent, "run.execution.escalated", parent.generation, receiptId);
+    return child;
   }
 
   async sendMessage(senderId: string, recipientId: string, body: unknown, options: { projectId?: string; idempotencyKey?: string } = {}) {

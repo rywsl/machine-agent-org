@@ -73,11 +73,13 @@ Skill registry 除 `professor_skills` 外必须保留 `professor_skill_versions`
 
 Professor 生命周期为 provisioned、active、paused、disabled、retired。每次常驻 turn 都保存 prompt layer 解析结果、skill 版本、权限、代码 revision、effort、subagent 配置和输入输出的 immutable run snapshot。重启后从 durable receipt 恢复，不重复领取已过期或已完成的工作项。Professor 可自主调整 effort 和启用 subagent，但所有运行仍受项目范围、审计和取消边界约束。
 
+Professor 的 host-owned execution policy 将复杂实现、看板任务以及 Epic、Feature、User Story、Task、Sub-task 转化默认归类为 `complex_work`，选择所用 Harness 支持的最高 effort，并在 Professor binding 允许时启用 subagents。Foreman 或其他 Professor 的普通委派、咨询和建议默认归类为 `ordinary_delegation`，选择该 Harness 支持的最高 effort，但不启用 subagents。简单问题可以直接完成。Professor 发现问题已经超出简单处理范围时，可以请求新的不可变 run snapshot 和 decision receipt 来升级策略，不能直接改写当前 snapshot。调用方提交的 effort、subagents 和策略字段都不是权威来源。
+
 提示词配置是 host-owned 的不可变版本链。每个默认 Professor 从 `1.0.0` 开始，具有稳定 prompt revision ID、`version`、host 计算的 `digest` 和 `auditReceiptId`。用户或 Foreman 修改提示词时必须通过 revision CAS 生成新 revision，调用方提交的 digest 不可信。解析顺序固定为 `global → group → professor → project → repository → work-item`，同一 scope 只保留最新启用 revision，形成实际生效的 prompt body 和 digest。运行 snapshot 必须保存实际层级的 prompt IDs、revisions 和 versions，并与最终 prompt digest 一起参与 snapshot digest。默认 seed 幂等且不得覆盖已有自定义 prompt，同时为每个默认 prompt 写入可追溯的 seed audit event。
 
 八个默认 Professor 的正文唯一静态源是 `prompts/professor/*.yaml`。这些记录通过 `bun run prompt:index` 进入 `backend/src/prompt-resources.ts`，并由 `prompt:audit` 与现有提示词测试体系校验九种 locale、稳定 ID、代码依赖和身份约束。数据库中的 `professor_prompt_revisions` 只保存静态正文的版本化投影、覆盖 revision、digest 和审计记录，运行时仍从该投影解析层级，不再维护第二份内置正文。
 
-平台默认实例至少包括 `professor.chief_architect`、`professor.research`、`professor.factory_systems`、`professor.qa_verification`、`professor.frontend_developer`、`professor.backend_developer`、`professor.devops_release` 和 `professor.product_documentation`。每个实例必须带默认 identity prompt 与 delegation prompt。identity prompt 说明职责、权限边界和不得伪造的证据，delegation prompt 说明何时自行执行、何时委派 Research/Factory/Developer/QA Professor，以及如何把委派结果作为独立 receipt 纳入自己的 run。默认 prompt 可以被用户或 Foreman 以 global、group、project、repository 和 work-item 层覆盖，但覆盖不能扩大平台安全约束。
+平台默认实例至少包括 `professor.chief_architect`、`professor.research`、`professor.factory_systems`、`professor.qa_verification`、`professor.frontend_developer`、`professor.backend_developer`、`professor.devops_release` 和 `professor.product_documentation`。每个实例必须带默认 identity prompt。identity prompt 说明职责、权限边界和不得伪造的证据。Professor 如何组织工作、沟通或委派由其自身运行时决策和平台治理约束决定，不再通过默认 prompt 注入固定的委派话术。默认 prompt 可以被用户或 Foreman 以 global、group、project、repository 和 work-item 层覆盖，但覆盖不能扩大平台安全约束。
 
 Foreman 只接收共享总 skills 与 prompt catalog 的 metadata，包括稳定 ID、名称、摘要、适用范围、版本、digest、来源、是否可委派和推荐 Professor。详细 prompt、skill 正文和工具 schema 必须按当前任务懒加载，加载时记录 version、digest 和 run snapshot lineage。Professor capability catalog 的列表响应不得泄露正文，只有显式详情读取并通过项目、Professor 和 binding scope 检查后才返回完整内容。运行时解析出的 prompt 层和 lazy skill 版本必须能从 snapshot、audit 和 archive 反向导航。
 

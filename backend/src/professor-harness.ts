@@ -15,6 +15,9 @@ import {
 } from "./harness";
 import { HarnessTurn } from "./harness-turn";
 import type { ProfessorExecutor, ProfessorTurnContext, ProfessorTurnResult } from "./professor-runtime";
+import { getActivePlatformSettings, type PlatformLocale } from "./platform-settings";
+import { renderPrompt } from "./prompt-library";
+import { resolveProfessorExecutionPolicy } from "./professor-execution-policy";
 
 /** Host-owned profile for a Professor Harness turn. Credentials must be
  * supplied by the host through `env` or a secret resolver. The control plane
@@ -34,6 +37,7 @@ export type ProfessorHarnessProfile = {
   thinkingEffort?: string;
   contextTokens?: number;
   maxTurns?: number;
+  promptLocale?: PlatformLocale;
 };
 
 export type ProfessorHarnessExecutorOptions = {
@@ -97,12 +101,27 @@ export function professorHarnessExecutor(options: ProfessorHarnessExecutorOption
         ? new AcpTransport(definition, turn.ownProcess(options.acpSpawn ?? acpSpawnForRoot(options.factoryRoot)))
         : new OfficialCliTransport(definition, turn.ownCliProcess(options.spawn));
       const input = JSON.stringify({ runId: context.runId, generation: context.generation, snapshot: context.snapshot, input: context.input });
+      const policyEffort = options.profile.thinkingEffort ?? resolveProfessorExecutionPolicy({
+        intent: context.snapshot.executionIntent,
+        configuredEffort: context.snapshot.effort,
+        professorSubagentsEnabled: context.snapshot.subagentsEnabled,
+        harnessTarget: {
+          runtime,
+          model: options.profile.model,
+          base_url: baseUrl,
+          execution_mode: image ? "container" : "native_host",
+          image,
+          transport: interfaceType ?? definition.transportPreference,
+        },
+      }).effort;
+      const executionPolicy = renderPrompt("shared.professor-runtime", options.promptLocale ?? getActivePlatformSettings().promptLocale);
       const request: HarnessSessionRequest = {
-        task: `${context.prompt}\n\n[MAO_PROFESSOR_RUN]\n${input}\n[/MAO_PROFESSOR_RUN]`,
+        task: `${context.prompt}\n\n${executionPolicy}\n\n[MAO_PROFESSOR_RUN]\n${input}\n[/MAO_PROFESSOR_RUN]`,
         contract: options.contract ?? "Professor must return a concise structured result. Do not write production configuration or data. Report blockers and unknown effects explicitly.",
         model: options.profile.model ?? "default",
         requireModelSelection: Boolean(options.profile.model),
-        thinkingEffort: options.profile.thinkingEffort ?? context.snapshot.effort,
+        thinkingEffort: policyEffort,
+        subagentsEnabled: context.snapshot.subagentsEnabled === true,
         contextTokens: options.profile.contextTokens,
         maxTurns: options.profile.maxTurns,
         cwd: options.profile.cwd ?? options.factoryRoot ?? harnessControlPlaneRoot,

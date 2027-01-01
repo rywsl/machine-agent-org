@@ -159,6 +159,8 @@ export interface HarnessSessionRequest {
   requireModelSelection?: boolean;
   /** Requested reasoning depth. Official transports may expose this as a CLI or ACP option. */
   thinkingEffort?: string;
+  /** Host-owned Professor subagent policy. False removes the ACP subagents capability. */
+  subagentsEnabled?: boolean;
   /** Requested context window in tokens when the official Harness exposes it. */
   contextTokens?: number;
   /** Requested per-session turn limit when the official Harness exposes it. */

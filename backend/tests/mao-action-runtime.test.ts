@@ -49,3 +49,52 @@ test("production Action remains forbidden to Professor and async storage is equi
   expect(done.status).toBe("succeeded");
   await db.close();
 });
+
+test("output schema drift fails the run and stores only artifact digests", async () => {
+  const store = new SqliteStore(":memory:", ":memory:");
+  const strict = validateActionDefinition({ ...definition, id: "action-schema", outputSchema: { type: "object", required: ["ok"], properties: { ok: { type: "boolean" } } }, steps: [{ id: "secret-step", argv: ["fixture"], env: { API_TOKEN: "super-secret" } }] });
+  const runtime = new MaoActionRuntime(store.db, { runner: async () => ({ stepId: "secret-step", exitCode: 0, stdout: "super-secret output", stderr: "", durationMs: 1 }) });
+  const queued = await runtime.start(strict, { actor: "professor" });
+  const failed = await runtime.execute(queued.id, strict);
+  expect(failed.status).toBe("failed");
+  expect(failed.error).toContain("MAO_ACTION_SCHEMA_DRIFT");
+  const receipts = await store.professorDevelopment.list("mao_action_receipts", "run_id=?", [queued.id]);
+  expect(receipts[0]?.payload.effectState).toBe("schema_drift");
+  expect(JSON.stringify(receipts[0]?.payload)).not.toContain("super-secret");
+  const events = await store.professorDevelopment.list("mao_action_events", "run_id=?", [queued.id]);
+  expect(JSON.stringify(events)).not.toContain("super-secret");
+});
+
+test("cancel aborts an active runner and drain waits for terminal state", async () => {
+  const store = new SqliteStore(":memory:", ":memory:");
+  let runnerStarted: (() => void) | undefined;
+  const started = new Promise<void>(resolve => { runnerStarted = resolve; });
+  const runtime = new MaoActionRuntime(store.db, { runner: async (_step, context) => {
+    runnerStarted?.();
+    await new Promise<void>((_resolve, reject) => context.signal?.addEventListener("abort", () => reject(Object.assign(new Error("MAO_ACTION_CANCELLED"), { cancelled: true })), { once: true }));
+    return { stepId: "one", exitCode: 0, stdout: "", stderr: "", durationMs: 1 };
+  } });
+  const queued = await runtime.start(definition, { actor: "professor" });
+  const executing = runtime.execute(queued.id, definition);
+  await started;
+  const cancelled = await runtime.cancel(queued.id);
+  await runtime.drain();
+  expect(cancelled.status).toBe("cancelled");
+  expect((await executing).status).toBe("cancelled");
+});
+
+test("rollback creates a durable child run and recoverPending resumes queued work", async () => {
+  const store = new SqliteStore(":memory:", ":memory:");
+  const runtime = new MaoActionRuntime(store.db, { runner: async step => ({ stepId: step.id, exitCode: 0, stdout: "ok", stderr: "", durationMs: 0 }) });
+  const queued = await runtime.start(definition, { actor: "professor" });
+  const done = await runtime.execute(queued.id, definition);
+  const rollbackDefinition = validateActionDefinition({ ...definition, id: "action-rollback", name: "rollback" });
+  const rolled = await runtime.rollback(done.id, rollbackDefinition, { actor: "professor" });
+  expect(rolled.rollbackTarget).toMatch(/^action-run-/);
+  expect((await runtime.get(rolled.rollbackTarget!))?.status).toBe("succeeded");
+
+  const pending = await runtime.start(definition, { actor: "professor", runId: "action-run-recover" });
+  expect(pending.status).toBe("queued");
+  const recovered = await runtime.recoverPending(async id => id === definition.id ? definition : undefined);
+  expect(recovered.some(run => run.id === pending.id && run.status === "succeeded")).toBe(true);
+});

@@ -39,6 +39,8 @@ export type ActionRun = {
   receiptId?: string;
   error?: string;
   rollbackTarget?: string;
+  /** Durable row revision used for runtime fencing. */
+  revision?: number;
 };
 
 function fail(code: string, message: string, detail: Record<string, unknown> = {}): never {

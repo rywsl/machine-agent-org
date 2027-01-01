@@ -280,7 +280,7 @@
 | `backend/tests/development-environments-actions.test.ts` | development/test/production 环境、MAO Action typed argv、unknown reconcile 和 production 权限 |
 | `backend/tests/development-subscriptions.test.ts` | Professor 订阅筛选、标签匹配、todo 接收、suspend 审核和组/个体订阅开关 |
 | `backend/tests/development-subscription-http-integration.test.ts` | HTTP work-item todo 写入触发 durable subscription claim，并在重复写入后保持幂等 |
-| `backend/tests/mao-action-runtime.test.ts` | MAO Action 定义与运行持久化、typed argv 执行、输入/输出摘要、unknown effect 对账以及同步/异步存储一致性 |
+| `backend/tests/mao-action-runtime.test.ts` | MAO Action 定义与运行持久化、typed argv 执行、输入/输出摘要、step output schema drift、stdout/stderr/artifact digest 与 secret 脱敏、unknown effect 对账、cancel/drain、rollback child run、queued/running recovery 以及同步/异步存储一致性 |
 | `backend/tests/project-repositories.test.ts` | 多仓库、OAuth2 PKCE、token 兼容、private 默认、Foreman grant 和写权限 |
 | `backend/tests/git-provider-adapter.test.ts` | GitHub/GitLab provider 适配器的 scope 校验、private remote、幂等键和 provider receipt |
 | `backend/tests/expert-meetings.test.ts` | Professor 状态 fork、专家会议生命周期、消息绑定和 suspend/todo 授权 |
@@ -290,6 +290,9 @@
 | `backend/tests/professor-claim-worker.test.ts` | subscription claim 到 Professor runtime 的绑定、claim-to-run receipt、完成/blocked/unknown 终态和恢复边界 |
 | `backend/tests/professor-harness.test.ts` | Host 注入的 Professor Harness executor 会话命名空间、结构化完成/阻塞/未知回执与控制面无模型调用 |
 | `backend/tests/operator-promotion-gate.test.ts` | MCU 感知结构修订与脚本绑定、输出后置条件、作者上下文覆盖证明和 script-primary 晋升门槛 |
+| `backend/tests/operator-promotion-integration.test.ts` | durable perception structure/binding registry、伪造结构忽略、缺失绑定拒绝、结构漂移拒绝和 promotion proof receipt links |
+| `backend/tests/operator-perception-registry.test.ts` | host-owned canonical capture/binding HTTP、host facts、scope fencing、machine revision/generation drift、operation idempotency、binding projection 和 receipt redaction |
+| `backend/tests/formalization-fixtures.test.ts` | Operator promotion proof 的异常全集穷举、动作/责任互斥、unknown sink、output contract、structure/generation fencing 与 digest 篡改反例 |
 | `backend/tests/bun-runtime.test.ts` | 验证启动与前端构建不安装浏览器驱动、驱动按需安装与重试、外置固定版 CloakBrowser 可由 Bun 加载，核对 Web 构建内的许可证和第三方声明。核对根包、前端和全部受管 Harness 的清单、锁定依赖及候选发布文件，防止重新附带 Node 运行程序 |
 | `backend/tests/management-writer.test.ts` | HA 配置缺失、权威记录丢失、写端未知时冻结与外部动作核对 |
 | `backend/tests/management-core.test.ts` | 管理命令、会话竞争、写端身份核对、权威切换、外部结果和审计 |

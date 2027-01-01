@@ -78,6 +78,7 @@ export class MaoActionRuntime {
 
   async start(definitionInput: MaoActionDefinition, options: ActionStartOptions): Promise<ActionRun> {
     const definition = validateActionDefinition(definitionInput);
+    if (!definition.enabled) throw new Error("MAO_ACTION_DISABLED");
     assertActionPermission(options.actor, definition.environment, options);
     const id = options.runId ?? `action-run-${this.uuid()}`;
     const run: ActionRun = {
@@ -133,6 +134,20 @@ export class MaoActionRuntime {
       results.push(await this.execute(run.id, definition));
     }
     return results;
+  }
+
+  /** Recover from the durable definition table after a process restart. */
+  async recoverPendingFromStore(): Promise<ActionRun[]> {
+    return this.recoverPending(async (definitionId, revision) => {
+      const row = await this.repository.get("mao_action_definitions", definitionId);
+      if (!row) return undefined;
+      try {
+        const payload = row.payload;
+        return validateActionDefinition({ ...payload, id: row.id, projectId: String(payload.projectId ?? payload.project_id ?? ""),
+          name: String(payload.name ?? row.id), revision: String(payload.revision ?? revision), environment: String(payload.environment ?? payload.kind ?? "development"),
+          steps: Array.isArray(payload.steps) ? payload.steps : [], inputSchema: payload.inputSchema ?? {}, outputSchema: payload.outputSchema ?? {}, enabled: payload.enabled !== false });
+      } catch { return undefined; }
+    });
   }
 
   private async executeInternal(runId: string, definitionInput: MaoActionDefinition, options: ActionExecuteOptions = {}): Promise<ActionRun> {

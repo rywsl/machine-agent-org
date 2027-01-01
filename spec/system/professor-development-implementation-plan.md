@@ -96,13 +96,13 @@ Foreman 负责一次性判断、生产治理、人工阻塞、付款、登录、
 | G-03 | closed-code | host body sanitizer、Professor scope、production 三层只读和 worker principal | 真实多 principal 部署验收 |
 | G-04 | closed-code | Host Harness/ACP adapter、同步/异步 worker、恢复和 terminal receipt | 真实 Harness/ACP 进程重启演练 |
 | G-05 | closed-code | `ProfessorClaimWorker` 将 claim 绑定 runtime run，保存 claim-to-run delivery，处理 completed/failed/blocked/unknown 并接入 sync/async recovery | 真实跨进程 lease 过期演练 |
-| G-06 | partial | typed Action、unknown reconcile、revision fencing 和环境顺序已在领域与 HTTP 接入 | stdout/stderr artifact、rollback 和 background worker 完整演练 |
+| G-06 | closed-code | typed Action、unknown reconcile、revision fencing、环境顺序、HTTP cancel/rollback/reconcile、production permission、每 step output schema、stdout/stderr/artifact digest receipt、secret-safe event、cancel/abort/drain、rollback child run、queued/running recovery 和 sync/async startup recovery 已接入 | 跨进程 lease worker、真实 production approval、sync/async/restart/取消演练 |
 | G-07 | closed-code | promotion 从 durable trial 重建 output contract、output 和 receipt，拒绝 forged proof | 生产 trial 数据回放 |
-| G-08 | partial | perception/binding/promotion 表和投影已接入 | MCU 实机 structure capture 与漂移回放 |
+| G-08 | closed-code | `OperatorPerceptionRegistry`、host-owned capture、machine revision/generation fencing、operation 幂等、redacted structure/binding/receipt projection、sync/async canonical routes、项目聚合和 promotion 从 durable registry 重建已接入 | 真实 MCU/CrossDesk host capture、跨进程 drift replay 和生产 publication 回放 |
 | G-09 | closed-code | archive v2、secret redaction、旧 schema restore 和 durable rebind task | 备份介质恢复演练 |
-| G-10 | partial | OAuth session、token identity、provider receipt 和 GitHub/GitLab fetch adapter 已接入 | 真实 GitHub/GitLab OAuth、创建仓库和 provider reconcile |
-| G-11 | partial | 开发看板覆盖 groups、prompts、skills、meetings、proofs、blockers、rebind 和 audit | served dist、浏览器移动详情和离线状态验收 |
-| G-12 | partial | 异常覆盖字段、promotion checker 和 generation fencing 已接入 | 全异常全集的独立 proof artifact 与反例演练 |
+| G-10 | partial | OAuth session、token identity、provider receipt、GitHub/GitLab fetch adapter 和 durable create-remote reconcile 已接入。创建请求以 `requestId` 作为 receipt 主键，transport 丢响应进入 `unknown`，恢复只执行 provider GET，不重发 POST。 | 真实 GitHub/GitLab OAuth、创建仓库、第三方幂等语义和在线 provider reconcile |
+| G-11 | closed-code | 开发看板覆盖 groups、prompts、skills、meetings、proofs、blockers、rebind、audit、稳定 ID/revision/digest/receipt、pending/resource_required/needs_reconcile/stale/offline 和移动详情返回。served dist 已构建并返回 HTTP 200 | 真实浏览器 bootstrap API、真实设备移动端交互和在线/离线切换演练 |
+| G-12 | closed-code | `operator-promotion-proof.ts` 生成并独立重算 `mao.operator-promotion-proof/1` artifact，穷举异常全集、动作互斥、责任归属、unknown sink、output contract、MCU binding 和 generation fence。artifact digest 与 scriptVersion、boundaryRevision、author context、trial receipt、bundle、structure 和 output evidence 绑定，并由 promotion gate 运行 | 真实生产 trial 回放、Lean 或等价外部证明器属于发布证据阶段。在线 provider/MCU/生产基础设施不可用时标记 external-pending |
 
 ## 3. 接口
 
@@ -433,6 +433,9 @@ The release record must list every G-01 through G-12 result as `closed`, `blocke
 - 验收：`backend/tests/development-environments-actions.test.ts#MAO Action definitions require typed argv and reject shell execution`
 - 验收：`backend/tests/expert-meetings.test.ts#freeze the proposer state and expose a stable digest`
 - 验收：`backend/tests/operator-promotion-gate.test.ts#script promotion requires author-bound coverage, immutable bundle, MCU binding, output proof and trial receipt`
+- 验收：`backend/tests/formalization-fixtures.test.ts#formal promotion proof enumerates every exception exactly once and binds all fences`
+- 验收：`backend/tests/formalization-fixtures.test.ts#formal proof rejects missing, misclassified, or unknown exception coverage`
+- 验收：`backend/tests/formalization-fixtures.test.ts#proof digest and generation fence reject post-check edits`
 
 
 - `backend/tests/professor-domain.test.ts`

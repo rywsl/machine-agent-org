@@ -50,6 +50,13 @@ test("production Action remains forbidden to Professor and async storage is equi
   await db.close();
 });
 
+test("disabled Action cannot create a run", async () => {
+  const store = new SqliteStore(":memory:");
+  const runtime = new MaoActionRuntime(store.db);
+  const disabled = validateActionDefinition({ ...definition, id: "action-disabled", enabled: false });
+  await expect(runtime.start(disabled, { actor: "professor" })).rejects.toThrow("MAO_ACTION_DISABLED");
+});
+
 test("output schema drift fails the run and stores only artifact digests", async () => {
   const store = new SqliteStore(":memory:", ":memory:");
   const strict = validateActionDefinition({ ...definition, id: "action-schema", outputSchema: { type: "object", required: ["ok"], properties: { ok: { type: "boolean" } } }, steps: [{ id: "secret-step", argv: ["fixture"], env: { API_TOKEN: "super-secret" } }] });

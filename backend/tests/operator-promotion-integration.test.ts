@@ -78,7 +78,7 @@ test("publish rejects a binding after the machine moves to a newer structure rev
     await seedRegistry(f);
     const next = perceptionStructureRevision({ machineId: f.structure.machineId, sourceGeneration: "generation-2", schemaVersion: "schema-1", labels: ["status", "submit"], createdAt: new Date(Date.parse(f.structure.createdAt) + 1000).toISOString() });
     const payload = { machineId: next.machineId, sourceGeneration: next.sourceGeneration, schemaVersion: next.schemaVersion, structureRevisionId: next.id, structureDigest: next.structureDigest, labels: [...next.labels], captureReceipt: `perception-capture:${next.id}` };
-    await f.store.db.query("INSERT INTO operator_perception_structures(id,machine_id,source_generation,schema_version,structure_revision_id,structure_digest,labels,capture_receipt,payload,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?, ?,?)").run(next.id, next.machineId, next.sourceGeneration, next.schemaVersion, next.id, next.structureDigest, JSON.stringify(next.labels), payload.captureReceipt, JSON.stringify(payload), next.createdAt, next.createdAt);
+    await f.store.db.query("INSERT INTO operator_perception_structures(id,project_id,machine_id,source_generation,schema_version,structure_revision_id,structure_digest,labels,capture_receipt,payload,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)").run(next.id, f.scope.businessSystemId, next.machineId, next.sourceGeneration, next.schemaVersion, next.id, next.structureDigest, JSON.stringify(next.labels), payload.captureReceipt, JSON.stringify(payload), next.createdAt, next.createdAt);
     await expect(f.skills.publish(f.scope, f.versionId, "target", f.promotion)).rejects.toThrow("OPERATOR_SKILL_PERCEPTION_STRUCTURE_DRIFT");
   } finally { f.store.close(); }
 });

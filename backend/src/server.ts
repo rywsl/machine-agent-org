@@ -538,6 +538,8 @@ interface BackendAppOptions {
   operator?: Pick<OperatorCoordinatorOptions, "cwd" | "spawn" | "acpSpawn" | "materialStage" | "prepareSources" | "platformContractRoot" | "operatorMailbox">;
   /** Host-owned Professor Harness execution. The control plane never calls an LLM directly. */
   professor?: { executor?: ProfessorExecutor; resolveExecutor?: ProfessorExecutorResolver; harness?: ProfessorHarnessExecutorOptions; maxConcurrent?: number };
+  /** Host-owned MCU perception capture used by the Operator perception registry. */
+  perception?: import("./operator-perception-http").OperatorPerceptionHttpOptions;
   harnessVerificationTimeoutMs?: number;
   buildHarnessImage?: HarnessImageBuilder;
   dispatchWork?: boolean;
@@ -1486,6 +1488,7 @@ export function createApp(options: BackendAppOptions = {}): BackendApp {
     if (stopped || !writable()) return;
     if (professorRuntimeWorker) runInBackground(professorRuntimeWorker.recover().then(() => undefined).catch(() => undefined));
     if (professorClaimWorker) runInBackground(professorClaimWorker.recover().then(() => undefined).catch(() => undefined));
+    runInBackground(maoActionRuntime.recoverPendingFromStore().then(() => undefined).catch(() => undefined));
     runInBackground(professorSubscriptionDispatcher(store.professorDevelopment, { clock: store.clock, uuid: store.uuid }).recover().catch(() => {
       // Expired Professor claims remain persisted and will be retried on the next recovery pass.
     }));
@@ -1556,7 +1559,14 @@ export function createApp(options: BackendAppOptions = {}): BackendApp {
     const machineCallback = Boolean(interactiveInterfaceReceiptPath && machineCallbackToken && request.headers.get("x-mao-machine-callback-token") === machineCallbackToken);
     if (url.pathname.startsWith("/api/") && !publicIngress && !crossdeskRegistration && !trustedMailbox && !machineCallback && (!principal || !authorizedRequest(request))) return response({ code: "AUTH_REQUIRED", message: "需要本地身份或 Bearer token" }, 401);
     if (principal) {
-      const professorRoute = await handleProfessorDevelopmentHttp(request, url.pathname, principal, store.professorDevelopment, response, "/api/v1", professorRuntime, { clock: store.clock, uuid: store.uuid, runtimeWorker: professorRuntimeWorker, claimWorker: professorClaimWorker }, maoActionRuntime);
+      const professorRoute = await handleProfessorDevelopmentHttp(request, url.pathname, principal, store.professorDevelopment, response, "/api/v1", professorRuntime, {
+        clock: store.clock,
+        uuid: store.uuid,
+        runtimeWorker: professorRuntimeWorker,
+        claimWorker: professorClaimWorker,
+        perception: options.perception,
+        gitCredentialVault: { put: (ref, value) => storage.secret.put(ref, value), get: (ref) => storage.secret.get(ref), delete: (ref) => storage.secret.delete(ref) },
+      }, maoActionRuntime);
       if (professorRoute) return professorRoute;
     }
     if (a2aAdminRoute(url.pathname)) return a2aAdmin(request, a2a, !foremanMailboxRequests.has(request) && principal?.role === "admin");

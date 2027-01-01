@@ -39,6 +39,8 @@ Professor 身份包含稳定 ID、kind、scope、状态和治理 grant。默认 
 
 项目可以绑定多个仓库。仓库有 provider、remote、purpose、private、验证状态和写权限，主仓库最多一个。GitHub 和 GitLab 默认 OAuth2 PKCE，保留 token 登录兼容。OAuth state、cookie、expiry、provider 和 remote 必须验证，secret 只保存 Vault 引用。新外部仓库或创建仓库需要 Foreman grant，默认 private。
 
+`create-remote` 使用调用方提供的稳定 `requestId` 作为幂等键并写入 `mao_action_receipts`。Provider transport 丢失响应时，回执进入 `unknown`，响应带 `needsReconcile=true`。`POST /api/v1/development/repositories/:repositoryId/create-remote/reconcile`（异步入口路径等价）只按 owner/name 执行 provider GET，成功后回写同一回执。对账不得再次 POST 创建仓库，不能把 `unknown` 直接重放成新的创建请求。真实 GitHub/GitLab OAuth、第三方幂等保证和在线 provider 对账仍属于外部验收。
+
 项目看板采用 `epic → feature → user_story → task → sub_task` 层级。工作项默认 `suspend`。Professor 生成的下一阶段文档或任务也默认 `suspend`，只有批准的专家会议或用户/Foreman 手动 override 才能转为 `todo`。subscription 按项目、类型、状态、标签、仓库和事件匹配，claim 使用稳定幂等键和有界 lease。
 
 Professor skill 具有 scope、版本、digest、来源、状态和 binding。版本不可变。Professor 可以隐藏自己的 binding，也可以把自己拥有的 skill 移入回收站并恢复。共享 skill 不能被个人删除。pstack 只允许从 `D:\Desktop\pstack-reference\pstack` 读取，排除 `.git`、`node_modules`、scripts 和 assets，并记录 provenance、digest 与外部依赖。
@@ -96,6 +98,8 @@ Foreman 介入新外部 Git、生产发布、生产变更、人工阻塞、权�
 - 验收：`backend/tests/project-repositories.test.ts#GitHub OAuth PKCE state, cookie and expiry are validated`
 - 验收：`backend/tests/project-repositories.test.ts#repository creation is private by default and rejects malformed visibility`
 - 验收：`backend/tests/project-repositories.test.ts#external Git access requires a matching Foreman grant and action`
+- 验收：`backend/tests/git-provider-adapter.test.ts#Git provider adapter reconciles a lost create response with a read and never posts again`
+- 验收：`backend/tests/git-provider-adapter.test.ts#Git provider adapter classifies transport loss as uncertain for durable reconcile`
 - 验收：`backend/tests/expert-meetings.test.ts#freeze the proposer state and expose a stable digest`
 - 验收：`backend/tests/expert-meetings.test.ts#keeps participant forks immutable and records each message against its fork`
 - 验收：`backend/tests/expert-meetings.test.ts#only an approved meeting can authorize the work-item transition`

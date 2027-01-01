@@ -18,6 +18,7 @@ import { OperatorProgram, operatorExecution } from "../src/operator-program";
 import type { FrozenProduction } from "../src/production-delivery";
 import { canonicalBytes, digestBytes } from "../src/legacy/foundation";
 import { bindScriptPerception, outputPostconditionContract, perceptionStructureRevision, type ScriptPromotionCandidate } from "../src/operator-promotion-gate";
+import { bindRegisteredScript, capturePerceptionStructure } from "../src/operator-perception-registry";
 
 const imports = `
 import { pathToFileURL } from "node:url";
@@ -95,6 +96,14 @@ async function promotionProof(skills: OperatorSkills, store: SqliteStore | Async
   const contextRef = digestBytes(canonicalBytes(["mao.operator-context/1", selected.businessSystemId, selected.unitId, selected.runId, selected.unitRunId, selected.attempt]));
   const structure = perceptionStructureRevision({ machineId: selected.unitId, sourceGeneration: "generation-1", schemaVersion: "schema-1", labels: ["status"], createdAt: "2026-01-01T00:00:00.000Z" });
   const binding = bindScriptPerception({ scriptVersionId: versionId, entry, structure, requiredLabels: ["status"], verifiedBy: "test", verifiedAt: "2026-01-01T00:00:00.000Z" });
+  const registeredStructure = capturePerceptionStructure({ projectId: scope.businessSystemId, machineId: selected.unitId, sourceGeneration: "generation-1", schemaVersion: "schema-1", labels: ["status"], createdAt: "2026-01-01T00:00:00.000Z" });
+  const registeredBinding = bindRegisteredScript({ projectId: scope.businessSystemId, scriptVersionId: versionId, entry, structure: registeredStructure, requiredLabels: ["status"], verifiedBy: "test", verifiedAt: "2026-01-01T00:00:00.000Z", receiptId: `operator-perception:${versionId}:${registeredStructure.id}` });
+  const structurePayload = { projectId: scope.businessSystemId, machineId: registeredStructure.machineId, sourceGeneration: registeredStructure.sourceGeneration, schemaVersion: registeredStructure.schemaVersion, structureRevisionId: registeredStructure.id, structureDigest: registeredStructure.structureDigest, labels: [...registeredStructure.labels], captureReceipt: `operator-perception:${selected.unitId}:${registeredStructure.id}` };
+  await store.db.query("INSERT OR IGNORE INTO operator_perception_structures(id,project_id,machine_id,source_generation,schema_version,structure_revision_id,structure_digest,labels,capture_receipt,payload,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)")
+    .run(registeredStructure.id, scope.businessSystemId, registeredStructure.machineId, registeredStructure.sourceGeneration, registeredStructure.schemaVersion, registeredStructure.id, registeredStructure.structureDigest, JSON.stringify(registeredStructure.labels), structurePayload.captureReceipt, JSON.stringify(structurePayload), registeredStructure.createdAt, registeredStructure.createdAt);
+  const bindingPayload = { projectId: scope.businessSystemId, scriptVersionId: registeredBinding.scriptVersionId, entry: registeredBinding.entry, structureRevisionId: registeredBinding.structureRevisionId, structureDigest: registeredBinding.structureDigest, machineId: registeredStructure.machineId, sourceGeneration: registeredStructure.sourceGeneration, schemaVersion: registeredStructure.schemaVersion, labels: [...registeredStructure.labels], requiredLabels: [...registeredBinding.requiredLabels], compatibilityDigest: registeredBinding.compatibilityDigest, verifiedBy: registeredBinding.verifiedBy, verifiedAt: registeredBinding.verifiedAt, receiptId: registeredBinding.receiptId };
+  await store.db.query("INSERT OR IGNORE INTO operator_script_bindings(id,project_id,script_version_id,entry,structure_revision_id,compatibility_digest,verified_by,verified_at,payload,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)")
+    .run(registeredBinding.id, scope.businessSystemId, registeredBinding.scriptVersionId, registeredBinding.entry, registeredBinding.structureRevisionId, registeredBinding.compatibilityDigest, registeredBinding.verifiedBy, registeredBinding.verifiedAt, JSON.stringify(bindingPayload), registeredBinding.verifiedAt, registeredBinding.verifiedAt);
   const outputContract = outputPostconditionContract({ revision: "output-1", conditions: [{ id: "status", kind: "status", path: "status", expected: "completed", description: "the trial completed" }] });
   const files = selected.document.files.map(file => ({ path: file.path, digest: file.digest })).sort((left, right) => left.path.localeCompare(right.path));
   return {

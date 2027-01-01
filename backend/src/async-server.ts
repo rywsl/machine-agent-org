@@ -344,6 +344,8 @@ export interface AsyncDispatchers {
   machine?: AsyncCoordinatorOptions["machine"];
   /** Host-owned Professor Harness execution. The control plane never calls an LLM directly. */
   professor?: { executor?: ProfessorExecutor; resolveExecutor?: ProfessorExecutorResolver; harness?: ProfessorHarnessExecutorOptions; maxConcurrent?: number };
+  /** Host-owned MCU perception capture used by the Operator perception registry. */
+  perception?: import("./operator-perception-http").OperatorPerceptionHttpOptions;
   cancelRun?: (runId: string) => Promise<void> | void;
   cancelUnitRun?: (claim: RuntimeControlEffects["interrupted"][number]) => Promise<void> | void;
   cancelForeman?: (inboxId: string) => Promise<void> | void;
@@ -978,6 +980,7 @@ export function createAsyncApp(options: AsyncBusinessAppOptions = {}): AsyncBusi
     if (professorWorker) await professorWorker.recover().catch(() => undefined);
     const professorClaimWorker = await professorClaimWorkerPromise;
     if (professorClaimWorker) await professorClaimWorker.recover().catch(() => undefined);
+    await (await maoActionRuntimePromise).recoverPendingFromStore().catch(() => undefined);
     if(!(await authority.status()).writer)return;
     await professorSubscriptionDispatcher(business.professorDevelopment, { clock: business.clock, uuid: business.uuid }).recover().catch(() => {
       // Expired Professor claims remain persisted and will be retried on the next recovery pass.
@@ -1147,7 +1150,14 @@ export function createAsyncApp(options: AsyncBusinessAppOptions = {}): AsyncBusi
           return response({ code: "AUTH_REQUIRED", message: "需要本地身份或 Bearer token" }, 401);
         }
         if (principal) {
-          const professorRoute = await handleProfessorDevelopmentHttp(request, url.pathname, principal, business.professorDevelopment, response, "/api/async", await professorRuntimePromise, { clock: business.clock, uuid: business.uuid, runtimeWorker: await professorRuntimeWorkerPromise, claimWorker: await professorClaimWorkerPromise }, await maoActionRuntimePromise);
+          const professorRoute = await handleProfessorDevelopmentHttp(request, url.pathname, principal, business.professorDevelopment, response, "/api/async", await professorRuntimePromise, {
+            clock: business.clock,
+            uuid: business.uuid,
+            runtimeWorker: await professorRuntimeWorkerPromise,
+            claimWorker: await professorClaimWorkerPromise,
+            perception: options.perception,
+            gitCredentialVault: { put: (ref, value) => storage.secret.put(ref, value), get: (ref) => storage.secret.get(ref), delete: (ref) => storage.secret.delete(ref) },
+          }, await maoActionRuntimePromise);
           if (professorRoute) return professorRoute;
         }
         if (a2aAdminRoute(originalPath)) return a2aAdmin(request, a2a, !mailboxRequest && principal?.role === "admin");

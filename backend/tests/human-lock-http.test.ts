@@ -53,6 +53,21 @@ describe("human lock HTTP", () => {
     expect((await repository.list("human_lock_receipts")).length).toBe(1);
   });
 
+  test("host human admin can decide while a Foreman cannot impersonate a human Principal", async () => {
+    const repository = professorDevelopmentRepository(new SqliteStore(":memory:", ":memory:").db);
+    const admin = { role: "admin", principalId: "platform:admin", principalKind: "human" };
+    const foreman = { role: "foreman", principalId: "foreman:1", principalKind: "human" };
+    const create = await handleHumanLockHttp(request("POST", "/human-locks", { projectId: "project-admin", selectorType: "subject", subjectType: "task", subjectId: "task-admin", selector: { subjectType: "task", subjectId: "task-admin" }, reason: "admin review" }), "/api/v1/human-locks", admin, repository, response, "/api/v1");
+    expect(create?.status).toBe(201);
+    const lock = (await create!.json() as any).lock;
+    const path = "/human-locks/" + lock.lockId + "/decide";
+    const denied = await handleHumanLockHttp(request("POST", path, { decision: "human_approved", subjectId: "task-admin", subjectRevision: 1, reason: "forged human" }), "/api/v1" + path, foreman, repository, response, "/api/v1");
+    expect(denied?.status).toBe(403);
+    const approved = await handleHumanLockHttp(request("POST", path, { decision: "human_approved", subjectId: "task-admin", subjectRevision: 1, reason: "admin approval" }), "/api/v1" + path, admin, repository, response, "/api/v1");
+    expect(approved?.status).toBe(201);
+    expect((await approved!.json() as any).receipt.principalKind).toBe("human");
+  });
+
   test("selector resolution inherits parent lock and unlock records receipt", async () => {
     const repository = professorDevelopmentRepository(new SqliteStore(":memory:", ":memory:").db);
     const create = await handleHumanLockHttp(request("POST", "/human-locks", { projectId: "project-1", selectorType: "subject", subjectType: "user_story", subjectId: "story-1", selector: { subjectType: "user_story", subjectId: "story-1" }, reason: "Parent lock" }), "/api/v1/human-locks", human, repository, response, "/api/v1");

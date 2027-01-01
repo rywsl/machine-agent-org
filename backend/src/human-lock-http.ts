@@ -15,8 +15,13 @@ import { randomUuid, SystemClock, type Clock } from "./legacy/foundation";
 type Principal = { role?: string; principalId?: string; principalKind?: string; professorId?: string; projects?: ReadonlySet<string>; scoped?: boolean };
 type Respond = (body: unknown, status?: number) => Response;
 type Options = { clock?: Clock; uuid?: () => string };
-const actor = (p: Principal): HumanPrincipal => ({ principalId: p.principalId ?? p.professorId ?? p.role ?? "unknown", principalKind: p.role === "user" ? "human" : (p.principalKind ?? "agent") });
-const isHuman = (p: Principal) => (p.role === "user" || p.role === "human") && String(p.principalKind ?? "human").toLowerCase() === "human";
+const principalRole = (p: Principal) => String(p.role ?? "").toLowerCase();
+const principalKind = (p: Principal) => String(p.principalKind ?? ((principalRole(p) === "user" || principalRole(p) === "human" || principalRole(p) === "admin") ? "human" : "agent")).toLowerCase();
+// Admin is allowed here only when the authenticated host marks it as a human
+// Principal. Foreman and Professor roles remain agent authorities even if a
+// caller tries to attach a human-looking principal kind.
+const isHuman = (p: Principal) => ["user", "human", "admin"].includes(principalRole(p)) && principalKind(p) === "human";
+const actor = (p: Principal): HumanPrincipal => ({ principalId: p.principalId ?? p.professorId ?? p.role ?? "unknown", principalKind: isHuman(p) ? "human" : principalKind(p) });
 const scoped = (p: Principal, projectId?: string) => !p.scoped || p.role === "admin" || !projectId || Boolean(p.projects?.has("*") || p.projects?.has(projectId));
 const bodyOf = async (r: Request) => { const value = await r.json().catch(() => ({})); return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {}; };
 const entity = (id: string, payload: Record<string, unknown>, status: string, at: string): PersistedEntity => ({ id, payload, status, revision: Number(payload.revision ?? 1), createdAt: String(payload.createdAt ?? at), updatedAt: at });

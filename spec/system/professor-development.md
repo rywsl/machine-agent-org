@@ -73,7 +73,7 @@ Skill registry 除 `professor_skills` 外必须保留 `professor_skill_versions`
 
 Professor 生命周期为 provisioned、active、paused、disabled、retired。每次常驻 turn 都保存 prompt layer 解析结果、skill 版本、权限、代码 revision、effort、subagent 配置和输入输出的 immutable run snapshot。重启后从 durable receipt 恢复，不重复领取已过期或已完成的工作项。Professor 可自主调整 effort 和启用 subagent，但所有运行仍受项目范围、审计和取消边界约束。
 
-Professor 的 host-owned execution policy 将复杂实现、看板任务以及 Epic、Feature、User Story、Task、Sub-task 转化默认归类为 `complex_work`，选择所用 Harness 支持的最高 effort，并在 Professor binding 允许时启用 subagents。HTTP 只提交 work-item 类型而没有 ID 时也按该规则解析。Foreman 或其他 Professor 的普通委派、咨询和建议默认归类为 `ordinary_delegation`，不启用 subagents，并选择与无 subagents 模式兼容的最高 effort 档位。简单问题可以直接完成。Harness profile 中保存的 `thinkingEffort` 只作为简单任务的配置回退，不能降低复杂工作或普通委派的 host-selected effort。ProfessorRuntime 的直接调用也根据可信 source、task 和 work-item facts 重新分类，兼容字段 `executionIntent` 不得覆盖该分类。Professor 发现问题已经超出简单处理范围时，可以请求新的不可变 run snapshot 和 decision receipt 来升级策略，不能直接改写当前 snapshot。调用方提交的 effort、subagents 和策略字段都不是权威来源。若 Harness 运行时根据模型能力解析出与快照 fallback 不同的实际 effort，运行 usage 和 completed event 必须记录 `effectiveEffort`、快照 effort、策略版本和 subagents 状态，供审计与回放核对。
+Professor 的 host-owned execution policy 将复杂实现、看板任务以及 Epic、Feature、User Story、Task、Sub-task 转化默认归类为 `complex_work`，选择所用 Harness 支持的最高 effort，并在 Professor binding 允许时启用 subagents。HTTP 只提交 work-item 类型而没有 ID 时也按该规则解析。普通自然语言中明确要求简单、直接回答、查询、咨询或一步完成的任务归类为 `simple_work`，除非已有结构化 work-item 事实。Foreman 或其他 Professor 的普通委派、咨询和建议默认归类为 `ordinary_delegation`，不启用 subagents，并选择与无 subagents 模式兼容的最高 effort 档位。简单问题可以直接完成。Harness profile 中保存的 `thinkingEffort` 只作为简单任务的配置回退，不能降低复杂工作或普通委派的 host-selected effort。ProfessorRuntime 的直接调用也根据可信 source、task 和 work-item facts 重新分类，兼容字段 `executionIntent` 不得覆盖该分类。Professor 发现问题已经超出简单处理范围时，可以请求新的不可变 run snapshot 和 decision receipt 来升级策略，不能直接改写当前 snapshot。调用方提交的 effort、subagents 和策略字段都不是权威来源。若 Harness 运行时根据模型能力解析出与快照 fallback 不同的实际 effort，运行 usage 和 completed event 必须记录 `effectiveEffort`、快照 effort、策略版本和 subagents 状态，供审计与回放核对。
 
 提示词配置是 host-owned 的不可变版本链。每个默认 Professor 从 `1.0.0` 开始，具有稳定 prompt revision ID、`version`、host 计算的 `digest` 和 `auditReceiptId`。用户或 Foreman 修改提示词时必须通过 revision CAS 生成新 revision，调用方提交的 digest 不可信。解析顺序固定为 `global → group → professor → project → repository → work-item`，同一 scope 只保留最新启用 revision，形成实际生效的 prompt body 和 digest。运行 snapshot 必须保存实际层级的 prompt IDs、revisions 和 versions，并与最终 prompt digest 一起参与 snapshot digest。默认 seed 幂等且不得覆盖已有自定义 prompt，同时为每个默认 prompt 写入可追溯的 seed audit event。
 
@@ -118,7 +118,7 @@ Epic、Feature、User Story、Task、Sub-task、PR、Research report、Factory c
 
 专家组修改不覆盖原对象。专家组必须冻结参与者 fork，读取全部历史评论和评审，生成 patch 或 artifact，创建新的 subject revision，写入专家组修改评论，并绑定 expert meeting decision receipt。修改记录至少包含 meetingId、participant fork digests、decision receipt、changedBy Principal、changedBy Professor、source revision、target revision、patch digest 和 artifact digest，完成后重新进入 `submitted` review cycle。
 
-同步 `/api/v1` 与异步 `/api/async` 必须提供等价的评论创建、回复、编辑 revision、subject 评论分页、review cycle 创建、评审提交、修改建议、history、rework task、resubmit、attempt、human blocker、Foreman takeover、专家组修改和 review receipt 查询接口。所有写入都需要 Principal scope、project scope、expected revision、reviewer fork、criteria digest、generation 或 lease、requestId 幂等键、durable receipt 和 audit event。前端对象详情页和 DevelopmentPage 必须展示评论时间线、回复关系、作者 Principal、review cycle、attempt、每轮决策、建议、rework task、当前 Agent、subject revision、fork/criteria digest、review receipt、标准状态标签和三次失败后的人工接管面板。
+同步 `/api/v1` 与异步 `/api/async` 必须提供等价的评论创建、回复、编辑 revision、subject 评论分页、review cycle 创建、评审提交、修改建议、history、rework task、resubmit、attempt、human blocker、Foreman takeover、专家组修改和 review receipt 查询接口。所有写入都需要 Principal scope、project scope、expected revision、reviewer fork、criteria digest、generation 或 lease、requestId 幂等键、durable receipt 和 audit event。前端对象详情页和 DevelopmentPage 必须展示评论时间线、回复关系、作者 Principal、review cycle、attempt、每轮决策、建议、rework task、当前 Agent、subject revision、fork/criteria digest、review receipt、标准状态标签和三次失败后的人工接管面板。Human Lock 还必须显示锁来源、锁定 Principal、原因、advisory review 与最终 human decision 的区别，且最终批准、拒绝和解除按钮只由 host 投影为 human 的 Principal 显示。
 
 ## 7. 验收测试
 
@@ -212,7 +212,7 @@ ProjectTransferService 是 CLI 和 SSH Machine 共用的上传服务。project.u
 
 实现顺序固定为：同步/异步持久化和事件；Professor principal 与双 HTTP 入口；常驻 runtime 和 durable receipts；skill registry 与 pstack；工作项订阅和 claims；Git OAuth/token 与多仓库；环境和 MAO Action worker；专家会议；MCU/script 晋升接入 Operator；前端开发页面；导出恢复和完整验收。
 
-上述顺序是历史实施顺序。当前代码已经接入对应的数据库、运行时、worker、双 HTTP 入口、前端投影和归档恢复路径。`closed-code` 只表示本地代码和定向验收闭合，真实 provider、跨进程、真实桌面窗口、真实 SSHD 和生产 publication 仍按实施计划标记为 `external-pending`。Professor 的高权限必须保持默认可用，同时继续禁止生产写入。Operator 的正常重复业务必须维持 script-primary，Agent 只能在幕后维护和接管异常。
+上述顺序是历史实施顺序。当前代码已经接入对应的数据库、运行时、worker、双 HTTP 入口、前端投影和归档恢复路径。`closed-code` 只表示本地代码和定向验收闭合，真实 provider、跨进程、真实桌面窗口、跨主机 SSH transfer、凭据撤销和生产 publication 仍按实施计划标记为 `external-pending`。WSL OpenSSH/SSHD 和 Windows named-pipe agent 已有独立验收证据。Professor 的高权限必须保持默认可用，同时继续禁止生产写入。Operator 的正常重复业务必须维持 script-primary，Agent 只能在幕后维护和接管异常。
 
 
 

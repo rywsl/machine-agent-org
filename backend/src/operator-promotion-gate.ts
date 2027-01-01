@@ -222,8 +222,9 @@ export function evaluateScriptPromotion(candidate: ScriptPromotionCandidate): Sc
     reasons.push(error instanceof Error ? error.message : "formal promotion proof is invalid");
   }
   const checks = { authorContext, exceptionCoverage, bundle, perception, output: output.passed, trial, proof };
+  const proofDigest = proofArtifact?.digest;
   return { promoted: Object.values(checks).every(Boolean), reasons, checks, proofArtifact,
     digest: digestBytes(canonicalBytes({ boundaryRevision: candidate.boundaryRevision, scriptVersionId: candidate.scriptVersionId,
       authorContext: candidate.authorContext, perception: candidate.perceptionBinding.compatibilityDigest, output: candidate.outputContract.digest,
-      trial: candidate.trial.receiptDigest, ...(candidate.proofArtifact ? { proofArtifact: candidate.proofArtifact.digest } : {}), checks })) };
+      trial: candidate.trial.receiptDigest, ...(proofDigest ? { proofArtifact: proofDigest } : {}), checks })) };
 }

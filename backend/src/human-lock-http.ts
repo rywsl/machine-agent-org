@@ -72,7 +72,6 @@ const subjectContext = async (
       projectId: hints.projectId,
       subjectType: subjectType(hints.subjectType),
       subjectId: hints.subjectId,
-      ...(hints.parentId ? { parentId: hints.parentId } : {}),
       ...(hints.itemType ? { itemType: hints.itemType } : {}),
       ...(hints.label ? { label: hints.label } : {}),
       ...(hints.repositoryId ? { repositoryId: hints.repositoryId } : {}),

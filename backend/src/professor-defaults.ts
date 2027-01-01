@@ -41,7 +41,7 @@ const qaSubscriptionDefinitions = [
 ] as const;
 function professorPayload(definition: typeof defaultProfessorCatalog[number], now: string, actor: string, packRevision: string, toolsRevision: string) {
   return {
-    id: definition.id, name: definition.name, kind: definition.kind, scope: "platform", status: "active", groupIds: [],
+    id: definition.id, name: definition.name, kind: definition.kind, scope: "platform", status: "active", groupIds: definition.id === "professor.qa-verification" ? [qaGroupId] : [],
     defaultPromptRevision: `prompt:${definition.id}:1`, defaultSkillPackRevision: packRevision, toolPackRevision: toolsRevision,
     effort: "high", subagentsEnabled: true, permissionTemplate: "professor.standard", toolBindings: [...professorToolIds],
     createdBy: actor, createdAt: now, updatedAt: now, builtin: true, catalogRevision: "1",
@@ -120,6 +120,7 @@ export async function seedDefaultProfessorsAsync(db: AsyncStateDatabase, clock?:
   }
   return seeded;
 }
+
 
 
 

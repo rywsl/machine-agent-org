@@ -123,7 +123,7 @@ export async function handleUnifiedReviewHttp(request: Request, pathname: string
       return json(respond, { comment: next });
     }
     if (cycle && !cycleAction) {
-      if (method === "GET") { const id = cycle[1] ? decodeURIComponent(cycle[1]) : ""; const row = id ? await one(repository, "review_cycles", id) : undefined; return row ? json(respond, { cycle: row.payload }) : fail(respond, "REVIEW_CYCLE_NOT_FOUND", 404); }
+      if (method === "GET") { const id = cycle[1] ? decodeURIComponent(cycle[1]) : ""; if (!id) { const projectId = new URL(request.url).searchParams.get("projectId") ?? ""; if (projectId && !scoped(principal, projectId)) return fail(respond, "FORBIDDEN_SCOPE", 403); const list = await rows(repository, "review_cycles", projectId ? "project_id=?" : "1=1", projectId ? [projectId] : []); return json(respond, { cycles: list.filter(item => scoped(principal, String((item.payload as Record<string, unknown>).projectId ?? ""))).map(item => item.payload) }); } const row = await one(repository, "review_cycles", id); if (!row) return fail(respond, "REVIEW_CYCLE_NOT_FOUND", 404); const current = row.payload as unknown as ReviewCycle; return scoped(principal, current.projectId) ? json(respond, { cycle: current }) : fail(respond, "FORBIDDEN_SCOPE", 403); }
       if (method !== "POST") return fail(respond, "METHOD_NOT_ALLOWED", 405);
       const input = await bodyOf(request); const projectId = String(input.projectId ?? ""); if (!projectId || !scoped(principal, projectId)) return fail(respond, "FORBIDDEN_SCOPE", 403);
       const hostPublisherId = (principal.role === "foreman" || principal.role === "admin") && typeof input.publisherPrincipalId === "string" ? input.publisherPrincipalId : p.principalId;

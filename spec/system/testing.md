@@ -293,6 +293,7 @@
 | `backend/tests/expert-meetings.test.ts` | Professor 状态 fork、专家会议生命周期、消息绑定和 suspend/todo 授权 |
 | `backend/tests/expert-meetings-http.test.ts` | 专家会议 HTTP 的 host fork、消息序列、批准回执、工作项 revision fencing 与同步/异步入口 |
 | `backend/tests/professor-development-store.test.ts` | Professor 研发域持久化、同步异步存储、归档凭据脱敏、digest 校验、project ID 重写、schema v1/v2 兼容、运营证明表覆盖和 durable rebind task |
+| `backend/tests/professor-development-archive-professor.test.ts` | Research、Factory 和 production release Professor 数据的归档脱敏、project ID 重写和恢复验证 |
 | `backend/tests/professor-runtime.test.ts` | Professor 常驻 turn、effort、subagent、暂停恢复和 durable run 合同 |
 | `backend/tests/professor-claim-worker.test.ts` | subscription claim 到 Professor runtime 的绑定、claim-to-run receipt、完成/blocked/unknown 终态和恢复边界 |
 | `backend/tests/professor-harness.test.ts` | Host 注入的 Professor Harness executor 会话命名空间、结构化完成/阻塞/未知回执与控制面无模型调用 |

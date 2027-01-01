@@ -22,7 +22,7 @@ test("project repository inventory lists provider repositories with a durable re
     providerFetch: async (url, init) => {
       expect(init?.method).toBe("GET");
       expect(String(url)).toContain("/user/repos?");
-      expect(String(url)).toContain("q=front");
+      expect(String(url)).not.toContain("q=front");
       return new Response(JSON.stringify([{ id: 7, full_name: "acme/frontend", clone_url: "https://github.com/acme/frontend.git", private: true, default_branch: "trunk" }]), { status: 200 });
     },
   });

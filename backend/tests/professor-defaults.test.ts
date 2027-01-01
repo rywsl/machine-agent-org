@@ -13,7 +13,7 @@ function expectedIds() {
 }
 
 describe("default Professor catalog seed", () => {
-  test("sync seed creates the seven stable platform instances with skills, tools, prompts, and grants", () => {
+  test("sync seed creates the stable platform instances with skills, tools, prompts, and grants", () => {
     const store = new SqliteStore(":memory:", ":memory:");
     const ids = seedDefaultProfessorsSync(store.db, fixedClock);
     expect(ids).toEqual(expectedIds());
@@ -27,8 +27,8 @@ describe("default Professor catalog seed", () => {
       expect(payload.defaultSkillPackRevision).toMatch(/^sha256:/);
       expect(payload.toolPackRevision).toMatch(/^sha256:/);
     }
-    expect(store.db.query("SELECT COUNT(*) AS count FROM professor_prompt_revisions").get<{ count: number }>()?.count).toBe(7);
-    expect(store.db.query("SELECT COUNT(*) AS count FROM professor_grants").get<{ count: number }>()?.count).toBe(7);
+    expect(store.db.query("SELECT COUNT(*) AS count FROM professor_prompt_revisions").get<{ count: number }>()?.count).toBe(defaultProfessorCatalog.length);
+    expect(store.db.query("SELECT COUNT(*) AS count FROM professor_grants").get<{ count: number }>()?.count).toBe(defaultProfessorCatalog.length);
     expect(store.db.query("SELECT COUNT(*) AS count FROM professor_skills").get<{ count: number }>()?.count).toBeGreaterThan(30);
     expect(store.db.query("SELECT COUNT(*) AS count FROM professor_tool_bindings").get<{ count: number }>()?.count).toBeGreaterThan(100);
   });
@@ -36,20 +36,20 @@ describe("default Professor catalog seed", () => {
   test("sync seed is idempotent and preserves user edits", () => {
     const store = new SqliteStore(":memory:", ":memory:");
     seedDefaultProfessorsSync(store.db, fixedClock);
-    const id = "professor.frontend-developer";
+    const id = "professor.frontend_developer";
     const before = store.db.query<{ revision: number }>("SELECT revision FROM professor_agents WHERE id=?").get(id)!.revision;
     store.db.query("UPDATE professor_agents SET revision=?,payload=? WHERE id=?").run(before + 4, JSON.stringify({ id, kind: "developer", name: "User override", effort: "xhigh" }), id);
     const first = seedDefaultProfessorsSync(store.db, fixedClock);
     const second = seedDefaultProfessorsSync(store.db, fixedClock);
     expect(first).toEqual(second);
-    expect(store.db.query("SELECT COUNT(*) AS count FROM professor_agents").get<{ count: number }>()?.count).toBe(7);
+    expect(store.db.query("SELECT COUNT(*) AS count FROM professor_agents").get<{ count: number }>()?.count).toBe(defaultProfessorCatalog.length);
     expect(store.db.query<{ revision: number; payload: string }>("SELECT revision,payload FROM professor_agents WHERE id=?").get(id)).toMatchObject({ revision: before + 4, payload: JSON.stringify({ id, kind: "developer", name: "User override", effort: "xhigh" }) });
   });
 
   test("seed refresh never overwrites edited prompt, skill, tool, or grant records", () => {
     const store = new SqliteStore(":memory:", ":memory:");
     seedDefaultProfessorsSync(store.db, fixedClock);
-    const professorId = "professor.backend-developer";
+    const professorId = "professor.backend_developer";
     const skillId = "mao.skill.backend.api";
     const toolId = "code.edit";
     store.db.query("UPDATE professor_prompt_revisions SET payload=? WHERE id=?").run(JSON.stringify({ id: `prompt:${professorId}:1`, text: "user prompt" }), `prompt:${professorId}:1`);
@@ -87,7 +87,7 @@ describe("default Professor catalog seed", () => {
     expect(first).toEqual(expectedIds());
     expect(second).toEqual(first);
     const agents = await store.db.query<{ id: string; payload: string }>("SELECT id,payload FROM professor_agents ORDER BY id").all();
-    expect(agents).toHaveLength(7);
+    expect(agents).toHaveLength(defaultProfessorCatalog.length);
     expect(agents.every(row => JSON.parse(row.payload).builtin === true && JSON.parse(row.payload).kind !== "custom")).toBe(true);
     expect((await store.db.query<{ count: number }>("SELECT COUNT(*) AS count FROM professor_skill_bindings").get())?.count).toBeGreaterThan(70);
     expect((await store.db.query<{ count: number }>("SELECT COUNT(*) AS count FROM professor_tool_bindings").get())?.count).toBeGreaterThan(100);

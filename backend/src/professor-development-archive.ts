@@ -172,6 +172,12 @@ export async function restoreProfessorDevelopmentArchive(
       const payload = parsePayload(columns.payload);
       columns.payload = JSON.stringify({ ...payload, status: "cancelled", archiveRestore: { originalStatus, restoredAt: now, replayed: false }, error: "ARCHIVE_RUN_NOT_REPLAYED" });
     }
+    if (row.table === "review_rework_tasks" && ["assigned", "in_progress", "submitted"].includes(String(columns.status ?? ""))) {
+      const originalStatus = String(columns.status);
+      columns.status = "blocked";
+      const payload = parsePayload(columns.payload);
+      columns.payload = JSON.stringify({ ...payload, status: "blocked", archiveRestore: { originalStatus, restoredAt: now, replayed: false }, error: "ARCHIVE_REWORK_NOT_REPLAYED" });
+    }
     if (typeof columns.project_id === "string") columns.project_id = projectIds.get(columns.project_id) ?? columns.project_id;
     if (typeof columns.payload === "string") {
       const payload = rewrite(parsePayload(columns.payload), projectIds);
@@ -225,6 +231,12 @@ export function restoreProfessorDevelopmentArchiveSync(
       columns.status = "cancelled";
       const payload = parsePayload(columns.payload);
       columns.payload = JSON.stringify({ ...payload, status: "cancelled", archiveRestore: { originalStatus, restoredAt: input.exportedAt, replayed: false }, error: "ARCHIVE_RUN_NOT_REPLAYED" });
+    }
+    if (row.table === "review_rework_tasks" && ["assigned", "in_progress", "submitted"].includes(String(columns.status ?? ""))) {
+      const originalStatus = String(columns.status);
+      columns.status = "blocked";
+      const payload = parsePayload(columns.payload);
+      columns.payload = JSON.stringify({ ...payload, status: "blocked", archiveRestore: { originalStatus, restoredAt: input.exportedAt, replayed: false }, error: "ARCHIVE_REWORK_NOT_REPLAYED" });
     }
     if (typeof columns.project_id === "string") columns.project_id = projectIds.get(columns.project_id) ?? columns.project_id;
     if (typeof columns.payload === "string") columns.payload = JSON.stringify(rewrite(parsePayload(columns.payload), projectIds));

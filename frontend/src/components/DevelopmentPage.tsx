@@ -155,6 +155,9 @@ export type DevelopmentSubscriptionSummary = { id: string; professorId?: string;
 
 export type DevelopmentPageData = {
   projectId?: string;
+  principalId?: string;
+  principalKind?: string;
+  principalRole?: string;
   projectName: string;
   projectDescription?: string;
   stage?: string;
@@ -223,6 +226,8 @@ export type DevelopmentPageProps = {
   onCommentEdit?: (comment: DevelopmentCommentSummary, body: string) => void | Promise<void>;
   onReviewSubmit?: (body: { reviewCycleId: string; decision: string; recommendationCommentIds?: string[] }) => void | Promise<void>;
   onForemanTakeover?: (blocker: DevelopmentHumanReviewSummary) => void | Promise<void>;
+  onHumanLockDecision?: (lock: DevelopmentHumanLockSummary, decision: "human_approved" | "human_rejected", reason: string) => void | Promise<void>;
+  onHumanLockUnlock?: (lock: DevelopmentHumanLockSummary, reason: string) => void | Promise<void>;
 };
 
 type Section = "overview" | "work-items" | "repositories" | "environments" | "professors" | "groups" | "prompts" | "skills" | "subscriptions" | "actions" | "meetings" | "proofs" | "blockers" | "audit" | "qa-verification" | "research" | "factory" | "release" | "reviews" | "ssh";
@@ -442,6 +447,8 @@ export function DevelopmentPage({
   onCommentEdit,
   onReviewSubmit,
   onForemanTakeover,
+  onHumanLockDecision,
+  onHumanLockUnlock,
 }: DevelopmentPageProps) {
   useLocale();
   const [section, setSection] = useState<Section>("overview");
@@ -599,6 +606,10 @@ export function DevelopmentPage({
           <small>{local("锁定 Principal")} · {lock.createdByPrincipalId || local("未知 Principal")}{lock.createdByPrincipalKind ? ` · ${lock.createdByPrincipalKind}` : ""}{lock.expiresAt ? ` · ${local("到期")} ${lock.expiresAt}` : ""}</small>
           <CardMeta id={lock.lockId || lock.id} revision={lock.revision} digest={lock.digest} receiptId={lock.auditReceiptId}/>
           <small>{local("Professor、Foreman、QA 和专家组只能提供 advisory review，不能替代人类最终批准")}</small>
+          {data.principalKind === "human" && lock.enabled !== false && !readOnly && <div className="development-comment-actions">
+            {onHumanLockDecision && <><button type="button" onClick={() => { const reason = window.prompt(local("输入人类批准原因")); if (reason?.trim()) void onHumanLockDecision(lock, "human_approved", reason.trim()); }}>{local("人类批准")}</button><button type="button" onClick={() => { const reason = window.prompt(local("输入人类拒绝原因")); if (reason?.trim()) void onHumanLockDecision(lock, "human_rejected", reason.trim()); }}>{local("人类拒绝")}</button></>}
+            {onHumanLockUnlock && <button type="button" onClick={() => { const reason = window.prompt(local("输入解除 Human Lock 的原因")); if (reason?.trim()) void onHumanLockUnlock(lock, reason.trim()); }}>{local("解除 Human Lock")}</button>}
+          </div>}
         </article>)}</div> : <EmptyBlock>{local("当前没有 Human Lock")}</EmptyBlock>}
       </section>
       <section className="development-review-panel">

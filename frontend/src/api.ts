@@ -74,6 +74,10 @@ export const submitReviewCycle = (cycleId: string, body: Record<string, unknown>
   api<Record<string, unknown>>(`/api/v1/review/cycles/${encodeURIComponent(cycleId)}/submit`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
 export const takeoverReviewBlocker = (blockerId: string) =>
   api<Record<string, unknown>>(`/api/v1/review/blockers/${encodeURIComponent(blockerId)}/takeover`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({}) });
+export const decideHumanLock = (lockId: string, body: Record<string, unknown>) =>
+  api<Record<string, unknown>>(`/api/v1/human-locks/${encodeURIComponent(lockId)}/decide`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+export const unlockHumanLock = (lockId: string, body: Record<string, unknown> = {}) =>
+  api<Record<string, unknown>>(`/api/v1/human-locks/${encodeURIComponent(lockId)}/unlock`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
 
 export const updateDevelopmentRebindTask = (projectId: string, taskId: string, body: Record<string, unknown>) =>
   api<Record<string, unknown>>(`/api/v1/development/projects/${encodeURIComponent(projectId)}/rebind-tasks/${encodeURIComponent(taskId)}`, {

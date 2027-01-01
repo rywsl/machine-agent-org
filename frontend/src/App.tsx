@@ -42,10 +42,12 @@ import {
   getActiveOperators,
   getDevelopmentProject,
   createReviewComment,
+  decideHumanLock,
   replyReviewComment,
   editReviewComment,
   submitReviewCycle,
   takeoverReviewBlocker,
+  unlockHumanLock,
   updateDevelopmentRebindTask,
   professorAction,
   subscribeProfessorToProject,
@@ -283,6 +285,9 @@ function normalizeDevelopmentPage(payload: Record<string, unknown>, projectId: s
   });
   return {
     projectId,
+    principalId: typeof payload.principal === "object" && payload.principal ? String((payload.principal as any).id ?? "") : undefined,
+    principalKind: typeof payload.principal === "object" && payload.principal ? String((payload.principal as any).kind ?? "") : undefined,
+    principalRole: typeof payload.principal === "object" && payload.principal ? String((payload.principal as any).role ?? "") : undefined,
     projectName: String(payload.projectName ?? payload.project_name ?? project.name ?? project.title ?? projectId),
     projectDescription: typeof (payload.projectDescription ?? payload.project_description ?? project.description) === "string"
       ? String(payload.projectDescription ?? payload.project_description ?? project.description) : undefined,
@@ -5757,6 +5762,14 @@ export function App(): ReactElement {
     await takeoverReviewBlocker(blocker.id);
     await refreshDevelopmentProjection();
   }, [refreshDevelopmentProjection]);
+  const handleHumanLockDecision = useCallback(async (lock: { lockId?: string; id: string }, decision: "human_approved" | "human_rejected", reason: string) => {
+    await decideHumanLock(lock.lockId || lock.id, { decision, reason });
+    await refreshDevelopmentProjection();
+  }, [refreshDevelopmentProjection]);
+  const handleHumanLockUnlock = useCallback(async (lock: { lockId?: string; id: string }, reason: string) => {
+    await unlockHumanLock(lock.lockId || lock.id, { reason });
+    await refreshDevelopmentProjection();
+  }, [refreshDevelopmentProjection]);
 
   const clearScopedSelection = () => {
     setWorkareaGraph(null);
@@ -6248,6 +6261,8 @@ export function App(): ReactElement {
                 onCommentEdit={handleCommentEdit}
                 onReviewSubmit={handleReviewSubmit}
                 onForemanTakeover={handleReviewTakeover}
+                onHumanLockDecision={handleHumanLockDecision}
+                onHumanLockUnlock={handleHumanLockUnlock}
               />
             </>
         )}

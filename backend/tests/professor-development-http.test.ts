@@ -40,6 +40,23 @@ describe("Professor development HTTP adapter", () => {
     const denied = await handleProfessorDevelopmentHttp(new Request("http://localhost/api/v1/projects/other/work-items"), "/api/v1/projects/other/work-items", { role: "professor", scoped: true, projects: new Set(["proj"]) }, store, respond, "/api/v1");
     expect(denied?.status).toBe(403);
   });
+
+  test("project development projection includes unified review timelines and blockers", async () => {
+    const store = repo();
+    await store.save("review_comments", { id: "comment-1", payload: { commentId: "comment-1", projectId: "proj", subjectType: "task", subjectId: "task-1", body: "Fix this", status: "active" }, status: "active", revision: 1 });
+    await store.save("review_cycles", { id: "cycle-1", payload: { reviewCycleId: "cycle-1", projectId: "proj", subjectType: "task", subjectId: "task-1", status: "human_review_required", attempt: 3 }, status: "human_review_required", revision: 1 });
+    await store.save("review_records", { id: "review-1", payload: { reviewId: "review-1", projectId: "proj", reviewCycleId: "cycle-1", subjectType: "task", subjectId: "task-1", decision: "changes_requested" }, status: "changes_requested", revision: 1 });
+    await store.save("review_rework_tasks", { id: "rework-1", payload: { reworkTaskId: "rework-1", projectId: "proj", reviewCycleId: "cycle-1", subjectType: "task", subjectId: "task-1", status: "assigned" }, status: "assigned", revision: 1 });
+    await store.save("human_review_blockers", { id: "blocker-1", payload: { blockerId: "blocker-1", projectId: "proj", reviewCycleId: "cycle-1", subjectType: "task", subjectId: "task-1", state: "pending" }, status: "pending", revision: 1 });
+    const response = await handleProfessorDevelopmentHttp(new Request("http://localhost/api/v1/development/projects/proj"), "/api/v1/development/projects/proj", { role: "foreman" }, store, respond, "/api/v1");
+    expect(response?.status).toBe(200);
+    const body = await parse(response!);
+    expect(body.comments).toHaveLength(1);
+    expect(body.reviewCycles).toHaveLength(1);
+    expect(body.reviews).toHaveLength(1);
+    expect(body.reworkTasks).toHaveLength(1);
+    expect(body.humanReviewBlockers).toHaveLength(1);
+  });
 });
 
 // runtime and production guard coverage

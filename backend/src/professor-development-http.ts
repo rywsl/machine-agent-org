@@ -1246,7 +1246,7 @@ export async function handleProfessorDevelopmentHttp(
   if (developmentProject && method === "GET") {
     const projectId = idOf(developmentProject[1]);
     if (!projectAllowed(principal, projectId)) return respond({ code: "FORBIDDEN_SCOPE" }, 403);
-    const [workItems, repositories, environments, actions, meetings, professors, subscriptions, allSkills, workItemEvents, actionRuns, allStructures, allBindings, toolBindings, qaAcceptances, qaPublications, qaReviewers, qaQuestions, qaReceipts, qaBlockers, rebindTasks, sshServers, sshMachines, sshTransfers, sshCalls, researchTasks, researchReports, researchDelegations, factorySandboxes, factoryUnits, factoryLines, factoryExperiments, factoryCandidates, factoryReceipts, releaseCandidates, releaseApprovals, releasePublications, releaseEmergencyActions] = await Promise.all([
+    const [workItems, repositories, environments, actions, meetings, professors, subscriptions, allSkills, workItemEvents, actionRuns, allStructures, allBindings, toolBindings, qaAcceptances, qaPublications, qaReviewers, qaQuestions, qaReceipts, qaBlockers, rebindTasks, sshServers, sshMachines, sshTransfers, sshCalls, researchTasks, researchReports, researchDelegations, factorySandboxes, factoryUnits, factoryLines, factoryExperiments, factoryCandidates, factoryReceipts, releaseCandidates, releaseApprovals, releasePublications, releaseEmergencyActions, reviewComments, reviewCycles, reviewRecords, reviewReworkTasks, humanReviewBlockers, reviewReceipts] = await Promise.all([
       repository.list("development_work_items", "project_id=?", [projectId]), repository.list("project_repositories", "project_id=?", [projectId]),
       repository.list("project_environments", "project_id=?", [projectId]), repository.list("mao_action_definitions", "project_id=?", [projectId]), repository.list("expert_meetings", "project_id=?", [projectId]),
       repository.list("professor_agents", "project_id=? OR project_id IS NULL", [projectId]),
@@ -1284,6 +1284,12 @@ export async function handleProfessorDevelopmentHttp(
       repository.list("candidate_approvals", "project_id=?", [projectId]).catch(() => []),
       repository.list("production_publications_pipeline", "project_id=?", [projectId]).catch(() => []),
       repository.list("production_emergency_actions", "project_id=?", [projectId]).catch(() => []),
+      repository.list("review_comments", "project_id=?", [projectId]).catch(() => []),
+      repository.list("review_cycles", "project_id=?", [projectId]).catch(() => []),
+      repository.list("review_records", "project_id=?", [projectId]).catch(() => []),
+      repository.list("review_rework_tasks", "project_id=?", [projectId]).catch(() => []),
+      repository.list("human_review_blockers", "project_id=?", [projectId]).catch(() => []),
+      repository.list("review_receipts", "project_id=?", [projectId]).catch(() => []),
     ]);
     const skills = allSkills.filter((skill) => {
       const payload = skill.payload ?? {};
@@ -1333,6 +1339,12 @@ export async function handleProfessorDevelopmentHttp(
       sshMachines: sshMachines.map((row) => ({ ...publicSshProjection(row), status: row.payload.status ?? row.status })),
       sshTransfers: sshTransfers.map((row) => ({ id: row.id, ...row.payload, status: row.payload.status ?? row.status, revision: row.revision, createdAt: row.createdAt, updatedAt: row.updatedAt })),
       sshCalls: sshCalls.map((row) => ({ id: row.id, ...redactProjection(row.payload), status: row.payload.status ?? row.status, revision: row.revision, createdAt: row.createdAt, updatedAt: row.updatedAt })),
+      comments: projectRows(reviewComments),
+      reviewCycles: projectRows(reviewCycles),
+      reviews: projectRows(reviewRecords),
+      reworkTasks: projectRows(reviewReworkTasks),
+      humanReviewBlockers: projectRows(humanReviewBlockers),
+      reviewReceipts: projectRows(reviewReceipts),
       ...(qaVerification ? { qaVerification } : {}) });
   }
   if (developmentRebindTasks || developmentRebindTask) {

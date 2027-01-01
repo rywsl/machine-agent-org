@@ -260,6 +260,18 @@ export function applyReviewOutcome(
   if (review.reviewCycleId !== cycle.reviewCycleId || review.subjectRevision !== cycle.subjectRevision) {
     throw new Error("REVIEW_CYCLE_REVISION_MISMATCH");
   }
+  if (review.recommendationCommentIds.length) {
+    const ids = new Set(review.recommendationCommentIds);
+    const matching = comments.filter(comment => ids.has(comment.commentId));
+    if (matching.length !== ids.size || matching.some(comment =>
+      comment.projectId !== cycle.projectId ||
+      comment.subjectType !== cycle.subjectType ||
+      comment.subjectId !== cycle.subjectId ||
+      comment.subjectRevision !== cycle.subjectRevision ||
+      (comment.reviewCycleId !== undefined && comment.reviewCycleId !== cycle.reviewCycleId))) {
+      throw new Error("REVIEW_RECOMMENDATION_SCOPE_MISMATCH");
+    }
+  }
   const next = applyReviewRecord(cycle, review);
   if (review.validFailure && next.validFailureCount >= 3) {
     return {

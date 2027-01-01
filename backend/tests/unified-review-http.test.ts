@@ -86,6 +86,21 @@ describe("Unified comments and reviews HTTP", () => {
     const response = await handleUnifiedReviewHttp(req("POST", "/review/subjects/task/task-1/comments", { projectId: "project-b", subjectRevision: 1, body: "x" }), "/api/v1/review/subjects/task/task-1/comments", scopedPrincipal, repository, (body, status = 200) => new Response(JSON.stringify(body), { status }), "/api/v1");
     expect(response?.status).toBe(403);
   });
+
+  test("comment listing supports a stable cursor without exposing another project", async () => {
+    const repository = open();
+    const options = { repository, principal, now: (() => { let i = 0; return () => `2027-01-01T00:00:0${i++}.000Z`; })(), uuid: (() => { let i = 0; return () => `cursor-${i++}`; })() };
+    const respond = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
+    for (const body of ["first", "second", "third"]) {
+      await handleUnifiedReviewHttp(req("POST", "/review/subjects/task/cursor-task/comments", { projectId: "project-1", subjectRevision: 1, body }), "/api/v1/review/subjects/task/cursor-task/comments", principal, repository, respond, "/api/v1", options);
+    }
+    const first = await handleUnifiedReviewHttp(req("GET", "/review/subjects/task/cursor-task/comments?projectId=project-1&limit=2"), "/api/v1/review/subjects/task/cursor-task/comments", principal, repository, respond, "/api/v1", options);
+    const firstBody = await first!.json() as { comments: Array<{ body: string }>; nextCursor?: string };
+    expect(firstBody.comments.map(item => item.body)).toEqual(["first", "second"]);
+    expect(firstBody.nextCursor).toBeTruthy();
+    const second = await handleUnifiedReviewHttp(req("GET", `/review/subjects/task/cursor-task/comments?projectId=project-1&limit=2&cursor=${encodeURIComponent(firstBody.nextCursor!)}`), "/api/v1/review/subjects/task/cursor-task/comments", principal, repository, respond, "/api/v1", options);
+    expect((await second!.json() as { comments: Array<{ body: string }> }).comments.map(item => item.body)).toEqual(["third"]);
+  });
 });
 
 test("sync and async review HTTP preserve comment semantics", async () => {

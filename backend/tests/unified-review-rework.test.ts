@@ -61,3 +61,10 @@ test("comment edits preserve revision history and human takeover records princip
   const taken = takeOverHumanReview(blocker, { principalId: "user:1", principalKind: "human" });
   expect(taken.userPrincipalId).toBe("user:1");
 });
+
+test("recommendation comments must belong to the reviewed subject revision", () => {
+  const current = cycle();
+  const foreign = createReviewComment({ subjectType: "task", subjectId: "other-task", projectId: current.projectId, subjectRevision: current.subjectRevision, author: reviewer, body: "Foreign recommendation" });
+  const review = createReviewRecord({ cycle: current, reviewer, reviewerForkDigest: "fork:review", criteriaDigest: "criteria:1", decision: "changes_requested", recommendationCommentIds: [foreign.commentId] });
+  expect(() => applyReviewOutcome(current, review, [], [foreign])).toThrow("REVIEW_RECOMMENDATION_SCOPE_MISMATCH");
+});

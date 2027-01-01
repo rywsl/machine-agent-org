@@ -41,6 +41,15 @@ const allowed = (p: Principal) => ["admin", "foreman", "professor", "user"].incl
 const scoped = (p: Principal, projectId: string) => !p.scoped || p.role === "admin" || Boolean(p.projects?.has("*") || p.projects?.has(projectId));
 const bodyOf = async (r: Request): Promise<Record<string, unknown>> => { const v = await r.json().catch(() => ({})); return v && typeof v === "object" && !Array.isArray(v) ? v as Record<string, unknown> : {}; };
 const digest = (v: unknown) => `sha256:${createHash("sha256").update(JSON.stringify(v)).digest("hex")}`;
+const encodeReviewCursor = (createdAt: string, id: string) => Buffer.from(JSON.stringify({ createdAt, id }), "utf8").toString("base64url");
+const decodeReviewCursor = (value: string | null): { createdAt: string; id: string } | undefined => {
+  if (!value) return undefined;
+  try {
+    const parsed = JSON.parse(Buffer.from(value, "base64url").toString("utf8")) as Record<string, unknown>;
+    if (typeof parsed.createdAt !== "string" || typeof parsed.id !== "string" || !parsed.createdAt || !parsed.id) return undefined;
+    return { createdAt: parsed.createdAt, id: parsed.id };
+  } catch { return undefined; }
+};
 const entity = (id: string, payload: Record<string, unknown>, status: string, at: string): PersistedEntity => ({ id, payload, status, revision: Number(payload.revision ?? 1), createdAt: String(payload.createdAt ?? at), updatedAt: at });
 const saveNamed = async (repo: ProfessorDevelopmentRepository, name: string, value: PersistedEntity) => {
   const fn = (repo as unknown as Record<string, unknown>)[name];
@@ -140,8 +149,23 @@ export async function handleUnifiedReviewHttp(request: Request, pathname: string
         const requestedProject = q.get("projectId");
         if (requestedProject && !scoped(principal, requestedProject)) return fail(respond, "FORBIDDEN_SCOPE", 403);
         const filtered = qRows.filter(row => { const value = row.payload as Record<string, unknown>; const projectId = String(value.projectId ?? ""); if (requestedProject && projectId !== requestedProject) return false; if (!requestedProject && principal.scoped && !scoped(principal, projectId)) return false; if (author && value.authorPrincipalId !== author) return false; if (status && value.status !== status) return false; if (from && String(value.createdAt ?? "") < from) return false; if (to && String(value.createdAt ?? "") > to) return false; return true; });
+        const cursor = decodeReviewCursor(q.get("cursor"));
+        if (q.get("cursor") && !cursor) return fail(respond, "REVIEW_CURSOR_INVALID", 400);
+        const ordered = filtered.sort((left, right) => {
+          const leftPayload = left.payload as Record<string, unknown>; const rightPayload = right.payload as Record<string, unknown>;
+          const byTime = String(leftPayload.createdAt ?? left.createdAt).localeCompare(String(rightPayload.createdAt ?? right.createdAt));
+          return byTime || String(leftPayload.commentId ?? left.id).localeCompare(String(rightPayload.commentId ?? right.id));
+        });
         const offset = Math.max(0, Number(q.get("offset") ?? 0) || 0); const limit = Math.min(200, Math.max(1, Number(q.get("limit") ?? 50) || 50));
-        return json(respond, { comments: filtered.slice(offset, offset + limit).map(row => row.payload), nextOffset: offset + limit < filtered.length ? offset + limit : undefined });
+        const afterCursor = cursor ? ordered.findIndex(row => {
+          const payload = row.payload as Record<string, unknown>; const createdAt = String(payload.createdAt ?? row.createdAt); const id = String(payload.commentId ?? row.id);
+          return createdAt > cursor.createdAt || (createdAt === cursor.createdAt && id > cursor.id);
+        }) : 0;
+        const start = cursor ? (afterCursor < 0 ? ordered.length : afterCursor) : offset;
+        const page = ordered.slice(start, start + limit);
+        const last = page.at(-1); const lastPayload = last?.payload as Record<string, unknown> | undefined;
+        const nextCursor = last && start + page.length < ordered.length ? encodeReviewCursor(String(lastPayload?.createdAt ?? last.createdAt), String(lastPayload?.commentId ?? last.id)) : undefined;
+        return json(respond, { comments: page.map(row => row.payload), nextOffset: cursor ? undefined : (offset + limit < ordered.length ? offset + limit : undefined), nextCursor });
       }
       if (method !== "POST") return fail(respond, "METHOD_NOT_ALLOWED", 405);
       const input = await bodyOf(request);
@@ -279,6 +303,13 @@ export async function handleUnifiedReviewHttp(request: Request, pathname: string
         const review = createReviewRecord({ reviewId: typeof input.reviewId === "string" ? input.reviewId : `review:${uuid()}`, cycle: current, reviewer: p, reviewerForkDigest, criteriaDigest, workItemRevision: input.workItemRevision === undefined ? undefined : Number(input.workItemRevision), previousReviewId: typeof input.previousReviewId === "string" ? input.previousReviewId : undefined, decision, recommendationCommentIds: Array.isArray(input.recommendationCommentIds) ? input.recommendationCommentIds.filter((v): v is string => typeof v === "string") : [], reviewReceiptId: `review-receipt:${uuid()}`, reviewReceiptDigest: digest({ cycleId, decision, subjectRevision: current.subjectRevision, reviewerForkDigest, criteriaDigest, operationalFailureKind: input.operationalFailureKind, advisory, humanLockSnapshotDigest: lockResolution.locked ? lockResolution.snapshotDigest : undefined }), operationalFailure, advisory, advisoryKind: advisory ? p.principalKind : undefined, humanLockSnapshotDigest: lockResolution.locked ? lockResolution.snapshotDigest : undefined, createdAt: now() });
         const recommendation = review.recommendationCommentIds.length ? await rows(repository, "review_comments", `comment_id IN (${review.recommendationCommentIds.map(() => "?").join(",")}) AND project_id=?`, [...review.recommendationCommentIds, current.projectId]) : [];
         if (recommendation.length !== review.recommendationCommentIds.length) return fail(respond, "REVIEW_RECOMMENDATION_NOT_FOUND", 409);
+        if (recommendation.some(item => {
+          const comment = item.payload as Record<string, unknown>;
+          return String(comment.subjectType ?? "") !== current.subjectType ||
+            String(comment.subjectId ?? "") !== current.subjectId ||
+            Number(comment.subjectRevision) !== current.subjectRevision ||
+            (comment.reviewCycleId !== undefined && String(comment.reviewCycleId) !== cycleId);
+        })) return fail(respond, "REVIEW_RECOMMENDATION_SCOPE_MISMATCH", 409);
         const history = (await rows(repository, "review_records", "review_cycle_id=?", [cycleId])).map(item => item.payload as unknown as ReviewRecord);
         const outcome = applyReviewOutcome(current, review, history, recommendation.map(item => item.payload as unknown as ReviewComment), now());
         await saveNamed(repository, "saveReviewRecord", entity(review.reviewId, review as unknown as Record<string, unknown>, review.decision, now()));

@@ -142,6 +142,7 @@ export class SshCore {
 export class SshCoreSession {
   private closed = false;
   private readonly abort = new AbortController();
+  private readonly active = new Set<AbortController>();
 
   constructor(private readonly session: SshSession, private readonly signer: GitSshSigner, private readonly connection: SshCoreConnection,
     private readonly request: SshCoreRequest, private readonly options: SshCoreOptions, private readonly now: () => string) {}
@@ -161,6 +162,7 @@ export class SshCoreSession {
     await this.guard();
     const command = commandFor(operation);
     const controller = new AbortController();
+    this.active.add(controller);
     const forwardAbort = () => controller.abort(signal?.reason);
     signal?.addEventListener("abort", forwardAbort, { once: true });
     try {
@@ -171,7 +173,7 @@ export class SshCoreSession {
     } catch (error) {
       const unknown = error instanceof Error && /closed|disconnect|timeout/i.test(error.message);
       throw new SshCoreError(unknown ? "SSH_UNKNOWN_EFFECT" : "SSH_OPERATION_FAILED", error instanceof Error ? error.message : "SSH operation failed", unknown);
-    } finally { signal?.removeEventListener("abort", forwardAbort); }
+    } finally { this.active.delete(controller); signal?.removeEventListener("abort", forwardAbort); }
   }
 
   async upload(path: string, bytes: Uint8Array, signal?: AbortSignal): Promise<SshCoreResult<{ bytes: number; digest: string }>> {
@@ -179,15 +181,19 @@ export class SshCoreSession {
     if (!validPath(path)) throw new SshCoreError("SSH_PATH_INVALID", "SSH upload path is invalid");
     const temp = `${path}.mao-upload-${this.request.requestId.replace(/[^A-Za-z0-9_.-]/g, "_")}`;
     const command = `cat > ${quote(temp)} && mv -f ${quote(temp)} ${quote(path)}`;
+    const controller = new AbortController();
+    this.active.add(controller);
+    const forwardAbort = () => controller.abort(signal?.reason);
+    signal?.addEventListener("abort", forwardAbort, { once: true });
     try {
-      const result: SshExecDuplexResult = await this.session.execDuplex(command, { stdin: bytes, signal, timeoutMs: this.connection.timeoutMs, maxOutputBytes: this.connection.maxOutputBytes ?? 64 * 1024 });
+      const result: SshExecDuplexResult = await this.session.execDuplex(command, { stdin: bytes, signal: controller.signal, timeoutMs: this.connection.timeoutMs, maxOutputBytes: this.connection.maxOutputBytes ?? 64 * 1024 });
       if (result.exitStatus !== 0) throw new SshCoreError("SSH_UPLOAD_FAILED", "SSH upload failed");
       const value = { bytes: bytes.byteLength, digest: digest(bytes) };
       return { value, receipt: this.receipt("upload", "completed", bytes) };
     } catch (error) {
       if (error instanceof SshCoreError) throw error;
       throw new SshCoreError("SSH_UNKNOWN_EFFECT", error instanceof Error ? error.message : "SSH upload effect is unknown", true);
-    }
+    } finally { this.active.delete(controller); signal?.removeEventListener("abort", forwardAbort); }
   }
 
   async download(path: string, signal?: AbortSignal): Promise<SshCoreResult<Uint8Array>> {
@@ -198,6 +204,7 @@ export class SshCoreSession {
 
   async cancel(): Promise<void> {
     this.abort.abort();
+    for (const controller of this.active) controller.abort();
     await this.close();
   }
 

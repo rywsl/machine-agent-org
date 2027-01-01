@@ -43,3 +43,33 @@ test("a disabled Professor binding prevents default subagents even for complex w
   expect(policy.subagentsEnabled).toBe(false);
   expect(policy.effort).toBe("ultra");
 });
+
+test("all board work-item transformations default to complex execution", () => {
+  for (const workItemType of ["epic", "feature", "user_story", "task", "sub_task"]) {
+    const policy = resolveProfessorExecutionPolicy({
+      workItemType,
+      configuredEffort: "low",
+      professorSubagentsEnabled: true,
+      harnessOptions: ["medium", "high", "max", "ultra"],
+    });
+    expect(policy).toMatchObject({
+      intent: "complex_work",
+      effort: "ultra",
+      subagentsEnabled: true,
+      effortSelection: "highest_available",
+    });
+  }
+});
+
+test("Professor can keep a simple task direct even when its binding permits subagents", () => {
+  const policy = resolveProfessorExecutionPolicy({
+    task: "answer one factual question",
+    professorSubagentsEnabled: true,
+    harnessOptions: ["low", "medium", "high", "max", "ultra"],
+  });
+  expect(policy).toMatchObject({
+    intent: "simple_work",
+    subagentsEnabled: false,
+    effortSelection: "configured",
+  });
+});

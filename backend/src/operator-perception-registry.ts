@@ -126,6 +126,14 @@ export class OperatorPerceptionRegistry {
       .run(id, projectId ?? null, runId, step, 1, "succeeded", registryReceiptDigest(step === "capture" ? "capture" : "binding", payload), JSON.stringify(payload), at, at);
     return id;
   }
+  private async commandMeta(input: { projectId?: string; actorId: string; action: string; target: string; receiptId: string; payload: Record<string, unknown>; eventType: string }) {
+    const at = this.now();
+    const digest = registryReceiptDigest("binding", { action: input.action, target: input.target, payload: input.payload });
+    await this.db.query(insertIgnore(this.db.dialect ?? "sqlite", "professor_audit_events", ["id", "project_id", "actor_id", "action", "target", "before_revision", "after_revision", "receipt_id", "digest", "payload", "created_at"], ["id"]))
+      .run(`${input.receiptId}:audit`, input.projectId ?? null, input.actorId, input.action, input.target, null, 1, input.receiptId, digest, JSON.stringify(input.payload), at);
+    await this.db.query(insertIgnore(this.db.dialect ?? "sqlite", "professor_development_outbox", ["id", "project_id", "event_type", "aggregate_id", "status", "payload", "created_at", "updated_at"], ["id"]))
+      .run(`${input.receiptId}:outbox`, input.projectId ?? null, input.eventType, input.target, "pending", JSON.stringify({ ...input.payload, receiptId: input.receiptId, digest }), at, at);
+  }
   async getStructure(id: string) { return this.get("operator_perception_structures", id); }
   async getBinding(id: string) { return this.get("operator_script_bindings", id); }
   async listStructures(machineId: string, projectId?: string) {
@@ -175,6 +183,7 @@ export class OperatorPerceptionRegistry {
     await this.db.query(insertIgnore(this.db.dialect ?? "sqlite", "operator_perception_structures", ["id", "project_id", "machine_id", "source_generation", "schema_version", "structure_revision_id", "structure_digest", "labels", "capture_receipt", "payload", "created_at", "updated_at"], ["id"]))
       .run(value.id, captured.projectId ?? null, value.machineId, value.sourceGeneration, value.schemaVersion, value.id, value.structureDigest, JSON.stringify(value.labels), receiptId, JSON.stringify(payload), at, at);
     await this.receipt(receiptId, captured.projectId, `operator-perception:${value.machineId}:${operationId}`, "capture", payload);
+    await this.commandMeta({ projectId: captured.projectId, actorId: input.principal.professorId ?? input.principal.role ?? "host", action: "operator_perception.capture", target: value.id, receiptId, payload, eventType: "perception.structure.captured" });
     return { structure: projectPerceptionStructure({ id: value.id, projectId: captured.projectId, payload, createdAt: at, updatedAt: at, revision: 1 }), receiptId, duplicate: false };
   }
   async bind(input: { scriptVersionId: string; entry: string; structureRevisionId: string; requiredLabels: readonly string[]; verifiedBy: string; projectId?: string; operationId?: string }) {
@@ -196,6 +205,7 @@ export class OperatorPerceptionRegistry {
     await this.db.query(insertIgnore(this.db.dialect ?? "sqlite", "operator_script_bindings", ["id", "project_id", "script_version_id", "entry", "structure_revision_id", "compatibility_digest", "verified_by", "verified_at", "payload", "created_at", "updated_at"], ["id"]))
       .run(binding.id, binding.projectId ?? null, binding.scriptVersionId, binding.entry, binding.structureRevisionId, binding.compatibilityDigest, binding.verifiedBy, binding.verifiedAt, JSON.stringify(payload), at, at);
     await this.receipt(receiptId, binding.projectId, `operator-perception:${binding.scriptVersionId}:${binding.id}`, "bind", payload);
+    await this.commandMeta({ projectId: binding.projectId, actorId: binding.verifiedBy, action: "operator_perception.bind", target: binding.id, receiptId, payload, eventType: "perception.binding.created" });
     const row = await this.get("operator_script_bindings", binding.id);
     return { binding: projectScriptBinding(row ?? { id: binding.id, projectId: binding.projectId, payload, revision: 1, createdAt: at, updatedAt: at }), receiptId, duplicate: Boolean(prior || priorReceipt) };
   }

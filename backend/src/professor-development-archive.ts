@@ -20,7 +20,7 @@ const tables = [
   "professor_skills", "professor_skill_versions", "professor_skill_trash", "professor_skill_reviews", "professor_skill_dependencies", "professor_skill_bindings", "development_work_items", "development_work_item_events", "professor_subscriptions",
   "development_work_item_claims", "project_repositories", "project_repository_auth", "project_environments", "mao_action_definitions", "mao_action_runs", "mao_action_events", "expert_meetings", "expert_meeting_forks", "expert_meeting_messages", "expert_meeting_decision_receipts",
   "operator_skill_versions", "operator_skill_heads", "operator_skill_attempts", "operator_skill_publications", "operator_skill_promotion_proofs",
-  "professor_audit_events", "professor_run_claims", "development_subscription_deliveries", "git_provider_sessions", "mao_action_receipts",
+  "professor_audit_events", "professor_development_outbox", "professor_run_claims", "development_subscription_deliveries", "git_provider_sessions", "mao_action_receipts",
   "operator_perception_structures", "operator_script_bindings", "human_action_blockers", "professor_archive_rebind_tasks",
 ] as const;
 const secretKey = /(secret|token|password|private[_-]?key|authorization|cookie|credential|vault)/i;

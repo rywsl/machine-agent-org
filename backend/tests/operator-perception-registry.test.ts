@@ -28,6 +28,8 @@ test("canonical perception HTTP capture and binding routes use host facts and re
     const receipt = await call(`/api/v1/development/receipts/${encodeURIComponent(bindingBody.receiptId)}`);
     expect(receipt?.status).toBe(200);
     expect(JSON.stringify(await json(receipt!))).not.toContain("secret");
+    expect((await store.professorDevelopment.list("professor_audit_events", "project_id=?", ["project-1"])).length).toBe(2);
+    expect((await store.professorDevelopment.list("professor_development_outbox", "project_id=?", ["project-1"])).length).toBe(2);
   } finally { store.close(); }
 });
 

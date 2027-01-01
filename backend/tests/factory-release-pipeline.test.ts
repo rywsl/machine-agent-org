@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { approveProductionCandidate, assertCandidateEvidence, assertEmergencyAction, createProductionCandidate, transitionPublication, verifyProductionCandidate, type PublicationAttempt } from "../src/factory-release-pipeline";
+import { approveProductionCandidate, assertCandidateEvidence, assertEmergencyAction, createProductionCandidate, FactoryReleasePipeline, transitionPublication, verifyProductionCandidate, type PublicationAttempt } from "../src/factory-release-pipeline";
 
 const digest = (char: string) => `sha256:${char.repeat(64)}`;
 const candidateInput = () => ({ id: "candidate-1", projectId: "project-1", sourceEnvironment: "test" as const, sourceEnvironmentRevision: "test-rev", repositoryRevision: { app: "commit-1" }, configurationDigest: digest("a"), permissionScopeDigest: digest("b"), productionUnitDigest: digest("c"), productionLineDigest: digest("d"), acceptanceCriteriaDigest: digest("e"), experimentReceiptIds: ["experiment-1"], testReceiptIds: ["test-1"], qaVerificationReceiptId: "qa-1", qaVerificationDigest: digest("f"), createdBy: "factory", createdAt: "2027-01-01T00:00:00.000Z" });
@@ -30,4 +30,13 @@ test("emergency actions are fenced and limited to predefined operations", () => 
   expect(() => assertEmergencyAction({ action: "stop_line", actorRole: "factory_systems", reason: "safety", targetGeneration: 2, leaseToken: "lease" })).not.toThrow();
   expect(() => assertEmergencyAction({ action: "stop_line", actorRole: "professor" as never, reason: "safety", targetGeneration: 2, leaseToken: "lease" })).toThrow();
   expect(() => assertEmergencyAction({ action: "arbitrary" as never, actorRole: "foreman", reason: "safety", targetGeneration: 2, leaseToken: "lease" })).toThrow();
+});
+
+test("Foreman approval command can atomically continue into automatic publication", async () => {
+  const rows = new Map<string, any>();
+  const repository = { get: async (_table: string, id: string) => rows.get(id), saveProductionCandidate: async (row: any) => rows.set(row.id, row), saveCandidateApproval: async (row: any) => rows.set(row.id, row), saveProductionPublication: async (row: any) => rows.set(row.id, row), saveEmergencyAction: async (row: any) => rows.set(row.id, row) } as any;
+  const pipeline = new FactoryReleasePipeline(repository, { publish: async () => ({ receiptId: "publish-1", receiptDigest: digest("9") }), rollback: async () => ({ receiptId: "rollback-1", receiptDigest: digest("8") }) }, () => "2027-01-01T00:02:00.000Z", () => "uuid-1");
+  const draft = createProductionCandidate(candidateInput()); await pipeline.create(draft); const verified = await pipeline.verify(draft.id, evidence());
+  const result = await pipeline.approveAndPublish(draft.id, { approverId: "foreman", approverRole: "foreman", at: "2027-01-01T00:03:00.000Z" }, evidence(), "request-1", "lease-1");
+  expect(result.candidate.status).toBe("approved"); expect(result.publication.status).toBe("published"); expect(verified.candidateDigest).toBe(result.candidate.candidateDigest);
 });

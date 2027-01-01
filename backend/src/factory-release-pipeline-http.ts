@@ -39,7 +39,13 @@ export async function handleFactoryReleasePipelineHttp(request: Request, pathnam
       const evidence = input.evidence as QaVerificationEvidence;
       if (!evidence || typeof evidence !== "object") return respond({ code: "RELEASE_QA_EVIDENCE_REQUIRED" }, 400);
       if (candidateAction[2] === "verify") return respond({ candidate: await pipeline.verify(candidateId, evidence) });
-      if (candidateAction[2] === "approve") return respond(await pipeline.approve(candidateId, { approverId: actor(principal), approverRole: principal.role ?? "", at: now() }, evidence));
+      if (candidateAction[2] === "approve") {
+        const approval = { approverId: actor(principal), approverRole: principal.role ?? "", at: now() };
+        if (input.autoPublish === false) return respond(await pipeline.approve(candidateId, approval, evidence));
+        if (typeof input.leaseToken !== "string" || !input.leaseToken) return respond({ code: "RELEASE_LEASE_REQUIRED" }, 400);
+        const result = await pipeline.approveAndPublish(candidateId, approval, evidence, String(input.requestId ?? uuid()), input.leaseToken);
+        return respond(result, 202);
+      }
       return respond({ publication: await pipeline.publish(candidateId, String(input.requestId ?? uuid()), String(input.leaseToken ?? "")) }, 202);
     }
     if (reconcile) {

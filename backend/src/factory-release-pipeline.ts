@@ -119,6 +119,12 @@ export class FactoryReleasePipeline {
   async create(candidate: ProductionCandidate) { if (await this.getCandidate(candidate.id)) fail("RELEASE_CANDIDATE_EXISTS", "candidate 已存在"); return this.saveCandidate(candidate); }
   async verify(candidateId: string, evidence: QaVerificationEvidence) { const current = await this.getCandidate(candidateId); if (!current) fail("RELEASE_CANDIDATE_NOT_FOUND", "candidate 不存在"); return this.saveCandidate(verifyProductionCandidate(current, evidence)); }
   async approve(candidateId: string, approval: { approverId: string; approverRole: string; at: string }, evidence: QaVerificationEvidence) { const current = await this.getCandidate(candidateId); if (!current) fail("RELEASE_CANDIDATE_NOT_FOUND", "candidate 不存在"); const result = approveProductionCandidate(current, approval, evidence); await this.saveCandidate(result.candidate); await this.saveApproval(result.approval); return result; }
+  /** The normal release path calls this after a Foreman approval receipt. It keeps approval and publication in one durable command boundary. */
+  async approveAndPublish(candidateId: string, approval: { approverId: string; approverRole: string; at: string }, evidence: QaVerificationEvidence, requestId: string, leaseToken: string) {
+    const approved = await this.approve(candidateId, approval, evidence);
+    const publication = await this.publish(approved.candidate.id, requestId, leaseToken);
+    return { ...approved, publication };
+  }
   async publish(candidateId: string, requestId: string, leaseToken: string): Promise<PublicationAttempt> {
     const candidate = await this.getCandidate(candidateId); if (!candidate) fail("RELEASE_CANDIDATE_NOT_FOUND", "candidate 不存在"); if (candidate.status !== "approved") fail("RELEASE_APPROVAL_REQUIRED", "未审批 candidate 不得发布");
     const id = `publication:${text(requestId, "RELEASE_REQUEST_ID_INVALID")}`; const existing = await this.repository.get("production_publications_pipeline", id);

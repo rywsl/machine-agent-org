@@ -93,7 +93,7 @@ export type DevelopmentPromotionProofSummary = { id: string; skill?: string; dec
 export type DevelopmentBlockerSummary = { id: string; kind: string; status: string; summary: string; owner?: string; updatedAt?: string };
 export type DevelopmentRebindTaskSummary = { id: string; kind: string; status: string; summary: string };
 export type DevelopmentQaQuestionSummary = { id: string; targetKind?: string; targetId?: string; status: string; question: string; blocking?: boolean; answer?: string; answerReceiptId?: string; targetForkDigest?: string };
-export type DevelopmentQaVerificationSummary = { id?: string; status: string; professorId?: string; professorName?: string; taskId?: string; prId?: string; publisherForkId?: string; publisherForkDigest?: string; reviewerForkId?: string; reviewerForkDigest?: string; qaSnapshotDigest?: string; headCommit?: string; diffDigest?: string; testReceiptId?: string; reviewReceiptId?: string; verificationReceiptId?: string; criteriaCoverage?: number | string; report?: string; questions?: DevelopmentQaQuestionSummary[]; blockers?: DevelopmentBlockerSummary[]; updatedAt?: string };
+export type DevelopmentQaVerificationSummary = { id?: string; status: string; professorId?: string; professorName?: string; taskId?: string; prId?: string; publisherForkId?: string; publisherForkDigest?: string; reviewerForkId?: string; reviewerForkDigest?: string; publisherFork?: { forkId?: string; forkDigest?: string }; reviewerFork?: { forkId?: string; forkDigest?: string }; qaSnapshotDigest?: string; qaRunSnapshotDigest?: string; headCommit?: string; diffDigest?: string; testReceiptId?: string; testRunReceiptId?: string; reviewReceiptId?: string; verificationReceiptId?: string; acceptanceCriteriaDigest?: string; criteriaCoverage?: number | string; report?: string; questions?: DevelopmentQaQuestionSummary[]; blockers?: DevelopmentBlockerSummary[]; updatedAt?: string };
 
 export type DevelopmentAuditEvent = {
   id: string;
@@ -428,15 +428,19 @@ export function DevelopmentPage({
     if (!qaVerification) return <EmptyBlock>{local("当前项目还没有 QA/Verification 验收")}</EmptyBlock>;
     const questions = qaVerification.questions ?? [];
     const qaBlockers = qaVerification.blockers ?? [];
+    const publisherForkDigest = qaVerification.publisherForkDigest || qaVerification.publisherFork?.forkDigest;
+    const reviewerForkDigest = qaVerification.reviewerForkDigest || qaVerification.reviewerFork?.forkDigest;
+    const testReceiptId = qaVerification.testReceiptId || qaVerification.testRunReceiptId;
+    const snapshotDigest = qaVerification.qaSnapshotDigest || qaVerification.qaRunSnapshotDigest;
     return <div className="development-qa-verification" data-qa-status={qaVerification.status}>
       <div className="development-qa-summary"><div><strong>{qaVerification.professorName || qaVerification.professorId || local("QA/Verification Professor")}</strong><small>{qaVerification.prId ? `PR ${qaVerification.prId}` : qaVerification.taskId ? `Task ${qaVerification.taskId}` : local("等待任务")}</small></div><StatusBadge status={qaVerification.status}/>{qaVerification.criteriaCoverage !== undefined && <span className="development-qa-coverage">验收标准覆盖率 {qaVerification.criteriaCoverage}%</span>}</div>
       <dl className="development-qa-facts">
-        {qaVerification.publisherForkDigest && <><dt>任务发布 fork</dt><dd>{qaVerification.publisherForkId || "publisher"} · {qaVerification.publisherForkDigest}</dd></>}
-        {qaVerification.reviewerForkDigest && <><dt>审核 fork</dt><dd>{qaVerification.reviewerForkId || "reviewer"} · {qaVerification.reviewerForkDigest}</dd></>}
-        {qaVerification.qaSnapshotDigest && <><dt>QA run snapshot</dt><dd>{qaVerification.qaSnapshotDigest}</dd></>}
+        {publisherForkDigest && <><dt>任务发布 fork</dt><dd>{qaVerification.publisherForkId || qaVerification.publisherFork?.forkId || "publisher"} · {publisherForkDigest}</dd></>}
+        {reviewerForkDigest && <><dt>审核 fork</dt><dd>{qaVerification.reviewerForkId || qaVerification.reviewerFork?.forkId || "reviewer"} · {reviewerForkDigest}</dd></>}
+        {snapshotDigest && <><dt>QA run snapshot</dt><dd>{snapshotDigest}</dd></>}
         {qaVerification.headCommit && <><dt>PR head commit</dt><dd>{qaVerification.headCommit}</dd></>}
         {qaVerification.diffDigest && <><dt>diff digest</dt><dd>{qaVerification.diffDigest}</dd></>}
-        {qaVerification.testReceiptId && <><dt>测试回执</dt><dd>{qaVerification.testReceiptId}</dd></>}
+        {testReceiptId && <><dt>测试回执</dt><dd>{testReceiptId}</dd></>}
         {qaVerification.reviewReceiptId && <><dt>审核回执</dt><dd>{qaVerification.reviewReceiptId}</dd></>}
         {qaVerification.verificationReceiptId && <><dt>验收回执</dt><dd>{qaVerification.verificationReceiptId}</dd></>}
       </dl>

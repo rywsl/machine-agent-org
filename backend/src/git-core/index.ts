@@ -8,3 +8,4 @@ export * from "./ssh/host-key";
 export * from "./ssh/agent";
 export * from "./ssh/transport";
 export * from "./ssh/client";
+export * from "../ssh-machine";

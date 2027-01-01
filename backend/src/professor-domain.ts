@@ -87,6 +87,10 @@ export type ProfessorRunSnapshot = {
   taskId?: string;
   promptDigest: string;
   skillDigests: string[];
+  /** Immutable version IDs used to derive skillDigests for this run. */
+  skillVersionIds?: string[];
+  /** Provenance digests for the pinned skill versions. */
+  skillProvenanceDigests?: string[];
   permissionDigest: string;
   effort: string;
   codeRevisions: Record<string, string>;
@@ -203,12 +207,16 @@ export function createProfessorRunSnapshot(input: Omit<ProfessorRunSnapshot, "sn
   const permissionDigest = nonEmpty(input.permissionDigest, "permission_digest", 128);
   const effort = nonEmpty(input.effort, "effort", 128);
   const skillDigests = stringList(input.skillDigests, "skill_digests");
+  const skillVersionIds = input.skillVersionIds === undefined ? undefined : stringList(input.skillVersionIds, "skill_version_ids");
+  const skillProvenanceDigests = input.skillProvenanceDigests === undefined ? undefined : stringList(input.skillProvenanceDigests, "skill_provenance_digests");
   const codeRevisions = Object.fromEntries(Object.entries(input.codeRevisions).sort(([a], [b]) => a.localeCompare(b)));
   const snapshot = {
     professorId,
     ...(input.taskId ? { taskId: input.taskId } : {}),
     promptDigest,
     skillDigests,
+    ...(skillVersionIds ? { skillVersionIds } : {}),
+    ...(skillProvenanceDigests ? { skillProvenanceDigests } : {}),
     permissionDigest,
     effort,
     codeRevisions,

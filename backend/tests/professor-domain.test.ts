@@ -83,6 +83,8 @@ test("creates immutable run snapshots and detects drift", () => {
     taskId: "task:one",
     promptDigest: "sha256:prompt",
     skillDigests: ["sha256:b", "sha256:a"],
+    skillVersionIds: ["version:b", "version:a"],
+    skillProvenanceDigests: ["prov:b", "prov:a"],
     permissionDigest: "sha256:permission",
     effort: "xhigh",
     codeRevisions: { "repo:b": "rev-b", "repo:a": "rev-a" },
@@ -94,5 +96,7 @@ test("creates immutable run snapshots and detects drift", () => {
   const second = createProfessorRunSnapshot(input);
   expect(snapshotMatches(first, second)).toBe(true);
   expect(first.skillDigests).toEqual(["sha256:a", "sha256:b"]);
+  expect(first.skillVersionIds).toEqual(["version:a", "version:b"]);
+  expect(first.skillProvenanceDigests).toEqual(["prov:a", "prov:b"]);
   expect(snapshotMatches(first, { ...second, effort: "high", snapshotDigest: first.snapshotDigest })).toBe(false);
 });

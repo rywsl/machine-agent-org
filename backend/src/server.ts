@@ -74,6 +74,9 @@ import { isMachineProducerProof } from "./machine-provenance";
 import { configurationTaskRef } from "./machine-lifecycle-contract";
 import { professorProductionWriteForbidden } from "./professor-auth";
 import { handleProfessorDevelopmentHttp } from "./professor-development-http";
+import { handleUnifiedReviewHttp } from "./unified-review-http";
+import { handleHumanLockHttp } from "./human-lock-http";
+import { handleSshMachineHttp } from "./ssh-machine-http";
 import { handleResearchProfessorHttp } from "./research-professor-http";
 import { handleFactorySystemsProfessorHttp } from "./factory-systems-professor-http";
 import { handleFactoryReleasePipelineHttp } from "./factory-release-pipeline-http";
@@ -1591,6 +1594,12 @@ export function createApp(options: BackendAppOptions = {}): BackendApp {
       if (factoryRoute) return factoryRoute;
       const releaseRoute = await handleFactoryReleasePipelineHttp(request, url.pathname, principal, options.releasePipeline, response, "/api/v1", { clock: store.clock, uuid: store.uuid });
       if (releaseRoute) return releaseRoute;
+      const unifiedReviewRoute = await handleUnifiedReviewHttp(request, url.pathname, principal, store.professorDevelopment, response, "/api/v1", { clock: store.clock, uuid: store.uuid });
+      if (unifiedReviewRoute) return unifiedReviewRoute;
+      const humanLockRoute = await handleHumanLockHttp(request, url.pathname, principal, store.professorDevelopment, response, "/api/v1", { clock: store.clock, uuid: store.uuid });
+      if (humanLockRoute) return humanLockRoute;
+      const sshRoute = await handleSshMachineHttp(request, url.pathname, principal, store.professorDevelopment, response, "/api/v1", { clock: store.clock, uuid: store.uuid, service: (options as any).sshMachineService });
+      if (sshRoute) return sshRoute;
       const professorRoute = await handleProfessorDevelopmentHttp(request, url.pathname, principal, store.professorDevelopment, response, "/api/v1", professorRuntime, {
         clock: store.clock,
         uuid: store.uuid,
@@ -5887,5 +5896,3 @@ export function startServer(options: BackendAppOptions & { port?: number; hostna
     throw error;
   }
 }
-
-

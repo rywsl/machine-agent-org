@@ -22,7 +22,7 @@ import { matchesProfessorSubscription, transitionDevelopmentWorkItem, type Devel
 import { assertEnvironmentPromotionOrder, transitionEnvironment, type EnvironmentKind, type ProjectEnvironment } from "./development-environments";
 import { assertActionPermission, transitionActionRun, validateActionDefinition, type ActionRun } from "./mao-actions";
 import { randomUuid, SystemClock, type Clock } from "./legacy/foundation";
-import { addProfessorSkillVersion, assertProfessorSkillCanTrash, createProfessorSkill, createProfessorSkillFromPstackCandidate, hideProfessorSkill, restoreProfessorSkill, transitionProfessorSkillStatus, validateProfessorSkill, type ProfessorSkill } from "./professor-skills";
+import { addProfessorSkillVersion, assertProfessorSkillCanTrash, createProfessorSkill, createProfessorSkillFromPstackCandidate, hideProfessorSkill, restoreProfessorSkill, transitionProfessorSkillStatus, validateProfessorSkill, type ProfessorSkill, type ProfessorSkillReview } from "./professor-skills";
 import { defaultProfessorToolBindings, professorSkillDigests, updateProfessorToolBinding, validateProfessorToolBinding, type ProfessorToolBinding } from "./professor-catalog";
 import { normalizeProfessorAgentPayload, transitionProfessorStatus, validateProfessorAgent, type ProfessorAgent } from "./professor-domain";
 import { importPstack, pstackSkillCandidates, PROFESSOR_PSTACK_ROOT } from "./pstack-importer";
@@ -85,6 +85,22 @@ const readCommandBody = async (request: Request, principal: Principal): Promise<
   return sanitized;
 };
 const idOf = (value: string | undefined) => value ? decodeURIComponent(value) : "";
+const redactProjection = (value: unknown): unknown => {
+  if (Array.isArray(value)) return value.map(redactProjection);
+  if (!value || typeof value !== "object") return value;
+  const result: Record<string, unknown> = {};
+  for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+    const lower = key.toLowerCase();
+    result[key] = lower.includes("secret") || lower.includes("token") || lower.includes("password") || lower.includes("credential") || lower.includes("privatekey") ? "[REDACTED]" : redactProjection(item);
+  }
+  return result;
+};
+const publicSshProjection = (row: PersistedEntity) => {
+  const value = { id: row.id, ...row.payload, revision: row.revision, createdAt: row.createdAt, updatedAt: row.updatedAt } as Record<string, unknown>;
+  delete value.credentialRef;
+  if (value.hostKeyPin && typeof value.hostKeyPin === "object") value.hostKeyPin = { fingerprint: (value.hostKeyPin as Record<string, unknown>).fingerprint };
+  return value;
+};
 const toEntity = (id: string, body: Record<string, unknown>, defaults: Record<string, unknown>, at: string): PersistedEntity => {
   const payload = { ...defaults, ...body };
   return { id, status: typeof payload.status === "string" ? payload.status : "active", revision: 1, payload, createdAt: at, updatedAt: at };
@@ -200,6 +216,8 @@ export async function handleProfessorDevelopmentHttp(
   const skills = new RegExp("^/professor-skills(?:/([^/]+))?$").exec(relative);
   const workItems = new RegExp("^/projects/([^/]+)/work-items(?:/([^/]+))?$").exec(relative);
   const developmentProject = new RegExp("^/development/projects/([^/]+)$").exec(relative);
+  const developmentRebindTasks = new RegExp("^/development/projects/([^/]+)/rebind-tasks(?:/([^/]+))?$").exec(relative);
+  const developmentRebindTask = new RegExp("^/development/rebind-tasks/([^/]+)$").exec(relative);
   const projectResource = new RegExp("^/projects/([^/]+)/(repositories|environments|actions)$").exec(relative);
   const meetings = new RegExp("^/expert-meetings(?:/([^/]+))?$").exec(relative);
   const meetingAction = new RegExp("^/expert-meetings/([^/]+)/(forks|messages|start|deliberate|request-decision|approve|reject|archive)$").exec(relative);
@@ -210,7 +228,7 @@ export async function handleProfessorDevelopmentHttp(
   const professorTools = new RegExp("^/professors/([^/]+)/tools(?:/([^/]+))?$ ".trim()).exec(relative);
   const professorPrompts = new RegExp("^/professors/([^/]+)/prompts(?:/([^/]+))?$").exec(relative);
   const professorOwnedSkills = new RegExp("^/professors/([^/]+)/skills(?:/([^/]+))?$").exec(relative);
-  const skillAction = new RegExp("^/professor-skills/([^/]+)/(trial|activate|hide|trash|restore|versions|usage)$").exec(relative);
+  const skillAction = new RegExp("^/professor-skills/([^/]+)/(trial|activate|review|hide|trash|restore|versions|usage)$").exec(relative);
   const pstackImportRoute = new RegExp("^/professor-skills/import-pstack$").exec(relative);
   const canonicalWorkItems = new RegExp("^/development/projects/([^/]+)/work-items(?:/([^/]+))?$").exec(relative);
   const canonicalWorkItemAction = new RegExp("^/development/work-items/([^/]+)/(claim|status|manual-todo|events)$").exec(relative);
@@ -702,6 +720,19 @@ export async function handleProfessorDevelopmentHttp(
     try {
       const skill = current.payload as unknown as ProfessorSkill;
       validateProfessorSkill(skill);
+      if (action === "review") {
+        if (method !== "POST") return respond({ code: "METHOD_NOT_ALLOWED" }, 405);
+        const version = skill.versions.find(item => item.version === skill.currentVersion);
+        if (!version) return respond({ code: "PROFESSOR_SKILL_CURRENT_VERSION_MISSING" }, 409);
+        const decision = body.decision === "approved" || body.decision === "rejected" ? body.decision : undefined;
+        if (!decision) return respond({ code: "PROFESSOR_SKILL_REVIEW_DECISION_INVALID" }, 400);
+        const reviewerId = principalActorId(principal);
+        if (reviewerId === skill.ownerProfessorId && principal.role === "professor") return respond({ code: "PROFESSOR_SKILL_SELF_REVIEW_FORBIDDEN" }, 403);
+        const receiptId = `skill-review:${skillId}:${version.id}:${uuid()}`;
+        const review: ProfessorSkillReview = { id: `skill-review:${uuid()}`, skillId, versionId: version.id, reviewerId, decision, receiptId, createdAt: now() };
+        await repository.saveProfessorSkillReview(entity(review.id, review as unknown as Record<string, unknown>, { skillId, versionId: version.id, reviewerId, decision, receiptId }));
+        return respond({ review, receiptId }, 201);
+      }
       let next: ProfessorSkill;
       if (action === "hide" || action === "restore") {
         const professorId = String(body.professorId ?? principal.professorId ?? "");
@@ -715,9 +746,16 @@ export async function handleProfessorDevelopmentHttp(
       }
       if (action === "trash") {
         const refs = await repository.list("professor_skill_bindings", "skill_id=? AND status NOT IN ('trash','disabled')", [skillId]);
+        const runRefs = await repository.list("professor_runs", "payload LIKE ?", [`%${skillId}%`]).catch(() => []);
+        const forkRefs = await repository.list("expert_meeting_forks", "payload LIKE ?", [`%${skillId}%`]).catch(() => []);
+        const subscriptionRefs = await repository.list("professor_subscriptions", "payload LIKE ?", [`%${skillId}%`]).catch(() => []);
+        refs.push(...runRefs.map(row => ({ ...row, status: "active", id: `run:${row.id}` })), ...forkRefs.map(row => ({ ...row, status: "active", id: `fork:${row.id}` })), ...subscriptionRefs.map(row => ({ ...row, status: "active", id: `subscription:${row.id}` })));
         assertProfessorSkillCanTrash(skill, principal.professorId ?? "", refs.map(reference => ({ kind: "binding", id: reference.id, active: reference.status !== "disabled" })));
       }
-      next = transitionProfessorSkillStatus(skill, action === "trial" ? "trial" : action === "activate" ? "active" : "trash", principal.professorId);
+      const reviews = action === "activate"
+        ? (await repository.list("professor_skill_reviews", "skill_id=?", [skillId])).map(row => row.payload as unknown as ProfessorSkillReview)
+        : [];
+      next = transitionProfessorSkillStatus(skill, action === "trial" ? "trial" : action === "activate" ? "active" : "trash", principal.professorId, reviews);
       current.payload = next as unknown as Record<string, unknown>; current.status = next.status; current.revision = Number(current.revision ?? 0) + 1; current.updatedAt = now(); await repository.saveProfessorSkill(current);
       if (action === "trash") await repository.saveProfessorSkillTrash(entity(`${skillId}:${current.revision}`, { skillId, actorId: principalActorId(principal), reason: body.reason ?? "trashed", restoreStatus: "draft" }));
       return respond(current);
@@ -1136,7 +1174,7 @@ export async function handleProfessorDevelopmentHttp(
   if (developmentProject && method === "GET") {
     const projectId = idOf(developmentProject[1]);
     if (!projectAllowed(principal, projectId)) return respond({ code: "FORBIDDEN_SCOPE" }, 403);
-    const [workItems, repositories, environments, actions, meetings, professors, subscriptions, allSkills, workItemEvents, actionRuns, allStructures, allBindings, toolBindings, qaAcceptances, qaPublications, qaReviewers, qaQuestions, qaReceipts, qaBlockers, researchTasks, researchReports, researchDelegations, factorySandboxes, factoryUnits, factoryLines, factoryExperiments, factoryCandidates, factoryReceipts, releaseCandidates, releaseApprovals, releasePublications, releaseEmergencyActions] = await Promise.all([
+    const [workItems, repositories, environments, actions, meetings, professors, subscriptions, allSkills, workItemEvents, actionRuns, allStructures, allBindings, toolBindings, qaAcceptances, qaPublications, qaReviewers, qaQuestions, qaReceipts, qaBlockers, rebindTasks, sshServers, sshMachines, sshTransfers, sshCalls, researchTasks, researchReports, researchDelegations, factorySandboxes, factoryUnits, factoryLines, factoryExperiments, factoryCandidates, factoryReceipts, releaseCandidates, releaseApprovals, releasePublications, releaseEmergencyActions] = await Promise.all([
       repository.list("development_work_items", "project_id=?", [projectId]), repository.list("project_repositories", "project_id=?", [projectId]),
       repository.list("project_environments", "project_id=?", [projectId]), repository.list("mao_action_definitions", "project_id=?", [projectId]), repository.list("expert_meetings", "project_id=?", [projectId]),
       repository.list("professor_agents", "project_id=? OR project_id IS NULL", [projectId]),
@@ -1156,6 +1194,11 @@ export async function handleProfessorDevelopmentHttp(
       repository.list("qa_questions", "project_id=?", [projectId]).catch(() => []),
       repository.list("qa_verification_receipts", "project_id=?", [projectId]).catch(() => []),
       repository.list("human_action_blockers", "project_id=?", [projectId]).catch(() => []),
+      repository.list("professor_archive_rebind_tasks", "project_id=?", [projectId]).catch(() => []),
+      repository.list("ssh_servers", "project_id=?", [projectId]).catch(() => []),
+      repository.list("ssh_machines", "project_id=?", [projectId]).catch(() => []),
+      repository.list("ssh_transfers", "project_id=?", [projectId]).catch(() => []),
+      repository.list("ssh_call_receipts", "project_id=?", [projectId]).catch(() => []),
       repository.list("research_tasks", "project_id=?", [projectId]).catch(() => []),
       repository.list("research_reports", "task_id IN (SELECT id FROM research_tasks WHERE project_id=?)", [projectId]).catch(() => []),
       repository.list("research_delegations", "task_id IN (SELECT id FROM research_tasks WHERE project_id=?)", [projectId]).catch(() => []),
@@ -1213,7 +1256,46 @@ export async function handleProfessorDevelopmentHttp(
       researchTasks: projectRows(researchTasks), researchReports: projectRows(researchReports), researchDelegations: projectRows(researchDelegations),
       factorySandboxes: projectRows(factorySandboxes), factoryUnits: projectRows(factoryUnits), factoryLines: projectRows(factoryLines), factoryExperiments: projectRows(factoryExperiments), factoryCandidates: projectRows(factoryCandidates), factoryReceipts: projectRows(factoryReceipts),
       releaseCandidates: projectRows(releaseCandidates), releaseApprovals: projectRows(releaseApprovals), releasePublications: projectRows(releasePublications), releaseEmergencyActions: projectRows(releaseEmergencyActions),
+      rebindTasks: projectRows(rebindTasks).map((task) => ({ ...task, status: task.state ?? task.status ?? "pending", summary: task.summary ?? task.archivePath ?? task.id, kind: task.resourceKind ?? task.kind ?? "credential" })),
+      sshServers: sshServers.map((row) => ({ ...publicSshProjection(row), status: row.payload.status ?? row.status })),
+      sshMachines: sshMachines.map((row) => ({ ...publicSshProjection(row), status: row.payload.status ?? row.status })),
+      sshTransfers: sshTransfers.map((row) => ({ id: row.id, ...row.payload, status: row.payload.status ?? row.status, revision: row.revision, createdAt: row.createdAt, updatedAt: row.updatedAt })),
+      sshCalls: sshCalls.map((row) => ({ id: row.id, ...redactProjection(row.payload), status: row.payload.status ?? row.status, revision: row.revision, createdAt: row.createdAt, updatedAt: row.updatedAt })),
       ...(qaVerification ? { qaVerification } : {}) });
+  }
+  if (developmentRebindTasks || developmentRebindTask) {
+    const projectId = developmentRebindTasks ? idOf(developmentRebindTasks[1]) : undefined;
+    const taskId = developmentRebindTasks ? idOf(developmentRebindTasks[2]) : idOf(developmentRebindTask?.[1]);
+    const current = taskId ? await repository.get("professor_archive_rebind_tasks", taskId) : undefined;
+    if (taskId && !current) return respond({ code: "PROFESSOR_REBIND_TASK_NOT_FOUND" }, 404);
+    const currentProjectId = current ? String(current.payload.projectId ?? current.payload.project_id ?? "") : projectId;
+    if (projectId && currentProjectId && currentProjectId !== projectId) return respond({ code: "FORBIDDEN_SCOPE" }, 403);
+    if (!projectAllowed(principal, currentProjectId || projectId)) return respond({ code: "FORBIDDEN_SCOPE" }, 403);
+    if (method === "GET") {
+      const rows = taskId ? [current!] : await repository.list("professor_archive_rebind_tasks", "project_id=?", [projectId]);
+      return respond(rows.map((row) => ({ id: row.id, ...row.payload, status: row.payload.state ?? row.status ?? "pending", kind: row.payload.resourceKind ?? row.payload.kind ?? "credential", summary: row.payload.summary ?? row.payload.archivePath ?? row.id, revision: row.revision, createdAt: row.createdAt, updatedAt: row.updatedAt })));
+    }
+    if (!["admin", "foreman", "user"].includes(String(principal.role))) return forbidden();
+    if (method !== "POST" || !current) return respond({ code: method === "POST" ? "PROFESSOR_REBIND_TASK_REQUIRED" : "METHOD_NOT_ALLOWED" }, method === "POST" ? 400 : 405);
+    const body = await readCommandBody(request, principal);
+    const expected = Number(body.expectedRevision ?? body.revision ?? NaN);
+    if (!Number.isSafeInteger(expected)) return respond({ code: "PROFESSOR_REBIND_TASK_REVISION_REQUIRED" }, 409);
+    if (expected !== Number(current.revision ?? 1)) return respond({ code: "PROFESSOR_REBIND_TASK_REVISION_CONFLICT" }, 409);
+    if (Object.keys(body).some((key) => ["value", "secret", "token", "password"].includes(key))) return respond({ code: "PROFESSOR_REBIND_SECRET_VALUE_FORBIDDEN" }, 400);
+    const previous = String(current.payload.state ?? current.status ?? "pending");
+    const requested = body.state === undefined && body.vaultRef !== undefined ? "completed" : String(body.state ?? previous);
+    const transitions: Record<string, string[]> = { pending: ["pending", "in_progress", "completed", "failed", "cancelled"], in_progress: ["in_progress", "completed", "failed", "cancelled"], failed: ["failed", "pending"], cancelled: ["cancelled"], completed: ["completed"] };
+    if (!transitions[previous]?.includes(requested)) return respond({ code: "PROFESSOR_REBIND_TASK_TRANSITION_INVALID" }, 409);
+    if (requested === "completed") {
+      const vaultRef = typeof body.vaultRef === "string" ? body.vaultRef.trim() : "";
+      if (!/^vault:\/\/[A-Za-z0-9._:/-]+$/.test(vaultRef)) return respond({ code: "PROFESSOR_REBIND_VAULT_REF_REQUIRED" }, 400);
+      current.payload = { ...current.payload, state: requested, credentialRef: vaultRef, reboundBy: principalActorId(principal), reboundAt: now(), status: requested };
+    } else current.payload = { ...current.payload, state: requested, status: requested, updatedBy: principalActorId(principal), updatedAt: now() };
+    current.status = requested; current.revision = Number(current.revision ?? 1) + 1; current.updatedAt = now();
+    const save = (repository as unknown as { saveArchiveRebindTask?: (value: PersistedEntity) => Promise<unknown> }).saveArchiveRebindTask;
+    if (typeof save === "function") await save.call(repository, current); else await repository.save("professor_archive_rebind_tasks", current);
+    await auditProfessorChange("professor.archive_rebind.update", current.id, principal, expected, current.revision, { projectId: currentProjectId, state: requested });
+    return respond({ id: current.id, ...current.payload, status: requested, kind: current.payload.resourceKind ?? current.payload.kind ?? "credential", summary: current.payload.summary ?? current.payload.archivePath ?? current.id, revision: current.revision, createdAt: current.createdAt, updatedAt: current.updatedAt });
   }
   if (subscriptions) {
     const projectId = idOf(subscriptions[1]); if (!projectAllowed(principal, projectId)) return respond({ code: "FORBIDDEN_SCOPE" }, 403);
@@ -1315,7 +1397,26 @@ export async function handleProfessorDevelopmentHttp(
     if (method !== "POST" || !canWrite(principal)) return method === "POST" ? forbidden() : respond({ code: "METHOD_NOT_ALLOWED" }, 405);
     const body = await readCommandBody(request, principal);
     if (typeof body.permissionDigest !== "string" || !body.permissionDigest || typeof body.effort !== "string" || !body.effort) return respond({ code: "PROFESSOR_RUN_INPUT_INVALID" }, 400);
-    const input = { ...body, professorId, promptLayers: Array.isArray(body.promptLayers) ? body.promptLayers : [] } as unknown as ProfessorRunInput;
+    const bindings = await repository.list("professor_skill_bindings", "professor_id=?", [professorId]);
+    const skills = await repository.list("professor_skills");
+    const activeBindings = bindings.filter(row => row.payload.enabled !== false && row.payload.hiddenByProfessor !== true);
+    let skillDigests: string[] = [];
+    const skillVersionIds: string[] = [];
+    const skillProvenanceDigests: string[] = [];
+    try {
+      skillDigests = professorSkillDigests(skills.map(row => row.payload as never), activeBindings.map(row => row.payload as never));
+      for (const binding of activeBindings) {
+        const skill = skills.find(row => row.id === String(binding.payload.skillId ?? binding.payload.skill_id ?? ""));
+        const version = Array.isArray(skill?.payload.versions) ? (skill!.payload.versions as Array<Record<string, unknown>>).find(item => String(item.version) === String(binding.payload.pinnedVersion ?? binding.payload.pinned_version ?? "")) : undefined;
+        if (typeof version?.id === "string") {
+          skillVersionIds.push(version.id);
+          if (version.provenance && typeof version.provenance === "object") skillProvenanceDigests.push(digestValue(version.provenance));
+        }
+      }
+    } catch {
+      return respond({ code: "PROFESSOR_SKILL_SNAPSHOT_INVALID" }, 409);
+    }
+    const input = { ...body, professorId, skillDigests, skillVersionIds, skillProvenanceDigests, promptLayers: Array.isArray(body.promptLayers) ? body.promptLayers : [] } as unknown as ProfessorRunInput;
     try {
       const run = await runtime.start(input);
       if (options.runtimeWorker && run.id) void options.runtimeWorker.dispatch(run.id).catch(() => undefined);

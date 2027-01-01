@@ -247,6 +247,9 @@ function normalizeDevelopmentPage(payload: Record<string, unknown>, projectId: s
   const promotionProofs = list("promotionProofs", "operator_skill_promotion_proofs").map((item: any) => ({ ...item, skill: item.skill ?? item.skillId, decision: String(item.decision ?? item.status ?? "pending"), revision: item.revision ?? item.boundaryRevision, receiptId: item.receiptId ?? item.decisionReceiptId }));
   const blockers = list("blockers", "human_action_blockers").map((item: any) => ({ ...item, kind: String(item.kind ?? item.type ?? "resource_required"), summary: String(item.summary ?? item.message ?? item.id), status: item.status ?? "pending" }));
   const rebindTasks = list("rebindTasks", "credential_rebind_tasks").map((item: any) => ({ ...item, kind: String(item.kind ?? item.provider ?? "credential"), summary: String(item.summary ?? item.message ?? item.id), status: item.status ?? "pending" }));
+  const sshMachines = list("sshMachines", "ssh_machines").map((item: any) => ({ ...item, id: String(item.id ?? item.machineId ?? item.machine_id), machineId: item.machineId ?? item.machine_id ?? item.id, serverId: item.serverId ?? item.server_id, host: item.host, port: item.port, user: item.user, hostKeyFingerprint: item.hostKeyFingerprint ?? item.host_key_fingerprint, connectionStatus: item.connectionStatus ?? item.connection_status, skillPackRevision: item.skillPackRevision ?? item.skill_pack_revision, status: String(item.status ?? item.connectionStatus ?? item.connection_status ?? "offline") }));
+  const sshTransfers = list("sshTransfers", "ssh_transfers").map((item: any) => ({ ...item, id: String(item.id ?? item.transferId ?? item.transfer_id), transferId: item.transferId ?? item.transfer_id ?? item.id, machineId: item.machineId ?? item.machine_id, serverId: item.serverId ?? item.server_id, sourceRevision: item.sourceRevision ?? item.source_revision, archiveDigest: item.archiveDigest ?? item.archive_digest, remotePath: item.remotePath ?? item.remote_path, requestId: item.requestId ?? item.request_id, hostKeyFingerprint: item.hostKeyFingerprint ?? item.host_key_fingerprint, reconcileReceiptId: item.reconcileReceiptId ?? item.reconcile_receipt_id, receiptId: item.receiptId ?? item.receipt_id, status: String(item.status ?? "queued") }));
+  const sshCalls = list("sshCalls", "ssh_call_receipts").map((item: any) => ({ ...item, id: String(item.id ?? item.callId ?? item.call_id), machineId: item.machineId ?? item.machine_id, operation: item.operation, skillId: item.skillId ?? item.skill_id, requestId: item.requestId ?? item.request_id, receiptId: item.receiptId ?? item.receipt_id, status: String(item.status ?? "unknown") }));
   const auditRows = list("audit", "audit_events").length
     ? list("audit", "audit_events")
     : [...list("workItemEvents", "work_item_events"), ...list("actionEvents", "action_events"), ...actionRows];
@@ -287,6 +290,9 @@ function normalizeDevelopmentPage(payload: Record<string, unknown>, projectId: s
     promotionProofs: promotionProofs as DevelopmentPageData["promotionProofs"],
     blockers: blockers as DevelopmentPageData["blockers"],
     rebindTasks: rebindTasks as DevelopmentPageData["rebindTasks"],
+    sshMachines: sshMachines as DevelopmentPageData["sshMachines"],
+    sshTransfers: sshTransfers as DevelopmentPageData["sshTransfers"],
+    sshCalls: sshCalls as DevelopmentPageData["sshCalls"],
     audit: audit as DevelopmentPageData["audit"],
     qaVerification: qaVerification as DevelopmentPageData["qaVerification"],
     researchTasks: list("researchTasks", "research_tasks") as DevelopmentPageData["researchTasks"],

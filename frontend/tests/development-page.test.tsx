@@ -153,3 +153,28 @@ test("development page exposes unified comments, review history, rework and huma
   }} />);
   for (const text of ["评论与评审", "请补充回滚证据", "评审历史", "需要修改", "返工任务", "rework-1", "人工接管", "三次有效评审失败后交给 Foreman", "需要人工接管", "sha256:fork", "receipt-review"]) expect(html).toContain(text);
 });
+
+test("unified review composer can target reviewable subjects and shows lifecycle states", () => {
+  const html = renderToStaticMarkup(<DevelopmentPage data={{
+    projectName: "Subject project",
+    workItems: [{ id: "task-1", type: "task", title: "Task subject", status: "revised", revision: 2 }],
+    meetings: [{ id: "meeting-1", topic: "Architecture review", status: "submitted", proposer: "professor", participants: 2 }],
+    researchReports: [{ id: "research-1", name: "Browser study", kind: "research_report", status: "accepted" }],
+    reviewCycles: [{ id: "cycle-1", subjectType: "work_item", subjectId: "task-1", status: "in_review", subjectRevision: 2 }],
+  }} onCommentCreate={() => undefined} onReviewSubmit={() => undefined} />);
+  expect(html).toContain("评审对象");
+  expect(html).toContain("Task · Task subject");
+  expect(html).toContain("专家会议 · Architecture review");
+  expect(html).toContain("Research · Browser study");
+  expect(html).toContain("评审中");
+});
+
+test("development page exposes SSH Machines, project transfers and machine calls", () => {
+  const html = renderToStaticMarkup(<DevelopmentPage data={{
+    projectName: "SSH project",
+    sshMachines: [{ id: "machine.ssh.01", machineId: "machine.ssh.01", serverId: "server-01", host: "host.example", port: 22, user: "mao", hostKeyFingerprint: "SHA256:host", skillPackRevision: "skills:v2", status: "ready" }],
+    sshTransfers: [{ id: "transfer-1", transferId: "transfer-1", machineId: "machine.ssh.01", archiveDigest: "sha256:archive", remotePath: "/srv/staging/project", status: "needs_reconcile", reconcileReceiptId: "reconcile-1" }],
+    sshCalls: [{ id: "call-1", machineId: "machine.ssh.01", operation: "check_ssh_config", skillId: "linux.security.audit", status: "succeeded", receiptId: "call-receipt-1" }],
+  }} />);
+  for (const text of ["SSH Machine", "host.example:22", "SHA256:host", "Project uploads", "sha256:archive", "等待对账", "check_ssh_config", "call-receipt-1"]) expect(html).toContain(text);
+});

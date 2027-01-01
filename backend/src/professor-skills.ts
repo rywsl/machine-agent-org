@@ -64,6 +64,16 @@ export type ProfessorSkillBinding = {
   updatedBy?: string;
 };
 
+export type ProfessorSkillReview = {
+  id: string;
+  skillId: string;
+  versionId: string;
+  reviewerId: string;
+  decision: "approved" | "rejected";
+  receiptId?: string;
+  createdAt?: string;
+};
+
 const scopeSet = new Set<string>(professorSkillScopes);
 const statusSet = new Set<string>(professorSkillStatuses);
 const sourceSet = new Set<string>(professorSkillSources);
@@ -154,10 +164,16 @@ export function addProfessorSkillVersion(skill: ProfessorSkill, input: { version
   return validateProfessorSkill({ ...skill, currentVersion: version.version, updatedAt: input.createdAt, versions: [...skill.versions, version] });
 }
 
-export function transitionProfessorSkillStatus(skill: ProfessorSkill, next: ProfessorSkillStatus, actorProfessorId?: string): ProfessorSkill {
+export function transitionProfessorSkillStatus(skill: ProfessorSkill, next: ProfessorSkillStatus, actorProfessorId?: string, reviews: readonly ProfessorSkillReview[] = []): ProfessorSkill {
   validateProfessorSkill(skill);
   if (!statusSet.has(next)) throw new Error("PROFESSOR_SKILL_STATUS_INVALID");
   if (skill.status === next) return skill;
+  if (next === "active" && skill.status === "trial") {
+    const current = skill.versions.find(version => version.version === skill.currentVersion);
+    const latest = current && reviews.filter(review => review.skillId === skill.id && review.versionId === current.id)
+      .sort((left, right) => `${left.createdAt ?? ""}:${left.id}`.localeCompare(`${right.createdAt ?? ""}:${right.id}`)).at(-1);
+    if (!latest || latest.decision !== "approved" || typeof latest.receiptId !== "string" || !latest.receiptId.trim()) throw new Error("PROFESSOR_SKILL_REVIEW_REQUIRED");
+  }
   if (next === "trash") {
     if (skill.scope !== "personal") throw new Error("PROFESSOR_SKILL_DELETE_FORBIDDEN");
     if (skill.ownerProfessorId && actorProfessorId !== skill.ownerProfessorId) throw new Error("PROFESSOR_SKILL_OWNER_REQUIRED");

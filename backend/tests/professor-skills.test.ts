@@ -17,6 +17,17 @@ test("Professor skill versions are immutable and digest-bound", () => {
   expect(() => addProfessorSkillVersion(updated, { version: "2", content: "duplicate", createdBy: "prof-1", createdAt: "2027-01-03T00:00:00Z" })).toThrow("PROFESSOR_SKILL_VERSION_EXISTS");
 });
 
+test("trial skills cannot activate without an approved receipt for the current version", () => {
+  const trial = { ...base(), status: "trial" as const };
+  expect(() => transitionProfessorSkillStatus(trial, "active", "prof-1")).toThrow("PROFESSOR_SKILL_REVIEW_REQUIRED");
+  const version = trial.versions[0]!;
+  expect(transitionProfessorSkillStatus(trial, "active", "prof-1", [{ id: "review-1", skillId: trial.id, versionId: version.id, reviewerId: "reviewer", decision: "approved", receiptId: "receipt-1" }]).status).toBe("active");
+  expect(() => transitionProfessorSkillStatus(trial, "active", "prof-1", [
+    { id: "review-1", skillId: trial.id, versionId: version.id, reviewerId: "reviewer", decision: "approved", receiptId: "receipt-1", createdAt: "2027-01-01T00:00:00Z" },
+    { id: "review-2", skillId: trial.id, versionId: version.id, reviewerId: "reviewer", decision: "rejected", receiptId: "receipt-2", createdAt: "2027-01-02T00:00:00Z" },
+  ])).toThrow("PROFESSOR_SKILL_REVIEW_REQUIRED");
+});
+
 test("Professor can hide and restore only its own binding", () => {
   const skill = base();
   const binding = bindProfessorSkill(skill, { professorId: "prof-1", enabled: true, hiddenByProfessor: false, pinnedVersion: "1", updatedAt: "2027-01-01T00:00:00Z" });

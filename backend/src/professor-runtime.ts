@@ -11,6 +11,8 @@ export type ProfessorRunInput = {
   projectId?: string;
   promptLayers: PromptLayer[];
   skillDigests?: string[];
+  skillVersionIds?: string[];
+  skillProvenanceDigests?: string[];
   permissionDigest: string;
   effort: string;
   codeRevisions?: Record<string, string>;
@@ -30,6 +32,16 @@ export type ProfessorTurnContext = {
 export type ProfessorTurnResult = { output: unknown; artifacts?: string[]; usage?: Record<string, unknown> };
 export type ProfessorExecutor = (context: ProfessorTurnContext) => Promise<ProfessorTurnResult>;
 export type ProfessorExecutorResolver = (run: ProfessorRun, context: ProfessorTurnContext) => ProfessorExecutor | Promise<ProfessorExecutor>;
+
+/**
+ * Default host boundary used when an application has no Professor Harness
+ * configured. It deliberately fails the run with a durable terminal receipt
+ * instead of leaving the run queued forever or attempting a control-plane
+ * model call. Deployments with an executor or resolver replace this boundary.
+ */
+export const unavailableProfessorExecutor: ProfessorExecutor = async () => {
+  throw new Error("PROFESSOR_EXECUTOR_UNAVAILABLE");
+};
 
 export type ProfessorRun = {
   id?: string;
@@ -91,6 +103,8 @@ export class ProfessorRuntime {
       ...(input.taskId ? { taskId: input.taskId } : {}),
       promptDigest: resolved.digest,
       skillDigests: input.skillDigests ?? [],
+      ...(input.skillVersionIds ? { skillVersionIds: input.skillVersionIds } : {}),
+      ...(input.skillProvenanceDigests ? { skillProvenanceDigests: input.skillProvenanceDigests } : {}),
       permissionDigest: input.permissionDigest,
       effort: input.effort,
       codeRevisions: input.codeRevisions ?? {},
@@ -309,14 +323,4 @@ export class ProfessorRuntimeWorker {
 }
 
 export function professorRunSnapshotStable(before: ProfessorRunSnapshot, after: ProfessorRunSnapshot): boolean { return snapshotMatches(before, after); }
-
-/**
- * Default host boundary used when an application has no Professor Harness
- * configured. It deliberately fails the run with a durable terminal receipt
- * instead of leaving the run queued forever or attempting a control-plane
- * model call. Deployments with an executor or resolver replace this boundary.
- */
-export const unavailableProfessorExecutor: ProfessorExecutor = async () => {
-  throw new Error("PROFESSOR_EXECUTOR_UNAVAILABLE");
-};
 

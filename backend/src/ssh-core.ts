@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import type { GitRemote, GitSshSigner, SshHostKeyPolicy } from "./git-credentials";
 import { TcpSshSessionFactory, type SshExecDuplexResult, type SshSession, type SshSessionFactory } from "./git-core/ssh/client";
 import { sshErrorCodes, SshTransportError } from "./git-core/ssh/errors";
+import { SystemClock } from "./legacy/foundation";
 
 export type SshCoreHostKeyPin = {
   host: string;
@@ -120,7 +121,8 @@ export class SshCore {
 
   constructor(private readonly options: SshCoreOptions) {
     this.factory = options.factory ?? new TcpSshSessionFactory();
-    this.now = options.now ?? (() => new Date().toISOString());
+    const clock = new SystemClock();
+    this.now = options.now ?? (() => clock.now().toISOString());
   }
 
   async connect(connection: SshCoreConnection, request: SshCoreRequest, signal?: AbortSignal): Promise<SshCoreSession> {

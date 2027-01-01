@@ -73,6 +73,9 @@ import { isMachineProducerProof } from "./machine-provenance";
 import { configurationTaskRef } from "./machine-lifecycle-contract";
 import { professorProductionWriteForbidden } from "./professor-auth";
 import { handleProfessorDevelopmentHttp } from "./professor-development-http";
+import { handleUnifiedReviewHttp } from "./unified-review-http";
+import { handleHumanLockHttp } from "./human-lock-http";
+import { handleSshMachineHttp } from "./ssh-machine-http";
 import { handleResearchProfessorHttp } from "./research-professor-http";
 import { handleFactorySystemsProfessorHttp } from "./factory-systems-professor-http";
 import { handleFactoryReleasePipelineHttp } from "./factory-release-pipeline-http";
@@ -1169,7 +1172,13 @@ export function createAsyncApp(options: AsyncBusinessAppOptions = {}): AsyncBusi
           if (factoryRoute) return factoryRoute;
           const releaseRoute = await handleFactoryReleasePipelineHttp(request, url.pathname, principal, options.releasePipeline, response, "/api/async", { clock: business.clock, uuid: business.uuid });
           if (releaseRoute) return releaseRoute;
-          const professorRoute = await handleProfessorDevelopmentHttp(request, url.pathname, principal, business.professorDevelopment, response, "/api/async", await professorRuntimePromise, {
+          const unifiedReviewRoute = await handleUnifiedReviewHttp(request, url.pathname, principal, business.professorDevelopment, response, "/api/async", { clock: business.clock, uuid: business.uuid });
+      if (unifiedReviewRoute) return unifiedReviewRoute;
+      const humanLockRoute = await handleHumanLockHttp(request, url.pathname, principal, business.professorDevelopment, response, "/api/async", { clock: business.clock, uuid: business.uuid });
+      if (humanLockRoute) return humanLockRoute;
+      const sshRoute = await handleSshMachineHttp(request, url.pathname, principal, business.professorDevelopment, response, "/api/async", { clock: business.clock, uuid: business.uuid, service: (options as any).sshMachineService });
+      if (sshRoute) return sshRoute;
+      const professorRoute = await handleProfessorDevelopmentHttp(request, url.pathname, principal, business.professorDevelopment, response, "/api/async", await professorRuntimePromise, {
             clock: business.clock,
             uuid: business.uuid,
             runtimeWorker: await professorRuntimeWorkerPromise,

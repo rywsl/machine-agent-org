@@ -117,6 +117,9 @@ export type DevelopmentReviewCycleSummary = { id: string; subjectType: string; s
 export type DevelopmentReviewSummary = { id: string; reviewCycleId: string; subjectType: string; subjectId: string; subjectRevision?: number | string; reviewerPrincipalId?: string; reviewerKind?: string; reviewerForkDigest?: string; criteriaDigest?: string; workItemRevision?: number | string; previousReviewId?: string; attempt?: number | string; decision: string; recommendationCommentIds?: string[]; reviewReceiptId?: string; createdAt?: string; updatedAt?: string };
 export type DevelopmentReworkTaskSummary = { id: string; reviewId?: string; reviewCycleId?: string; subjectType?: string; subjectId?: string; subjectRevision?: number | string; publisherPrincipalId?: string; publisherForkDigest?: string; runSnapshotDigest?: string; recommendationCommentId?: string; status: string; updatedAt?: string };
 export type DevelopmentHumanReviewSummary = { id: string; reviewCycleId?: string; subjectType?: string; subjectId?: string; status: string; summary?: string; attempt?: number | string; owner?: string; updatedAt?: string; receiptId?: string };
+export type DevelopmentSshMachineSummary = { id: string; machineId?: string; serverId?: string; host?: string; port?: number | string; user?: string; hostKeyFingerprint?: string; connectionStatus?: string; status: string; skillPackRevision?: string; capabilityProfile?: string | Record<string, unknown>; revision?: number | string; digest?: string; receiptId?: string; updatedAt?: string };
+export type DevelopmentSshTransferSummary = { id: string; transferId?: string; machineId?: string; serverId?: string; sourceRevision?: number | string; archiveDigest?: string; remotePath?: string; requestId?: string; hostKeyFingerprint?: string; connectionGeneration?: number | string; leaseToken?: string; status: string; error?: string; reconcileReceiptId?: string; revision?: number | string; digest?: string; receiptId?: string; updatedAt?: string };
+export type DevelopmentSshCallSummary = { id: string; machineId?: string; operation?: string; skillId?: string; status: string; result?: string; error?: string; receiptId?: string; requestId?: string; updatedAt?: string };
 
 export type DevelopmentAuditEvent = {
   id: string;
@@ -168,6 +171,9 @@ export type DevelopmentPageData = {
   reviews?: DevelopmentReviewSummary[];
   reworkTasks?: DevelopmentReworkTaskSummary[];
   humanReviewBlockers?: DevelopmentHumanReviewSummary[];
+  sshMachines?: DevelopmentSshMachineSummary[];
+  sshTransfers?: DevelopmentSshTransferSummary[];
+  sshCalls?: DevelopmentSshCallSummary[];
 };
 
 export type DevelopmentPageProps = {
@@ -197,7 +203,7 @@ export type DevelopmentPageProps = {
   onForemanTakeover?: (blocker: DevelopmentHumanReviewSummary) => void | Promise<void>;
 };
 
-type Section = "overview" | "work-items" | "repositories" | "environments" | "professors" | "groups" | "prompts" | "skills" | "subscriptions" | "actions" | "meetings" | "proofs" | "blockers" | "audit" | "qa-verification" | "research" | "factory" | "release" | "reviews";
+type Section = "overview" | "work-items" | "repositories" | "environments" | "professors" | "groups" | "prompts" | "skills" | "subscriptions" | "actions" | "meetings" | "proofs" | "blockers" | "audit" | "qa-verification" | "research" | "factory" | "release" | "reviews" | "ssh";
 
 const workItemTypeLabel: Record<DevelopmentWorkItemSummary["type"], string> = {
   epic: "Epic",
@@ -224,6 +230,12 @@ const statusLabels: Record<string, string> = {
   expired: "已过期",
   "external-pending": "等待外部提供方",
   failed: "失败",
+  host_key_changed: "Host key 已变化",
+  credential_unavailable: "凭据不可用",
+  timeout: "SSH 超时",
+  disconnected: "SSH 已断开",
+  uploading: "上传中",
+  verified: "已校验",
   in_progress: "进行中",
   needs_reconcile: "等待对账",
   offline: "离线",
@@ -231,6 +243,10 @@ const statusLabels: Record<string, string> = {
   queued: "排队中",
   ready: "就绪",
   rejected: "已拒绝",
+  submitted: "已提交",
+  in_review: "评审中",
+  rework_assigned: "已分派返工",
+  revised: "已修订",
   resource_required: "需要人工资源",
   running: "运行中",
   succeeded: "成功",
@@ -388,6 +404,9 @@ export function DevelopmentPage({
   const reviews = data.reviews ?? [];
   const reworkReviewTasks = data.reworkTasks ?? [];
   const humanReviewBlockers = data.humanReviewBlockers ?? [];
+  const sshMachines = data.sshMachines ?? [];
+  const sshTransfers = data.sshTransfers ?? [];
+  const sshCalls = data.sshCalls ?? [];
   const sectionCounts = useMemo(() => ({
     "work-items": workItems.length,
     repositories: repositories.length,
@@ -407,7 +426,8 @@ export function DevelopmentPage({
     factory: factorySandboxes.length + factoryUnits.length + factoryLines.length + factoryExperiments.length + factoryCandidates.length,
     release: releaseCandidates.length + releaseApprovals.length + releasePublications.length + releaseEmergencyActions.length,
     reviews: comments.length + reviewCycles.length + reviews.length + reworkReviewTasks.length + humanReviewBlockers.length,
-  }), [actions.length, audit.length, blockers.length, comments.length, environments.length, factoryCandidates.length, factoryExperiments.length, factoryLines.length, factorySandboxes.length, factoryUnits.length, groups.length, humanReviewBlockers.length, meetings.length, professors.length, promotionProofs.length, prompts.length, rebindTasks.length, releaseApprovals.length, releaseCandidates.length, releaseEmergencyActions.length, releasePublications.length, repositories.length, researchDelegations.length, researchReports.length, researchTasks.length, reviewCycles.length, reviews.length, reworkReviewTasks.length, skills.length, subscriptions.length, workItems.length]);
+    ssh: sshMachines.length + sshTransfers.length + sshCalls.length,
+  }), [actions.length, audit.length, blockers.length, comments.length, environments.length, factoryCandidates.length, factoryExperiments.length, factoryLines.length, factorySandboxes.length, factoryUnits.length, groups.length, humanReviewBlockers.length, meetings.length, professors.length, promotionProofs.length, prompts.length, rebindTasks.length, releaseApprovals.length, releaseCandidates.length, releaseEmergencyActions.length, releasePublications.length, repositories.length, researchDelegations.length, researchReports.length, researchTasks.length, reviewCycles.length, reviews.length, reworkReviewTasks.length, skills.length, sshCalls.length, sshMachines.length, sshTransfers.length, subscriptions.length, workItems.length]);
   const sectionLabel: Record<Section, string> = {
     overview: "概览",
     "work-items": "工作项",
@@ -428,8 +448,9 @@ export function DevelopmentPage({
     factory: "Factory Systems",
     release: "自动发布",
     reviews: "评论与评审",
+    ssh: "SSH Machine",
   };
-  const tabs: Section[] = ["overview", "work-items", "repositories", "environments", "professors", "groups", "prompts", "skills", "subscriptions", "actions", "meetings", "proofs", "blockers", "audit", "qa-verification", "research", "factory", "release", "reviews"];
+  const tabs: Section[] = ["overview", "work-items", "repositories", "environments", "professors", "groups", "prompts", "skills", "subscriptions", "actions", "meetings", "proofs", "blockers", "audit", "qa-verification", "research", "factory", "release", "reviews", "ssh"];
   const selectSection = (next: Section) => {
     setSection(next);
     setMobileDetailOpen(next !== "overview");
@@ -438,7 +459,25 @@ export function DevelopmentPage({
   const empty = local("暂无记录");
   const [commentDraft, setCommentDraft] = useState("");
   const [commentMode, setCommentMode] = useState<{ kind: "create" | "reply" | "edit"; comment?: DevelopmentCommentSummary }>({ kind: "create" });
-  const defaultCommentSubject = workItems[0] ? { subjectType: "work_item", subjectId: workItems[0].id, subjectRevision: workItems[0].revision } : reviews[0] ? { subjectType: reviews[0].subjectType, subjectId: reviews[0].subjectId, subjectRevision: reviews[0].subjectRevision } : undefined;
+  const reviewSubjectOptions = useMemo(() => {
+    const options: Array<{ key: string; subjectType: string; subjectId: string; label: string; subjectRevision?: number | string }> = [];
+    const add = (subjectType: string, subjectId: string | undefined, label: string, subjectRevision?: number | string) => {
+      if (!subjectId) return;
+      const key = `${subjectType}:${subjectId}`;
+      if (!options.some(option => option.key === key)) options.push({ key, subjectType, subjectId, label, subjectRevision });
+    };
+    workItems.forEach(item => add("work_item", item.id, `${workItemTypeLabel[item.type]} · ${item.title}`, item.revision));
+    meetings.forEach(item => add("expert_meeting", item.id, `专家会议 · ${item.topic}`, item.revision));
+    researchReports.forEach(item => add("research_report", item.id, `Research · ${item.name || item.id}`, item.revision));
+    factoryCandidates.forEach(item => add("factory_candidate", item.id, `Factory candidate · ${item.name || item.id}`, item.revision));
+    releaseCandidates.forEach(item => add("release_candidate", item.id, `Release candidate · ${item.name || item.id}`, item.revision));
+    skills.forEach(item => add("skill", item.id, `Skill · ${item.name}`));
+    comments.forEach(item => add(item.subjectType, item.subjectId, `${item.subjectType} · ${item.subjectId}`, item.subjectRevision));
+    reviews.forEach(item => add(item.subjectType, item.subjectId, `${item.subjectType} · ${item.subjectId}`, item.subjectRevision));
+    return options;
+  }, [comments, factoryCandidates, meetings, releaseCandidates, researchReports, reviews, skills, workItems]);
+  const [selectedReviewSubjectKey, setSelectedReviewSubjectKey] = useState<string>();
+  const defaultCommentSubject = reviewSubjectOptions.find(option => option.key === selectedReviewSubjectKey) || reviewSubjectOptions[0];
   const renderReviews = () => {
     const sortedComments = [...comments].sort((left, right) => String(right.createdAt ?? right.updatedAt ?? "").localeCompare(String(left.createdAt ?? left.updatedAt ?? "")));
     const sortedReviews = [...reviews].sort((left, right) => String(right.createdAt ?? right.updatedAt ?? "").localeCompare(String(left.createdAt ?? left.updatedAt ?? "")));
@@ -453,14 +492,20 @@ export function DevelopmentPage({
           {!readOnly && <div className="development-comment-actions">{onCommentReply && <button type="button" onClick={() => { setCommentMode({ kind: "reply", comment }); setCommentDraft(""); }}>{local("回复")}</button>}{onCommentEdit && <button type="button" onClick={() => { setCommentMode({ kind: "edit", comment }); setCommentDraft(comment.body); }}>{local("编辑 revision")}</button>}</div>}
         </li>)}</ol> : <EmptyBlock>{local("还没有评论")}</EmptyBlock>}
         {!readOnly && <form className="development-comment-form" onSubmit={(event) => { event.preventDefault(); if (!commentDraft.trim()) return; if (commentMode.kind === "edit" && commentMode.comment && onCommentEdit) void onCommentEdit(commentMode.comment, commentDraft.trim()); else if (commentMode.kind === "reply" && commentMode.comment && onCommentReply) void onCommentReply({ subjectType: commentMode.comment.subjectType, subjectId: commentMode.comment.subjectId, parentCommentId: commentMode.comment.id, subjectRevision: commentMode.comment.subjectRevision, reviewCycleId: commentMode.comment.reviewCycleId, body: commentDraft.trim() }); else if (defaultCommentSubject && onCommentCreate) void onCommentCreate({ ...defaultCommentSubject, body: commentDraft.trim() }); setCommentDraft(""); setCommentMode({ kind: "create" }); }}>
-          <label>{commentMode.kind === "reply" ? local("回复评论") : commentMode.kind === "edit" ? local("编辑评论并生成新 revision") : local("添加评论")}</label><textarea value={commentDraft} onChange={event => setCommentDraft(event.target.value)} placeholder={local("写入结构化评论或修改建议")}/>
+          <label>{commentMode.kind === "reply" ? local("回复评论") : commentMode.kind === "edit" ? local("编辑评论并生成新 revision") : local("添加评论")}</label>
+          {commentMode.kind === "create" && reviewSubjectOptions.length > 0 && <label className="development-review-subject">{local("评审对象")}
+            <select value={defaultCommentSubject?.key ?? ""} onChange={event => setSelectedReviewSubjectKey(event.target.value)} aria-label={local("选择评审对象")}>
+              {reviewSubjectOptions.map(option => <option key={option.key} value={option.key}>{option.label}</option>)}
+            </select>
+          </label>}
+          <textarea value={commentDraft} onChange={event => setCommentDraft(event.target.value)} placeholder={local("写入结构化评论或修改建议")}/>
           <div className="development-comment-actions"><button type="submit" disabled={!commentDraft.trim() || (commentMode.kind === "create" ? !defaultCommentSubject || !onCommentCreate : commentMode.kind === "reply" ? !commentMode.comment || !onCommentReply : !commentMode.comment || !onCommentEdit)}>{local("提交")}</button>{commentMode.kind !== "create" && <button type="button" onClick={() => { setCommentMode({ kind: "create" }); setCommentDraft(""); }}>{local("取消")}</button>}</div>
         </form>}
       </section>
       <section className="development-review-panel">
         <SectionHeader title={local("评审历史")} count={reviewCycles.length + reviews.length}/>
         {reviewCycles.length || sortedReviews.length ? <div className="development-review-history">
-          {reviewCycles.map(cycle => <article key={cycle.id} className="development-review-cycle"><div><strong>{cycle.subjectType} · {cycle.subjectId}</strong><StatusBadge status={cycle.status}/></div><small>cycle {cycle.id} · revision {cycle.subjectRevision ?? "?"} · attempt {cycle.attempt ?? 0}</small><CardMeta id={cycle.id} digest={cycle.digest}/></article>)}
+          {reviewCycles.map(cycle => <article key={cycle.id} className="development-review-cycle"><div><strong>{cycle.subjectType} · {cycle.subjectId}</strong><StatusBadge status={cycle.status}/></div><small>cycle {cycle.id} · revision {cycle.subjectRevision ?? "?"} · attempt {cycle.attempt ?? 0}</small><CardMeta id={cycle.id} digest={cycle.digest}/>{!readOnly && onReviewSubmit && (cycle.status === "submitted" || cycle.status === "draft") && <div className="development-review-actions"><button type="button" onClick={() => void onReviewSubmit({ reviewCycleId: cycle.id, decision: "in_review" })}>{local("提交评审")}</button></div>}</article>)}
           {sortedReviews.map(review => <article key={review.id} className="development-review-record"><div><strong>{statusLabel(review.decision)}</strong><StatusBadge status={review.decision}/></div><small>{review.subjectType} · {review.subjectId} · reviewer {review.reviewerPrincipalId || local("未知 Principal")} · attempt {review.attempt ?? 0}</small><small>fork {review.reviewerForkDigest || "—"} · criteria {review.criteriaDigest || "—"}</small><CardMeta id={review.id} revision={review.subjectRevision} receiptId={review.reviewReceiptId}/>{review.recommendationCommentIds?.length ? <small>{local("修改建议评论")} · {review.recommendationCommentIds.join(", ")}</small> : null}{!readOnly && onReviewSubmit && review.reviewCycleId && <div className="development-review-actions"><button type="button" onClick={() => void onReviewSubmit({ reviewCycleId: review.reviewCycleId, decision: "changes_requested", recommendationCommentIds: review.recommendationCommentIds })}>{local("要求修改")}</button><button type="button" onClick={() => void onReviewSubmit({ reviewCycleId: review.reviewCycleId, decision: "accepted" })}>{local("接受")}</button></div>}</article>)}
         </div> : <EmptyBlock>{local("还没有评审记录")}</EmptyBlock>}
       </section>
@@ -549,6 +594,11 @@ export function DevelopmentPage({
   const renderResearch = () => <div className="development-orchestration"><section><SectionHeader title={local("研究任务")} count={researchTasks.length}/>{renderOrchestration(researchTasks, "暂无研究任务")}</section><section><SectionHeader title={local("研究报告")} count={researchReports.length}/>{renderOrchestration(researchReports, "暂无研究报告")}</section><section><SectionHeader title={local("研究委派回执")} count={researchDelegations.length}/>{renderOrchestration(researchDelegations, "暂无研究委派")}</section></div>;
   const renderFactory = () => <div className="development-orchestration"><section><SectionHeader title={local("Development sandbox")} count={factorySandboxes.length}/>{renderOrchestration(factorySandboxes, "暂无 sandbox")}</section><section><SectionHeader title={local("Production Units")} count={factoryUnits.length}/>{renderOrchestration(factoryUnits, "暂无生产单元")}</section><section><SectionHeader title={local("Production Lines")} count={factoryLines.length}/>{renderOrchestration(factoryLines, "暂无生产线")}</section><section><SectionHeader title={local("实验运行")} count={factoryExperiments.length}/>{renderOrchestration(factoryExperiments, "暂无实验")}</section><section><SectionHeader title={local("Factory candidates")} count={factoryCandidates.length}/>{renderOrchestration(factoryCandidates, "暂无 candidate")}</section><section><SectionHeader title={local("Factory receipts")} count={factoryReceipts.length}/>{renderOrchestration(factoryReceipts, "暂无工厂回执")}</section></div>;
   const renderRelease = () => <div className="development-orchestration"><section><SectionHeader title={local("Production candidates")} count={releaseCandidates.length}/>{renderOrchestration(releaseCandidates, "暂无发布 candidate")}</section><section><SectionHeader title={local("Foreman approvals")} count={releaseApprovals.length}/>{renderOrchestration(releaseApprovals, "暂无审批回执")}</section><section><SectionHeader title={local("Automatic publication")} count={releasePublications.length}/>{renderOrchestration(releasePublications, "暂无发布记录")}</section><section><SectionHeader title={local("Emergency actions")} count={releaseEmergencyActions.length}/>{renderOrchestration(releaseEmergencyActions, "暂无紧急动作")}</section></div>;
+  const renderSsh = () => <div className="development-orchestration" data-testid="ssh-machine-section">
+    <section><SectionHeader title={local("SSH Machines")} count={sshMachines.length}/>{sshMachines.length ? <div className="development-action-list">{sshMachines.map(machine => <article className="development-action-row" key={machine.id}><span><strong>{machine.machineId || machine.id}</strong><small>{machine.serverId ? `server ${machine.serverId} · ` : ""}{machine.host ? `${machine.host}${machine.port ? `:${machine.port}` : ""}` : local("地址隐藏")}{machine.user ? ` · ${machine.user}` : ""}</small><small>{machine.hostKeyFingerprint ? `host key ${machine.hostKeyFingerprint}` : local("未显示 host key fingerprint")}{machine.skillPackRevision ? ` · skill pack ${machine.skillPackRevision}` : ""}</small><CardMeta id={machine.id} digest={machine.digest} receiptId={machine.receiptId}/></span><StatusBadge status={machine.connectionStatus || machine.status}/></article>)}</div> : <EmptyBlock>{local("暂无 SSH Machine")}</EmptyBlock>}</section>
+    <section><SectionHeader title={local("Project uploads") } count={sshTransfers.length}/>{sshTransfers.length ? <div className="development-action-list">{sshTransfers.map(transfer => <article className="development-action-row" key={transfer.id}><span><strong>{transfer.transferId || transfer.id}</strong><small>{transfer.machineId || transfer.serverId || local("未绑定 Machine")}{transfer.remotePath ? ` · ${transfer.remotePath}` : ""}</small><small>{transfer.archiveDigest ? `archive ${transfer.archiveDigest}` : ""}{transfer.hostKeyFingerprint ? ` · host key ${transfer.hostKeyFingerprint}` : ""}{transfer.reconcileReceiptId ? ` · reconcile ${transfer.reconcileReceiptId}` : ""}</small><CardMeta id={transfer.id} digest={transfer.digest} receiptId={transfer.receiptId}/></span><StatusBadge status={transfer.status}/></article>)}</div> : <EmptyBlock>{local("暂无项目上传")}</EmptyBlock>}</section>
+    <section><SectionHeader title={local("Recent Machine calls")} count={sshCalls.length}/>{sshCalls.length ? <div className="development-action-list">{sshCalls.map(call => <article className="development-action-row" key={call.id}><span><strong>{call.operation || call.skillId || call.id}</strong><small>{call.machineId || local("SSH Machine")}{call.requestId ? ` · ${call.requestId}` : ""}</small><small>{call.error || call.result || call.receiptId || ""}</small><CardMeta id={call.id} receiptId={call.receiptId}/></span><StatusBadge status={call.status}/></article>)}</div> : <EmptyBlock>{local("暂无 Machine 调用")}</EmptyBlock>}</section>
+  </div>;
   const renderQaVerification = () => {
     if (!qaVerification) return <EmptyBlock>{local("当前项目还没有 QA/Verification 验收")}</EmptyBlock>;
     const questions = qaVerification.questions ?? [];
@@ -592,7 +642,7 @@ export function DevelopmentPage({
     {section === "overview" && <div className="development-overview">
       <div className="development-stat-grid">{[
         ["工作项", workItems.length, "work-items"], ["仓库", repositories.length, "repositories"], ["Professor", professors.length, "professors"], ["Action", actions.length, "actions"],
-        ["Research", researchTasks.length + researchReports.length, "research"], ["Factory", factorySandboxes.length + factoryCandidates.length, "factory"], ["发布", releaseCandidates.length + releasePublications.length, "release"],
+        ["Research", researchTasks.length + researchReports.length, "research"], ["Factory", factorySandboxes.length + factoryCandidates.length, "factory"], ["发布", releaseCandidates.length + releasePublications.length, "release"], ["SSH Machine", sshMachines.length + sshTransfers.length, "ssh"],
       ].map(([label, count, target]) => <button type="button" key={String(target)} className="development-stat-card" onClick={() => selectSection(target as Section)}><small>{label}</small><strong>{count}</strong><span>{local("查看详情")}</span></button>)}</div>
       <div className="development-overview-grid">
         <section className="development-panel"><SectionHeader title={local("工作项") } count={workItems.length} onView={() => selectSection("work-items")}/>{renderWorkItems(5)}</section>
@@ -611,6 +661,7 @@ export function DevelopmentPage({
         <section className="development-panel"><SectionHeader title={local("Research Professor") } count={researchTasks.length + researchReports.length} onView={() => selectSection("research")}/>{renderResearch()}</section>
         <section className="development-panel"><SectionHeader title={local("Factory Systems") } count={factorySandboxes.length + factoryCandidates.length} onView={() => selectSection("factory")}/>{renderFactory()}</section>
         <section className="development-panel"><SectionHeader title={local("自动发布") } count={releaseCandidates.length + releasePublications.length} onView={() => selectSection("release")}/>{renderRelease()}</section>
+        <section className="development-panel"><SectionHeader title={local("SSH Machine") } count={sectionCounts.ssh} onView={() => selectSection("ssh")}/>{renderSsh()}</section>
         <section className="development-panel"><SectionHeader title={local("评论与评审") } count={sectionCounts.reviews} onView={() => selectSection("reviews")}/>{renderReviews()}</section>
       </div>
       <section className="development-panel"><SectionHeader title={local("最近审计") } count={audit.length} onView={() => selectSection("audit")}/>{renderAudit(5)}</section>
@@ -633,9 +684,8 @@ export function DevelopmentPage({
     {section === "research" && <section className="development-panel development-single-panel"><SectionHeader title={local("Research Professor") } count={sectionCounts.research}/>{renderResearch()}</section>}
     {section === "factory" && <section className="development-panel development-single-panel"><SectionHeader title={local("Factory Systems") } count={sectionCounts.factory}/>{renderFactory()}</section>}
     {section === "release" && <section className="development-panel development-single-panel"><SectionHeader title={local("自动发布") } count={sectionCounts.release}/>{renderRelease()}</section>}
-    {section === "reviews" && <section className="development-panel development-single-panel"><SectionHeader title={local("评论与评审") } count={sectionCounts.reviews}/>{renderReviews()}</section>}
-    {!workItems.length && !repositories.length && !environments.length && !professors.length && !groups.length && !prompts.length && !skills.length && !subscriptions.length && !actions.length && !meetings.length && !promotionProofs.length && !blockers.length && !rebindTasks.length && !audit.length && !researchTasks.length && !factorySandboxes.length && !releaseCandidates.length && !comments.length && !reviewCycles.length && !reviews.length && !reworkReviewTasks.length && !humanReviewBlockers.length && <div className="development-first-run" role="status"><strong>{local("项目开发视图已准备就绪")}</strong><span>{empty} · {local("连接项目数据后，这里会显示工作项、仓库、环境和 Agent 活动")}</span></div>}
+    {section === "ssh" && <section className="development-panel development-single-panel"><SectionHeader title={local("SSH Machine") } count={sectionCounts.ssh}/>{renderSsh()}</section>}`r`n    {section === "reviews" && <section className="development-panel development-single-panel"><SectionHeader title={local("评论与评审") } count={sectionCounts.reviews}/>{renderReviews()}</section>}
+    {!workItems.length && !repositories.length && !environments.length && !professors.length && !groups.length && !prompts.length && !skills.length && !subscriptions.length && !actions.length && !meetings.length && !promotionProofs.length && !blockers.length && !rebindTasks.length && !audit.length && !researchTasks.length && !factorySandboxes.length && !releaseCandidates.length && !comments.length && !reviewCycles.length && !reviews.length && !reworkReviewTasks.length && !humanReviewBlockers.length && !sshMachines.length && !sshTransfers.length && !sshCalls.length && <div className="development-first-run" role="status"><strong>{local("项目开发视图已准备就绪")}</strong><span>{empty} · {local("连接项目数据后，这里会显示工作项、仓库、环境和 Agent 活动")}</span></div>}
   </section>;
 }
-
 

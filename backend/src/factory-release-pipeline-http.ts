@@ -1,5 +1,6 @@
 import { createProductionCandidate, type FactoryReleasePipeline, type QaVerificationEvidence } from "./factory-release-pipeline";
 import { randomUuid, SystemClock, type Clock } from "./legacy/foundation";
+import { assertHumanLockAllowsDecision } from "./human-lock";
 
 type Principal = { role?: string; principalId?: string; professorId?: string; scoped?: boolean; projects?: ReadonlySet<string> };
 type Respond = (body: unknown, status?: number) => Response;
@@ -59,6 +60,15 @@ export async function handleFactoryReleasePipelineHttp(request: Request, pathnam
         return respond({ candidate: await pipeline.verify(candidateId, evidence) });
       }
       if (!governanceWriteAllowed(principal)) return respond({ code: "RELEASE_FOREMAN_APPROVAL_REQUIRED" }, 403);
+      const lockResolution = await pipeline.humanLockResolution({ projectId: current.projectId, subjectType: "other", subjectId: current.id, itemType: "release_candidate" });
+      if (lockResolution.locked && (candidateAction[2] === "approve" || candidateAction[2] === "publish")) {
+        if (lockResolution.lock && await pipeline.humanLockApproved(lockResolution.lock.lockId, current.id, current.generation)) {
+          // A durable human approval receipt releases the lock for this exact revision.
+        } else {
+        try { assertHumanLockAllowsDecision(lockResolution, candidateAction[2], { principalId: principal.principalId ?? principal.role ?? "unknown", principalKind: principal.role === "user" ? "human" : "agent" }); }
+        catch (error) { return respond({ code: error instanceof Error ? error.message : "HUMAN_LOCK_FINAL_DECISION_REQUIRED" }, 403); }
+        }
+      }
       if (candidateAction[2] === "approve") {
         const evidence = input.evidence as QaVerificationEvidence;
         if (!evidence || typeof evidence !== "object") return respond({ code: "RELEASE_QA_EVIDENCE_REQUIRED" }, 400);

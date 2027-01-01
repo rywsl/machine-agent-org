@@ -25,6 +25,7 @@ import type { PersistedEntity, ProfessorDevelopmentRepository } from "./professo
 import { createHash } from "node:crypto";
 import { randomUuid, SystemClock, type Clock } from "./legacy/foundation";
 import { createExpertMeetingRevision } from "./expert-review-integration";
+import { assertHumanLockAllowsDecision, resolveHumanLock, type HumanLock, type HumanLockSubjectContext } from "./human-lock";
 
 type Principal = { role?: string; principalId?: string; principalKind?: string; professorId?: string; projects?: ReadonlySet<string>; scoped?: boolean };
 type Respond = (body: unknown, status?: number) => Response;
@@ -237,6 +238,29 @@ export async function handleUnifiedReviewHttp(request: Request, pathname: string
         if (String(input.subjectRevision ?? current.subjectRevision) !== String(current.subjectRevision)) return fail(respond, "REVIEW_CYCLE_REVISION_MISMATCH", 409);
         if (input.expectedRevision !== undefined && Number(input.expectedRevision) !== Number(row.revision ?? 1)) return fail(respond, "REVIEW_CYCLE_REVISION_CONFLICT", 409);
         const decision = String(input.decision ?? "in_review") as ReviewDecision;
+        const lockRows = await rows(repository, "human_locks", "project_id=? OR project_id IS NULL", [current.projectId]);
+        const lockRules = lockRows.map(item => item.payload as unknown as HumanLock);
+        const ancestorContexts: HumanLockSubjectContext[] = [];
+        let parentId: string | undefined;
+        let childRow = await one(repository, "development_work_items", current.subjectId);
+        parentId = childRow ? String((childRow.payload as Record<string, unknown>).parentId ?? "") || undefined : undefined;
+        const visited = new Set<string>();
+        while (parentId && !visited.has(parentId)) {
+          visited.add(parentId);
+          const parentRow = await one(repository, "development_work_items", parentId);
+          if (!parentRow) break;
+          const parent = parentRow.payload as Record<string, unknown>;
+          const parentType = String(parent.type ?? parent.itemType ?? parent.item_type ?? "other") as HumanLockSubjectContext["subjectType"];
+          ancestorContexts.push({ projectId: current.projectId, subjectType: parentType, subjectId: parentId, itemType: parentType, parentId: String(parent.parentId ?? "") || undefined });
+          parentId = String(parent.parentId ?? "") || undefined;
+          childRow = parentRow;
+        }
+        const lockContext: HumanLockSubjectContext = { projectId: current.projectId, subjectType: current.subjectType as HumanLockSubjectContext["subjectType"], subjectId: current.subjectId, itemType: current.subjectType, ancestorContexts };
+        const lockResolution = resolveHumanLock(lockRules, lockContext, now());
+        if (lockResolution.locked && ["accepted", "approved", "published"].includes(decision)) {
+          assertHumanLockAllowsDecision(lockResolution, decision, p);
+        }
+        const advisory = lockResolution.locked && principal.role !== "user" && principal.role !== "admin";
         const reviewerForkDigest = current.reviewerForkDigest;
         const criteriaDigest = current.criteriaDigest;
         const requestId = typeof input.requestId === "string" && input.requestId.trim() ? input.requestId.trim() : undefined;
@@ -247,11 +271,12 @@ export async function handleUnifiedReviewHttp(request: Request, pathname: string
         const duplicate = (await rows(repository, "review_records", "review_cycle_id=? AND subject_revision=? AND reviewer_fork_digest=? AND criteria_digest=?", [cycleId, current.subjectRevision, reviewerForkDigest, criteriaDigest]))[0];
         if (duplicate) {
           const duplicatePayload = duplicate.payload as Record<string, unknown>;
+          if (lockResolution.locked && duplicatePayload.humanLockSnapshotDigest && duplicatePayload.humanLockSnapshotDigest !== lockResolution.snapshotDigest) return fail(respond, "HUMAN_LOCK_SNAPSHOT_STALE", 409);
           const duplicateReceipt = duplicatePayload.reviewReceiptId ? await one(repository, "review_receipts", String(duplicatePayload.reviewReceiptId)) : undefined;
           return json(respond, { review: duplicatePayload, receipt: duplicateReceipt?.payload, receiptId: duplicatePayload.reviewReceiptId, idempotent: true });
         }
         const operationalFailure = isOperationalReviewFailure(input.operationalFailureKind);
-        const review = createReviewRecord({ reviewId: typeof input.reviewId === "string" ? input.reviewId : `review:${uuid()}`, cycle: current, reviewer: p, reviewerForkDigest, criteriaDigest, workItemRevision: input.workItemRevision === undefined ? undefined : Number(input.workItemRevision), previousReviewId: typeof input.previousReviewId === "string" ? input.previousReviewId : undefined, decision, recommendationCommentIds: Array.isArray(input.recommendationCommentIds) ? input.recommendationCommentIds.filter((v): v is string => typeof v === "string") : [], reviewReceiptId: `review-receipt:${uuid()}`, reviewReceiptDigest: digest({ cycleId, decision, subjectRevision: current.subjectRevision, reviewerForkDigest, criteriaDigest, operationalFailureKind: input.operationalFailureKind }), operationalFailure, createdAt: now() });
+        const review = createReviewRecord({ reviewId: typeof input.reviewId === "string" ? input.reviewId : `review:${uuid()}`, cycle: current, reviewer: p, reviewerForkDigest, criteriaDigest, workItemRevision: input.workItemRevision === undefined ? undefined : Number(input.workItemRevision), previousReviewId: typeof input.previousReviewId === "string" ? input.previousReviewId : undefined, decision, recommendationCommentIds: Array.isArray(input.recommendationCommentIds) ? input.recommendationCommentIds.filter((v): v is string => typeof v === "string") : [], reviewReceiptId: `review-receipt:${uuid()}`, reviewReceiptDigest: digest({ cycleId, decision, subjectRevision: current.subjectRevision, reviewerForkDigest, criteriaDigest, operationalFailureKind: input.operationalFailureKind, advisory, humanLockSnapshotDigest: lockResolution.locked ? lockResolution.snapshotDigest : undefined }), operationalFailure, advisory, advisoryKind: advisory ? p.principalKind : undefined, humanLockSnapshotDigest: lockResolution.locked ? lockResolution.snapshotDigest : undefined, createdAt: now() });
         const recommendation = review.recommendationCommentIds.length ? await rows(repository, "review_comments", `comment_id IN (${review.recommendationCommentIds.map(() => "?").join(",")}) AND project_id=?`, [...review.recommendationCommentIds, current.projectId]) : [];
         if (recommendation.length !== review.recommendationCommentIds.length) return fail(respond, "REVIEW_RECOMMENDATION_NOT_FOUND", 409);
         const history = (await rows(repository, "review_records", "review_cycle_id=?", [cycleId])).map(item => item.payload as unknown as ReviewRecord);

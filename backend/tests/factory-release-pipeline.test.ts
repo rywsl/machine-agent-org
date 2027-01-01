@@ -1,6 +1,8 @@
 import { expect, test } from "bun:test";
 import { approveProductionCandidate, assertCandidateEvidence, assertEmergencyAction, createProductionCandidate, FactoryReleasePipeline, transitionPublication, verifyProductionCandidate, type PublicationAttempt } from "../src/factory-release-pipeline";
 import { handleFactoryReleasePipelineHttp } from "../src/factory-release-pipeline-http";
+import { SqliteStore } from "../src/db";
+import { professorDevelopmentRepository } from "../src/professor-development-store";
 
 const digest = (char: string) => `sha256:${char.repeat(64)}`;
 const candidateInput = () => ({ id: "candidate-1", projectId: "project-1", sourceEnvironment: "test" as const, sourceEnvironmentRevision: "test-rev", repositoryRevision: { app: "commit-1" }, configurationDigest: digest("a"), permissionScopeDigest: digest("b"), productionUnitDigest: digest("c"), productionLineDigest: digest("d"), acceptanceCriteriaDigest: digest("e"), experimentReceiptIds: ["experiment-1"], testReceiptIds: ["test-1"], qaVerificationReceiptId: "qa-1", qaVerificationDigest: digest("f"), createdBy: "factory", createdAt: "2027-01-01T00:00:00.000Z" });
@@ -80,6 +82,17 @@ test("release HTTP requires a lease token for direct publication", async () => {
   expect(await result!.json()).toMatchObject({ code: "RELEASE_LEASE_REQUIRED" });
 });
 
+test("direct publication uses the durable approved candidate and does not require replayed QA evidence", async () => {
+  const verified = verifyProductionCandidate(createProductionCandidate(candidateInput()), evidence());
+  const approved = approveProductionCandidate(verified, { approverId: "foreman", approverRole: "foreman", at: "2027-01-01T00:01:00.000Z" }, evidence()).candidate;
+  let called = false;
+  const pipeline = { getCandidate: async () => approved, publish: async (_id: string, _requestId: string, lease: string) => { called = lease === "lease"; return { id: "publication:request", status: "running" }; } } as any;
+  const request = new Request(`http://localhost/api/v1/development/release/candidates/${approved.id}/publish`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ requestId: "request", leaseToken: "lease" }) });
+  const result = await handleFactoryReleasePipelineHttp(request, new URL(request.url).pathname, { role: "foreman", principalId: "foreman" }, pipeline, (body, status = 200) => new Response(JSON.stringify(body), { status }), "/api/v1");
+  expect(result?.status).toBe(202);
+  expect(called).toBe(true);
+});
+
 test("Foreman approval command can atomically continue into automatic publication", async () => {
   const rows = new Map<string, any>();
   const repository = { get: async (_table: string, id: string) => rows.get(id), saveProductionCandidate: async (row: any) => rows.set(row.id, row), saveCandidateApproval: async (row: any) => rows.set(row.id, row), saveProductionPublication: async (row: any) => rows.set(row.id, row), saveEmergencyAction: async (row: any) => rows.set(row.id, row) } as any;
@@ -87,4 +100,22 @@ test("Foreman approval command can atomically continue into automatic publicatio
   const draft = createProductionCandidate(candidateInput()); await pipeline.create(draft); const verified = await pipeline.verify(draft.id, evidence());
   const result = await pipeline.approveAndPublish(draft.id, { approverId: "foreman", approverRole: "foreman", at: "2027-01-01T00:03:00.000Z" }, evidence(), "request-1", "lease-1");
   expect(result.candidate.status).toBe("approved"); expect(result.publication.status).toBe("published"); expect(verified.candidateDigest).toBe(result.candidate.candidateDigest);
+});
+
+test("sync approval and publication intent commit in one repository transaction", async () => {
+  const store = new SqliteStore(":memory:", ":memory:");
+  const repository = professorDevelopmentRepository(store.db);
+  const pipeline = new FactoryReleasePipeline(repository, {
+    publish: async () => { throw new Error("publication host unavailable"); },
+    rollback: async () => ({ receiptId: "rollback-1", receiptDigest: digest("8") }),
+  }, () => "2027-01-01T00:02:00.000Z", () => "sync-atomic");
+  const draft = createProductionCandidate(candidateInput());
+  await pipeline.create(draft);
+  await pipeline.verify(draft.id, evidence());
+  const result = await pipeline.approveAndPublish(draft.id, { approverId: "foreman", approverRole: "foreman", at: "2027-01-01T00:03:00.000Z" }, evidence(), "request-atomic", "lease-atomic");
+  expect(result.candidate.status).toBe("approved");
+  expect(result.publication.status).toBe("unknown");
+  expect((await repository.get("candidate_approvals", result.approval.id))?.payload).toMatchObject({ candidateId: draft.id });
+  expect((await repository.get("production_publications_pipeline", result.publication.id))?.status).toBe("unknown");
+  expect((await repository.get("production_candidates", draft.id))?.status).toBe("approved");
 });

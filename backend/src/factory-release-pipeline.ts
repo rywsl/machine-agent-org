@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { FactoryError } from "./legacy/errors";
 import { randomUuid, SystemClock, utcIso, type Clock } from "./legacy/foundation";
 import type { PersistedEntity, ProfessorDevelopmentRepository } from "./professor-development-store";
+import { resolveHumanLock, type HumanLock, type HumanLockSubjectContext } from "./human-lock";
 
 export type ReleaseCandidateStatus = "draft" | "verified" | "approved" | "publishing" | "published" | "failed" | "unknown" | "blocked" | "rolled_back";
 export type PublicationStatus = "queued" | "running" | "published" | "failed" | "unknown" | "reconciled" | "stopped" | "rolled_back";
@@ -118,6 +119,14 @@ export class FactoryReleasePipeline {
   async listCandidates(projectId?: string) {
     const rows = await this.repository.list("production_candidates", projectId ? "project_id=?" : "1=1", projectId ? [projectId] : []);
     return rows.map(row => row.payload as unknown as ProductionCandidate);
+  }
+  async humanLockResolution(context: HumanLockSubjectContext) {
+    const rows = await this.repository.list("human_locks", context.projectId ? "project_id=? OR project_id IS NULL" : "1=1", context.projectId ? [context.projectId] : []);
+    return resolveHumanLock(rows.map(row => row.payload as unknown as HumanLock), context, this.now());
+  }
+  async humanLockApproved(lockId: string, subjectId: string, subjectRevision: number): Promise<boolean> {
+    const rows = await this.repository.list("human_lock_receipts", "lock_id=? AND subject_id=?", [lockId, subjectId]);
+    return rows.some(row => String(row.payload.decision ?? "") === "human_approved" && Number(row.payload.subjectRevision ?? row.payload.subject_revision ?? 0) === subjectRevision && String(row.payload.principalKind ?? row.payload.principal_kind ?? "") === "human");
   }
   async getPublication(id: string) {
     const row = await this.repository.get("production_publications_pipeline", id);

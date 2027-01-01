@@ -132,6 +132,8 @@ const roleSkills: Record<string, readonly [string, string, string][]> = {
   qa: [
     ["mao.skill.qa.test-plan", "Test planning", "Plan unit, integration, browser, external, recovery, and replay coverage."],
     ["mao.skill.qa.test-execution", "Test execution", "Execute the selected test matrix, preserve command output, and distinguish pass, fail, skip, and blocked results."],
+    ["mao.skill.qa.unit-integration", "Unit and integration testing", "Execute and interpret unit and integration suites with deterministic fixtures, isolation, and durable test receipts."],
+    ["mao.skill.qa.playwright", "Playwright end-to-end testing", "Exercise browser workflows against the served build with stable selectors, desktop coverage, and mobile navigation checks."],
     ["mao.skill.qa.acceptance-criteria", "Acceptance criteria parsing", "Parse user stories and specifications into observable acceptance criteria, boundary cases, and required evidence."],
     ["mao.skill.qa.pr-diff-review", "PR diff review", "Review the complete diff and affected callers for correctness, regressions, security boundaries, and missing tests."],
     ["mao.skill.qa.failure-matrix", "Failure matrix", "Enumerate expected, unexpected, timeout, cancellation, stale, and unknown-effect cases."],

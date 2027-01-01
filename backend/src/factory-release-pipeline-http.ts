@@ -53,11 +53,15 @@ export async function handleFactoryReleasePipelineHttp(request: Request, pathnam
       if (!current) return respond({ code: "RELEASE_CANDIDATE_NOT_FOUND" }, 404);
       if (!projectAllowed(principal, current.projectId)) return respond({ code: "FORBIDDEN_SCOPE" }, 403);
       const input = await bodyOf(request);
-      const evidence = input.evidence as QaVerificationEvidence;
-      if (!evidence || typeof evidence !== "object") return respond({ code: "RELEASE_QA_EVIDENCE_REQUIRED" }, 400);
-      if (candidateAction[2] === "verify") return respond({ candidate: await pipeline.verify(candidateId, evidence) });
+      if (candidateAction[2] === "verify") {
+        const evidence = input.evidence as QaVerificationEvidence;
+        if (!evidence || typeof evidence !== "object") return respond({ code: "RELEASE_QA_EVIDENCE_REQUIRED" }, 400);
+        return respond({ candidate: await pipeline.verify(candidateId, evidence) });
+      }
       if (!governanceWriteAllowed(principal)) return respond({ code: "RELEASE_FOREMAN_APPROVAL_REQUIRED" }, 403);
       if (candidateAction[2] === "approve") {
+        const evidence = input.evidence as QaVerificationEvidence;
+        if (!evidence || typeof evidence !== "object") return respond({ code: "RELEASE_QA_EVIDENCE_REQUIRED" }, 400);
         const approval = { approverId: actor(principal), approverRole: principal.role ?? "", at: now() };
         if (input.autoPublish === false) return respond(await pipeline.approve(candidateId, approval, evidence));
         if (typeof input.leaseToken !== "string" || !input.leaseToken) return respond({ code: "RELEASE_LEASE_REQUIRED" }, 400);

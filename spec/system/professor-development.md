@@ -94,6 +94,22 @@ Foreman 介入新外部 Git、生产发布、生产变更、人工阻塞、权�
 项目可以绑定多个 GitHub/GitLab 仓库并通过 OAuth2 或 token 完成验证。仓库创建权限、环境 promotion、Action receipt、专家会议决策和脚本晋升证明都应可导航到对应项目、revision、run 和审计事件。GitHub 创建远端前必须解析当前账号，个人仓库使用 `/user/repos`，组织仓库使用 `/orgs/:owner/repos`。GitLab 个人项目省略 namespace，群组项目必须先解析精确 `full_path` 并提交 `namespace_id`。同步 `/api/v1` 与异步 `/api/async` 必须提供等价权限和错误语义。
 Research Professor 的研究 HTTP 入口必须覆盖完整的 host-owned 研究能力。除 `POST /research/tasks/:taskId/search` 外，还提供 `POST /research/tasks/:taskId/fetch`，由 `ForemanResearchGateway` 执行 `research.fetch`，将最终 URL、状态、内容类型、摘要和 source digest 保存为 task-owned `unverified` source，并保存 durable fetch receipt。报告证据校验完成后才可将 source 标记为 verified。fetch 的 URL、方法、headers、body 和 maxBytes 受 gateway 的公开 HTTPS、SSRF、重定向、超时和请求方法策略约束，缺少 gateway、URL 或不完整的 evidence（finalUrl、2xx status、digest）时必须返回明确错误，不得写入 source 或 receipt。Professor principal 只能列出、读取和操作分配给自身 `researchProfessorId` 的 task，Foreman/Admin 可治理全部 task。浏览器链路提供 `POST /research/tasks/:taskId/browser/open|observe|step|close` 和 `GET /research/tasks/:taskId/browser`，fetch 回执提供 `GET /research/tasks/:taskId/fetch-receipts`，每个操作保存 gateway result、request digest、result digest 和 task/session 归属。Research Professor 不直接持有浏览器进程，浏览器 session 只能由同一 task 创建和使用。同步与异步入口必须保持上述路由、权限、错误码、来源和回执语义一致。
 
+### 统一评论、评审、返工和人工接管
+
+Epic、Feature、User Story、Task、Sub-task、PR、Research report、Factory candidate、Skill、设计文档、QA acceptance 和 production release candidate 都通过同一套 `comments`、`review_cycles`、`review_records`、`rework_tasks`、`human_review_blockers` 和 `review_receipts` 合同。已有 QA question、expert meeting message、work-item event、research receipt、factory receipt、release approval 和 audit event 继续保留原始记录，同时通过稳定 ID 建立统一投影，不能把兼容投影误称为原始评论。
+
+评论是追加式版本链。每条评论保存 `commentId`、subjectType、subjectId、projectId、authorPrincipalId、authorKind、reviewCycleId、subjectRevision、parentCommentId、body、bodyDigest、revision、status、createdAt 和 updatedAt。回复使用 `parentCommentId`，编辑生成新的 comment revision，保留上一版本和 `previousCommentId`，不能覆盖历史正文。评论创建、回复、编辑、状态变更和引用都写入 audit event、durable receipt 和可导航的 work-item/review event link。
+
+评审周期绑定 subject revision、publisher Principal、publisher fork、原始 run snapshot、reviewer fork 和 criteria digest。评审记录绑定 reviewer Principal、reviewer fork digest、work-item revision、previous review、attempt、decision、recommendation comment IDs 和 review receipt。一个 review cycle 中相同 subject revision、reviewer fork digest 和 criteria digest 只能有一份评审结果，重复 requestId 或重复唯一键必须返回已有 record 和 receipt。对象产生新 revision 之前不得开启新的 review cycle，旧 review 不能覆盖新 revision。
+
+评审决策集合固定为 `submitted`、`in_review`、`accepted`、`changes_requested`、`rejected`、`needs_clarification`、`blocked`、`human_review_required`、`stale` 和 `needs_reconcile`。`changes_requested` 或 `rejected` 必须至少引用一条结构化 recommendation comment，系统创建 rework task，指向原始 publisher Principal、publisher fork、run snapshot、review record、建议评论和被打回的 subject revision。原始 Agent 只能通过生成新的 subject revision 完成返工，新 revision 自动进入新的 review cycle，并且下一轮必须可读取完整历史评论与评审记录。
+
+只有有效的 `changes_requested` 或 `rejected` 计入失败次数。provider unavailable、timeout、unknown effect、stale revision、system failure、缺少外部凭据和等待人工动作不得增加 attempt。同一 review cycle 达到三次有效失败后，停止自动修改、自动重试和同一 Agent 的自动 claim，创建 `human_review_required` blocker，将历史 review、comment、revision、fork、receipt 和失败原因交给 Foreman，并生成面向用户的可操作人工评审事项。人工评论、批准、修改、override 和评审都必须保存 `Principal` 的 principalId、principalKind、audit event 和 receipt。用户或 Foreman 可以添加建议、直接修改对象、指定新 Agent、组织专家会议或重新开启新的 review cycle，人工修改必须产生新 revision。
+
+专家组修改不覆盖原对象。专家组必须冻结参与者 fork，读取全部历史评论和评审，生成 patch 或 artifact，创建新的 subject revision，写入专家组修改评论，并绑定 expert meeting decision receipt。修改记录至少包含 meetingId、participant fork digests、decision receipt、changedBy Principal、changedBy Professor、source revision、target revision、patch digest 和 artifact digest，完成后重新进入 `submitted` review cycle。
+
+同步 `/api/v1` 与异步 `/api/async` 必须提供等价的评论创建、回复、编辑 revision、subject 评论分页、review cycle 创建、评审提交、修改建议、history、rework task、resubmit、attempt、human blocker、Foreman takeover、专家组修改和 review receipt 查询接口。所有写入都需要 Principal scope、project scope、expected revision、reviewer fork、criteria digest、generation 或 lease、requestId 幂等键、durable receipt 和 audit event。前端对象详情页和 DevelopmentPage 必须展示评论时间线、回复关系、作者 Principal、review cycle、attempt、每轮决策、建议、rework task、当前 Agent、subject revision、fork/criteria digest、review receipt、标准状态标签和三次失败后的人工接管面板。
+
 ## 7. 验收测试
 
 - 验收：`backend/tests/professor-domain.test.ts#creates immutable run snapshots and detects drift`
@@ -135,6 +151,15 @@ Research Professor 的研究 HTTP 入口必须覆盖完整的 host-owned 研究�
 - 验收：`backend/tests/foreman-delegation-policy.test.ts#heavy Foreman work defaults to ordered delegation while light and explicit direct work remain direct`
 - 验收：`backend/tests/foreman-injection-and-factory.test.ts#Foreman CLI catalogue stays compact while exposing research and factory operations`
 - 验收：`backend/tests/professor-development-archive-professor.test.ts#Professor archive captures and restores Research, Factory and release rows with project remapping`
+- 验收：`backend/tests/unified-review.test.ts#comments are append-only revisions with reply parent and durable storage`
+- 验收：`backend/tests/unified-review.test.ts#review cycles bind revision and duplicate identity key is stable`
+- 验收：`backend/tests/unified-review.test.ts#three valid failures create rework and human review blocker while operational errors do not count`
+- 验收：`backend/tests/unified-review.test.ts#rejected review requires recommendation and stale revisions cannot be reused`
+- 验收：`backend/tests/unified-review-rework.test.ts#operational review failures do not consume the failure budget`
+- 验收：`backend/tests/expert-review-integration.test.ts#creates a new subject revision, structured comment, and next review cycle from approved meeting`
+- 验收：`backend/tests/unified-review-http.test.ts#creates replies and edits as immutable comment revisions`
+- 验收：`backend/tests/unified-review-http.test.ts#creates review cycle, deduplicates review, creates rework and human blocker after three valid failures`
+- 验收：`backend/tests/professor-review-archive.test.ts#Professor review archive preserves comments, history, rework, blockers and receipts across project remap`
 
 ## 8. 错误示范与正确示范
 
@@ -145,6 +170,8 @@ Research Professor 的研究 HTTP 入口必须覆盖完整的 host-owned 研究�
 
 
 持久化接入必须为同步和异步数据库提供 additive migration、索引、revision fencing、幂等键、事件审计和重启恢复。Professor/development 归档已经接入同步、异步业务系统导出和导入，并覆盖 Professor、skill、work item、repository、environment、MAO Action、meeting 和 fork 表。归档使用固定 schema 与 canonical digest，递归清理 secret、token、password、private key、authorization、cookie、credential 和 Vault/secret 引用，只保留 `requiredCredentialRebinds`。恢复只插入元数据、重写 project ID、验证 digest，不重放 run，且返回凭据重新绑定清单。平台备份通过业务系统导出自动携带这部分归档。备份不得包含 Git secret，只保留仓库 binding、环境、Action、skill metadata、work item lineage、专家 fork digest、promotion proof 和 receipt。恢复后必须重新绑定 Git credentials 与外部 provider。
+
+归档恢复生成的 `professor_archive_rebind_tasks` 通过项目开发 API 投影到 DevelopmentPage。用户只能提交已经保存的 `vault://` reference，不能提交原始 secret。任务状态使用 revision fencing，完成、失败、取消和重试都保留 durable row 与审计事件。该入口只完成外部凭据重新绑定元数据，真实 provider、Vault 和跨服务恢复仍需外部验收。
 
 领域测试通过只代表合同有效，不能证明 HTTP、数据库、worker、真实 Git provider、CrossDesk、浏览器或生产发布已经闭环。完成声明必须同时有同步/异步端到端测试、前端 served dist 验证、`bun run docs:check` 和 `bun run verify:bun` 结果。
 

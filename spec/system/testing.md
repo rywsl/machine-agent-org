@@ -51,7 +51,7 @@
 文档、模块策略、提示词与界面文案检查使用前端工作区的 TypeScript 7 原生编译器。前端引用后端共享模块时同时加载 `backend/bun-shim.d.ts`，保持 Bun 的 `.mrl` 文本模块和运行时全局类型一致。检查通过异步接口读取语法树和符号，等待全部诊断完成后释放编译器。安装依赖时须保留当前平台的 TypeScript 二进制包。
 
 1. 检查组件、手册、MRL 诊断与标准库、Factory Profile 输入关系、测试清单。根目录只保留英文首页 `README.md`，各翻译版位于 `docs/README_<语言代码>.md`。所有首页都检查本地链接和 Bun 版本。按目录收集验收文件，使用仓库根相对的显式文件路径交给 Bun，避免按名称筛选命中 `output` 内的旧副本。不从文档中拼接待执行命令。
-2. 默认分片只运行自包含验收，合并 JUnit，检查绑定用例真实通过，不定位、下载或启动浏览器，也不连接 CrossDesk、Lean、Git、容器、WSL、数据库服务或在线模型。直接启动 Git 等外部命令的测试必须带 `@external-acceptance-file` 标记，由静态门禁拒绝未标记的测试。带有该标记的文件由 `bun run acceptance:external` 单独运行，命令只复用已提供的外部环境，不负责下载或安装。Windows 测试子进程默认隐藏独立控制台窗口，CrossDesk 原生窗口夹具仍保持可见。`test-windows` 的静态门禁会拒绝测试源码中未明确设置 `windowsHide: true` 的 Node `child_process` 调用，也会拒绝 `MAO_CROSSDESK_TEST_WINDOW` 或 `MAO_CROSSDESK_TEST_HOST` 仿真进程的可见 Bun 子进程调用，包括先保存到局部变量再启动的间接调用。测试派生的 Bun 子进程会自动预加载同一门禁，因此嵌套 worker 不能绕过隐藏规则，防止新增测试绕过策略并避免 Windows 终端窗口反复弹出。验收分片中每个用例默认限时 15 秒，以容纳并行归档与恢复的磁盘开销。用例显式指定的时限优先。`tests/fakes` 提供转录、校验器与上游替身。Machine 产物验收覆盖直接写入被拒、授权、来源证明、重试及私有修订。
+2. 默认分片只运行自包含验收，合并 JUnit，检查绑定用例真实通过，不定位、下载或启动浏览器，也不连接 CrossDesk、Lean、Git、容器、WSL、数据库服务或在线模型。直接启动 Git 等外部命令的测试必须带 `@external-acceptance-file` 标记，由静态门禁拒绝未标记的测试。带有该标记的文件由 `bun run acceptance:external` 单独运行，命令只复用已提供的外部环境，不负责下载或安装。Windows 测试子进程默认隐藏独立控制台窗口，CrossDesk 原生窗口夹具仍保持可见。`test-windows` 的静态门禁会拒绝测试源码中未明确设置 `windowsHide: true` 的 Node `child_process` 调用，也会拒绝 `MAO_CROSSDESK_TEST_WINDOW` 或 `MAO_CROSSDESK_TEST_HOST` 仿真进程的可见 Bun 子进程调用，包括先保存到局部变量再启动的间接调用。测试派生的 Bun 子进程会自动预加载同一门禁，因此嵌套 worker 不能绕过隐藏规则，防止新增测试绕过策略并避免 Windows 终端窗口反复弹出。验收分片之间并行，每个分片内部串行运行测试文件，避免共享 host adapter、进程级 mock 和临时资源互相干扰。验收分片中每个用例默认限时 15 秒，以容纳归档与恢复的磁盘开销。用例显式指定的时限优先。`tests/fakes` 提供转录、校验器与上游替身。Machine 产物验收覆盖直接写入被拒、授权、来源证明、重试及私有修订。
 3. 完整校验还执行 `bun test ./tools/`、MRL 一致性数据与内核规则触发检查、后端类型检查、Web 回归、前端类型和发布构建。工具目录含文档与代码策略回归、SQLite 兼容性和缺失 PostgreSQL 配置时的拒绝测试。`native-git-policy` 在每次活动规范和验收检查中扫描 `backend/src`、`backend/runtime` 与 `deploy`，拒绝原生 Git、SSH、Credential Manager、可执行路径和镜像包依赖。`verify-native-git-free` 提供空 PATH、清除 `GIT_*` 配置并拦截 Git/SSH 可执行文件的 smoke-test 启动器。新增标准函数、诊断或规则必须同步更新语言资料与覆盖证据。
 4. 异步业务迁移检查引用重映射、文件授权、失败回滚、凭据重新配置与历史运行隔离。真实 SQL 环境另见[兼容性验收](sql-compatibility.md)。
 5. `bun run test:harness-matrix` 执行离线 ACP 矩阵。标准验收按 `ACP/运行时/角色/组/场景` 核对 JUnit，每个组合须恰好成功一次。清单和运行时注册表不匹配、缺项、重复或跳过均阻止通过。
@@ -274,7 +274,7 @@
 | `backend/tests/professor-defaults.test.ts` | 同步/异步平台默认 Professor catalog seed、七个稳定实例、默认 skills/tools/prompt/grant、幂等性和用户修改保留 |
 | `backend/tests/professor-auth.test.ts` | Professor principal、grant scope、能力解析和非 Professor 拒绝 |
 | `backend/tests/professor-auth-routes.test.ts` | 同步与异步 HTTP 路由的 Professor 读取范围和生产单元写入拒绝 |
-| `backend/tests/professor-development-http.test.ts` | Professor 研发 HTTP API 的同步异步权限、项目范围和生产只读边界 |
+| `backend/tests/professor-development-http.test.ts` | Professor 研发 HTTP API 的同步异步权限、项目范围、生产只读边界，以及归档 rebind task 的 Vault reference、revision fencing 和 scope |
 | `backend/tests/professor-config-http.test.ts` | Professor 创建的 kind 规范化、暂停操作、tool binding revision/audit 和生产 tool 写入拒绝 |
 | `backend/tests/professor-skills.test.ts` | skill 版本 digest、个人 hide/restore、共享 skill 删除边界与指定 pstack 导入 |
 | `backend/tests/professor-catalog.test.ts` | 平台内置 Professor skill catalog、builtin provenance、角色 skill bindings、skill pack digest、tool binding revision 和 production read-only tool 边界 |
@@ -408,7 +408,8 @@
 | `backend/tests/factory-release-pipeline.test.ts` | QA 证据绑定、Foreman 审批、自动发布、unknown/reconcile、预定义 emergency action 与 rollback fencing |
 | `backend/tests/unified-review.test.ts` | 统一评论、回复、append-only 编辑 revision、subject revision 绑定、评审唯一性、recommendation comment、publisher-bound rework、有效失败计数、非业务故障排除、三次失败 human review blocker、人工/专家组新 revision 和历史保留 |
 | `backend/tests/unified-review-http.test.ts` | 同步 `/api/v1` 与异步 `/api/async` 评论、评审、返工、人工接管和专家组修改路由的 Principal/project/revision/fork/criteria/lease/requestId/receipt parity |
-| `backend/tests/professor-development-archive-professor.test.ts` | 统一 comments、comment revisions、review cycles、review records、recommendation comments、rework tasks、human review blockers 和 review receipts 的脱敏归档、project remap、恢复历史及不重放 run |
+| `backend/tests/unified-review-rework.test.ts` | 评审失败分类、有效 attempt、三次失败人工接管、provider/timeout/unknown/stale 排除和 rework resubmit 状态机 |
+| `backend/tests/expert-review-integration.test.ts` | 专家会议历史评论投影、参与者 fork、patch/artifact、新 subject revision、decision receipt 和重新进入 review cycle |
 | `backend/tests/research-browser.test.ts` | Foreman/Operator 共享浏览器工作台的账号 profile、动态导航和公开地址解析边界 |
 | `backend/tests/foreman-plans-api.test.ts` | 同步和异步服务的全局计划模式、持久化版本、轮次归属和幂等执行 |
 | `backend/tests/conversion-requests.test.ts` | 转换需求跨重启合并，按冻结契约结案和回滚恢复，厂长 CLI 状态筛选 |
@@ -520,7 +521,7 @@
 
 `frontend/tests/foreman-draft.test.ts` 覆盖同一工厂内跨单元共享草稿、独立页面内存隔离、收起重开、在途编辑、新建会话后的草稿清理，以及厂长面板默认约 465px 宽度和现有 25vw 至 50vw 调整边界。`frontend/tests/foreman-talk-history.test.ts` 覆盖同一故障的修复、重跑与验收消息归并、跨单元追加的业务归属、历史对话续聊、计划执行合并、跨页暂停恢复、增量回复和新旧会话隔离。`frontend/tests/archive-import.test.ts` 覆盖验收参数快照与整包重开。`frontend/tests/harness-settings.test.ts` 覆盖角色和 Harness 切换、网络控件及验证状态。
 
-`frontend/tests/development-review.test.tsx` 覆盖 DevelopmentPage 的统一评论时间线、回复和编辑 revision、review history、attempt、changes_requested、needs_clarification、blocked、stale、needs_reconcile、human_review_required 状态、rework task、Foreman takeover 和专家组新 revision 记录。
+
 
 `backend/tests/principal.test.ts` 验证 Principal 的 human/agent 默认映射、责任主体归属、管理记录优先使用显式 `principal_id`，以及未知角色和主体类型的 fail-closed 规范。
 

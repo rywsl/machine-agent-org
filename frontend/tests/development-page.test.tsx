@@ -107,6 +107,14 @@ test("Professor configuration UI exposes prompt, skill and tool binding actions"
   for (const text of ["updateProfessorPrompt", "updateProfessorSkillBinding", "updateProfessorToolBinding", "/tools/"]) expect(api).toContain(text);
 });
 
+test("Professor prompt configuration exposes inherited scope metadata and host-owned save contract", () => {
+  const source = readFileSync(resolve(import.meta.dir, "../src/components/DevelopmentPage.tsx"), "utf8");
+  for (const text of ["Prompt 继承与覆盖", "总提示词", "项目覆盖", "任务覆盖", "updatedBy", "auditReceiptId", "expectedRevision", "scopeId", "promptLayerLabel"])
+    expect(source).toContain(text === "promptLayerLabel" ? "promptScopeLabel" : text);
+  const app = readFileSync(resolve(import.meta.dir, "../src/App.tsx"), "utf8");
+  expect(app).toContain('String(body.layer ?? "default")');
+});
+
 
 test("development page exposes QA verification evidence, forks, questions and receipts", () => {
   const html = renderToStaticMarkup(<DevelopmentPage data={{

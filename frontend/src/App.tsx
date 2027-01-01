@@ -243,7 +243,18 @@ function normalizeDevelopmentPage(payload: Record<string, unknown>, projectId: s
   const actions = actionRows.map((item: any) => ({ ...item, name: String(item.name ?? item.definitionId ?? item.id), environment: item.environment ?? item.environmentKind ?? "development", status: item.status ?? "queued" }));
   const meetings = list("meetings", "expert_meetings").map((item: any) => ({ ...item, topic: String(item.topic ?? item.title ?? item.id), proposer: String(item.proposer ?? item.proposerId ?? "Professor"), participants: Number(item.participants ?? item.participantCount ?? 0), status: item.status ?? "draft" }));
   const groups = list("groups", "professor_groups").map((item: any) => ({ ...item, name: String(item.name ?? item.title ?? item.id), memberCount: Number(item.memberCount ?? item.members?.length ?? 0), status: item.status ?? "active" }));
-  const prompts = list("prompts", "professor_prompt_revisions").map((item: any) => ({ ...item, scope: String(item.scope ?? "global"), revision: Number(item.revision ?? 0), status: item.status ?? "active" }));
+  const prompts = list("prompts", "professor_prompt_revisions").map((item: any) => ({
+    ...item,
+    scope: String(item.scope ?? "global"),
+    scopeId: item.scopeId ?? item.scope_id,
+    professorId: item.professorId ?? item.professor_id ?? (item.scope === "professor" ? item.scopeId ?? item.scope_id : undefined),
+    groupId: item.groupId ?? item.group_id ?? (item.scope === "group" ? item.scopeId ?? item.scope_id : undefined),
+    projectId: item.projectId ?? item.project_id ?? (item.scope === "project" ? item.scopeId ?? item.scope_id : undefined),
+    workItemId: item.workItemId ?? item.work_item_id ?? (item.scope === "work-item" ? item.scopeId ?? item.scope_id : undefined),
+    revision: Number(item.revision ?? 0),
+    status: item.status ?? "active",
+    enabled: item.enabled !== false,
+  }));
   const promotionProofs = list("promotionProofs", "operator_skill_promotion_proofs").map((item: any) => ({ ...item, skill: item.skill ?? item.skillId, decision: String(item.decision ?? item.status ?? "pending"), revision: item.revision ?? item.boundaryRevision, receiptId: item.receiptId ?? item.decisionReceiptId }));
   const blockers = list("blockers", "human_action_blockers").map((item: any) => ({ ...item, kind: String(item.kind ?? item.type ?? "resource_required"), summary: String(item.summary ?? item.message ?? item.id), status: item.status ?? "pending" }));
   const rebindTasks = list("rebindTasks", "credential_rebind_tasks").map((item: any) => ({ ...item, kind: String(item.kind ?? item.provider ?? "credential"), summary: String(item.summary ?? item.message ?? item.id), status: item.status ?? "pending" }));
@@ -5708,7 +5719,7 @@ export function App(): ReactElement {
     await refreshDevelopmentProjection();
   }, [developmentProjectId, refreshDevelopmentProjection]);
   const handleProfessorPromptSave = useCallback(async (professor: DevelopmentProfessorSummary, body: Record<string, unknown>) => {
-    await updateProfessorPrompt(professor.id, "default", body);
+    await updateProfessorPrompt(professor.id, String(body.layer ?? "default"), body);
     await refreshDevelopmentProjection();
   }, [refreshDevelopmentProjection]);
   const handleProfessorToolUpdate = useCallback(async (professor: DevelopmentProfessorSummary, tool: { toolId: string }, patch: Record<string, unknown>) => {

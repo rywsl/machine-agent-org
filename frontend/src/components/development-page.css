@@ -126,3 +126,11 @@
 .development-comment-form button:disabled, .development-human-review button:disabled { cursor: not-allowed; opacity: .55; }
 .development-comment-actions { display: flex; flex-wrap: wrap; gap: 6px; }
 .development-review-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.development-prompt-inheritance { display: grid; gap: 5px; padding: 8px; border: 1px solid var(--border-default); border-radius: 8px; background: var(--surface-sunken); }
+.development-prompt-inheritance > small { color: var(--text-secondary); font-size: 10px; }
+.development-prompt-layer-list { display: grid; gap: 4px; }
+.development-prompt-layer { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; padding: 6px 8px; border: 1px solid var(--border-default); border-radius: 6px; color: var(--text-primary); background: var(--surface-raised); cursor: pointer; font: inherit; text-align: left; }
+.development-prompt-layer.active { border-color: var(--accent-primary); box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent-primary) 25%, transparent); }
+.development-prompt-layer span:first-child { display: grid; gap: 2px; min-width: 0; }
+.development-prompt-layer small { color: var(--text-secondary); font-size: 10px; }
+.development-prompt-inherited { color: var(--text-secondary); font-size: 10px; }

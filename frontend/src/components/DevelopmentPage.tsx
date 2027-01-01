@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useLocale } from "../locale";
 import "./development-page.css";
 
@@ -58,6 +58,7 @@ export type DevelopmentProfessorSummary = {
   toolCount?: number;
   permissionTemplate?: string;
   group?: string;
+  groupIds?: string[];
   currentWork?: string;
   hiddenSkills?: number;
   revision?: number | string;
@@ -65,7 +66,26 @@ export type DevelopmentProfessorSummary = {
   receiptId?: string;
 };
 export type DevelopmentProfessorGroupSummary = { id: string; name: string; status?: string; memberCount?: number; promptDigest?: string };
-export type DevelopmentPromptSummary = { id: string; scope: string; scopeId?: string; revision?: number; digest?: string; status?: string; body?: string; text?: string };
+export type DevelopmentPromptSummary = {
+  id: string;
+  scope: string;
+  scopeId?: string;
+  professorId?: string;
+  groupId?: string;
+  projectId?: string;
+  workItemId?: string;
+  revision?: number;
+  digest?: string;
+  status?: string;
+  enabled?: boolean;
+  version?: string;
+  body?: string;
+  text?: string;
+  updatedBy?: string;
+  updatedAt?: string;
+  createdBy?: string;
+  auditReceiptId?: string;
+};
 
 export type DevelopmentActionSummary = {
   id: string;
@@ -288,11 +308,22 @@ function SectionHeader({ title, count, onView }: { title: string; count?: number
   </div>;
 }
 
+function promptScopeKey(prompt: DevelopmentPromptSummary): string {
+  return prompt.scope === "global" ? "global:global" : `${prompt.scope}:${prompt.scopeId ?? prompt.id}`;
+}
+
+function promptScopeLabel(scope: string): string {
+  return ({ global: "总提示词", group: "Professor 组", professor: "Professor 实例", project: "项目覆盖", repository: "仓库覆盖", "work-item": "任务覆盖" } as Record<string, string>)[scope] || scope;
+}
+
 function ProfessorConfigPanel({
   professor,
   prompts,
   skills,
   tools,
+  groups,
+  workItems,
+  projectId,
   onProfessorAction,
   onProfessorUpdate,
   onProfessorSubscribe,
@@ -306,6 +337,9 @@ function ProfessorConfigPanel({
   prompts: DevelopmentPromptSummary[];
   skills: DevelopmentSkillSummary[];
   tools: DevelopmentToolBindingSummary[];
+  groups: DevelopmentProfessorGroupSummary[];
+  workItems: DevelopmentWorkItemSummary[];
+  projectId?: string;
   onProfessorAction?: DevelopmentPageProps["onProfessorAction"];
   onProfessorUpdate?: DevelopmentPageProps["onProfessorUpdate"];
   onProfessorSubscribe?: DevelopmentPageProps["onProfessorSubscribe"];
@@ -315,24 +349,65 @@ function ProfessorConfigPanel({
   onProfessorAudit?: DevelopmentPageProps["onProfessorAudit"];
   onProfessorRuns?: DevelopmentPageProps["onProfessorRuns"];
 }) {
-  const prompt = prompts.find(item => item.scopeId === professor.id);
-  const [promptText, setPromptText] = useState(prompt?.body ?? prompt?.text ?? "");
+  const applicable = prompts.filter(item => {
+    if (item.scope === "professor") return (item.professorId ?? item.scopeId) === professor.id;
+    if (item.scope === "project") return !projectId || (item.projectId ?? item.scopeId) === projectId;
+    if (item.scope === "group") return professor.groupIds?.includes(item.groupId ?? item.scopeId ?? "") || item.scopeId === professor.group;
+    if (item.scope === "work-item") return true;
+    return item.scope === "global" || item.scope === "repository";
+  });
+  const defaultPrompt = applicable.find(item => item.scope === "professor") ?? prompts.find(item => item.scopeId === professor.id);
+  const [selectedKey, setSelectedKey] = useState(defaultPrompt ? promptScopeKey(defaultPrompt) : `professor:${professor.id}`);
+  const selectedPrompt = applicable.find(item => promptScopeKey(item) === selectedKey) ?? defaultPrompt;
+  const [promptText, setPromptText] = useState(selectedPrompt?.body ?? selectedPrompt?.text ?? "");
   const [savingPrompt, setSavingPrompt] = useState(false);
   const [promptMessage, setPromptMessage] = useState("");
   const active = professor.status === "active" || professor.enabled !== false;
   const professorSkills = skills.filter(skill => skill.professorId === professor.id);
+  const selectedParts = selectedKey.split(":");
+  const selectedScope = selectedParts[0] || "professor";
+  const selectedScopeId = selectedParts.slice(1).join(":") || (selectedScope === "professor" ? professor.id : undefined);
+  const options = [
+    { key: `global:global`, scope: "global", scopeId: undefined, label: "总提示词" },
+    ...(professor.groupIds ?? []).map(groupId => ({ key: `group:${groupId}`, scope: "group", scopeId: groupId, label: `组 · ${groups.find(group => group.id === groupId)?.name || groupId}` })),
+    { key: `professor:${professor.id}`, scope: "professor", scopeId: professor.id, label: `实例 · ${professor.name}` },
+    ...(projectId ? [{ key: `project:${projectId}`, scope: "project", scopeId: projectId, label: `项目 · ${projectId}` }] : []),
+    ...workItems.map(item => ({ key: `work-item:${item.id}`, scope: "work-item", scopeId: item.id, label: `任务 · ${item.title}` })),
+  ];
+  useEffect(() => {
+    setPromptText(selectedPrompt?.body ?? selectedPrompt?.text ?? "");
+    setPromptMessage("");
+  }, [selectedKey, selectedPrompt?.id, selectedPrompt?.revision]);
   const savePrompt = async () => {
     if (!onProfessorPromptSave) return;
     setSavingPrompt(true); setPromptMessage("");
-    try { await onProfessorPromptSave(professor, { id: "default", body: promptText, expectedRevision: prompt?.revision }); setPromptMessage("已保存"); }
-    catch (error) { setPromptMessage(error instanceof Error ? error.message : "保存失败"); }
+    try {
+      await onProfessorPromptSave(professor, {
+        id: selectedPrompt?.id ?? selectedKey,
+        layer: selectedKey,
+        scope: selectedScope,
+        scopeId: selectedScopeId,
+        body: promptText,
+        expectedRevision: selectedPrompt?.revision,
+        version: selectedPrompt?.version,
+      });
+      setPromptMessage("已保存，等待投影刷新");
+    } catch (error) { setPromptMessage(error instanceof Error ? error.message : "保存失败"); }
     finally { setSavingPrompt(false); }
   };
   return <div className="development-professor-editor" aria-label={`${professor.name} 配置`}>
     <div className="development-professor-facts"><span>{local("来源")}: {professor.defaultInstance ? local("平台内置") : professor.scope || local("项目")}</span><span>{local("Skill")}: {professor.skillCount ?? professorSkills.length} · {local("Tools")}: {professor.toolCount ?? tools.length}</span><span>{local("权限模板")}: {professor.permissionTemplate || local("已绑定")}</span></div>
     <label>{local("思考 effort")}<select value={professor.effort || "high"} onChange={event => void onProfessorAction?.(professor, "effort", { effort: event.target.value })}><option value="low">low</option><option value="medium">medium</option><option value="high">high</option><option value="max">max</option></select></label>
     <label className="development-checkbox"><input type="checkbox" checked={professor.subagentEnabled === true} onChange={event => void onProfessorUpdate?.(professor, { subagentsEnabled: event.target.checked })}/>{local("允许 subagent")}</label>
-    <label className="development-professor-prompt">{local("Professor prompt")}<textarea rows={4} value={promptText} onChange={event => setPromptText(event.target.value)} placeholder={local("输入 Professor 专属提示词")}/><span>{prompt ? `revision ${prompt.revision ?? 0} · ${prompt.digest ?? ""}` : local("尚未建立 Professor prompt revision")}</span><button type="button" disabled={savingPrompt || !onProfessorPromptSave} onClick={() => void savePrompt()}>{savingPrompt ? local("保存中…") : local("保存 prompt revision")}</button>{promptMessage && <small role="status">{promptMessage}</small>}</label>
+    <div className="development-prompt-inheritance" aria-label="Prompt 继承链">
+      <strong>{local("Prompt 继承与覆盖")}</strong>
+      <small>{local("运行时按总提示词、组、实例、项目和任务顺序合并，较具体层覆盖同一目标的旧 revision")}</small>
+      <div className="development-prompt-layer-list">{options.map(option => {
+        const prompt = applicable.find(item => promptScopeKey(item) === option.key);
+        return <button type="button" key={option.key} className={selectedKey === option.key ? "development-prompt-layer active" : "development-prompt-layer"} onClick={() => setSelectedKey(option.key)}><span><strong>{option.label}</strong><small>{prompt ? `revision ${prompt.revision ?? 0}${prompt.version ? ` · ${prompt.version}` : ""}` : local("沿用上层，无覆盖")}</small></span><span>{prompt ? <StatusBadge status={prompt.enabled === false ? "disabled" : prompt.status || "active"}/> : <span className="development-prompt-inherited">{local("继承")}</span>}</span></button>;
+      })}</div>
+    </div>
+    <label className="development-professor-prompt">{local("Professor prompt")}<textarea rows={5} value={promptText} onChange={event => setPromptText(event.target.value)} placeholder={local("输入当前层级提示词覆盖")}/><span>{promptScopeLabel(selectedScope)} · {selectedPrompt ? `revision ${selectedPrompt.revision ?? 0} · ${selectedPrompt.version || "v?"} · ${selectedPrompt.digest || "digest pending"}` : local("尚未建立该层级 prompt revision")}</span>{selectedPrompt && <small>{selectedPrompt.updatedBy ? `updated by ${selectedPrompt.updatedBy}` : ""}{selectedPrompt.updatedAt ? ` · ${selectedPrompt.updatedAt}` : ""}{selectedPrompt.auditReceiptId ? ` · receipt ${selectedPrompt.auditReceiptId}` : ""}</small>}<button type="button" disabled={savingPrompt || !onProfessorPromptSave} onClick={() => void savePrompt()}>{savingPrompt ? local("保存中…") : local("保存 prompt revision")}</button>{promptMessage && <small role="status">{promptMessage}</small>}</label>
     {!!tools.length && <div className="development-binding-list"><strong>{local("Tool bindings")}</strong>{tools.map(tool => <label className="development-binding-row" key={tool.id}><span>{tool.name || tool.toolId}<small>{tool.permission || "standard"} · revision {tool.revision ?? 0}</small></span><input type="checkbox" checked={tool.enabled !== false} onChange={event => void onProfessorToolUpdate?.(professor, tool, { enabled: event.target.checked, expectedRevision: tool.revision })}/></label>)}</div>}
     {!!professorSkills.length && <div className="development-binding-list"><strong>{local("Skill bindings")}</strong>{professorSkills.map(skill => <label className="development-binding-row" key={skill.id}><span>{skill.name}<small>{skill.version || ""} · {skill.status}</small></span><button type="button" onClick={() => void onProfessorSkillUpdate?.(professor, skill, { hiddenByProfessor: !skill.hiddenByProfessor })}>{skill.hiddenByProfessor ? local("恢复显示") : local("隐藏")}</button></label>)}</div>}
     <div className="development-professor-actions"><button type="button" onClick={() => void onProfessorAction?.(professor, active ? "disable" : "enable")}>{active ? local("暂停 Professor") : local("启用 Professor")}</button><button type="button" onClick={() => void onProfessorSubscribe?.(professor)}>{local("订阅到项目")}</button></div>
@@ -341,7 +416,6 @@ function ProfessorConfigPanel({
     {professor.skillPackRevision && <small>{local("Skill pack")}: {professor.skillPackRevision}</small>}
   </div>;
 }
-
 export function DevelopmentPage({
   data,
   readOnly = false,
@@ -563,7 +637,7 @@ export function DevelopmentPage({
           <span className="development-avatar" aria-hidden="true">{professor.name.slice(0, 1).toUpperCase()}</span><span className="development-professor-copy"><strong>{professor.name}</strong><small>{professor.kind}{professor.scope ? ` · ${professor.scope}` : ""}{professor.group ? ` · ${professor.group}` : ""}</small>{professor.currentWork && <small>{professor.currentWork}</small>}<CardMeta id={professor.id} revision={professor.revision} digest={professor.digest} receiptId={professor.receiptId}/></span><StatusBadge status={professor.status}/>
         </button>
         {!readOnly && <button type="button" className="development-link-button development-professor-configure" onClick={() => setExpandedProfessor(expanded ? undefined : professor.id)} aria-expanded={expanded}>{expanded ? local("收起配置") : local("配置")}</button>}
-        {expanded && <ProfessorConfigPanel professor={professor} prompts={prompts} skills={skills} tools={toolBindings.filter(tool => tool.professorId === professor.id)} onProfessorAction={onProfessorAction} onProfessorUpdate={onProfessorUpdate} onProfessorSubscribe={onProfessorSubscribe} onProfessorPromptSave={onProfessorPromptSave} onProfessorToolUpdate={onProfessorToolUpdate} onProfessorSkillUpdate={onProfessorSkillUpdate} onProfessorAudit={() => selectSection("audit")} onProfessorRuns={() => selectSection("actions")}/>} 
+        {expanded && <ProfessorConfigPanel professor={professor} prompts={prompts} skills={skills} tools={toolBindings.filter(tool => tool.professorId === professor.id)} groups={groups} workItems={workItems} projectId={data.projectId} onProfessorAction={onProfessorAction} onProfessorUpdate={onProfessorUpdate} onProfessorSubscribe={onProfessorSubscribe} onProfessorPromptSave={onProfessorPromptSave} onProfessorToolUpdate={onProfessorToolUpdate} onProfessorSkillUpdate={onProfessorSkillUpdate} onProfessorAudit={() => selectSection("audit")} onProfessorRuns={() => selectSection("actions")}/>} 
       </article>;
     })}</div>;
   };
@@ -688,4 +762,5 @@ export function DevelopmentPage({
     {!workItems.length && !repositories.length && !environments.length && !professors.length && !groups.length && !prompts.length && !skills.length && !subscriptions.length && !actions.length && !meetings.length && !promotionProofs.length && !blockers.length && !rebindTasks.length && !audit.length && !researchTasks.length && !factorySandboxes.length && !releaseCandidates.length && !comments.length && !reviewCycles.length && !reviews.length && !reworkReviewTasks.length && !humanReviewBlockers.length && !sshMachines.length && !sshTransfers.length && !sshCalls.length && <div className="development-first-run" role="status"><strong>{local("项目开发视图已准备就绪")}</strong><span>{empty} · {local("连接项目数据后，这里会显示工作项、仓库、环境和 Agent 活动")}</span></div>}
   </section>;
 }
+
 

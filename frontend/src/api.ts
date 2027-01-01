@@ -64,6 +64,71 @@ export type WebScope = { business_system_id?: string; project_id?: string };
 export const getDevelopmentProject = (projectId: string, signal?: AbortSignal) =>
   api<Record<string, unknown>>(`/api/v1/development/projects/${encodeURIComponent(projectId)}`, { signal, cache: "no-store" });
 
+export const updateProfessor = (professorId: string, patch: Record<string, unknown>) =>
+  api<Record<string, unknown>>(`/api/v1/professors/${encodeURIComponent(professorId)}`, {
+    method: "PATCH",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(patch),
+  });
+
+export const professorAction = (professorId: string, action: "enable" | "disable" | "effort", body: Record<string, unknown> = {}) =>
+  api<Record<string, unknown>>(`/api/v1/professors/${encodeURIComponent(professorId)}/${action}`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+  });
+
+export const updateProfessorPrompt = (professorId: string, layer: string, body: Record<string, unknown>) =>
+  api<Record<string, unknown>>(`/api/v1/professors/${encodeURIComponent(professorId)}/prompts/${encodeURIComponent(layer)}`, {
+    method: "PUT",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+  });
+
+export const updateProfessorSkillBinding = (professorId: string, skillId: string, body: Record<string, unknown>) =>
+  api<Record<string, unknown>>(`/api/v1/professors/${encodeURIComponent(professorId)}/skills/${encodeURIComponent(skillId)}`, {
+    method: "PUT",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+  });
+
+export const subscribeProfessorToProject = (projectId: string, body: Record<string, unknown>) =>
+  api<Record<string, unknown>>(`/api/v1/projects/${encodeURIComponent(projectId)}/subscriptions`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+  });
+
+export type DevelopmentRepositoryRecord = {
+  id: string;
+  revision?: number;
+  status?: string;
+  payload?: Record<string, unknown>;
+  [key: string]: unknown;
+};
+
+const developmentRepositoriesPath = (projectId: string) => `/api/v1/development/projects/${encodeURIComponent(projectId)}/repositories`;
+export const listDevelopmentRepositories = (projectId: string, signal?: AbortSignal) =>
+  api<DevelopmentRepositoryRecord[]>(developmentRepositoriesPath(projectId), { signal, cache: "no-store" });
+export const createDevelopmentRepository = (projectId: string, input: Record<string, unknown>) =>
+  api<DevelopmentRepositoryRecord>(developmentRepositoriesPath(projectId), {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input),
+  });
+export const verifyDevelopmentRepository = (repositoryId: string) =>
+  api<DevelopmentRepositoryRecord>(`/api/v1/development/repositories/${encodeURIComponent(repositoryId)}/verify`, { method: "POST" });
+export const startDevelopmentRepositoryOAuth = (repositoryId: string, input: Record<string, unknown> = {}) =>
+  api<{ authorizationUrl: string; flowId?: string; repositoryId: string }>(`/api/v1/development/repositories/${encodeURIComponent(repositoryId)}/oauth/start`, {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input),
+  });
+export const createDevelopmentRemote = (repositoryId: string, input: Record<string, unknown>) =>
+  api<Record<string, unknown>>(`/api/v1/development/repositories/${encodeURIComponent(repositoryId)}/create-remote`, {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input),
+  });
+export const reconcileDevelopmentRemote = (repositoryId: string, requestId: string) =>
+  api<Record<string, unknown>>(`/api/v1/development/repositories/${encodeURIComponent(repositoryId)}/create-remote/reconcile`, {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ requestId }),
+  });
+
 function scopeQuery(scope?: WebScope): string {
   if (!scope) return "";
   const query = new URLSearchParams();

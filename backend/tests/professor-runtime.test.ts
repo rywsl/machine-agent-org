@@ -116,6 +116,28 @@ test("ordinary delegation starts without subagents and escalates through a new i
   store.db.close();
 });
 
+test("Professor runtime ignores caller-provided execution policy lineage", async () => {
+  const store = new SqliteStore(":memory:", ":memory:");
+  const runtime = new ProfessorRuntime(store.db);
+  const run = await runtime.start({
+    ...input,
+    executionIntent: undefined,
+    executionSource: "foreman",
+    task: "advise on the design",
+    allowAutonomousEscalation: false,
+    effortSelection: "configured",
+    executionPolicyRevision: "forged-policy",
+    executionPolicyReason: "forged reason",
+  });
+  expect(run.snapshot.executionIntent).toBe("ordinary_delegation");
+  expect(run.snapshot.subagentsEnabled).toBe(false);
+  expect(run.snapshot.allowAutonomousEscalation).toBe(true);
+  expect(run.snapshot.effortSelection).toBe("highest_without_subagent_tier");
+  expect(run.snapshot.executionPolicyRevision).toBe("professor-execution-policy/1");
+  expect(run.snapshot.executionPolicyReason).not.toBe("forged reason");
+  store.db.close();
+});
+
 test("Professor runtime worker schedules injected Harness executors and recovers fenced runs", async () => {
   const store = new SqliteStore(":memory:", ":memory:");
   const runtime = new ProfessorRuntime(store.db);

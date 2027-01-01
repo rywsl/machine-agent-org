@@ -193,10 +193,13 @@ export class ProfessorRuntime {
       effort: policy.effort,
       executionIntent: policy.intent,
       subagentsEnabled: policy.subagentsEnabled,
-      allowAutonomousEscalation: input.allowAutonomousEscalation ?? policy.allowAutonomousEscalation,
-      effortSelection: input.effortSelection ?? policy.effortSelection,
-      executionPolicyRevision: input.executionPolicyRevision ?? policy.revision,
-      executionPolicyReason: input.executionPolicyReason ?? policy.reason,
+      // These fields are host-owned policy output. Caller-provided copies are
+      // deliberately ignored so an in-process caller cannot forge the run
+      // lineage or silently disable the escalation boundary.
+      allowAutonomousEscalation: policy.allowAutonomousEscalation,
+      effortSelection: policy.effortSelection,
+      executionPolicyRevision: policy.revision,
+      executionPolicyReason: policy.reason,
       codeRevisions: input.codeRevisions ?? {},
       ...(input.workItemRevision ? { workItemRevision: input.workItemRevision } : {}),
       ...(input.environmentRevision ? { environmentRevision: input.environmentRevision } : {}),

@@ -64,4 +64,26 @@ describe("Research Professor HTTP", () => {
     expect(completed?.status).toBe(200);
     expect((await repository.get("research_delegations", "delegation-1"))?.status).toBe("blocked");
   });
+  test("async prefix works and ignores spoofed host-owned facts", async () => {
+    const repository = open();
+    const options = {
+      repository,
+      principal: { role: "foreman", principalId: "foreman-host" },
+      researchProfessorId: "professor.research-host",
+      runSnapshotDigest: "snapshot:host",
+      foremanId: "foreman-host",
+      now: () => "2027-01-01T00:00:00.000Z",
+      uuid: () => "fixed",
+    };
+    const response = await handleResearchProfessorHttp(new Request("http://localhost/api/async/research/tasks", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ id: "async-task", question: "q", searchScope: ["s"], requestedBy: "attacker", researchProfessorId: "professor.attacker", runSnapshotDigest: "snapshot:attacker" }),
+    }), options);
+    expect(response?.status).toBe(201);
+    const task = (await repository.get("research_tasks", "async-task"))?.payload as Record<string, unknown>;
+    expect(task.requestedBy).toBe("foreman-host");
+    expect(task.researchProfessorId).toBe("professor.research-host");
+    expect(task.runSnapshotDigest).toBe("snapshot:host");
+  });
 });

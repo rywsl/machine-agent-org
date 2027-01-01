@@ -29,6 +29,9 @@ test("development page projects work items, repositories, environments and audit
   const html = renderToStaticMarkup(<DevelopmentPage data={data} readOnly />);
   for (const text of ["Video Studio", "Export pipeline", "video-studio", "mao/dev", "Ada", "Export design", "Action succeeded"]) expect(html).toContain(text);
   expect(html).toContain('data-read-only="true"');
+  expect(html).toContain("id epic-1");
+  expect(html).toContain("id repo-1");
+  expect(html).toContain("id prof-1");
 });
 
 test("application exposes the development navigation and project projection endpoint", () => {
@@ -50,4 +53,39 @@ test("development page exposes professor governance, proof and blocker surfaces"
     rebindTasks: [{ id: "r1", kind: "git", status: "pending", summary: "重新绑定 Git" }],
   }} readOnly />);
   for (const text of ["Professor 组", "提示词", "晋升证明", "阻塞与待处理", "扫码支付", "重新绑定 Git", "离线或不可用", "生产配置和生产数据仅可查看"]) expect(html).toContain(text);
+});
+
+test("development page gives operational meaning to exceptional statuses", () => {
+  const html = renderToStaticMarkup(<DevelopmentPage data={{
+    projectName: "Example",
+    stage: "needs_reconcile",
+    blockers: [
+      { id: "b1", kind: "resource_required", status: "resource_required", summary: "需要用户补充支付资源" },
+      { id: "b2", kind: "unknown", status: "unknown", summary: "等待效果对账" },
+    ],
+  }} />);
+  expect(html).toContain("等待对账");
+  expect(html).toContain("需要人工资源");
+  expect(html).toContain("未确认");
+  expect(html).toContain('aria-label="等待对账"');
+  expect(html).toContain('title="需要人工资源"');
+});
+
+test("development page includes a mobile detail return affordance", () => {
+  const source = readFileSync(resolve(import.meta.dir, "../src/components/DevelopmentPage.tsx"), "utf8");
+  const css = readFileSync(resolve(import.meta.dir, "../src/components/development-page.css"), "utf8");
+  expect(source).toContain("返回概览");
+  expect(source).toContain("data-mobile-detail");
+  expect(css).toContain("development-mobile-detail-header");
+  expect(css).toContain(".development-page[data-mobile-detail=\"true\"] .development-tabs");
+});
+
+test("development page explains stale and external-pending states", () => {
+  const html = renderToStaticMarkup(<DevelopmentPage data={{
+    projectName: "Example",
+    stage: "stale",
+    repositories: [{ id: "repo-1", name: "video", provider: "github", purpose: "main", verification: "external-pending" }],
+  }} />);
+  expect(html).toContain("数据可能过期");
+  expect(html).toContain("等待外部提供方");
 });

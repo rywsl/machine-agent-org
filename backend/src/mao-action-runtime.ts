@@ -142,7 +142,7 @@ export class MaoActionRuntime {
     if (current.definitionId !== definition.id || current.definitionRevision !== definition.revision) throw new Error("MAO_ACTION_REVISION_MISMATCH");
     if (current.status === "succeeded" || current.status === "failed" || current.status === "cancelled") return current;
     const started = transitionActionRun(current, { type: "start" });
-    await this.persist(started);
+    await this.persist(started, current.revision);
     await this.recordEvent(runId, "started", {});
     const outputs: ActionStepResult[] = [];
     let activeStep: ActionStep | undefined;

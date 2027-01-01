@@ -98,3 +98,20 @@ test("rollback creates a durable child run and recoverPending resumes queued wor
   const recovered = await runtime.recoverPending(async id => id === definition.id ? definition : undefined);
   expect(recovered.some(run => run.id === pending.id && run.status === "succeeded")).toBe(true);
 });
+
+test("concurrent execution is fenced at the queued-to-running transition", async () => {
+  const store = new SqliteStore(":memory:", ":memory:");
+  let release!: () => void;
+  let entered!: () => void;
+  const enteredPromise = new Promise<void>(resolve => { entered = resolve; });
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  const runtime = new MaoActionRuntime(store.db, { runner: async step => { entered(); await gate; return { stepId: step.id, exitCode: 0, stdout: "ok", stderr: "", durationMs: 0 }; } });
+  const queued = await runtime.start(definition, { actor: "professor" });
+  const first = runtime.execute(queued.id, definition);
+  await enteredPromise;
+  const second = runtime.execute(queued.id, definition);
+  release();
+  const results = await Promise.allSettled([first, second]);
+  expect(results.filter(item => item.status === "fulfilled")).toHaveLength(1);
+  expect(results.filter(item => item.status === "rejected").map(item => String((item as PromiseRejectedResult).reason))).toEqual(["Error: 只有 queued Action 可以启动"]);
+});

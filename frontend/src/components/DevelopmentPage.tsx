@@ -14,6 +14,9 @@ export type DevelopmentWorkItemSummary = {
   labels?: string[];
   assignee?: string;
   updatedAt?: string;
+  revision?: number | string;
+  digest?: string;
+  receiptId?: string;
 };
 
 export type DevelopmentRepositorySummary = {
@@ -24,6 +27,9 @@ export type DevelopmentRepositorySummary = {
   branch?: string;
   verification: string;
   private?: boolean;
+  revision?: number | string;
+  digest?: string;
+  receiptId?: string;
 };
 
 export type DevelopmentEnvironmentSummary = {
@@ -32,6 +38,8 @@ export type DevelopmentEnvironmentSummary = {
   tag: string;
   status: string;
   revision?: string;
+  digest?: string;
+  receiptId?: string;
 };
 
 export type DevelopmentProfessorSummary = {
@@ -42,6 +50,9 @@ export type DevelopmentProfessorSummary = {
   group?: string;
   currentWork?: string;
   hiddenSkills?: number;
+  revision?: number | string;
+  digest?: string;
+  receiptId?: string;
 };
 export type DevelopmentProfessorGroupSummary = { id: string; name: string; status?: string; memberCount?: number; promptDigest?: string };
 export type DevelopmentPromptSummary = { id: string; scope: string; scopeId?: string; revision?: number; digest?: string; status?: string };
@@ -53,6 +64,9 @@ export type DevelopmentActionSummary = {
   status: string;
   updatedAt?: string;
   detail?: string;
+  revision?: number | string;
+  digest?: string;
+  receiptId?: string;
 };
 
 export type DevelopmentMeetingSummary = {
@@ -61,6 +75,9 @@ export type DevelopmentMeetingSummary = {
   status: string;
   proposer: string;
   participants: number;
+  revision?: number | string;
+  digest?: string;
+  receiptId?: string;
 };
 export type DevelopmentPromotionProofSummary = { id: string; skill?: string; decision: string; revision?: number; digest?: string; receiptId?: string; updatedAt?: string };
 export type DevelopmentBlockerSummary = { id: string; kind: string; status: string; summary: string; owner?: string; updatedAt?: string };
@@ -121,12 +138,51 @@ function statusClass(status: string) {
   return `development-status development-status-${status.replaceAll("_", "-")}`;
 }
 
+const statusLabels: Record<string, string> = {
+  active: "运行中",
+  approved: "已批准",
+  blocked: "已阻塞",
+  building: "构建中",
+  cancelled: "已取消",
+  decision_pending: "等待决策",
+  deliberating: "讨论中",
+  disabled: "已禁用",
+  draft: "草稿",
+  expired: "已过期",
+  "external-pending": "等待外部提供方",
+  failed: "失败",
+  in_progress: "进行中",
+  needs_reconcile: "等待对账",
+  offline: "离线",
+  pending: "等待处理",
+  queued: "排队中",
+  ready: "就绪",
+  rejected: "已拒绝",
+  resource_required: "需要人工资源",
+  running: "运行中",
+  succeeded: "成功",
+  stale: "数据可能过期",
+  suspend: "已暂停",
+  todo: "待处理",
+  unavailable: "不可用",
+  unknown: "未确认",
+};
+
+function statusLabel(status: string) {
+  return statusLabels[status] || status.replaceAll("_", " ");
+}
+
 function StatusBadge({ status }: { status: string }) {
-  return <span className={statusClass(status)}>{status.replaceAll("_", " ")}</span>;
+  const label = statusLabel(status);
+  return <span className={statusClass(status)} aria-label={label} title={label}>{label}</span>;
 }
 
 function EmptyBlock({ children }: { children: string }) {
   return <div className="development-empty" role="status">{children}</div>;
+}
+
+function CardMeta({ id, revision, digest, receiptId }: { id: string; revision?: number | string; digest?: string; receiptId?: string }) {
+  return <small className="development-card-id">id {id}{revision !== undefined ? ` · revision ${revision}` : ""}{digest ? ` · digest ${digest}` : ""}{receiptId ? ` · receipt ${receiptId}` : ""}</small>;
 }
 
 function SectionHeader({ title, count, onView }: { title: string; count?: number; onView?: () => void }) {
@@ -148,6 +204,7 @@ export function DevelopmentPage({
 }: DevelopmentPageProps) {
   useLocale();
   const [section, setSection] = useState<Section>("overview");
+  const [mobileDetailOpen, setMobileDetailOpen] = useState(false);
   const workItems = data.workItems ?? [];
   const repositories = data.repositories ?? [];
   const environments = data.environments ?? [];
@@ -194,6 +251,10 @@ export function DevelopmentPage({
     audit: "审计记录",
   };
   const tabs: Section[] = ["overview", "work-items", "repositories", "environments", "professors", "groups", "prompts", "skills", "subscriptions", "actions", "meetings", "proofs", "blockers", "audit"];
+  const selectSection = (next: Section) => {
+    setSection(next);
+    setMobileDetailOpen(next !== "overview");
+  };
 
   const empty = local("暂无记录");
   const renderWorkItems = (limit?: number) => {
@@ -203,6 +264,7 @@ export function DevelopmentPage({
       {items.map(item => <button type="button" className="development-work-item" key={item.id} onClick={() => onOpenWorkItem?.(item)} role="listitem">
         <span className="development-work-item-type">{workItemTypeLabel[item.type]}</span>
         <strong>{item.title}</strong>
+        <CardMeta id={item.id} revision={item.revision} digest={item.digest} receiptId={item.receiptId}/>
         <span className="development-work-item-meta"><StatusBadge status={item.status}/>{item.assignee && <span>{item.assignee}</span>}</span>
         {!!item.labels?.length && <span className="development-labels">{item.labels.map(label => <span key={label}>{label}</span>)}</span>}
       </button>)}
@@ -214,6 +276,7 @@ export function DevelopmentPage({
     return <div className="development-repository-grid">{items.map(repository => <button type="button" className="development-repository-card" key={repository.id} onClick={() => onOpenRepository?.(repository)}>
       <span className="development-card-topline"><strong>{repository.name}</strong><StatusBadge status={repository.verification}/></span>
       <span>{repository.provider} · {repository.purpose}</span>
+      <CardMeta id={repository.id} revision={repository.revision} digest={repository.digest} receiptId={repository.receiptId}/>
       <small>{repository.branch || local("未设置默认分支")}{repository.private ? ` · ${local("private")}` : ""}</small>
     </button>)}</div>;
   };
@@ -223,68 +286,72 @@ export function DevelopmentPage({
     return <div className="development-environment-grid">{items.map(environment => <button type="button" className="development-environment-card" key={environment.kind} onClick={() => onOpenEnvironment?.(environment)}>
       <span className="development-environment-kind">{environment.kind}</span><StatusBadge status={environment.enabled ? environment.status : "disabled"}/>
       <strong>{environment.tag}</strong><small>{environment.revision || local("尚未绑定 revision")}</small>
+      <CardMeta id={environment.kind} revision={environment.revision} digest={environment.digest} receiptId={environment.receiptId}/>
     </button>)}</div>;
   };
   const renderProfessors = (limit?: number) => {
     const items = limit ? professors.slice(0, limit) : professors;
     if (!items.length) return <EmptyBlock>{local("当前项目还没有 Professor 订阅")}</EmptyBlock>;
     return <div className="development-professor-grid">{items.map(professor => <button type="button" className="development-professor-card" key={professor.id} onClick={() => onOpenProfessor?.(professor)}>
-      <span className="development-avatar" aria-hidden="true">{professor.name.slice(0, 1).toUpperCase()}</span><span className="development-professor-copy"><strong>{professor.name}</strong><small>{professor.kind}{professor.group ? ` · ${professor.group}` : ""}</small>{professor.currentWork && <small>{professor.currentWork}</small>}</span><StatusBadge status={professor.status}/>
+      <span className="development-avatar" aria-hidden="true">{professor.name.slice(0, 1).toUpperCase()}</span><span className="development-professor-copy"><strong>{professor.name}</strong><small>{professor.kind}{professor.group ? ` · ${professor.group}` : ""}</small>{professor.currentWork && <small>{professor.currentWork}</small>}<CardMeta id={professor.id} revision={professor.revision} digest={professor.digest} receiptId={professor.receiptId}/></span><StatusBadge status={professor.status}/>
     </button>)}</div>;
   };
   const renderActions = (limit?: number) => {
     const items = limit ? actions.slice(0, limit) : actions;
     if (!items.length) return <EmptyBlock>{local("当前项目还没有 MAO Action 运行记录")}</EmptyBlock>;
-    return <div className="development-action-list">{items.map(action => <button type="button" className="development-action-row" key={action.id} onClick={() => onOpenAction?.(action)}><span><strong>{action.name}</strong><small>{action.environment}{action.detail ? ` · ${action.detail}` : ""}</small></span><StatusBadge status={action.status}/></button>)}</div>;
+    return <div className="development-action-list">{items.map(action => <button type="button" className="development-action-row" key={action.id} onClick={() => onOpenAction?.(action)}><span><strong>{action.name}</strong><small>{action.environment}{action.detail ? ` · ${action.detail}` : ""}</small><CardMeta id={action.id} revision={action.revision} digest={action.digest} receiptId={action.receiptId}/></span><StatusBadge status={action.status}/></button>)}</div>;
   };
   const renderMeetings = (limit?: number) => {
     const items = limit ? meetings.slice(0, limit) : meetings;
     if (!items.length) return <EmptyBlock>{local("当前项目还没有专家会议")}</EmptyBlock>;
-    return <div className="development-meeting-list">{items.map(meeting => <button type="button" className="development-meeting-row" key={meeting.id} onClick={() => onOpenMeeting?.(meeting)}><span><strong>{meeting.topic}</strong><small>{meeting.proposer} · {meeting.participants} {local("位参与者")}</small></span><StatusBadge status={meeting.status}/></button>)}</div>;
+    return <div className="development-meeting-list">{items.map(meeting => <button type="button" className="development-meeting-row" key={meeting.id} onClick={() => onOpenMeeting?.(meeting)}><span><strong>{meeting.topic}</strong><small>{meeting.proposer} · {meeting.participants} {local("位参与者")}</small><CardMeta id={meeting.id} revision={meeting.revision} digest={meeting.digest} receiptId={meeting.receiptId}/></span><StatusBadge status={meeting.status}/></button>)}</div>;
   };
-  const renderGroups = () => groups.length ? <div className="development-skill-grid">{groups.map(group => <article className="development-skill-card" key={group.id}><strong>{group.name}</strong><span>{group.memberCount ?? 0} 位成员 · {group.status || "active"}</span>{group.promptDigest && <small>prompt {group.promptDigest}</small>}</article>)}</div> : <EmptyBlock>{local("当前项目还没有 Professor 组")}</EmptyBlock>;
-  const renderPrompts = () => prompts.length ? <div className="development-skill-grid">{prompts.map(prompt => <article className="development-skill-card" key={prompt.id}><strong>{prompt.scope}{prompt.scopeId ? ` · ${prompt.scopeId}` : ""}</strong><span>revision {prompt.revision ?? 0} · {prompt.status || "active"}</span>{prompt.digest && <small>digest {prompt.digest}</small>}</article>)}</div> : <EmptyBlock>{local("当前项目还没有提示词版本")}</EmptyBlock>;
+  const renderGroups = () => groups.length ? <div className="development-skill-grid">{groups.map(group => <article className="development-skill-card" key={group.id}><strong>{group.name}</strong><span>{group.memberCount ?? 0} 位成员 · {group.status || "active"}</span><CardMeta id={group.id} digest={group.promptDigest}/></article>)}</div> : <EmptyBlock>{local("当前项目还没有 Professor 组")}</EmptyBlock>;
+  const renderPrompts = () => prompts.length ? <div className="development-skill-grid">{prompts.map(prompt => <article className="development-skill-card" key={prompt.id}><strong>{prompt.scope}{prompt.scopeId ? ` · ${prompt.scopeId}` : ""}</strong><span>revision {prompt.revision ?? 0} · {prompt.status || "active"}</span><CardMeta id={prompt.id} revision={prompt.revision} digest={prompt.digest}/></article>)}</div> : <EmptyBlock>{local("当前项目还没有提示词版本")}</EmptyBlock>;
   const renderProofs = () => promotionProofs.length ? <div className="development-action-list">{promotionProofs.map(proof => <article className="development-action-row" key={proof.id}><span><strong>{proof.skill || proof.id}</strong><small>{proof.decision}{proof.revision !== undefined ? ` · revision ${proof.revision}` : ""}{proof.receiptId ? ` · receipt ${proof.receiptId}` : ""}</small></span><StatusBadge status={proof.decision}/></article>)}</div> : <EmptyBlock>{local("当前项目还没有脚本晋升证明")}</EmptyBlock>;
-  const renderBlockers = () => blockers.length || rebindTasks.length ? <div className="development-action-list">{[...blockers.map(item => ({ ...item, category: "blocker" as const })), ...rebindTasks.map(item => ({ ...item, category: "rebind" as const, owner: undefined }))].map(item => <article className="development-action-row" key={`${item.category}-${item.id}`}><span><strong>{item.summary}</strong><small>{item.category} · {item.kind}{item.owner ? ` · ${item.owner}` : ""}</small></span><StatusBadge status={item.status}/></article>)}</div> : <EmptyBlock>{local("没有阻塞或待重新绑定任务")}</EmptyBlock>;
+  const renderBlockers = () => blockers.length || rebindTasks.length ? <div className="development-action-list">{[...blockers.map(item => ({ ...item, category: "blocker" as const })), ...rebindTasks.map(item => ({ ...item, category: "rebind" as const, owner: undefined }))].map(item => <article className="development-action-row" key={`${item.category}-${item.id}`}><span><strong>{item.summary}</strong><small>{item.category} · {item.kind}{item.owner ? ` · ${item.owner}` : ""}</small><CardMeta id={item.id}/></span><StatusBadge status={item.status}/></article>)}</div> : <EmptyBlock>{local("没有阻塞或待重新绑定任务")}</EmptyBlock>;
   const renderAudit = (limit?: number) => {
     const items = limit ? audit.slice(0, limit) : audit;
     if (!items.length) return <EmptyBlock>{local("暂无审计记录")}</EmptyBlock>;
-    return <ol className="development-audit-list">{items.map(event => <li key={event.id} className={`development-audit-item development-audit-${event.tone || "neutral"}`}><span className="development-audit-dot"/><span><strong>{event.label}</strong><small>{event.detail}</small>{event.at && <time>{event.at}</time>}</span></li>)}</ol>;
+    return <ol className="development-audit-list">{items.map(event => <li key={event.id} className={`development-audit-item development-audit-${event.tone || "neutral"}`}><span className="development-audit-dot"/><span><strong>{event.label}</strong><small>{event.detail}</small><CardMeta id={event.id}/>{event.at && <time>{event.at}</time>}</span></li>)}</ol>;
   };
-  const renderSkills = () => skills.length ? <div className="development-skill-grid">{skills.map(skill => <article className="development-skill-card" key={skill.id}><strong>{skill.name}</strong><span>{skill.scope} · {skill.status}</span>{skill.version && <small>{skill.version}</small>}</article>)}</div> : <EmptyBlock>{local("当前项目还没有 Skill")}</EmptyBlock>;
-  const renderSubscriptions = () => subscriptions.length ? <div className="development-subscription-list">{subscriptions.map(subscription => <article className="development-subscription-row" key={subscription.id}><strong>{subscription.professorId || subscription.groupId || subscription.id}</strong><StatusBadge status={subscription.status}/><small>{subscription.event || subscription.labels?.join(" · ") || local("项目订阅")}</small></article>)}</div> : <EmptyBlock>{local("当前项目还没有 Professor 订阅")}</EmptyBlock>;
+  const renderSkills = () => skills.length ? <div className="development-skill-grid">{skills.map(skill => <article className="development-skill-card" key={skill.id}><strong>{skill.name}</strong><span>{skill.scope} · {skill.status}</span><CardMeta id={skill.id} />{skill.version && <small>{skill.version}</small>}</article>)}</div> : <EmptyBlock>{local("当前项目还没有 Skill")}</EmptyBlock>;
+  const renderSubscriptions = () => subscriptions.length ? <div className="development-subscription-list">{subscriptions.map(subscription => <article className="development-subscription-row" key={subscription.id}><strong>{subscription.professorId || subscription.groupId || subscription.id}</strong><StatusBadge status={subscription.status}/><small>{subscription.event || subscription.labels?.join(" · ") || local("项目订阅")}</small><CardMeta id={subscription.id}/></article>)}</div> : <EmptyBlock>{local("当前项目还没有 Professor 订阅")}</EmptyBlock>;
 
   const hasOffline = data.stage === "offline" || data.stage === "unavailable";
-  return <section className="page development-page" aria-label={local("项目开发") } data-read-only={readOnly || undefined}>
+  const hasStale = data.stage === "stale";
+  return <section className="page development-page" aria-label={local("项目开发") } data-read-only={readOnly || undefined} data-mobile-detail={mobileDetailOpen || undefined}>
     <header className="development-heading">
       <div><p className="development-eyebrow">{local("前端编排 · 项目开发")}</p><h1>{data.projectName || local("未命名项目")}</h1><p>{data.projectDescription || local("从工作项到代码、验证和发布的项目研发视图")}</p></div>
       <div className="development-heading-meta"><StatusBadge status={data.stage || "active"}/>{readOnly && <span className="development-readonly-note">{local("只读")}</span>}</div>
     </header>
     {readOnly && <div className="development-notice" role="note">{local("生产配置和生产数据仅可查看")}</div>}
-    {hasOffline && <div className="development-notice development-notice-warning" role="status">{local("项目数据当前离线或不可用，以下内容可能已过期")}</div>}
+    {hasOffline && <div className="development-notice development-notice-warning" role="status"><strong>{local("项目数据当前离线或不可用")}</strong><span>{local("以下内容可能已过期，请恢复连接后重新检查状态")}</span></div>}
+    {hasStale && <div className="development-notice development-notice-warning" role="status"><strong>{local("项目数据可能已过期")}</strong><span>{local("请重新加载项目投影后再进行决策")}</span></div>}
     <nav className="development-tabs" role="tablist" aria-label={local("项目开发导航")}>
-      {tabs.map(item => <button key={item} type="button" role="tab" aria-selected={section === item} className={section === item ? "active" : ""} onClick={() => setSection(item)}>{sectionLabel[item]}{item !== "overview" && <span>{sectionCounts[item]}</span>}</button>)}
+      {tabs.map(item => <button key={item} type="button" role="tab" aria-selected={section === item} className={section === item ? "active" : ""} onClick={() => selectSection(item)}>{sectionLabel[item]}{item !== "overview" && <span>{sectionCounts[item]}</span>}</button>)}
     </nav>
     {section === "overview" && <div className="development-overview">
       <div className="development-stat-grid">{[
         ["工作项", workItems.length, "work-items"], ["仓库", repositories.length, "repositories"], ["Professor", professors.length, "professors"], ["Action", actions.length, "actions"],
-      ].map(([label, count, target]) => <button type="button" key={String(target)} className="development-stat-card" onClick={() => setSection(target as Section)}><small>{label}</small><strong>{count}</strong><span>{local("查看详情")}</span></button>)}</div>
+      ].map(([label, count, target]) => <button type="button" key={String(target)} className="development-stat-card" onClick={() => selectSection(target as Section)}><small>{label}</small><strong>{count}</strong><span>{local("查看详情")}</span></button>)}</div>
       <div className="development-overview-grid">
-        <section className="development-panel"><SectionHeader title={local("工作项") } count={workItems.length} onView={() => setSection("work-items")}/>{renderWorkItems(5)}</section>
-        <section className="development-panel"><SectionHeader title={local("代码仓库") } count={repositories.length} onView={() => setSection("repositories")}/>{renderRepositories(4)}</section>
-        <section className="development-panel"><SectionHeader title={local("环境") } count={environments.length} onView={() => setSection("environments")}/>{renderEnvironments()}</section>
-        <section className="development-panel"><SectionHeader title={local("Professor") } count={professors.length} onView={() => setSection("professors")}/>{renderProfessors(4)}</section>
-        <section className="development-panel"><SectionHeader title={local("Professor 组") } count={groups.length} onView={() => setSection("groups")}/>{renderGroups()}</section>
-        <section className="development-panel"><SectionHeader title={local("提示词") } count={prompts.length} onView={() => setSection("prompts")}/>{renderPrompts()}</section>
-        <section className="development-panel"><SectionHeader title={local("Skills") } count={skills.length} onView={() => setSection("skills")}/>{renderSkills()}</section>
-        <section className="development-panel"><SectionHeader title={local("订阅") } count={subscriptions.length} onView={() => setSection("subscriptions")}/>{renderSubscriptions()}</section>
-        <section className="development-panel"><SectionHeader title={local("MAO Action") } count={actions.length} onView={() => setSection("actions")}/>{renderActions(4)}</section>
-        <section className="development-panel"><SectionHeader title={local("专家会议") } count={meetings.length} onView={() => setSection("meetings")}/>{renderMeetings(4)}</section>
-        <section className="development-panel"><SectionHeader title={local("晋升证明") } count={promotionProofs.length} onView={() => setSection("proofs")}/>{renderProofs()}</section>
-        <section className="development-panel"><SectionHeader title={local("阻塞与待处理") } count={blockers.length + rebindTasks.length} onView={() => setSection("blockers")}/>{renderBlockers()}</section>
+        <section className="development-panel"><SectionHeader title={local("工作项") } count={workItems.length} onView={() => selectSection("work-items")}/>{renderWorkItems(5)}</section>
+        <section className="development-panel"><SectionHeader title={local("代码仓库") } count={repositories.length} onView={() => selectSection("repositories")}/>{renderRepositories(4)}</section>
+        <section className="development-panel"><SectionHeader title={local("环境") } count={environments.length} onView={() => selectSection("environments")}/>{renderEnvironments()}</section>
+        <section className="development-panel"><SectionHeader title={local("Professor") } count={professors.length} onView={() => selectSection("professors")}/>{renderProfessors(4)}</section>
+        <section className="development-panel"><SectionHeader title={local("Professor 组") } count={groups.length} onView={() => selectSection("groups")}/>{renderGroups()}</section>
+        <section className="development-panel"><SectionHeader title={local("提示词") } count={prompts.length} onView={() => selectSection("prompts")}/>{renderPrompts()}</section>
+        <section className="development-panel"><SectionHeader title={local("Skills") } count={skills.length} onView={() => selectSection("skills")}/>{renderSkills()}</section>
+        <section className="development-panel"><SectionHeader title={local("订阅") } count={subscriptions.length} onView={() => selectSection("subscriptions")}/>{renderSubscriptions()}</section>
+        <section className="development-panel"><SectionHeader title={local("MAO Action") } count={actions.length} onView={() => selectSection("actions")}/>{renderActions(4)}</section>
+        <section className="development-panel"><SectionHeader title={local("专家会议") } count={meetings.length} onView={() => selectSection("meetings")}/>{renderMeetings(4)}</section>
+        <section className="development-panel"><SectionHeader title={local("晋升证明") } count={promotionProofs.length} onView={() => selectSection("proofs")}/>{renderProofs()}</section>
+        <section className="development-panel"><SectionHeader title={local("阻塞与待处理") } count={blockers.length + rebindTasks.length} onView={() => selectSection("blockers")}/>{renderBlockers()}</section>
       </div>
-      <section className="development-panel"><SectionHeader title={local("最近审计") } count={audit.length} onView={() => setSection("audit")}/>{renderAudit(5)}</section>
+      <section className="development-panel"><SectionHeader title={local("最近审计") } count={audit.length} onView={() => selectSection("audit")}/>{renderAudit(5)}</section>
     </div>}
+    {section !== "overview" && <div className="development-mobile-detail-header"><button type="button" onClick={() => selectSection("overview")}>{local("返回概览")}</button><strong>{sectionLabel[section]}</strong><span>{local("项目开发详情")}</span></div>}
     {section === "work-items" && <section className="development-panel development-single-panel"><SectionHeader title={local("工作项") } count={workItems.length}/>{renderWorkItems()}</section>}
     {section === "repositories" && <section className="development-panel development-single-panel"><SectionHeader title={local("代码仓库") } count={repositories.length}/>{renderRepositories()}</section>}
     {section === "environments" && <section className="development-panel development-single-panel"><SectionHeader title={local("环境") } count={environments.length}/>{renderEnvironments()}</section>}

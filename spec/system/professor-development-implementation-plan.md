@@ -477,7 +477,7 @@ Phase 12 是发布阶段，不增加新的产品功能。它负责在全部实�
 5. Run restart, cancel, provider, archive restore and unknown-effect drills. These are required evidence, not optional smoke tests.
 6. Review `git status`, restore unrelated generated artifacts, commit each phase with a Conventional Commit title and push the complete series only after the final validation succeeds.
 
-The release record must list every G-01 through G-12 result as `closed`, `blocked` or `external-pending`. A result of `external-pending` is allowed only for explicitly unavailable CrossDesk, provider, Lean or production infrastructure and must include the exact missing prerequisite and a replay command.
+The release record must list every registered gap from G-01 through G-15 as `closed`, `blocked` or `external-pending`. A result of `external-pending` is allowed only for explicitly unavailable CrossDesk, provider, Lean or production infrastructure and must include the exact missing prerequisite and a replay command.
 
 ## 7. 验收测试
 

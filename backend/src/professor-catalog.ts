@@ -66,7 +66,7 @@ const roleToolExtras: Record<string, readonly ProfessorToolId[]> = {
 
 export function defaultProfessorToolIds(kind: string): ProfessorToolId[] {
   const role = kind === "architect" || kind === "researcher" || kind === "backend" || kind === "qa" || kind === "devops" || kind === "product" ? kind : "developer";
-  return [...new Set<ProfessorToolId>(["code.read", "docs.read", "board.read", "skill.manage", "professor.message", "expert.meeting", ...roleToolExtras[role]])];
+  return [...new Set<ProfessorToolId>(["code.read", "docs.read", "board.read", "skill.manage", "professor.message", "expert.meeting", "production.read", ...roleToolExtras[role]])];
 }
 
 export function defaultProfessorToolBindings(professorId: string, kind: string, now: string, actor = "mao.platform.catalog"): ProfessorToolBinding[] {

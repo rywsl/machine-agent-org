@@ -3998,7 +3998,7 @@ export function createApp(options: BackendAppOptions = {}): BackendApp {
       return response(result, result.ok ? 200 : 422);
     }
     if (url.pathname === scheduledTasksPath && request.method === "GET") {
-      if (!principal || foremanMailboxRequests.has(request)) return response(scheduledTaskAccessDenied, 403);
+      if (!principal || principal.role === "professor" || foremanMailboxRequests.has(request)) return response(scheduledTaskAccessDenied, 403);
       const patrols = principal.role === "admin" ? store.scheduledForemanPatrols(scheduledPatrolLimit(url.searchParams.get("patrolLimit"))) : undefined;
       return response(readScheduledTasks(store.db, principal, patrols));
     }

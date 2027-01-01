@@ -47,9 +47,12 @@ async function authorBinding(host:Host, origin:ScriptOrigin) {
     if ("reason" in active) unavailable();
     pinned = active.profile;
     const getHarnessProfileSecretRef = (store as { getHarnessProfileSecretRef?: (id: string) => Promise<string | undefined> }).getHarnessProfileSecretRef;
-    ref = typeof getHarnessProfileSecretRef === "function"
-      ? await getHarnessProfileSecretRef.call(store, pinned.id)
-      : pinned.secretRef;
+    if (typeof getHarnessProfileSecretRef === "function") {
+      const resolved = await getHarnessProfileSecretRef.call(store, pinned.id);
+      ref = typeof resolved === "string" ? resolved : undefined;
+    } else {
+      ref = typeof pinned.secretRef === "string" ? pinned.secretRef : undefined;
+    }
   } else if ("getUnitExecution" in store) {
     const old=await store.getUnitExecution(unitRunId);
     if (store.harnessHost || old?.origin || old?.unit.id!==unitId || old.unit.businessSystemId!==businessSystemId) unavailable();

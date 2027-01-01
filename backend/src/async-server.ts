@@ -4312,7 +4312,7 @@ export function createAsyncApp(options: AsyncBusinessAppOptions = {}): AsyncBusi
         return response(await business.createSecretRequest({ projectId, name: input.name, vaultRef, metadata: input.metadata && typeof input.metadata === "object" ? input.metadata as Record<string, unknown> : { purpose: input.purpose, scope: input.scope } }), 201);
       }
       if (url.pathname === scheduledTasksPath && method === "GET") {
-        if (!principal || mailboxRequest) return response(scheduledTaskAccessDenied, 403);
+        if (!principal || principal.role === "professor" || mailboxRequest) return response(scheduledTaskAccessDenied, 403);
         const patrols = principal.role === "admin" ? await business.scheduledForemanPatrols(scheduledPatrolLimit(url.searchParams.get("patrolLimit"))) : undefined;
         return response(await readScheduledTasks(business.db as import("./state-database").AsyncStateDatabase, principal, patrols));
       }

@@ -4,6 +4,15 @@ export type GitProviderFetch = typeof fetch;
 export type GitProviderCredentialReader = (identityId: string) => Promise<string | undefined>;
 export type GitProviderRemoteResult = { remoteId: string; remoteUrl: string; private: boolean; providerReceiptId: string; defaultBranch?: string };
 export type GitProviderReconcileResult = GitProviderRemoteResult;
+export type GitProviderRepositorySummary = {
+  remoteId: string;
+  owner: string;
+  name: string;
+  remoteUrl: string;
+  private: boolean;
+  defaultBranch?: string;
+  provider: "github" | "gitlab";
+};
 
 /** A provider response that cannot establish whether the remote was created. */
 export class GitProviderTransportError extends Error {
@@ -42,6 +51,18 @@ async function providerRequest(fetcher: GitProviderFetch, url: string, token: st
   return { response, body };
 }
 
+async function providerListRequest(fetcher: GitProviderFetch, url: string, token: string): Promise<unknown[]> {
+  let response: Response;
+  try {
+    response = await fetcher(url, { method: "GET", headers: { accept: "application/json", authorization: `Bearer ${token}` } });
+  } catch (error) {
+    throw new GitProviderTransportError(error instanceof Error ? error.message : "GIT_PROVIDER_TRANSPORT_UNKNOWN");
+  }
+  const parsed = await response.json().catch(() => []);
+  if (!response.ok) throw new Error(`GIT_PROVIDER_${response.status}`);
+  return Array.isArray(parsed) ? parsed : [];
+}
+
 export function createGitProviderAdapter(input: { fetch?: GitProviderFetch; readCredential: GitProviderCredentialReader }) {
   const fetcher = input.fetch ?? globalThis.fetch;
   const tokenFor = async (repository: ProjectRepository) => {
@@ -51,6 +72,25 @@ export function createGitProviderAdapter(input: { fetch?: GitProviderFetch; read
     return token;
   };
   return {
+    listRepositories: async (repository: ProjectRepository, query = ""): Promise<GitProviderRepositorySummary[]> => {
+      const token = await tokenFor(repository);
+      const encodedQuery = encodeURIComponent(query.trim());
+      const url = repository.provider === "github"
+        ? `${providerApi(repository)}/user/repos?per_page=100&visibility=all&affiliation=owner,collaborator,organization_member${encodedQuery ? `&q=${encodedQuery}` : ""}`
+        : `${providerApi(repository)}/projects?membership=true&per_page=100&simple=true${encodedQuery ? `&search=${encodedQuery}` : ""}`;
+      const rows = await providerListRequest(fetcher, url, token);
+      return rows.flatMap(item => {
+        if (!item || typeof item !== "object") return [];
+        const value = item as Record<string, unknown>;
+        const fullName = typeof value.full_name === "string" ? value.full_name : typeof value.path_with_namespace === "string" ? value.path_with_namespace : "";
+        const [owner, ...nameParts] = fullName.split("/");
+        const name = nameParts.join("/") || (typeof value.name === "string" ? value.name : "");
+        const resolvedOwner = owner || (typeof value.namespace === "object" && value.namespace && typeof (value.namespace as Record<string, unknown>).full_path === "string" ? String((value.namespace as Record<string, unknown>).full_path) : repository.owner);
+        if (!resolvedOwner || !name) return [];
+        const remoteUrl = typeof value.clone_url === "string" ? value.clone_url : typeof value.http_url_to_repo === "string" ? value.http_url_to_repo : `https://${repository.host}/${resolvedOwner}/${name}.git`;
+        return [{ remoteId: String(value.id ?? `${resolvedOwner}/${name}`), owner: resolvedOwner, name, remoteUrl, private: value.private === true || value.visibility === "private" || value.visibility === "internal" ? value.visibility !== "public" : false, ...(typeof value.default_branch === "string" ? { defaultBranch: value.default_branch } : {}), provider: repository.provider }];
+      });
+    },
     verifyRepository: async (repository: ProjectRepository) => {
       const token = await tokenFor(repository);
       const path = repository.provider === "github"

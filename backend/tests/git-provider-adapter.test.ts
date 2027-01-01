@@ -63,3 +63,23 @@ test("GitLab reconciliation encodes the namespace path and preserves private vis
   expect(requested).toBe("https://gitlab.example/api/v4/projects/group%2Fvideo");
   expect(result).toMatchObject({ remoteId: "9", private: true, providerReceiptId: "gl-reconcile-1" });
 });
+
+test("Git provider adapter lists accessible repositories with provider-specific search", async () => {
+  const calls: string[] = [];
+  const adapter = createGitProviderAdapter({
+    readCredential: async () => "token",
+    fetch: async (url, init) => {
+      calls.push(`${init?.method ?? "GET"} ${String(url)}`);
+      return new Response(JSON.stringify([
+        { id: 7, full_name: "acme/frontend", clone_url: "https://github.com/acme/frontend.git", private: true, default_branch: "trunk" },
+        { id: 8, full_name: "acme/docs", clone_url: "https://github.com/acme/docs.git", private: false },
+      ]), { status: 200 });
+    },
+  });
+  const rows = await adapter.listRepositories(repository, "front");
+  expect(rows).toEqual([
+    { remoteId: "7", owner: "acme", name: "frontend", remoteUrl: "https://github.com/acme/frontend.git", private: true, defaultBranch: "trunk", provider: "github" },
+    { remoteId: "8", owner: "acme", name: "docs", remoteUrl: "https://github.com/acme/docs.git", private: false, provider: "github" },
+  ]);
+  expect(calls[0]).toContain("/user/repos?per_page=100&visibility=all&affiliation=owner,collaborator,organization_member&q=front");
+});

@@ -12,6 +12,7 @@ test("Git provider adapter verifies scope and creates a private GitHub remote wi
     readCredential: async identityId => identityId === repository.identityId ? "token" : undefined,
     fetch: async (url, init) => {
       calls.push({ url: String(url), init });
+      if (String(url).endsWith("/user")) return new Response(JSON.stringify({ login: "acme" }), { status: 200 });
       if (init?.method === "GET") return new Response(JSON.stringify({ full_name: "acme/video" }), { status: 200 });
       return new Response(JSON.stringify({ id: 42, full_name: "acme/new-video", clone_url: "https://github.com/acme/new-video.git", private: true, default_branch: "main" }), { status: 201, headers: { "x-github-request-id": "gh-receipt-1" } });
     },
@@ -19,7 +20,23 @@ test("Git provider adapter verifies scope and creates a private GitHub remote wi
   expect(await adapter.verifyRepository(repository)).toEqual({ verified: true });
   const result = await adapter.createRemote(repository, { provider: "github", host: "github.com", owner: "acme", name: "new-video", private: true }, "request-1");
   expect(result).toMatchObject({ remoteId: "42", remoteUrl: "https://github.com/acme/new-video.git", private: true, providerReceiptId: "gh-receipt-1" });
-  expect(calls[1]?.init?.headers).toMatchObject({ "idempotency-key": "request-1" });
+  const createCall = calls.find(call => call.init?.method === "POST");
+  expect(createCall?.init?.headers).toMatchObject({ "idempotency-key": "request-1" });
+});
+
+test("GitHub organization creation uses the organization endpoint after resolving the account", async () => {
+  const calls: string[] = [];
+  const adapter = createGitProviderAdapter({
+    readCredential: async () => "token",
+    fetch: async (url, init) => {
+      calls.push(`${init?.method ?? "GET"} ${String(url)}`);
+      if (String(url).endsWith("/user")) return Response.json({ login: "alice" });
+      return new Response(JSON.stringify({ id: 43, full_name: "acme/org-video", clone_url: "https://github.com/acme/org-video.git", private: true }), { status: 201 });
+    },
+  });
+  await adapter.createRemote(repository, { provider: "github", host: "github.com", owner: "acme", name: "org-video", private: true }, "request-org");
+  expect(calls[0]).toBe("GET https://api.github.com/user");
+  expect(calls[1]).toBe("POST https://api.github.com/orgs/acme/repos");
 });
 
 test("Git provider adapter fails closed when provider returns a different namespace", async () => {
@@ -62,6 +79,24 @@ test("GitLab reconciliation encodes the namespace path and preserves private vis
   const result = await adapter.reconcileCreateRemote(gitlab, { provider: "gitlab", host: "gitlab.example", owner: "group", name: "video", private: true }, "request-gl");
   expect(requested).toBe("https://gitlab.example/api/v4/projects/group%2Fvideo");
   expect(result).toMatchObject({ remoteId: "9", private: true, providerReceiptId: "gl-reconcile-1" });
+});
+
+test("GitLab group creation resolves namespace_id and sends the private-token header", async () => {
+  const calls: Array<{ url: string; init?: RequestInit }> = [];
+  const gitlab: ProjectRepository = { ...repository, provider: "gitlab", host: "gitlab.example", owner: "group", name: "video" };
+  const adapter = createGitProviderAdapter({
+    readCredential: async () => "token",
+    fetch: async (url, init) => {
+      calls.push({ url: String(url), init });
+      if (String(url).endsWith("/user")) return Response.json({ username: "alice" });
+      if (String(url).includes("/namespaces?")) return Response.json([{ id: 99, full_path: "group" }]);
+      return new Response(JSON.stringify({ id: 10, path_with_namespace: "group/new-video", http_url_to_repo: "https://gitlab.example/group/new-video.git", visibility: "private" }), { status: 201, headers: { "x-request-id": "gl-create-1" } });
+    },
+  });
+  const result = await adapter.createRemote(gitlab, { provider: "gitlab", host: "gitlab.example", owner: "group", name: "new-video", private: true }, "request-gl-create");
+  expect(result.remoteId).toBe("10");
+  expect(calls[2]!.init?.headers).toMatchObject({ "private-token": "token" });
+  expect(JSON.parse(String(calls[2]!.init?.body))).toMatchObject({ namespace_id: 99, visibility: "private" });
 });
 
 test("Git provider adapter lists accessible repositories with provider-specific search", async () => {

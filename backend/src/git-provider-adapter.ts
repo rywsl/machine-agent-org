@@ -40,7 +40,7 @@ async function providerRequest(fetcher: GitProviderFetch, url: string, token: st
   try {
     response = await fetcher(url, {
       ...init,
-      headers: { accept: "application/json", authorization: `Bearer ${token}`, "content-type": "application/json", ...(init.headers ?? {}) },
+      headers: { accept: "application/json", authorization: `Bearer ${token}`, ...(url.includes("/api/v4") ? { "private-token": token } : {}), "content-type": "application/json", ...(init.headers ?? {}) },
     });
   } catch (error) {
     throw new GitProviderTransportError(error instanceof Error ? error.message : "GIT_PROVIDER_TRANSPORT_UNKNOWN");
@@ -54,7 +54,7 @@ async function providerRequest(fetcher: GitProviderFetch, url: string, token: st
 async function providerListRequest(fetcher: GitProviderFetch, url: string, token: string): Promise<unknown[]> {
   let response: Response;
   try {
-    response = await fetcher(url, { method: "GET", headers: { accept: "application/json", authorization: `Bearer ${token}` } });
+    response = await fetcher(url, { method: "GET", headers: { accept: "application/json", authorization: `Bearer ${token}`, ...(url.includes("/api/v4") ? { "private-token": token } : {}) } });
   } catch (error) {
     throw new GitProviderTransportError(error instanceof Error ? error.message : "GIT_PROVIDER_TRANSPORT_UNKNOWN");
   }
@@ -107,12 +107,34 @@ export function createGitProviderAdapter(input: { fetch?: GitProviderFetch; read
     },
     createRemote: async (repository: ProjectRepository, request: RepositoryCreateRequest, requestId: string): Promise<GitProviderRemoteResult> => {
       const token = await tokenFor(repository);
-      const path = repository.provider === "github"
-        ? "/user/repos"
-        : "/projects";
-      const payload = repository.provider === "github"
-        ? { name: request.name, ...(request.description ? { description: request.description } : {}), private: request.private !== false }
-        : { name: request.name, ...(request.description ? { description: request.description } : {}), visibility: request.private === false ? "public" : "private" };
+      let path: string;
+      let payload: Record<string, unknown>;
+      if (repository.provider === "github") {
+        // GitHub uses different create endpoints for a personal namespace and
+        // an organization. Resolve the authenticated login before POST so an
+        // organization request cannot accidentally create a personal remote.
+        const current = await providerRequest(fetcher, `${providerApi(repository)}/user`, token, { method: "GET" });
+        const login = typeof current.body.login === "string" ? current.body.login : "";
+        if (!login) throw new Error("GIT_PROVIDER_ACCOUNT_UNAVAILABLE");
+        path = login.toLowerCase() === request.owner.toLowerCase()
+          ? "/user/repos"
+          : `/orgs/${encodeURIComponent(request.owner)}/repos`;
+        payload = { name: request.name, ...(request.description ? { description: request.description } : {}), private: request.private !== false };
+      } else {
+        // GitLab requires namespace_id for group projects. Personal projects
+        // omit it, while group projects resolve the exact full_path first.
+        const current = await providerRequest(fetcher, `${providerApi(repository)}/user`, token, { method: "GET" });
+        const username = typeof current.body.username === "string" ? current.body.username : typeof current.body.name === "string" ? current.body.name : "";
+        payload = { name: request.name, ...(request.description ? { description: request.description } : {}), visibility: request.private === false ? "public" : "private" };
+        if (username.toLowerCase() !== request.owner.toLowerCase()) {
+          const namespaces = await providerListRequest(fetcher, `${providerApi(repository)}/namespaces?search=${encodeURIComponent(request.owner)}`, token);
+          const namespace = namespaces.find(item => item && typeof item === "object" && String((item as Record<string, unknown>).full_path ?? "").toLowerCase() === request.owner.toLowerCase());
+          const namespaceId = namespace && typeof namespace === "object" ? Number((namespace as Record<string, unknown>).id) : NaN;
+          if (!Number.isSafeInteger(namespaceId) || namespaceId <= 0) throw new Error("GIT_PROVIDER_NAMESPACE_UNAVAILABLE");
+          payload.namespace_id = namespaceId;
+        }
+        path = "/projects";
+      }
       const { response, body } = await providerRequest(fetcher, `${providerApi(repository)}${path}`, token, { method: "POST", headers: { "idempotency-key": requestId }, body: JSON.stringify(payload) });
       const remoteUrl = typeof body.clone_url === "string" ? body.clone_url : typeof body.http_url_to_repo === "string" ? body.http_url_to_repo : `https://${repository.host}/${request.owner}/${request.name}.git`;
       const fullName = typeof body.full_name === "string" ? body.full_name : typeof body.path_with_namespace === "string" ? body.path_with_namespace : `${request.owner}/${request.name}`;

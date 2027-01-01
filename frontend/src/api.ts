@@ -92,6 +92,13 @@ export const updateProfessorSkillBinding = (professorId: string, skillId: string
     body: JSON.stringify(body),
   });
 
+export const updateProfessorToolBinding = (professorId: string, toolId: string, body: Record<string, unknown>) =>
+  api<Record<string, unknown>>(`/api/v1/professors/${encodeURIComponent(professorId)}/tools/${encodeURIComponent(toolId)}`, {
+    method: "PUT",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+  });
+
 export const subscribeProfessorToProject = (projectId: string, body: Record<string, unknown>) =>
   api<Record<string, unknown>>(`/api/v1/projects/${encodeURIComponent(projectId)}/subscriptions`, {
     method: "POST",

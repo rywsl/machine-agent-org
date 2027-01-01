@@ -44,6 +44,9 @@ import {
   professorAction,
   subscribeProfessorToProject,
   updateProfessor,
+  updateProfessorPrompt,
+  updateProfessorSkillBinding,
+  updateProfessorToolBinding,
   getAssetsPage,
   getBootstrap,
   getBusinessRun,
@@ -268,8 +271,9 @@ function normalizeDevelopmentPage(payload: Record<string, unknown>, projectId: s
     professors: professors as DevelopmentPageData["professors"],
     groups: groups as DevelopmentPageData["groups"],
     prompts: prompts as DevelopmentPageData["prompts"],
-    skills: list("skills", "professor_skills") as DevelopmentPageData["skills"],
+    skills: list("skills", "professor_skills").map((item: any) => ({ ...item, professorId: item.professorId ?? item.ownerProfessorId, sourceKind: item.sourceKind ?? item.source })) as DevelopmentPageData["skills"],
     subscriptions: list("subscriptions", "professor_subscriptions") as DevelopmentPageData["subscriptions"],
+    toolBindings: list("toolBindings", "professor_tool_bindings").map((item: any) => ({ ...item, toolId: String(item.toolId ?? item.tool_id ?? item.id), professorId: item.professorId ?? item.professor_id, enabled: item.enabled !== false })) as DevelopmentPageData["toolBindings"],
     actions: actions as DevelopmentPageData["actions"],
     meetings: meetings as DevelopmentPageData["meetings"],
     promotionProofs: promotionProofs as DevelopmentPageData["promotionProofs"],
@@ -5670,6 +5674,18 @@ export function App(): ReactElement {
     await subscribeProfessorToProject(developmentProjectId, { professorId: professor.id, status: "active", event: "work_item.todo" });
     await refreshDevelopmentProjection();
   }, [developmentProjectId, refreshDevelopmentProjection]);
+  const handleProfessorPromptSave = useCallback(async (professor: DevelopmentProfessorSummary, body: Record<string, unknown>) => {
+    await updateProfessorPrompt(professor.id, "default", body);
+    await refreshDevelopmentProjection();
+  }, [refreshDevelopmentProjection]);
+  const handleProfessorToolUpdate = useCallback(async (professor: DevelopmentProfessorSummary, tool: { toolId: string }, patch: Record<string, unknown>) => {
+    await updateProfessorToolBinding(professor.id, tool.toolId, patch);
+    await refreshDevelopmentProjection();
+  }, [refreshDevelopmentProjection]);
+  const handleProfessorSkillUpdate = useCallback(async (professor: DevelopmentProfessorSummary, skill: { id: string }, patch: Record<string, unknown>) => {
+    await updateProfessorSkillBinding(professor.id, skill.id, patch);
+    await refreshDevelopmentProjection();
+  }, [refreshDevelopmentProjection]);
 
   const clearScopedSelection = () => {
     setWorkareaGraph(null);
@@ -6152,6 +6168,9 @@ export function App(): ReactElement {
                 onProfessorAction={handleProfessorAction}
                 onProfessorUpdate={handleProfessorUpdate}
                 onProfessorSubscribe={handleProfessorSubscribe}
+                onProfessorPromptSave={handleProfessorPromptSave}
+                onProfessorToolUpdate={handleProfessorToolUpdate}
+                onProfessorSkillUpdate={handleProfessorSkillUpdate}
               />
             </>
         )}

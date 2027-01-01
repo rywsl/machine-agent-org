@@ -99,3 +99,10 @@ test("development page exposes Professor configuration controls and platform met
   const source = readFileSync(resolve(import.meta.dir, "../src/components/DevelopmentPage.tsx"), "utf8");
   for (const text of ["平台内置", "Skill", "Tools", "权限模板", "思考 effort", "允许 subagent", "Prompt digest", "Skill pack", "订阅到项目"]) expect(source).toContain(text);
 });
+
+test("Professor configuration UI exposes prompt, skill and tool binding actions", () => {
+  const source = readFileSync(resolve(import.meta.dir, "../src/components/DevelopmentPage.tsx"), "utf8");
+  const api = readFileSync(resolve(import.meta.dir, "../src/api.ts"), "utf8");
+  for (const text of ["保存 prompt revision", "Tool bindings", "Skill bindings", "隐藏", "恢复显示", "onProfessorToolUpdate", "onProfessorSkillUpdate"]) expect(source).toContain(text);
+  for (const text of ["updateProfessorPrompt", "updateProfessorSkillBinding", "updateProfessorToolBinding", "/tools/"]) expect(api).toContain(text);
+});

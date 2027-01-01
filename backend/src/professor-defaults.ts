@@ -35,7 +35,7 @@ function promptRevision(professorId: string, body: string, now: string, actor: s
 
 const qaGroupId = "professor-group.qa-verification";
 const qaSubscriptionDefinitions = [
-  { id: "subscription:qa:work-item", eventTypes: ["work_item.todo", "work_item.created"], types: ["task", "sub-task", "user-story", "feature", "epic"], labels: ["qa"], statuses: ["todo"] },
+  { id: "subscription:qa:work-item", eventTypes: ["work_item.todo", "work_item.created"], types: ["task", "sub_task", "user_story", "feature", "epic"], labels: ["qa"], statuses: ["todo"] },
   { id: "subscription:qa:pr-review", eventTypes: ["work_item.updated", "work_item.todo"], labels: ["pr-review"], statuses: ["todo"] },
   { id: "subscription:qa:acceptance", eventTypes: ["acceptance.requested", "acceptance.failed", "acceptance.completed"], labels: ["acceptance"] },
 ] as const;
@@ -120,6 +120,7 @@ export async function seedDefaultProfessorsAsync(db: AsyncStateDatabase, clock?:
   }
   return seeded;
 }
+
 
 
 

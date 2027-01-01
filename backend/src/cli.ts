@@ -85,6 +85,15 @@ export const factoryCommands = {
     "fetch PROJECT SHA256 --output PATH",
     "secret request PROJECT --name KEY --purpose PURPOSE",
   ],
+  ssh: [
+    "project-upload PROJECT MACHINE --source-revision REV [--remote-path PATH] [--request-id ID]",
+    "server inspect SERVER --project-id PROJECT",
+    "server health SERVER --project-id PROJECT",
+    "server upload-bundle SERVER --project-id PROJECT --bundle-ref REF [--remote-path PATH] [--request-id ID]",
+    "server reconcile SERVER TRANSFER --project-id PROJECT [--request-id ID]",
+    "server list --project-id PROJECT",
+    "server status SERVER --project-id PROJECT",
+  ],
   business: [
     "units ID",
     "bind ID UNIT --harness ID [--model ID]",
@@ -380,6 +389,79 @@ async function requestJson(app: ReturnType<typeof createApp>, path: string, init
   return parsed;
 }
 
+function sshFlag(args: string[], name: string): string | undefined {
+  const indexes = args.flatMap((item, index) => item === name ? [index] : []);
+  if (!indexes.length) return undefined;
+  if (indexes.length !== 1 || !args[indexes[0]! + 1] || args[indexes[0]! + 1]!.startsWith("--")) {
+    throw new CliUsageError(usage("ssh"));
+  }
+  return args[indexes[0]! + 1]!;
+}
+
+function validateSshFlags(args: string[], allowed: readonly string[]): void {
+  const allowedSet = new Set(allowed);
+  for (let index = 0; index < args.length; index += 1) {
+    const item = args[index]!;
+    if (!item.startsWith("--")) {
+      if (index === 0 || !allowedSet.has(args[index - 1]!)) throw new CliUsageError(usage("ssh"));
+      continue;
+    }
+    if (!allowedSet.has(item) || !args[index + 1] || args[index + 1]!.startsWith("--")) throw new CliUsageError(usage("ssh"));
+    index += 1;
+  }
+  if (args.some(item => item === "--command" || item === "--shell" || item === "--exec")) {
+    throw new CliUsageError("SSH CLI accepts typed operations only; arbitrary shell commands are not supported");
+  }
+}
+
+export async function runSshCommand(args: string[], app: ReturnType<typeof createApp>): Promise<number> {
+  const operation = args[0];
+  if (!operation || operation === "help" || operation === "--help") { console.log(usage("ssh")); return 0; }
+  if (operation === "project-upload") {
+    const projectId = args[1], machineId = args[2];
+    validateSshFlags(args.slice(3), ["--source-revision", "--remote-path", "--request-id"]);
+    const sourceRevision = sshFlag(args, "--source-revision");
+    if (!projectId || !machineId || !sourceRevision || args[1]!.startsWith("--") || args[2]!.startsWith("--")) throw new CliUsageError(usage("ssh"));
+    const body = { projectId, machineId, sourceRevision, remotePath: sshFlag(args, "--remote-path"), requestId: sshFlag(args, "--request-id") };
+    console.log(JSON.stringify(await requestJson(app, `/api/v1/ssh/projects/${encodeURIComponent(projectId)}/upload`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }), null, 2));
+    return 0;
+  }
+  if (operation !== "server") throw new CliUsageError(unknownCommand("ssh", operation));
+  const action = args[1];
+  if (action === "list") {
+    validateSshFlags(args.slice(2), ["--project-id", "--request-id"]);
+    const projectId = sshFlag(args, "--project-id");
+    if (!projectId) throw new CliUsageError(usage("ssh"));
+    console.log(JSON.stringify(await requestJson(app, "/api/v1/ssh/commands/server.list", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ projectId, requestId: sshFlag(args, "--request-id") }) }), null, 2)); return 0;
+  }
+  const serverId = args[2];
+  if (!serverId || serverId.startsWith("--")) throw new CliUsageError(usage("ssh"));
+  if (action === "inspect" || action === "health" || action === "status") {
+    validateSshFlags(args.slice(3), ["--project-id", "--request-id"]);
+    const projectId = sshFlag(args, "--project-id");
+    if (!projectId) throw new CliUsageError(usage("ssh"));
+    const operation = `server.${action}`;
+    console.log(JSON.stringify(await requestJson(app, `/api/v1/ssh/commands/${operation}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ projectId, machineId: serverId, requestId: sshFlag(args, "--request-id") }) }), null, 2)); return 0;
+  }
+  if (action === "upload-bundle") {
+    validateSshFlags(args.slice(3), ["--project-id", "--bundle-ref", "--remote-path", "--request-id"]);
+    const projectId = sshFlag(args, "--project-id");
+    const bundleRef = sshFlag(args, "--bundle-ref");
+    if (!projectId || !bundleRef) throw new CliUsageError(usage("ssh"));
+    const body = { projectId, machineId: serverId, bundleRef, remotePath: sshFlag(args, "--remote-path"), requestId: sshFlag(args, "--request-id") };
+    console.log(JSON.stringify(await requestJson(app, "/api/v1/ssh/commands/server.upload-bundle", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }), null, 2)); return 0;
+  }
+  if (action === "reconcile") {
+    const transferId = args[3];
+    validateSshFlags(args.slice(4), ["--project-id", "--request-id"]);
+    const projectId = sshFlag(args, "--project-id");
+    if (!transferId || transferId.startsWith("--") || !projectId) throw new CliUsageError(usage("ssh"));
+    const body = { projectId, machineId: serverId, transferId, requestId: sshFlag(args, "--request-id") };
+    console.log(JSON.stringify(await requestJson(app, "/api/v1/ssh/commands/server.reconcile", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }), null, 2)); return 0;
+  }
+  throw new CliUsageError(unknownCommand("ssh server", action));
+}
+
 async function runProductionBusinessExport(args: string[]): Promise<number> {
   const id = args[1];
   if (!id) throw new CliUsageError(cliText("required", "SYSTEM"));
@@ -665,6 +747,7 @@ async function runCommand(argv: string[]): Promise<number> {
     ? parseProjectSecretRequest(args) : undefined;
   const app = createApp({ dispatchWork: false });
   try {
+    if (command === "ssh") return await runSshCommand(args, app);
     if (command === "runtime") {
       if (args[0] === "status") {
         console.log(JSON.stringify(await requestJson(app, "/api/v1/runtime"), null, 2));

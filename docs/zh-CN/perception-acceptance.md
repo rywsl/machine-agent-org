@@ -55,9 +55,18 @@
 
 准备 `DEEPSEEK_API_KEY`、`MCU_HOST_ROOT`（MCU 仓库）、`MCU_HOST_DLL`、`MCU_HOST_RUNTIME`、`MCU_V5_TIMED_INPUT`（含原始 `s0-000.rgb` 与 `s0-006.rgb`）及已核验的默认模型。从 MAO 根目录运行，使用新输出目录。
 
+本机已经把这些外部资产记录在被忽略的 `.env.m17.local` 中，后续命令应直接复用该文件中的值。当前记录的资产包括 `D:/Desktop/mao-computer-use-runtime` 宿主、`D:/mcu-lab-20261220/ort-continuity/release/mcu_core.dll` 原生库、ONNX Runtime DLL、`E:/mcu-data/models/.../vision_v6.onnx` 的 V6.2.1 默认模型、固定计时输入目录，以及 `D:/Desktop/crossdesk-mao/build/mao/acceptance2/0.1.0-rc.5/host/win32-x64/mao-crossdesk-host.exe`。默认模型缓存根还写入 `.factory/model-cache.txt`，这样 `createMaoV62Host` 不会再次搜索模型。
+
+PowerShell 可显式加载同一组路径后运行：
+
 ```powershell
+Get-Content .env.m17.local | ForEach-Object {
+  if ($_ -match '^([^#=][^=]*)=(.*)$') { Set-Item -Path ("Env:" + $matches[1]) -Value $matches[2] }
+}
 bun --no-env-file tools/validate-dsh-mcu-perception.ts output/validation/xcalc-run
 ```
+
+如果报告返回 `PERCEPTION_FAILED`、`EBUSY` 或 `missing on-demand visual evidence`，应保留 `report.json`、`timeline.jsonl` 和 `trace.json`，把它们记录为真实宿主或模型 ABI 未满足的外部验收缺口。不能将这类结果记为离线模拟通过。
 
 核对 `report.json` 中的结论、`requests.jsonl` 中的原生请求尝试与消息接收记录、`timeline.jsonl` 中的采样和工具回执。将同目录的 PNG、页面 JSON 与清单回执交叉核对。30 次变化采样期间不应新增模型请求。两种模式均需自行定位错误、修订、复读和提交清单。持续任务还要切回按需模式独立复读。等待任务需恢复原会话并只确认一次已处理的事件。结果仅覆盖这些录制帧和本次租约。
 

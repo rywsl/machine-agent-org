@@ -234,11 +234,19 @@ import p231 from "../../prompts/operator/skillTrial.yaml" with { type: "text" };
 import p232 from "../../prompts/operator/stage.yaml" with { type: "text" };
 import p233 from "../../prompts/operator/task-layout.yaml" with { type: "text" };
 import p234 from "../../prompts/operator/task.yaml" with { type: "text" };
-import p235 from "../../prompts/shared/a2a.yaml" with { type: "text" };
-import p236 from "../../prompts/shared/continue.yaml" with { type: "text" };
-import p237 from "../../prompts/shared/harness.yaml" with { type: "text" };
-import p238 from "../../prompts/shared/run-already-rebuilt.yaml" with { type: "text" };
-import p239 from "../../prompts/shared/work-contract.yaml" with { type: "text" };
+import p235 from "../../prompts/professor/backend_developer.yaml" with { type: "text" };
+import p236 from "../../prompts/professor/chief_architect.yaml" with { type: "text" };
+import p237 from "../../prompts/professor/devops_release.yaml" with { type: "text" };
+import p238 from "../../prompts/professor/factory_systems.yaml" with { type: "text" };
+import p239 from "../../prompts/professor/frontend_developer.yaml" with { type: "text" };
+import p240 from "../../prompts/professor/product_documentation.yaml" with { type: "text" };
+import p241 from "../../prompts/professor/qa_verification.yaml" with { type: "text" };
+import p242 from "../../prompts/professor/research.yaml" with { type: "text" };
+import p243 from "../../prompts/shared/a2a.yaml" with { type: "text" };
+import p244 from "../../prompts/shared/continue.yaml" with { type: "text" };
+import p245 from "../../prompts/shared/harness.yaml" with { type: "text" };
+import p246 from "../../prompts/shared/run-already-rebuilt.yaml" with { type: "text" };
+import p247 from "../../prompts/shared/work-contract.yaml" with { type: "text" };
 export const promptResources: Record<string, string> = {
   "prompts/auxiliary/archive-review.yaml": p0,
   "prompts/auxiliary/change-review-mailbox.yaml": p1,
@@ -475,9 +483,17 @@ export const promptResources: Record<string, string> = {
   "prompts/operator/stage.yaml": p232,
   "prompts/operator/task-layout.yaml": p233,
   "prompts/operator/task.yaml": p234,
-  "prompts/shared/a2a.yaml": p235,
-  "prompts/shared/continue.yaml": p236,
-  "prompts/shared/harness.yaml": p237,
-  "prompts/shared/run-already-rebuilt.yaml": p238,
-  "prompts/shared/work-contract.yaml": p239,
+  "prompts/professor/backend_developer.yaml": p235,
+  "prompts/professor/chief_architect.yaml": p236,
+  "prompts/professor/devops_release.yaml": p237,
+  "prompts/professor/factory_systems.yaml": p238,
+  "prompts/professor/frontend_developer.yaml": p239,
+  "prompts/professor/product_documentation.yaml": p240,
+  "prompts/professor/qa_verification.yaml": p241,
+  "prompts/professor/research.yaml": p242,
+  "prompts/shared/a2a.yaml": p243,
+  "prompts/shared/continue.yaml": p244,
+  "prompts/shared/harness.yaml": p245,
+  "prompts/shared/run-already-rebuilt.yaml": p246,
+  "prompts/shared/work-contract.yaml": p247,
 };

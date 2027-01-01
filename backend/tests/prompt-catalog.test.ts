@@ -7,6 +7,23 @@ import { managementCapabilityDocument } from "../src/management-capabilities";
 import { locales } from "../../shared/locales";
 
 describe("locale settings and prompt catalog", () => {
+  test("ships every default Professor identity as a static prompt record", () => {
+    const ids = [
+      "professor.chief_architect", "professor.research", "professor.factory_systems",
+      "professor.frontend_developer", "professor.backend_developer", "professor.qa_verification",
+      "professor.devops_release", "professor.product_documentation",
+    ];
+    for (const id of ids) {
+      const record = prompts.get(id);
+      expect(prompts.paths.get(id)).toBe(`prompts/professor/${id.replace("professor.", "")}.yaml`);
+      expect(record.metadata.category).toBe("professor");
+      expect(record.content["en-US"]).toContain("Identity:");
+      expect(record.content["en-US"]).toContain("Delegation and communication:");
+      expect(record.content["en-US"]).toContain("Runtime constraints:");
+      expect(record.content["zh-CN"]).toMatch(/[\u4e00-\u9fff]/);
+    }
+  });
+
   test("defaults both locales to Simplified Chinese", () => {
     expect(defaultPlatformSettings()).toMatchObject({ uiLocale: "zh-CN", promptLocale: "zh-CN" });
   });

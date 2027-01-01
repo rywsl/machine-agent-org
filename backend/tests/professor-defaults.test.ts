@@ -4,6 +4,7 @@ import { AsyncBusinessStore } from "../src/async-db";
 import { AsyncProviderStateDatabase } from "../src/state-database";
 import { BunSqliteStateProvider } from "../src/storage-bun-sql";
 import { canonicalDefaultProfessorId, defaultProfessorCatalog, defaultProfessorIdAliases, seedDefaultProfessorsAsync, seedDefaultProfessorsSync } from "../src/professor-defaults";
+import { defaultProfessorPromptIds, staticProfessorPromptBody, staticProfessorPromptVersion } from "../src/professor-prompt-catalog";
 
 const at = "2027-01-01T00:00:00.000Z";
 const fixedClock = { now: () => new Date(at) };
@@ -13,6 +14,14 @@ function expectedIds() {
 }
 
 describe("default Professor catalog seed", () => {
+  test("loads all default Professor prompt bodies from the static prompt catalog", () => {
+    expect(defaultProfessorPromptIds).toHaveLength(defaultProfessorCatalog.length);
+    for (const definition of defaultProfessorCatalog) {
+      expect(staticProfessorPromptBody(definition.id, "en-US")).toBe(definition.prompt);
+      expect(staticProfessorPromptVersion(definition.id)).toBe("1.0.0");
+    }
+  });
+
   test("uses underscore identifiers and canonicalizes legacy aliases", () => {
     expect(defaultProfessorCatalog.map(item => item.id)).toEqual([
       "professor.chief_architect", "professor.research", "professor.factory_systems",

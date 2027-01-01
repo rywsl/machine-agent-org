@@ -194,7 +194,7 @@ ProjectTransferService 是 CLI 和 SSH Machine 共用的上传服务。project.u
 - 验收：`backend/tests/ssh-machine.test.ts#SSH skill calls reject arbitrary shell and missing fencing`
 - 验收：`backend/tests/ssh-machine.test.ts#ProjectTransferService stages, verifies, and atomically renames a bundle`
 - 验收：`backend/tests/ssh-machine.test.ts#interrupted transfer remains unknown until reconcile`
-真实 OpenSSH 服务器验收仍需显式配置外部 SSHD 和 Vault credential fixture，未配置时只能报告 fixture 证据。
+真实 WSL OpenSSH/SSHD 和 Windows named-pipe agent 已通过独立验收。跨主机 ProjectTransfer、真实凭据撤销和在线生产服务器回放仍需显式外部环境与 Vault credential fixture，未配置时只能报告 fixture 证据。
 
 ## 8. 错误示范与正确示范
 

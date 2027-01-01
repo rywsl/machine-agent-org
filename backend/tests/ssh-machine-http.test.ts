@@ -52,6 +52,7 @@ describe("SSH Machine HTTP", () => {
     const serverId = ((await server.json()) as any).server.serverId;
     const machine = await run(repository, "POST", "/ssh/machines", { projectId: "project-1", serverId });
     const machineId = ((await machine.json()) as any).machine.machineId;
+    expect((await run(repository, "POST", `/ssh/machines/${machineId}/skills`, { skillId: "linux.shell", skillVersion: "1.0.0", operation: "arbitrary_shell" })).status).toBe(400);
     await run(repository, "POST", `/ssh/machines/${machineId}/skills`, { skillId: "linux.audit", skillVersion: "1.0.0", operation: "check_ssh_config", inputSchema: { type: "object", required: ["path"], properties: { path: { type: "string" } }, additionalProperties: false }, outputSchema: { type: "object", required: ["ok"], properties: { ok: { type: "boolean" } }, additionalProperties: false } });
     const invalid = await run(repository, "POST", `/ssh/machines/${machineId}/call`, { skillId: "linux.audit", skillVersion: "1.0.0", operation: "check_ssh_config", args: {}, scriptVersionId: "script:daily:v1", leaseToken: "lease-1", generation: 1, requestId: "schema-invalid" });
     expect(invalid.status).toBe(400);

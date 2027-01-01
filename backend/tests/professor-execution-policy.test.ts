@@ -90,3 +90,18 @@ test("natural-language board work in Chinese defaults to complex execution", () 
     });
   }
 });
+
+test("explicit Chinese direct-work wording keeps implementation prose simple", () => {
+  const policy = resolveProfessorExecutionPolicy({
+    task: "简单实现一个小查询，不需要拆分步骤",
+    configuredEffort: "medium",
+    professorSubagentsEnabled: true,
+    harnessOptions: ["low", "medium", "high", "max", "ultra"],
+  });
+  expect(policy).toMatchObject({
+    intent: "simple_work",
+    effort: "medium",
+    subagentsEnabled: false,
+    effortSelection: "configured",
+  });
+});

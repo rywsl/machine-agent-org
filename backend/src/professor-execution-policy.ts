@@ -45,13 +45,18 @@ export function classifyProfessorExecution(input: {
   const type = typeof input.workItemType === "string" ? input.workItemType.toLowerCase().replaceAll("-", "_") : "";
   if (["epic", "feature", "user_story", "task", "sub_task"].includes(type) || typeof input.workItemId === "string") return "complex_work";
   const task = typeof input.task === "string" ? input.task.toLowerCase() : "";
+  // An explicit request for a small/direct answer is allowed to stay in the
+  // configured-effort mode even when the surrounding prose contains a broad
+  // implementation verb. Structured work-item facts above remain authoritative
+  // and still force complex execution.
+  if (/\b(simple|trivial|quick|one[- ]step|direct answer|lookup|explain|consult|advice|question|review only)\b/.test(task)
+    || /(简单|简易|直接回答|快速|一步|查询|解释|咨询|建议|问题|仅评审)/.test(task)) return "simple_work";
   // Work-item transformations are complex even when the task arrives as
   // natural-language board terminology.  Keep the English word-boundary
   // checks for stable API prompts and add explicit CJK markers because `\b`
   // does not delimit Chinese text reliably.
   if (/\b(epic|feature|user[ _-]?story|sub[ _-]?task|dashboard|kanban|board|implement|implementation|convert|conversion|transform|refactor|multi[- ]?step|experiment|pipeline)\b/.test(task)
     || /(看板|史诗|特性|用户故事|子任务|任务转化|工作项转化|实现|转化)/.test(task)) return "complex_work";
-  if (/\b(consult|consultation|advice|question|explain|review only|lookup|simple|trivial)\b/.test(task)) return "simple_work";
   return "ordinary_delegation";
 }
 

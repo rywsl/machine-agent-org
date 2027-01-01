@@ -170,7 +170,7 @@ export class OperatorPerceptionRegistry {
     const payload = { projectId: captured.projectId, machineId: value.machineId, sourceGeneration: value.sourceGeneration, schemaVersion: value.schemaVersion,
       structureRevisionId: value.id, structureDigest: value.structureDigest, labels: [...value.labels], captureReceipt: receiptId, operationId,
       ...(captured.generationRank === undefined ? {} : { generationRank: captured.generationRank }),
-      ...(input.intent === undefined ? {} : { intent: input.intent }), ...(captured.payload === undefined ? {} : { hostPayload: captured.payload }) };
+      ...(input.intent === undefined ? {} : { intent: input.intent }), ...(captured.payload === undefined ? {} : { hostPayloadDigest: digestBytes(canonicalBytes(captured.payload)) }) };
     const at = this.now();
     await this.db.query(insertIgnore(this.db.dialect ?? "sqlite", "operator_perception_structures", ["id", "project_id", "machine_id", "source_generation", "schema_version", "structure_revision_id", "structure_digest", "labels", "capture_receipt", "payload", "created_at", "updated_at"], ["id"]))
       .run(value.id, captured.projectId ?? null, value.machineId, value.sourceGeneration, value.schemaVersion, value.id, value.structureDigest, JSON.stringify(value.labels), receiptId, JSON.stringify(payload), at, at);

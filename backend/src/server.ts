@@ -1584,7 +1584,7 @@ export function createApp(options: BackendAppOptions = {}): BackendApp {
       if (researchRoute) return researchRoute;
       const factoryRoute = await handleFactorySystemsProfessorHttp(request, url.pathname, principal, store.professorDevelopment, response, "/api/v1", { clock: store.clock, uuid: store.uuid });
       if (factoryRoute) return factoryRoute;
-      const releaseRoute = await handleFactoryReleasePipelineHttp(request, url.pathname, principal, options.releasePipeline, response, "/api/v1");
+      const releaseRoute = await handleFactoryReleasePipelineHttp(request, url.pathname, principal, options.releasePipeline, response, "/api/v1", { clock: store.clock, uuid: store.uuid });
       if (releaseRoute) return releaseRoute;
       const professorRoute = await handleProfessorDevelopmentHttp(request, url.pathname, principal, store.professorDevelopment, response, "/api/v1", professorRuntime, {
         clock: store.clock,

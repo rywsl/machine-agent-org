@@ -1166,7 +1166,7 @@ export function createAsyncApp(options: AsyncBusinessAppOptions = {}): AsyncBusi
           if (researchRoute) return researchRoute;
           const factoryRoute = await handleFactorySystemsProfessorHttp(request, url.pathname, principal, business.professorDevelopment, response, "/api/async", { clock: business.clock, uuid: business.uuid });
           if (factoryRoute) return factoryRoute;
-          const releaseRoute = await handleFactoryReleasePipelineHttp(request, url.pathname, principal, options.releasePipeline, response, "/api/async");
+          const releaseRoute = await handleFactoryReleasePipelineHttp(request, url.pathname, principal, options.releasePipeline, response, "/api/async", { clock: store.clock, uuid: store.uuid });
           if (releaseRoute) return releaseRoute;
           const professorRoute = await handleProfessorDevelopmentHttp(request, url.pathname, principal, business.professorDevelopment, response, "/api/async", await professorRuntimePromise, {
             clock: business.clock,

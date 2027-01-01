@@ -39,12 +39,42 @@ export function createSshMachine(server: SshServer, input: { machineId: string; 
   if (!input.machineId || !server.serverId || server.status !== "active") throw new Error("SSH_MACHINE_SERVER_UNAVAILABLE");
   return { machineId: input.machineId, projectId: server.projectId, serverId: server.serverId, transport: { kind: "ssh", host: server.host, port: server.port, user: server.user, credentialRef: server.credentialRef, hostKeyPin: server.hostKeyPin, transportRevision: 1 }, skillPackRevision: input.skillPackRevision ?? 1, status: "active", capabilityProfile: input.capabilityProfile ?? {}, revision: 1 };
 }
+
+/** Validates the small JSON-schema subset used by bound SSH skill operations.
+ * The host owns the schema. Callers can only provide values for the bound schema.
+ */
+export function validateSshOperationSchema(value: unknown, schema: Record<string, unknown>, code: string): void {
+  const type = typeof schema.type === "string" ? schema.type : undefined;
+  const matches = type === undefined || type === "any"
+    || (type === "object" && value !== null && typeof value === "object" && !Array.isArray(value))
+    || (type === "array" && Array.isArray(value))
+    || (type === "string" && typeof value === "string")
+    || (type === "number" && typeof value === "number" && Number.isFinite(value))
+    || (type === "integer" && typeof value === "number" && Number.isInteger(value))
+    || (type === "boolean" && typeof value === "boolean");
+  if (!matches) throw new Error(code);
+  if (Array.isArray(schema.enum) && !schema.enum.some(item => JSON.stringify(item) === JSON.stringify(value))) throw new Error(code);
+  if (type === "object" && value && typeof value === "object" && !Array.isArray(value)) {
+    const object = value as Record<string, unknown>;
+    const required = Array.isArray(schema.required) ? schema.required.filter(item => typeof item === "string") as string[] : [];
+    for (const key of required) if (!(key in object)) throw new Error(code);
+    const properties = schema.properties && typeof schema.properties === "object" && !Array.isArray(schema.properties)
+      ? schema.properties as Record<string, unknown> : {};
+    if (schema.additionalProperties === false) for (const key of Object.keys(object)) if (!(key in properties)) throw new Error(code);
+    for (const [key, child] of Object.entries(properties)) if (key in object && child && typeof child === "object" && !Array.isArray(child)) validateSshOperationSchema(object[key], child as Record<string, unknown>, code);
+  }
+  if (type === "array" && Array.isArray(value) && schema.items && typeof schema.items === "object" && !Array.isArray(schema.items)) {
+    for (const item of value) validateSshOperationSchema(item, schema.items as Record<string, unknown>, code);
+  }
+}
+
 export function validateSkillOperation(operation: SshSkillOperation, call: SshMachineCall, machine: SshMachine): void {
   if (machine.status !== "active" || call.machineId !== machine.machineId) throw new Error("SSH_MACHINE_REVOKED");
   if (call.skillId !== operation.skillId || call.skillVersion !== operation.version || call.operation !== operation.operation) throw new Error("SSH_SKILL_BINDING_INVALID");
   if (!call.scriptVersionId || !call.requestId || !call.lease.leaseToken || !Number.isSafeInteger(call.lease.generation) || call.lease.generation < 1) throw new Error("SSH_MACHINE_CALL_FENCE_REQUIRED");
   if (operation.effect === "write" && machine.capabilityProfile[operation.requiredCapability ?? ""] !== true) throw new Error("SSH_SKILL_CAPABILITY_REQUIRED");
   if (operation.operation.toLowerCase().includes("shell") || operation.operation.toLowerCase().includes("command")) throw new Error("SSH_ARBITRARY_SHELL_FORBIDDEN");
+  validateSshOperationSchema(call.args, operation.inputSchema ?? {}, "SSH_SKILL_INPUT_SCHEMA_INVALID");
 }
 
 export type ProjectTransferSource = { projectId: string; sourceRevision: number; archive: Uint8Array; archiveDigest: string; manifestDigest: string; };

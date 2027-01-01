@@ -46,6 +46,32 @@ describe("SSH Machine HTTP", () => {
     expect((await repository.list("ssh_call_receipts", "request_id=?", ["call-1"]))).toHaveLength(1);
   });
 
+  test("machine call validates the host-owned input and output schemas", async () => {
+    const repository = open();
+    const server = await run(repository, "POST", "/ssh/servers", { projectId: "project-1", host: "example.test", user: "mao", credentialRef: "vault://ssh/test", hostKeyPin: { host: "example.test", port: 22, algorithm: "ssh-ed25519", fingerprint: "SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA" } });
+    const serverId = ((await server.json()) as any).server.serverId;
+    const machine = await run(repository, "POST", "/ssh/machines", { projectId: "project-1", serverId });
+    const machineId = ((await machine.json()) as any).machine.machineId;
+    await run(repository, "POST", `/ssh/machines/${machineId}/skills`, { skillId: "linux.audit", skillVersion: "1.0.0", operation: "check_ssh_config", inputSchema: { type: "object", required: ["path"], properties: { path: { type: "string" } }, additionalProperties: false }, outputSchema: { type: "object", required: ["ok"], properties: { ok: { type: "boolean" } }, additionalProperties: false } });
+    const invalid = await run(repository, "POST", `/ssh/machines/${machineId}/call`, { skillId: "linux.audit", skillVersion: "1.0.0", operation: "check_ssh_config", args: {}, scriptVersionId: "script:daily:v1", leaseToken: "lease-1", generation: 1, requestId: "schema-invalid" });
+    expect(invalid.status).toBe(400);
+    const outputMismatch = await run(repository, "POST", `/ssh/machines/${machineId}/call`, { skillId: "linux.audit", skillVersion: "1.0.0", operation: "check_ssh_config", args: { path: "/etc/ssh/sshd_config" }, scriptVersionId: "script:daily:v1", leaseToken: "lease-1", generation: 1, requestId: "schema-output" }, principal, { call: async () => ({ ok: "yes" }) });
+    expect(outputMismatch.status).toBe(502);
+    expect((await outputMismatch.json()).code).toBe("SSH_SKILL_OUTPUT_SCHEMA_INVALID");
+  });
+
+  test("command responses and receipts redact credential references and only expose host fingerprints", async () => {
+    const repository = open();
+    await run(repository, "POST", "/ssh/servers", { projectId: "project-1", host: "example.test", user: "mao", credentialRef: "vault://ssh/secret", hostKeyPin: { host: "example.test", port: 22, algorithm: "ssh-ed25519", fingerprint: "SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA" } });
+    const response = await run(repository, "POST", "/ssh/commands/server.list", { projectId: "project-1", requestId: "list-1" });
+    const body = await response.json();
+    const serialized = JSON.stringify(body);
+    expect(serialized).not.toContain("vault://ssh/secret");
+    expect(body.result[0].hostKeyPin).toEqual({ fingerprint: "SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA" });
+    const receipts = await repository.list("ssh_call_receipts");
+    expect(JSON.stringify(receipts)).not.toContain("vault://ssh/secret");
+  });
+
   test("sync and async prefixes expose the same route contract", async () => {
     const repository = open();
     const response = await handleSshMachineHttp(new Request("http://localhost/api/async/ssh/servers"), "/api/async/ssh/servers", principal, repository, (value, status = 200) => new Response(JSON.stringify(value), { status }), "/api/async", { uuid: () => "fixed" });

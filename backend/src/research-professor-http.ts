@@ -1,0 +1,187 @@
+import { randomUuid } from "./legacy/foundation";
+import type { ProfessorDevelopmentRepository, PersistedEntity } from "./professor-development-store";
+import {
+  createResearchDelegation,
+  createResearchEvidence,
+  createResearchReceipt,
+  createResearchReport,
+  createResearchSource,
+  createResearchTask,
+  transitionResearchTask,
+  type ResearchDelegationReceipt,
+  type ResearchEvidence,
+  type ResearchReceipt,
+  type ResearchReport,
+  type ResearchSource,
+  type ResearchTask,
+  type ResearchTaskStatus,
+} from "./research-professor";
+
+type ResearchPrincipal = { role?: string; principalId?: string; professorId?: string };
+export type ResearchProfessorHttpOptions = {
+  repository: ProfessorDevelopmentRepository;
+  principal?: ResearchPrincipal;
+  now?: () => string;
+  uuid?: () => string;
+};
+const allowed = (principal: ResearchPrincipal | undefined) => principal?.role === "admin" || principal?.role === "foreman" || principal?.role === "professor";
+const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json; charset=utf-8" } });
+const bodyOf = async (request: Request): Promise<Record<string, unknown>> => {
+  const value = await request.json().catch(() => ({}));
+  return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
+};
+const stringValue = (value: unknown, fallback = "") => typeof value === "string" ? value : fallback;
+const asEntity = (id: string, payload: Record<string, unknown>, status?: string, now = new Date().toISOString(), revision = 1): PersistedEntity => ({ id, payload, status, revision, createdAt: stringValue(payload.createdAt, now), updatedAt: now });
+const errorCode = (cause: unknown) => cause instanceof Error ? cause.message : "RESEARCH_REQUEST_INVALID";
+
+export async function handleResearchProfessorHttp(request: Request, options: ResearchProfessorHttpOptions): Promise<Response | undefined> {
+  if (!allowed(options.principal)) return json({ code: "FORBIDDEN_ROLE" }, 403);
+  const url = new URL(request.url);
+  const path = url.pathname.replace(/^\/api\/v1/, "").replace(/\/$/, "") || "/";
+  const now = options.now ?? (() => new Date().toISOString());
+  const uuid = options.uuid ?? randomUuid;
+  const repository = options.repository;
+  try {
+    if (request.method === "POST" && path === "/research/tasks") {
+      const input = await bodyOf(request);
+      const actor = stringValue(input.requestedBy) || options.principal?.principalId || options.principal?.professorId || "foreman";
+      const task = createResearchTask({
+        id: stringValue(input.id) || `research-task:${uuid()}`,
+        projectId: typeof input.projectId === "string" ? input.projectId : undefined,
+        question: stringValue(input.question),
+        searchScope: Array.isArray(input.searchScope) ? input.searchScope.filter((item): item is string => typeof item === "string") : [],
+        requestedBy: actor,
+        researchProfessorId: stringValue(input.researchProfessorId, "professor.research"),
+        ...(typeof input.runSnapshotDigest === "string" ? { runSnapshotDigest: input.runSnapshotDigest } : {}),
+        createdAt: now(),
+      });
+      await repository.saveResearchTask(asEntity(task.id, task as unknown as Record<string, unknown>, task.status, now(), task.revision));
+      return json({ task }, 201);
+    }
+    const taskMatch = /^\/research\/tasks\/([^/]+)(?:\/(sources|evidence|report|receipt|transition))?$/.exec(path);
+    if (taskMatch) {
+      const taskId = decodeURIComponent(taskMatch[1]!);
+      const action = taskMatch[2];
+      const taskEntity = await repository.get("research_tasks", taskId);
+      if (!taskEntity) return json({ code: "RESEARCH_TASK_NOT_FOUND" }, 404);
+      const task = taskEntity.payload as unknown as ResearchTask;
+      if (request.method === "GET" && !action) return json({ task });
+      if (request.method === "GET" && action === "sources") return json({ sources: await repository.list("research_sources", "task_id=?", [taskId]) });
+      if (request.method === "GET" && action === "evidence") return json({ evidence: await repository.list("research_evidence", "task_id=?", [taskId]) });
+      if (request.method === "GET" && action === "receipt") {
+        const receipts = await repository.list("research_receipts", "task_id=?", [taskId]);
+        return receipts[0] ? json({ receipt: receipts[0].payload }) : json({ code: "RESEARCH_RECEIPT_NOT_FOUND" }, 404);
+      }
+      if (request.method === "POST" && action === "transition") {
+        const input = await bodyOf(request);
+        const next = transitionResearchTask(task, stringValue(input.status) as ResearchTaskStatus, now(), stringValue(input.blocker) || undefined);
+        await repository.saveResearchTask(asEntity(taskId, next as unknown as Record<string, unknown>, next.status, now(), next.revision));
+        return json({ task: next });
+      }
+      if (request.method === "POST" && action === "sources") {
+        const input = await bodyOf(request);
+        const source = createResearchSource({
+          sourceId: stringValue(input.sourceId) || `research-source:${uuid()}`,
+          taskId,
+          url: stringValue(input.url),
+          title: typeof input.title === "string" ? input.title : undefined,
+          sourceKind: stringValue(input.sourceKind, "web_page") as ResearchSource["sourceKind"],
+          fetchedAt: stringValue(input.fetchedAt, now()),
+          responseStatus: typeof input.responseStatus === "number" ? input.responseStatus : undefined,
+          contentType: typeof input.contentType === "string" ? input.contentType : undefined,
+          verificationStatus: stringValue(input.verificationStatus, "unverified") as ResearchSource["verificationStatus"],
+          citation: typeof input.citation === "string" ? input.citation : undefined,
+        });
+        await repository.saveResearchSource(asEntity(source.sourceId, source as unknown as Record<string, unknown>, source.verificationStatus, now()));
+        return json({ source }, 201);
+      }
+      if (request.method === "POST" && action === "evidence") {
+        const input = await bodyOf(request);
+        const sourceId = stringValue(input.sourceId);
+        if (!sourceId || !(await repository.get("research_sources", sourceId))) return json({ code: "RESEARCH_SOURCE_NOT_FOUND" }, 404);
+        const evidence = createResearchEvidence({
+          evidenceId: stringValue(input.evidenceId) || `research-evidence:${uuid()}`,
+          sourceId,
+          summary: stringValue(input.summary),
+          claims: Array.isArray(input.claims) ? input.claims.filter((item): item is string => typeof item === "string") : [],
+          confidence: stringValue(input.confidence, "medium") as ResearchEvidence["confidence"],
+          createdAt: stringValue(input.createdAt, now()),
+        });
+        await repository.saveResearchEvidence(asEntity(evidence.evidenceId, { ...evidence, taskId }, "active", now()));
+        return json({ evidence }, 201);
+      }
+      if (request.method === "POST" && action === "report") {
+        const input = await bodyOf(request);
+        const sourceRows = await repository.list("research_sources", "task_id=?", [taskId]);
+        const evidenceRows = await repository.list("research_evidence", "task_id=?", [taskId]);
+        const sources = sourceRows.map(row => row.payload as unknown as ResearchSource);
+        const evidence = evidenceRows.map(row => row.payload as unknown as ResearchEvidence);
+        const reportId = stringValue(input.id) || `research-report:${uuid()}`;
+        const receiptId = `research-receipt:${uuid()}`;
+        const report = createResearchReport({
+          id: reportId,
+          taskId,
+          question: task.question,
+          searchScope: task.searchScope,
+          sourceIds: Array.isArray(input.sourceIds) ? input.sourceIds.filter((item): item is string => typeof item === "string") : sources.map(source => source.sourceId),
+          evidence,
+          feasibility: stringValue(input.feasibility, "unknown") as ResearchReport["feasibility"],
+          dependencies: Array.isArray(input.dependencies) ? input.dependencies.filter((item): item is string => typeof item === "string") : [],
+          risks: Array.isArray(input.risks) ? input.risks.filter((item): item is string => typeof item === "string") : [],
+          internalExperimentProposals: Array.isArray(input.internalExperimentProposals) ? input.internalExperimentProposals.filter((item): item is string => typeof item === "string") : [],
+          limitations: Array.isArray(input.limitations) ? input.limitations.filter((item): item is string => typeof item === "string") : [],
+          createdAt: now(),
+        }, sources, receiptId);
+        const receipt = createResearchReceipt({
+          id: receiptId,
+          taskId,
+          researchProfessorId: task.researchProfessorId,
+          requestedBy: task.requestedBy,
+          status: "completed",
+          runSnapshotDigest: stringValue(input.runSnapshotDigest, task.runSnapshotDigest || "snapshot:missing"),
+          promptDigest: stringValue(input.promptDigest, "prompt:unknown"),
+          skillsDigest: stringValue(input.skillsDigest, "skills:unknown"),
+          permissionDigest: stringValue(input.permissionDigest, "permissions:unknown"),
+          sourceDigest: report.sourceDigest,
+          evidenceDigest: report.evidenceDigest,
+          reportDigest: report.reportDigest,
+          createdAt: now(),
+        });
+        const completed = transitionResearchTask(task, "researching", now());
+        const finalTask = transitionResearchTask({ ...completed, sourceDigest: report.sourceDigest, reportDigest: report.reportDigest, receiptId }, "completed", now());
+        await repository.saveResearchReport(asEntity(report.id, report as unknown as Record<string, unknown>, "completed", now()));
+        await repository.saveResearchReceipt(asEntity(receipt.id, receipt as unknown as Record<string, unknown>, receipt.status, now()));
+        await repository.saveResearchTask(asEntity(taskId, finalTask as unknown as Record<string, unknown>, finalTask.status, now(), finalTask.revision));
+        return json({ task: finalTask, report, receipt }, 201);
+      }
+    }
+    const delegationMatch = /^\/research\/delegations(?:\/([^/]+))?(?:\/complete)?$/.exec(path);
+    if (delegationMatch) {
+      if (request.method === "POST" && !delegationMatch[1]) {
+        const input = await bodyOf(request);
+        const delegation = createResearchDelegation({
+          delegationId: stringValue(input.delegationId) || `delegation:${uuid()}`,
+          taskId: stringValue(input.taskId),
+          foremanId: stringValue(input.foremanId, options.principal?.principalId || "foreman"),
+          professorId: stringValue(input.professorId, "professor.research"),
+          status: "pending",
+          createdAt: now(),
+        });
+        await repository.saveResearchDelegation(asEntity(delegation.id, delegation as unknown as Record<string, unknown>, delegation.status, now()));
+        return json({ delegation }, 201);
+      }
+      if (request.method === "POST" && delegationMatch[1] && path.endsWith("/complete")) {
+        const id = decodeURIComponent(delegationMatch[1]);
+        const current = await repository.get("research_delegations", id);
+        if (!current) return json({ code: "RESEARCH_DELEGATION_NOT_FOUND" }, 404);
+        const input = await bodyOf(request);
+        const next = { ...(current.payload as unknown as ResearchDelegationReceipt), status: stringValue(input.status, "completed") as ResearchTaskStatus, ...(typeof input.resultDigest === "string" ? { resultDigest: input.resultDigest } : {}), ...(typeof input.researchReceiptId === "string" ? { researchReceiptId: input.researchReceiptId } : {}), updatedAt: now() };
+        await repository.saveResearchDelegation(asEntity(id, next as unknown as Record<string, unknown>, next.status, now()));
+        return json({ delegation: next });
+      }
+    }
+    return undefined;
+  } catch (cause) {
+    return json({ code: errorCode(cause) }, 400);
+  }
+}

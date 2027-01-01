@@ -1,0 +1,58 @@
+import { describe, expect, test } from "bun:test";
+import { SqliteStore } from "../src/db";
+import { professorDevelopmentRepository } from "../src/professor-development-store";
+import { createResearchEvidence, createResearchReceipt, createResearchReport, createResearchSource, createResearchTask, transitionResearchTask } from "../src/research-professor";
+import { handleResearchProfessorHttp } from "../src/research-professor-http";
+
+const principal = { role: "foreman", principalId: "foreman-1" };
+const open = () => {
+  const store = new SqliteStore(":memory:", ":memory:");
+  return professorDevelopmentRepository(store.db);
+};
+const req = (method: string, path: string, body?: unknown) => new Request(`http://localhost/api/v1${path}`, { method, headers: { "content-type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
+
+describe("Research Professor contract", () => {
+  test("requires evidence and freezes source/report/receipt digests", () => {
+    const task = createResearchTask({ id: "task-1", question: "Can this integrate?", searchScope: ["official docs"], requestedBy: "foreman", researchProfessorId: "professor.research" });
+    const source = createResearchSource({ sourceId: "source-1", taskId: task.id, url: "https://example.com/a#fragment", sourceKind: "web_page", fetchedAt: task.createdAt });
+    const evidence = createResearchEvidence({ evidenceId: "evidence-1", sourceId: source.sourceId, summary: "The API is documented.", claims: ["supports HTTP"], confidence: "high", createdAt: task.createdAt });
+    expect(() => createResearchReport({ id: "report-1", taskId: task.id, question: task.question, searchScope: task.searchScope, sourceIds: [source.sourceId], evidence: [], feasibility: "unknown", dependencies: [], risks: [], internalExperimentProposals: [], limitations: [], createdAt: task.createdAt }, [source], "receipt-1")).toThrow("RESEARCH_EVIDENCE_REQUIRED");
+    const report = createResearchReport({ id: "report-1", taskId: task.id, question: task.question, searchScope: task.searchScope, sourceIds: [source.sourceId], evidence: [evidence], feasibility: "feasible", dependencies: [], risks: [], internalExperimentProposals: ["run sandbox"], limitations: [], createdAt: task.createdAt }, [source], "receipt-1");
+    const receipt = createResearchReceipt({ id: "receipt-1", taskId: task.id, researchProfessorId: task.researchProfessorId, requestedBy: task.requestedBy, status: "completed", runSnapshotDigest: "snapshot:1", promptDigest: "prompt:1", skillsDigest: "skills:1", permissionDigest: "permissions:1", sourceDigest: report.sourceDigest, evidenceDigest: report.evidenceDigest, reportDigest: report.reportDigest, createdAt: task.createdAt });
+    expect(source.normalizedUrl).toBe("https://example.com/a");
+    expect(report.reportDigest).toMatch(/^sha256:/);
+    expect(receipt.receiptDigest).toMatch(/^sha256:/);
+  });
+  test("rejects conflicting and unavailable source states", () => {
+    const first = createResearchSource({ sourceId: "a", taskId: "t", url: "https://example.com", sourceKind: "web_page", fetchedAt: "2027-01-01T00:00:00.000Z", sourceDigest: "sha256:a" });
+    const second = { ...first, sourceId: "b", sourceDigest: "sha256:b" };
+    expect(() => createResearchReport({ id: "r", taskId: "t", question: "q", searchScope: ["s"], sourceIds: ["a", "b"], evidence: [{ evidenceId: "e", sourceId: "a", summary: "x", claims: ["x"], evidenceDigest: "sha256:e", confidence: "low", createdAt: "2027-01-01T00:00:00.000Z" }], feasibility: "unknown", dependencies: [], risks: [], internalExperimentProposals: [], limitations: [], createdAt: "2027-01-01T00:00:00.000Z" }, [first, second], "receipt")).toThrow("RESEARCH_SOURCE_CONFLICT");
+    expect(() => createResearchReport({ id: "r", taskId: "t", question: "q", searchScope: ["s"], sourceIds: ["a"], evidence: [{ evidenceId: "e", sourceId: "a", summary: "x", claims: ["x"], evidenceDigest: "sha256:e", confidence: "low", createdAt: "2027-01-01T00:00:00.000Z" }], feasibility: "unknown", dependencies: [], risks: [], internalExperimentProposals: [], limitations: [], createdAt: "2027-01-01T00:00:00.000Z" }, [{ ...first, verificationStatus: "unavailable" }], "receipt")).toThrow("RESEARCH_SOURCE_UNAVAILABLE");
+  });
+  test("stale revisions cannot jump directly to completed", () => {
+    const task = createResearchTask({ id: "task", question: "q", searchScope: ["s"], requestedBy: "f", researchProfessorId: "professor.research" });
+    expect(() => transitionResearchTask(task, "completed")).toThrow("RESEARCH_STATUS_TRANSITION_INVALID");
+    const researching = transitionResearchTask(task, "researching");
+    expect(transitionResearchTask(researching, "completed").revision).toBe(3);
+  });
+});
+
+describe("Research Professor HTTP", () => {
+  test("sync handler persists task, source, evidence, report and receipt", async () => {
+    const repository = open();
+    const options = { repository, principal, now: () => "2027-01-01T00:00:00.000Z", uuid: () => "fixed" };
+    const created = await handleResearchProfessorHttp(req("POST", "/research/tasks", { id: "task-1", question: "Can this integrate?", searchScope: ["official docs"] }), options);
+    expect(created?.status).toBe(201);
+    await handleResearchProfessorHttp(req("POST", "/research/tasks/task-1/sources", { sourceId: "source-1", url: "https://example.com", sourceKind: "web_page" }), options);
+    await handleResearchProfessorHttp(req("POST", "/research/tasks/task-1/evidence", { evidenceId: "evidence-1", sourceId: "source-1", summary: "Documented", claims: ["works"] }), options);
+    const report = await handleResearchProfessorHttp(req("POST", "/research/tasks/task-1/report", { feasibility: "feasible", promptDigest: "prompt:1", skillsDigest: "skills:1", permissionDigest: "permissions:1", runSnapshotDigest: "snapshot:1" }), options);
+    expect(report?.status).toBe(201);
+    const stored = await repository.get("research_tasks", "task-1");
+    expect(stored?.status).toBe("completed");
+    expect((await repository.list("research_receipts")).length).toBe(1);
+  });
+  test("forbidden principal cannot create a task", async () => {
+    const response = await handleResearchProfessorHttp(req("POST", "/research/tasks", { question: "q", searchScope: ["s"] }), { repository: open(), principal: { role: "user" } });
+    expect(response?.status).toBe(403);
+  });
+});

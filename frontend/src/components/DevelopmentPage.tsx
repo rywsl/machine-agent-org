@@ -47,6 +47,16 @@ export type DevelopmentProfessorSummary = {
   name: string;
   kind: string;
   status: string;
+  scope?: string;
+  enabled?: boolean;
+  defaultInstance?: boolean;
+  effort?: string;
+  subagentEnabled?: boolean;
+  promptDigest?: string;
+  skillPackRevision?: string;
+  skillCount?: number;
+  toolCount?: number;
+  permissionTemplate?: string;
   group?: string;
   currentWork?: string;
   hiddenSkills?: number;
@@ -94,6 +104,7 @@ export type DevelopmentSkillSummary = { id: string; name: string; scope: string;
 export type DevelopmentSubscriptionSummary = { id: string; professorId?: string; groupId?: string; status: string; labels?: string[]; event?: string };
 
 export type DevelopmentPageData = {
+  projectId?: string;
   projectName: string;
   projectDescription?: string;
   stage?: string;
@@ -122,6 +133,9 @@ export type DevelopmentPageProps = {
   onOpenProfessor?: (professor: DevelopmentProfessorSummary) => void;
   onOpenAction?: (action: DevelopmentActionSummary) => void;
   onOpenMeeting?: (meeting: DevelopmentMeetingSummary) => void;
+  onProfessorAction?: (professor: DevelopmentProfessorSummary, action: "enable" | "disable" | "effort", body?: Record<string, unknown>) => void | Promise<void>;
+  onProfessorUpdate?: (professor: DevelopmentProfessorSummary, patch: Record<string, unknown>) => void | Promise<void>;
+  onProfessorSubscribe?: (professor: DevelopmentProfessorSummary) => void | Promise<void>;
 };
 
 type Section = "overview" | "work-items" | "repositories" | "environments" | "professors" | "groups" | "prompts" | "skills" | "subscriptions" | "actions" | "meetings" | "proofs" | "blockers" | "audit";
@@ -201,6 +215,9 @@ export function DevelopmentPage({
   onOpenProfessor,
   onOpenAction,
   onOpenMeeting,
+  onProfessorAction,
+  onProfessorUpdate,
+  onProfessorSubscribe,
 }: DevelopmentPageProps) {
   useLocale();
   const [section, setSection] = useState<Section>("overview");
@@ -289,12 +306,28 @@ export function DevelopmentPage({
       <CardMeta id={environment.kind} revision={environment.revision} digest={environment.digest} receiptId={environment.receiptId}/>
     </button>)}</div>;
   };
+  const [expandedProfessor, setExpandedProfessor] = useState<string>();
   const renderProfessors = (limit?: number) => {
     const items = limit ? professors.slice(0, limit) : professors;
     if (!items.length) return <EmptyBlock>{local("当前项目还没有 Professor 订阅")}</EmptyBlock>;
-    return <div className="development-professor-grid">{items.map(professor => <button type="button" className="development-professor-card" key={professor.id} onClick={() => onOpenProfessor?.(professor)}>
-      <span className="development-avatar" aria-hidden="true">{professor.name.slice(0, 1).toUpperCase()}</span><span className="development-professor-copy"><strong>{professor.name}</strong><small>{professor.kind}{professor.group ? ` · ${professor.group}` : ""}</small>{professor.currentWork && <small>{professor.currentWork}</small>}<CardMeta id={professor.id} revision={professor.revision} digest={professor.digest} receiptId={professor.receiptId}/></span><StatusBadge status={professor.status}/>
-    </button>)}</div>;
+    return <div className="development-professor-grid">{items.map(professor => {
+      const expanded = expandedProfessor === professor.id;
+      const active = professor.status === "active" || professor.enabled !== false;
+      return <article className="development-professor-card" key={professor.id}>
+        <button type="button" className="development-professor-summary" onClick={() => onOpenProfessor?.(professor)}>
+          <span className="development-avatar" aria-hidden="true">{professor.name.slice(0, 1).toUpperCase()}</span><span className="development-professor-copy"><strong>{professor.name}</strong><small>{professor.kind}{professor.scope ? ` · ${professor.scope}` : ""}{professor.group ? ` · ${professor.group}` : ""}</small>{professor.currentWork && <small>{professor.currentWork}</small>}<CardMeta id={professor.id} revision={professor.revision} digest={professor.digest} receiptId={professor.receiptId}/></span><StatusBadge status={professor.status}/>
+        </button>
+        {!readOnly && <button type="button" className="development-link-button development-professor-configure" onClick={() => setExpandedProfessor(expanded ? undefined : professor.id)} aria-expanded={expanded}>{expanded ? local("收起配置") : local("配置")}</button>}
+        {expanded && <div className="development-professor-editor" aria-label={`${professor.name} 配置`}>
+          <div className="development-professor-facts"><span>{local("来源")}: {professor.defaultInstance ? local("平台内置") : professor.scope || local("项目")}</span><span>{local("Skill")}: {professor.skillCount ?? 0} · {local("Tools")}: {professor.toolCount ?? 0}</span><span>{local("权限模板")}: {professor.permissionTemplate || local("已绑定")}</span></div>
+          <label>{local("思考 effort")}<select value={professor.effort || "high"} onChange={event => void onProfessorAction?.(professor, "effort", { effort: event.target.value })}><option value="low">low</option><option value="medium">medium</option><option value="high">high</option><option value="max">max</option></select></label>
+          <label className="development-checkbox"><input type="checkbox" checked={professor.subagentEnabled === true} onChange={event => void onProfessorUpdate?.(professor, { subagentsEnabled: event.target.checked })}/>{local("允许 subagent")}</label>
+          <div className="development-professor-actions"><button type="button" onClick={() => void onProfessorAction?.(professor, active ? "disable" : "enable")}>{active ? local("暂停 Professor") : local("启用 Professor")}</button><button type="button" onClick={() => void onProfessorSubscribe?.(professor)}>{local("订阅到项目")}</button></div>
+          {professor.promptDigest && <small>{local("Prompt digest")}: {professor.promptDigest}</small>}
+          {professor.skillPackRevision && <small>{local("Skill pack")}: {professor.skillPackRevision}</small>}
+        </div>}
+      </article>;
+    })}</div>;
   };
   const renderActions = (limit?: number) => {
     const items = limit ? actions.slice(0, limit) : actions;

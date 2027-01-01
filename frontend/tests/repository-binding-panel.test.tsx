@@ -12,6 +12,9 @@ test("repository binding panel exposes the project-internal VS Code style flow",
   expect(source).toContain("OAuth 登录");
   expect(source).toContain("执行对账");
   expect(source).toContain("默认 private");
+  expect(source).toContain("filteredRepositories");
+  expect(source).toContain("selectedId");
+  expect(source).toContain("sessionStorage.setItem(\"mao.repository.oauth.returnTo\"");
 });
 
 test("repository binding panel keeps production-style read-only mode", () => {

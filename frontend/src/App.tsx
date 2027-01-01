@@ -41,6 +41,9 @@ import {
   fetchAssetFile,
   getActiveOperators,
   getDevelopmentProject,
+  professorAction,
+  subscribeProfessorToProject,
+  updateProfessor,
   getAssetsPage,
   getBootstrap,
   getBusinessRun,
@@ -90,7 +93,7 @@ import { AskForemanButton } from "./components/ReferenceChipBar";
 import { BrowserNavigation, BrowserPreferences, ChromeWorkbench, DesktopIcon, MonitorIcon, useBrowserPreferences } from "./components/BrowserWorkbench";
 import { OperatorWorkbench } from "./components/OperatorWorkbench";
 import { SettingsPage } from "./components/SettingsPage";
-import { DevelopmentPage, type DevelopmentPageData } from "./components/DevelopmentPage";
+import { DevelopmentPage, type DevelopmentPageData, type DevelopmentProfessorSummary } from "./components/DevelopmentPage";
 import { A2AProvider } from "./components/A2AConnections";
 import { RecoveryInbox } from "./components/RecoveryInbox";
 import { ResourceLineage } from "./components/ResourceLineage";
@@ -212,7 +215,21 @@ function normalizeDevelopmentPage(payload: Record<string, unknown>, projectId: s
   const workItems = list("workItems", "work_items").map((item: any) => ({ ...item, title: String(item.title ?? item.name ?? item.id), type: item.type ?? item.itemType ?? "task" }));
   const repositories = list("repositories", "project_repositories").map((item: any) => ({ ...item, name: String(item.name ?? item.repository ?? item.id), verification: item.verification ?? item.verificationStatus ?? item.status ?? "unverified" }));
   const environments = list("environments", "project_environments").map((item: any) => ({ ...item, kind: item.kind ?? item.environmentKind ?? "development", tag: item.tag ?? item.tagName ?? "", status: item.status ?? "declared" }));
-  const professors = list("professors", "professor_agents").map((item: any) => ({ ...item, name: String(item.name ?? item.id), kind: item.kind ?? item.role ?? "specialist", status: item.status ?? "active" }));
+  const professors = list("professors", "professor_agents").map((item: any) => ({
+    ...item,
+    name: String(item.name ?? item.id),
+    kind: item.kind ?? item.role ?? "specialist",
+    status: item.status ?? (item.enabled === false ? "disabled" : "active"),
+    scope: item.scope ?? (item.projectId || item.project_id ? "project" : "platform"),
+    enabled: item.enabled !== false && item.status !== "disabled",
+    defaultInstance: item.defaultInstance === true || item.builtin === true || item.scope === "platform",
+    effort: item.effort ?? item.thinkingEffort ?? "high",
+    subagentEnabled: item.subagentsEnabled === true || item.subagentConfig?.enabled === true,
+    promptDigest: item.promptDigest ?? item.defaultPromptDigest,
+    skillPackRevision: item.skillPackRevision ?? item.skillPackDigest,
+    skillCount: Number(item.skillCount ?? item.skills?.length ?? 0),
+    toolCount: Number(item.toolCount ?? item.tools?.length ?? item.toolBindings?.length ?? 0),
+  }));
   const actionRows = list("actionRuns", "action_runs").length ? list("actionRuns", "action_runs") : list("actions", "mao_action_definitions");
   const actions = actionRows.map((item: any) => ({ ...item, name: String(item.name ?? item.definitionId ?? item.id), environment: item.environment ?? item.environmentKind ?? "development", status: item.status ?? "queued" }));
   const meetings = list("meetings", "expert_meetings").map((item: any) => ({ ...item, topic: String(item.topic ?? item.title ?? item.id), proposer: String(item.proposer ?? item.proposerId ?? "Professor"), participants: Number(item.participants ?? item.participantCount ?? 0), status: item.status ?? "draft" }));
@@ -240,6 +257,7 @@ function normalizeDevelopmentPage(payload: Record<string, unknown>, projectId: s
     };
   });
   return {
+    projectId,
     projectName: String(payload.projectName ?? payload.project_name ?? project.name ?? project.title ?? projectId),
     projectDescription: typeof (payload.projectDescription ?? payload.project_description ?? project.description) === "string"
       ? String(payload.projectDescription ?? payload.project_description ?? project.description) : undefined,
@@ -5634,6 +5652,25 @@ export function App(): ReactElement {
     return () => controller.abort();
   }, [developmentProjectId, page]);
 
+  const refreshDevelopmentProjection = useCallback(async () => {
+    if (!developmentProjectId) return;
+    const payload = await getDevelopmentProject(developmentProjectId);
+    setDevelopmentData(normalizeDevelopmentPage(payload, developmentProjectId));
+  }, [developmentProjectId]);
+  const handleProfessorAction = useCallback(async (professor: DevelopmentProfessorSummary, action: "enable" | "disable" | "effort", body: Record<string, unknown> = {}) => {
+    await professorAction(professor.id, action, body);
+    await refreshDevelopmentProjection();
+  }, [refreshDevelopmentProjection]);
+  const handleProfessorUpdate = useCallback(async (professor: DevelopmentProfessorSummary, patch: Record<string, unknown>) => {
+    await updateProfessor(professor.id, patch);
+    await refreshDevelopmentProjection();
+  }, [refreshDevelopmentProjection]);
+  const handleProfessorSubscribe = useCallback(async (professor: DevelopmentProfessorSummary) => {
+    if (!developmentProjectId) return;
+    await subscribeProfessorToProject(developmentProjectId, { professorId: professor.id, status: "active", event: "work_item.todo" });
+    await refreshDevelopmentProjection();
+  }, [developmentProjectId, refreshDevelopmentProjection]);
+
   const clearScopedSelection = () => {
     setWorkareaGraph(null);
     setWorkareaLoadError("");
@@ -6110,7 +6147,12 @@ export function App(): ReactElement {
           developmentLoading ? <div className="page-loading"><LoadingIndicator label="正在读取项目开发视图…" /></div>
             : <>
               {developmentError && <ErrorBanner message={developmentError} onDismiss={() => setDevelopmentError("")} />}
-              <DevelopmentPage data={developmentData ?? { projectName: "项目开发", stage: "active" }} />
+              <DevelopmentPage
+                data={developmentData ?? { projectName: "项目开发", stage: "active" }}
+                onProfessorAction={handleProfessorAction}
+                onProfessorUpdate={handleProfessorUpdate}
+                onProfessorSubscribe={handleProfessorSubscribe}
+              />
             </>
         )}
         {page === "settings" && scopeReady && bootstrap && (

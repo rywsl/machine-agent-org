@@ -89,3 +89,13 @@ test("development page explains stale and external-pending states", () => {
   expect(html).toContain("数据可能过期");
   expect(html).toContain("等待外部提供方");
 });
+
+test("development page exposes Professor configuration controls and platform metadata", () => {
+  const html = renderToStaticMarkup(<DevelopmentPage data={{
+    projectName: "Example",
+    professors: [{ id: "prof-architect", name: "Chief Architect", kind: "architect", scope: "platform", status: "active", defaultInstance: true, effort: "high", subagentEnabled: true, skillCount: 6, toolCount: 8, promptDigest: "sha256:prompt", skillPackRevision: "pack:v1" }],
+  }} />);
+  for (const text of ["Chief Architect", "platform", "配置"]) expect(html).toContain(text);
+  const source = readFileSync(resolve(import.meta.dir, "../src/components/DevelopmentPage.tsx"), "utf8");
+  for (const text of ["平台内置", "Skill", "Tools", "权限模板", "思考 effort", "允许 subagent", "Prompt digest", "Skill pack", "订阅到项目"]) expect(source).toContain(text);
+});

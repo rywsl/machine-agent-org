@@ -86,4 +86,20 @@ describe("Research Professor HTTP", () => {
     expect(task.researchProfessorId).toBe("professor.research-host");
     expect(task.runSnapshotDigest).toBe("snapshot:host");
   });
+  test("search action delegates to the host research gateway and persists source hits", async () => {
+    const repository = open();
+    const gateway = {
+      execute: async (operation: string, args: Record<string, unknown>) => {
+        expect(operation).toBe("research.search");
+        expect(args.query).toBe("video frameworks");
+        return { items: [{ url: "https://example.com/framework", title: "Framework docs", snippet: "Primary source" }] };
+      },
+    } as any;
+    const options = { repository, principal, researchGateway: gateway, now: () => "2027-01-01T00:00:00.000Z", uuid: () => "fixed" };
+    await handleResearchProfessorHttp(req("POST", "/research/tasks", { id: "search-task", question: "q", searchScope: ["official docs"] }), options);
+    const response = await handleResearchProfessorHttp(req("POST", "/research/tasks/search-task/search", { query: "video frameworks", maxResults: 3 }), options);
+    expect(response?.status).toBe(200);
+    expect((await repository.list("research_sources", "task_id=?", ["search-task"])).length).toBe(1);
+    expect((await repository.get("research_tasks", "search-task"))?.status).toBe("researching");
+  });
 });

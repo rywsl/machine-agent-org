@@ -1,5 +1,6 @@
 import { randomUuid, SystemClock } from "./legacy/foundation";
 import type { ProfessorDevelopmentRepository, PersistedEntity } from "./professor-development-store";
+import type { ForemanResearchGateway } from "./foreman-research";
 import {
   createResearchDelegation,
   createResearchEvidence,
@@ -25,6 +26,7 @@ export type ResearchProfessorHttpOptions = {
   researchProfessorId?: string;
   runSnapshotDigest?: string;
   foremanId?: string;
+  researchGateway?: ForemanResearchGateway;
   now?: () => string;
   uuid?: () => string;
 };
@@ -69,7 +71,7 @@ export async function handleResearchProfessorHttp(request: Request, options: Res
       await repository.saveResearchTask(asEntity(task.id, task as unknown as Record<string, unknown>, task.status, now(), task.revision));
       return json({ task }, 201);
     }
-    const taskMatch = /^\/research\/tasks\/([^/]+)(?:\/(sources|evidence|report|receipt|transition))?$/.exec(path);
+    const taskMatch = /^\/research\/tasks\/([^/]+)(?:\/(sources|evidence|report|receipt|transition|search))?$/.exec(path);
     if (taskMatch) {
       const taskId = decodeURIComponent(taskMatch[1]!);
       const action = taskMatch[2];
@@ -88,6 +90,25 @@ export async function handleResearchProfessorHttp(request: Request, options: Res
         const next = transitionResearchTask(task, stringValue(input.status) as ResearchTaskStatus, now(), stringValue(input.blocker) || undefined);
         await repository.saveResearchTask(asEntity(taskId, next as unknown as Record<string, unknown>, next.status, now(), next.revision));
         return json({ task: next });
+      }
+      if (request.method === "POST" && action === "search") {
+        if (!options.researchGateway) return json({ code: "RESEARCH_GATEWAY_UNAVAILABLE" }, 503);
+        const input = await bodyOf(request);
+        const query = stringValue(input.query, task.question);
+        const maxResults = typeof input.maxResults === "number" && Number.isFinite(input.maxResults) ? Math.max(1, Math.min(20, Math.floor(input.maxResults))) : 10;
+        const result = await options.researchGateway.execute("research.search", { query, maxResults }, { inboxId: `research:${task.id}`, projectId: task.projectId });
+        const items = result && typeof result === "object" && Array.isArray((result as { items?: unknown }).items) ? (result as { items: unknown[] }).items : [];
+        const sources: ResearchSource[] = [];
+        for (const item of items) {
+          if (!item || typeof item !== "object" || typeof (item as { url?: unknown }).url !== "string") continue;
+          const hit = item as { url: string; title?: string; snippet?: string };
+          const source = createResearchSource({ sourceId: `research-source:${uuid()}`, taskId, url: hit.url, title: hit.title, sourceKind: "search_result", fetchedAt: now(), citation: hit.snippet });
+          await repository.saveResearchSource(asEntity(source.sourceId, source as unknown as Record<string, unknown>, source.verificationStatus, now()));
+          sources.push(source);
+        }
+        const searching = task.status === "pending" || task.status === "needs_clarification" || task.status === "stale" ? transitionResearchTask(task, "researching", now()) : task;
+        if (searching !== task) await repository.saveResearchTask(asEntity(task.id, searching as unknown as Record<string, unknown>, searching.status, now(), searching.revision));
+        return json({ task: searching, query, sources });
       }
       if (request.method === "POST" && action === "sources") {
         const input = await bodyOf(request);

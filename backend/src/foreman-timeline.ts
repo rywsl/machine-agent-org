@@ -69,6 +69,7 @@ export async function readForemanTimeline(
     WHERE seq > ? AND seq <= ? AND created_at >= ? AND ${foremanTimelineKindsSql}
       AND ${timelineInbox(db.dialect)} IN (${turns.sql})
     ORDER BY seq LIMIT ?`).all(after, high, earliest, ...turns.params, limit + 1);
+  if (!rows.length) return { items: [], cursor: after > 0 ? after : high, hasMore: false };
   return projectForemanTimeline(rows, authorized, after, limit, high);
 }
 

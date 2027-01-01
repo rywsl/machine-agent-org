@@ -33,6 +33,8 @@ Professor 负责持续研究、开发、验证、文档和技能维护。Operato
 - 实现：`backend/src/professor-defaults.ts#seedDefaultProfessorsSync`
 - 实现：`backend/src/research-professor.ts#createResearchReport`
 - 实现：`backend/src/research-professor-http.ts#handleResearchProfessorHttp`
+- 实现：`backend/src/foreman-research.ts#createForemanResearchGateway`
+- 实现：`backend/src/professor-catalog.ts#defaultProfessorToolBindings`
 - 实现：`backend/src/factory-systems-professor.ts#createFactorySandbox`
 - 实现：`backend/src/factory-systems-professor.ts#createFactoryProductionLine`
 - 实现：`backend/src/factory-systems-professor.ts#createFactoryProductionCandidate`
@@ -121,12 +123,14 @@ Foreman 介入新外部 Git、生产发布、生产变更、人工阻塞、权�
 - 验收：`backend/tests/qa-professor.test.ts#blocking questions require the target fork and prevent acceptance until answered`
 - 验收：`backend/tests/qa-professor-http.test.ts#persists publisher/reviewer forks, blocks wrong answers, and returns an acceptance receipt`
 - 验收：`backend/tests/research-professor.test.ts#requires evidence and freezes source/report/receipt digests`
+- 验收：`backend/tests/research-professor.test.ts#browser actions are exposed to Research Professor with task-owned session fencing`
 - 验收：`backend/tests/factory-systems-professor.test.ts#creates an isolated development sandbox and fences production writes`
 - 验收：`backend/tests/factory-systems-professor-store.test.ts#sync Professor repository persists Factory Systems sandbox, topology, experiments, candidates and receipts`
 - 验收：`backend/tests/factory-release-pipeline.test.ts#candidate requires QA evidence and Foreman approval before publication`
 - 验收：`backend/tests/factory-release-pipeline.test.ts#publication unknown requires reconciliation and cannot be retried blindly`
 - 验收：`backend/tests/foreman-delegation-policy.test.ts#heavy Foreman work defaults to ordered delegation while light and explicit direct work remain direct`
 - 验收：`backend/tests/foreman-injection-and-factory.test.ts#Foreman CLI catalogue stays compact while exposing research and factory operations`
+- 验收：`backend/tests/professor-development-archive-professor.test.ts#Professor archive captures and restores Research, Factory and release rows with project remapping`
 
 ## 8. 错误示范与正确示范
 

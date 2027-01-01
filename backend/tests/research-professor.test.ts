@@ -102,4 +102,31 @@ describe("Research Professor HTTP", () => {
     expect((await repository.list("research_sources", "task_id=?", ["search-task"])).length).toBe(1);
     expect((await repository.get("research_tasks", "search-task"))?.status).toBe("researching");
   });
+  test("browser actions are exposed to Research Professor with task-owned session fencing", async () => {
+    const repository = open();
+    const calls: string[] = [];
+    const gateway = {
+      execute: async (operation: string, args: Record<string, unknown>) => {
+        calls.push(operation);
+        if (operation === "research.browser.open") return { id: "session-1", url: String(args.url), title: "Docs", text: "content" };
+        if (operation === "research.browser.observe") return { id: "session-1", url: "https://example.com", title: "Docs", text: "observed" };
+        if (operation === "research.browser.step") return { id: "session-1", url: "https://example.com/next", title: "Next", text: "stepped" };
+        return { id: "session-1", closed: true };
+      },
+    } as any;
+    const options = { repository, principal, researchGateway: gateway, now: () => "2027-01-01T00:00:00.000Z", uuid: () => "browser" };
+    await handleResearchProfessorHttp(req("POST", "/research/tasks", { id: "browser-task", question: "inspect docs", searchScope: ["official docs"] }), options);
+    const opened = await handleResearchProfessorHttp(req("POST", "/research/tasks/browser-task/browser/open", { url: "https://example.com" }), options);
+    expect(opened?.status).toBe(201);
+    const observed = await handleResearchProfessorHttp(req("POST", "/research/tasks/browser-task/browser/observe", { sessionId: "session-1" }), options);
+    expect(observed?.status).toBe(200);
+    const stepped = await handleResearchProfessorHttp(req("POST", "/research/tasks/browser-task/browser/step", { sessionId: "session-1", action: { type: "click", selector: "#next" } }), options);
+    expect(stepped?.status).toBe(200);
+    const closed = await handleResearchProfessorHttp(req("POST", "/research/tasks/browser-task/browser/close", { sessionId: "session-1" }), options);
+    expect(closed?.status).toBe(200);
+    const denied = await handleResearchProfessorHttp(req("POST", "/research/tasks/browser-task/browser/observe", { sessionId: "other-session" }), options);
+    expect(denied?.status).toBe(403);
+    expect(calls).toEqual(["research.browser.open", "research.browser.observe", "research.browser.step", "research.browser.close"]);
+    expect((await repository.list("research_browser_receipts", "task_id=?", ["browser-task"])).length).toBe(4);
+  });
 });

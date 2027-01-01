@@ -1,4 +1,5 @@
 import { randomUuid, SystemClock } from "./legacy/foundation";
+import { createHash } from "node:crypto";
 import type { ProfessorDevelopmentRepository, PersistedEntity } from "./professor-development-store";
 import type { ForemanResearchGateway } from "./foreman-research";
 import {
@@ -42,6 +43,7 @@ const bodyOf = async (request: Request): Promise<Record<string, unknown>> => {
 const stringValue = (value: unknown, fallback = "") => typeof value === "string" ? value : fallback;
 const asEntity = (id: string, payload: Record<string, unknown>, status?: string, now = new SystemClock().now().toISOString(), revision = 1): PersistedEntity => ({ id, payload, status, revision, createdAt: stringValue(payload.createdAt, now), updatedAt: now });
 const errorCode = (cause: unknown) => cause instanceof Error ? cause.message : "RESEARCH_REQUEST_INVALID";
+const digestValue = (value: unknown) => `sha256:${createHash("sha256").update(JSON.stringify(value ?? null)).digest("hex")}`;
 
 export async function handleResearchProfessorHttp(request: Request, options: ResearchProfessorHttpOptions): Promise<Response | undefined> {
   const url = new URL(request.url);
@@ -75,6 +77,42 @@ export async function handleResearchProfessorHttp(request: Request, options: Res
       return json({ task }, 201);
     }
     const taskMatch = /^\/research\/tasks\/([^/]+)(?:\/(sources|evidence|report|receipt|transition|search))?$/.exec(path);
+    const browserMatch = /^\/research\/tasks\/([^/]+)\/browser\/(open|observe|step|close)$/.exec(path);
+    const browserListMatch = /^\/research\/tasks\/([^/]+)\/browser$/.exec(path);
+    if (browserListMatch && request.method === "GET") {
+      const taskId = decodeURIComponent(browserListMatch[1]!);
+      if (!(await repository.get("research_tasks", taskId))) return json({ code: "RESEARCH_TASK_NOT_FOUND" }, 404);
+      return json({ receipts: await repository.list("research_browser_receipts", "task_id=?", [taskId]) });
+    }
+    if (browserMatch) {
+      if (request.method !== "POST") return json({ code: "METHOD_NOT_ALLOWED" }, 405);
+      if (!options.researchGateway) return json({ code: "RESEARCH_GATEWAY_UNAVAILABLE" }, 503);
+      const taskId = decodeURIComponent(browserMatch[1]!);
+      const taskEntity = await repository.get("research_tasks", taskId);
+      if (!taskEntity) return json({ code: "RESEARCH_TASK_NOT_FOUND" }, 404);
+      const task = taskEntity.payload as unknown as ResearchTask;
+      const input = await bodyOf(request);
+      const operation = browserMatch[2]! as "open" | "observe" | "step" | "close";
+      const gatewayOp = `research.browser.${operation}` as "research.browser.open" | "research.browser.observe" | "research.browser.step" | "research.browser.close";
+      const sessionId = typeof input.sessionId === "string" && input.sessionId.trim() ? input.sessionId.trim() : undefined;
+      if (operation !== "open") {
+        if (!sessionId) return json({ code: "RESEARCH_BROWSER_SESSION_REQUIRED" }, 400);
+        const owned = await repository.list("research_browser_receipts", "task_id=? AND session_id=?", [taskId, sessionId]);
+        if (!owned.length) return json({ code: "RESEARCH_BROWSER_SESSION_NOT_OWNED" }, 403);
+      }
+      const args: Record<string, unknown> = operation === "open"
+        ? { url: stringValue(input.url), ...(typeof input.accountId === "string" ? { accountId: input.accountId } : {}) }
+        : operation === "step" ? { sessionId, action: input.action } : { ...(sessionId ? { sessionId } : {}) };
+      if (operation === "open" && !args.url) return json({ code: "RESEARCH_BROWSER_URL_REQUIRED" }, 400);
+      const result = await options.researchGateway.execute(gatewayOp, args, { inboxId: `research:${task.id}`, projectId: task.projectId });
+      const value = result && typeof result === "object" ? result as Record<string, unknown> : { value: result };
+      const resultSessionId = typeof value.id === "string" ? value.id : typeof value.sessionId === "string" ? value.sessionId : sessionId;
+      const receiptId = typeof input.requestId === "string" && input.requestId.trim() ? `research-browser:${input.requestId.trim()}` : `research-browser:${operation}:${uuid()}`;
+      const receipt = { id: receiptId, taskId, operation: gatewayOp, sessionId: resultSessionId, status: "completed", requestDigest: digestValue({ taskId, operation, args }), resultDigest: digestValue(result), result, createdAt: now() };
+      const save = (repository as unknown as { saveResearchBrowserReceipt?: (entity: PersistedEntity) => Promise<unknown> }).saveResearchBrowserReceipt;
+      if (typeof save === "function") await save.call(repository, asEntity(receiptId, receipt, "completed", now()));
+      return json({ taskId, operation: gatewayOp, sessionId: resultSessionId, result, receipt }, operation === "open" ? 201 : 200);
+    }
     if (taskMatch) {
       const taskId = decodeURIComponent(taskMatch[1]!);
       const action = taskMatch[2];

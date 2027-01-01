@@ -6,7 +6,8 @@ import { bindProfessorSkill, createProfessorSkill, professorSkillContentDigest, 
 export const professorToolIds = [
   "code.read", "code.edit", "git.status", "git.diff", "git.commit", "git.branch",
   "test.run", "build.run", "playwright", "docs.read", "docs.write", "board.read", "board.write",
-  "skill.manage", "professor.message", "expert.meeting", "research.read", "mao.action.read",
+  "skill.manage", "professor.message", "expert.meeting", "research.read", "research.search", "research.fetch", "mao.action.read",
+  "research.browser.open", "research.browser.observe", "research.browser.step", "research.browser.close",
   "mao.action.execute", "production.read", "factory.sandbox.manage", "factory.unit.design",
   "factory.line.design", "factory.machine.compose", "factory.operator.compose", "factory.experiment.run",
   "factory.replay.run", "factory.stress.run", "factory.production.project", "factory.candidate.create",
@@ -55,7 +56,7 @@ export function professorToolBindingDigest(bindings: readonly ProfessorToolBindi
 const commonToolPermissions: Record<ProfessorToolId, ProfessorToolBinding["permission"]> = {
   "code.read": "read", "code.edit": "write", "git.status": "read", "git.diff": "read", "git.commit": "write", "git.branch": "write",
   "test.run": "execute", "build.run": "execute", playwright: "execute", "docs.read": "read", "docs.write": "write", "board.read": "read", "board.write": "write",
-  "skill.manage": "write", "professor.message": "execute", "expert.meeting": "execute", "research.read": "read", "mao.action.read": "read",
+  "skill.manage": "write", "professor.message": "execute", "expert.meeting": "execute", "research.read": "read", "research.search": "execute", "research.fetch": "execute", "research.browser.open": "read", "research.browser.observe": "read", "research.browser.step": "execute", "research.browser.close": "execute", "mao.action.read": "read",
   "mao.action.execute": "execute", "production.read": "read", "factory.sandbox.manage": "write", "factory.unit.design": "write",
   "factory.line.design": "write", "factory.machine.compose": "write", "factory.operator.compose": "write", "factory.experiment.run": "execute",
   "factory.replay.run": "execute", "factory.stress.run": "execute", "factory.production.project": "write", "factory.candidate.create": "write",
@@ -63,7 +64,7 @@ const commonToolPermissions: Record<ProfessorToolId, ProfessorToolBinding["permi
 };
 
 const roleToolExtras: Record<string, readonly ProfessorToolId[]> = {
-  architect: ["research.read", "board.read"], researcher: ["research.read", "docs.write"], developer: ["code.read", "code.edit", "git.status", "git.diff", "git.commit", "git.branch", "test.run", "build.run", "playwright"],
+  architect: ["research.read", "board.read"], researcher: ["research.read", "research.search", "research.fetch", "research.browser.open", "research.browser.observe", "research.browser.step", "research.browser.close", "docs.write"], developer: ["code.read", "code.edit", "git.status", "git.diff", "git.commit", "git.branch", "test.run", "build.run", "playwright"],
   backend: ["code.read", "code.edit", "git.status", "git.diff", "git.commit", "git.branch", "test.run", "build.run", "mao.action.read", "mao.action.execute"],
   qa: ["code.read", "git.status", "git.diff", "test.run", "build.run", "playwright", "mao.action.read"],
   devops: ["code.read", "git.status", "git.diff", "git.commit", "git.branch", "build.run", "mao.action.read", "mao.action.execute", "production.read"],

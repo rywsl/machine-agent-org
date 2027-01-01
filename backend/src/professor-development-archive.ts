@@ -23,7 +23,7 @@ const tables = [
   "professor_audit_events", "professor_development_outbox", "professor_run_claims", "development_subscription_deliveries", "git_provider_sessions", "mao_action_receipts",
   "operator_perception_structures", "operator_script_bindings", "human_action_blockers", "professor_archive_rebind_tasks",
   "qa_task_publications", "qa_reviewer_snapshots", "qa_questions", "qa_acceptances", "qa_verification_receipts",
-  "research_tasks", "research_sources", "research_evidence", "research_reports", "research_receipts", "research_delegations",
+  "research_tasks", "research_sources", "research_evidence", "research_reports", "research_receipts", "research_delegations", "research_browser_receipts",
   "factory_sandboxes", "factory_production_units", "factory_production_lines", "factory_experiments", "factory_production_candidates", "factory_receipts", "factory_emergency_states",
   "production_candidates", "candidate_approvals", "production_publications_pipeline", "production_emergency_actions",
 ] as const;

@@ -101,9 +101,15 @@ export function professorHarnessExecutor(options: ProfessorHarnessExecutorOption
         ? new AcpTransport(definition, turn.ownProcess(options.acpSpawn ?? acpSpawnForRoot(options.factoryRoot)))
         : new OfficialCliTransport(definition, turn.ownCliProcess(options.spawn));
       const input = JSON.stringify({ runId: context.runId, generation: context.generation, snapshot: context.snapshot, input: context.input });
-      const policyEffort = options.profile.thinkingEffort ?? resolveProfessorExecutionPolicy({
+      // The Harness profile is a configured fallback for simple work.  For
+      // complex work and ordinary delegation the host-owned policy must still
+      // select the highest compatible tier for this runtime.  Allowing a
+      // profile's saved thinkingEffort to win here would silently downgrade a
+      // board transformation or consultation even though the policy requires
+      // the appropriate maximum.
+      const executionPolicyDecision = resolveProfessorExecutionPolicy({
         intent: context.snapshot.executionIntent,
-        configuredEffort: context.snapshot.effort,
+        configuredEffort: options.profile.thinkingEffort ?? context.snapshot.effort,
         professorSubagentsEnabled: context.snapshot.subagentsEnabled,
         harnessTarget: {
           runtime,
@@ -113,7 +119,8 @@ export function professorHarnessExecutor(options: ProfessorHarnessExecutorOption
           image,
           transport: interfaceType ?? definition.transportPreference,
         },
-      }).effort;
+      });
+      const policyEffort = executionPolicyDecision.effort;
       const executionPolicy = renderPrompt("shared.professor-runtime", options.profile.promptLocale ?? getActivePlatformSettings().promptLocale);
       const request: HarnessSessionRequest = {
         task: `${context.prompt}\n\n${executionPolicy}\n\n[MAO_PROFESSOR_RUN]\n${input}\n[/MAO_PROFESSOR_RUN]`,

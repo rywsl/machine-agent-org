@@ -75,3 +75,21 @@ test("Professor Harness adapter selects Harness-specific highest effort for comp
   expect(consultationArgv).toContain('model_reasoning_effort="max"');
   expect(consultationResult.usage).toMatchObject({ effectiveEffort: "max", snapshotEffort: "high", subagentsEnabled: false });
 });
+
+test("Professor Harness adapter does not let a saved profile effort downgrade policy defaults", async () => {
+  let complexArgv: string[] = [];
+  const complex = professorHarnessExecutor({
+    profile: { runtime: "codex", model: "gpt-6.2-astra", baseUrl: "https://api.openai.com", thinkingEffort: "low", interfaceType: "official-cli", cwd: process.cwd(), env: {} },
+    spawn: (command) => { complexArgv = command; return processFor([JSON.stringify({ type: "assistant", text: "done" }), JSON.stringify({ type: "result", result: "" })]); },
+  });
+  await complex({ ...context, snapshot: { ...context.snapshot, executionIntent: "complex_work", subagentsEnabled: true, effort: "high" } });
+  expect(complexArgv).toContain('model_reasoning_effort="ultra"');
+
+  let ordinaryArgv: string[] = [];
+  const ordinary = professorHarnessExecutor({
+    profile: { runtime: "codex", model: "gpt-6.2-astra", baseUrl: "https://api.openai.com", thinkingEffort: "low", interfaceType: "official-cli", cwd: process.cwd(), env: {} },
+    spawn: (command) => { ordinaryArgv = command; return processFor([JSON.stringify({ type: "assistant", text: "done" }), JSON.stringify({ type: "result", result: "" })]); },
+  });
+  await ordinary({ ...context, snapshot: { ...context.snapshot, executionIntent: "ordinary_delegation", subagentsEnabled: false, effort: "high" } });
+  expect(ordinaryArgv).toContain('model_reasoning_effort="max"');
+});

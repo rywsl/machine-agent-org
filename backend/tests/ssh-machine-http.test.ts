@@ -72,6 +72,18 @@ describe("SSH Machine HTTP", () => {
     expect(JSON.stringify(receipts)).not.toContain("vault://ssh/secret");
   });
 
+  test("project upload command persists the shared transfer receipt", async () => {
+    const repository = open();
+    const server = await run(repository, "POST", "/ssh/servers", { projectId: "project-1", host: "example.test", user: "mao", credentialRef: "vault://ssh/test", hostKeyPin: { host: "example.test", port: 22, algorithm: "ssh-ed25519", fingerprint: "SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA" } });
+    const serverId = ((await server.json()) as any).server.serverId;
+    const machine = await run(repository, "POST", "/ssh/machines", { projectId: "project-1", serverId });
+    const machineId = ((await machine.json()) as any).machine.machineId;
+    const service = { transfer: async () => ({ transferId: "ssh-transfer:one", projectId: "project-1", machineId, serverId, sourceRevision: 2, archiveDigest: `sha256:${"a".repeat(64)}`, remotePath: "/srv/app", requestId: "upload-1", hostKeyFingerprint: "SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", connectionGeneration: 1, leaseToken: "lease-1", status: "verified" }) };
+    const response = await run(repository, "POST", "/ssh/commands/project.upload", { projectId: "project-1", machineId, requestId: "upload-1" }, principal, service);
+    expect(response.status).toBe(201);
+    expect(await repository.get("ssh_transfers", "ssh-transfer:one")).toBeTruthy();
+  });
+
   test("sync and async prefixes expose the same route contract", async () => {
     const repository = open();
     const response = await handleSshMachineHttp(new Request("http://localhost/api/async/ssh/servers"), "/api/async/ssh/servers", principal, repository, (value, status = 200) => new Response(JSON.stringify(value), { status }), "/api/async", { uuid: () => "fixed" });

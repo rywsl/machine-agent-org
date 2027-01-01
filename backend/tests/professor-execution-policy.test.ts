@@ -21,6 +21,17 @@ test("ordinary delegation keeps the highest non-subagent effort", () => {
   expect(policy).toMatchObject({ intent: "ordinary_delegation", effort: "max", subagentsEnabled: false, effortSelection: "highest_without_subagent_tier" });
 });
 
+test("ordinary delegation uses explicit Harness no-subagent metadata", () => {
+  const policy = resolveProfessorExecutionPolicy({
+    intent: "ordinary_delegation",
+    configuredEffort: "low",
+    professorSubagentsEnabled: true,
+    harnessOptions: ["low", "high", "ultra"],
+    harnessNoSubagentOptions: ["low", "high"],
+  });
+  expect(policy).toMatchObject({ effort: "high", subagentsEnabled: false, effortSelection: "highest_without_subagent_tier" });
+});
+
 test("task classification recognizes work-item transformation and simple consultation", () => {
   expect(classifyProfessorExecution({ workItemType: "user_story" })).toBe("complex_work");
   expect(classifyProfessorExecution({ task: "convert this Epic into user stories" })).toBe("complex_work");

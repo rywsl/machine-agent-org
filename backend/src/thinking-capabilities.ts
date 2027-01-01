@@ -4,6 +4,7 @@ import { randomUuid } from "./legacy/foundation";
 import { join } from "node:path";
 
 type Target = { runtime?: unknown; model?: unknown; base_url?: unknown; execution_mode?: unknown; image?: unknown; transport?: unknown };
+export type ThinkingCapabilities = { options: string[]; noSubagentOptions: string[] };
 
 // Verified 2026-12-05. Source and endpoint notes are in spec/thinking-capabilities.md.
 const providers = [
@@ -31,6 +32,13 @@ const providers = [
     ["MiniMax/MiniMax-M4 MiniMax/MiniMax-M3.1-Flash", "low medium high xhigh max"],
   ] },
 ];
+
+// Harness capability metadata. These are transport/model semantics, not a
+// universal effort-name rule. Add a runtime-specific entry when a Harness
+// advertises an effort that requires its subagent mode.
+const subagentOnlyEffortsByRuntime: Record<string, readonly string[]> = {
+  codex: ["ultra"],
+};
 
 // Specific variants precede the general family. Each rule inherits an exact
 // model row so future catalog edits also update its compatibility defaults.
@@ -105,11 +113,17 @@ function localCodexOptions(model: unknown) {
 }
 
 export function thinkingCapabilities(target: Target) {
+  const empty = (): ThinkingCapabilities => ({ options: [], noSubagentOptions: [] });
+  const withMetadata = (options: readonly string[]): ThinkingCapabilities => {
+    const values = [...new Set(options.filter(value => typeof value === "string" && value.trim()))];
+    const subagentOnly = new Set(subagentOnlyEffortsByRuntime[String(target.runtime ?? "").trim().toLowerCase()] ?? []);
+    return { options: values, noSubagentOptions: values.filter(value => !subagentOnly.has(value)) };
+  };
   const endpoint = connection(target);
   let host = "";
-  try { host = endpoint ? new URL(endpoint).host : ""; } catch { return { options: [] }; }
+  try { host = endpoint ? new URL(endpoint).host : ""; } catch { return empty(); }
   const providerByHost = providers.find(p => host && p.hosts.includes(host));
-  if (endpoint && target.runtime === "claude-code" && providerByHost?.runtime !== target.runtime) return { options: [] };
+  if (endpoint && target.runtime === "claude-code" && providerByHost?.runtime !== target.runtime) return empty();
   const provider = providerByHost ?? providers.find(p => p.runtime === target.runtime);
   const group = provider?.groups.find(([models]) => models.split(" ").includes(String(target.model)));
   const native = group?.[1].split(" ");
@@ -120,22 +134,22 @@ export function thinkingCapabilities(target: Target) {
   // otherwise truthy and used to make the effort selector disappear.
   if (live?.length) {
     const advertised = native ? live.filter(value => native.includes(value)) : live;
-    if (advertised.length) return { options: advertised };
+    if (advertised.length) return withMetadata(advertised);
   }
   if (provider && provider.runtime === target.runtime) {
     if (target.runtime === "codex") {
       const local = !endpoint && target.execution_mode === "native_host" ? localCodexOptions(target.model) : undefined;
-      if (local) return { options: local };
+      if (local) return withMetadata(local);
     }
-    if (native && (target.runtime === "codex" || target.runtime === "claude-code")) return { options: native };
+    if (native && (target.runtime === "codex" || target.runtime === "claude-code")) return withMetadata(native);
     if (!group) {
       const reference = families.find(([pattern]) => pattern.test(String(target.model)))?.[1];
       const baseline = provider.groups.find(([models]) => reference && models.split(" ").includes(reference));
-      if (baseline) return { options: baseline[1].split(" ") };
+      if (baseline) return withMetadata(baseline[1].split(" "));
     }
   }
   // Other ACP bridges advertise their own options once a model is selected.
-  return { options: [] };
+  return empty();
 }
 
 export function savedThinkingEffort(target: Target, value: unknown) {

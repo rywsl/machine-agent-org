@@ -2,8 +2,8 @@ import { expect, test } from "bun:test";
 import { thinkingCapabilities, rememberThinkingOptions } from "../src/thinking-capabilities";
 
 test("keeps the latest GPT effort options for gpt-6.2-astra", () => {
-  expect(thinkingCapabilities({ runtime: "codex", model: "gpt-6.2-astra", base_url: "https://api.openai.com/v1" }).options)
-    .toEqual(["low", "medium", "high", "xhigh", "max", "ultra"]);
+  expect(thinkingCapabilities({ runtime: "codex", model: "gpt-6.2-astra", base_url: "https://api.openai.com/v1" }))
+    .toEqual({ options: ["low", "medium", "high", "xhigh", "max", "ultra"], noSubagentOptions: ["low", "medium", "high", "xhigh", "max"] });
 });
 
 test("inherits the latest GPT family effort options for an unregistered model", () => {

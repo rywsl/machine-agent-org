@@ -70,14 +70,19 @@ export function resolveProfessorExecutionPolicy(input: {
   professorSubagentsEnabled?: unknown;
   harnessTarget?: { runtime?: unknown; model?: unknown; base_url?: unknown; execution_mode?: unknown; image?: unknown; transport?: unknown };
   harnessOptions?: readonly string[];
+  /** Host capability metadata for the effort tiers available without subagents. */
+  harnessNoSubagentOptions?: readonly string[];
 }): ProfessorExecutionPolicy {
   const intent = classifyProfessorExecution(input);
   const configuredEffort = typeof input.configuredEffort === "string" && input.configuredEffort.trim() ? input.configuredEffort.trim() : "high";
-  const options = input.harnessOptions ?? (input.harnessTarget ? thinkingCapabilities(input.harnessTarget).options : []);
+  const capabilities = input.harnessTarget ? thinkingCapabilities(input.harnessTarget) : undefined;
+  const options = input.harnessOptions ?? capabilities?.options ?? [];
+  const noSubagentOptions = input.harnessNoSubagentOptions ?? capabilities?.noSubagentOptions;
   const selection = intent === "complex_work" ? "highest_available" : intent === "ordinary_delegation" ? "highest_without_subagent_tier" : "configured";
+  const ordinaryOptions = noSubagentOptions ?? options;
   const effort = selection === "configured"
     ? configuredEffort
-    : highestProfessorEffort(options, selection === "highest_without_subagent_tier", configuredEffort);
+    : highestProfessorEffort(selection === "highest_without_subagent_tier" ? ordinaryOptions : options, false, configuredEffort);
   const subagentsEnabled = intent === "complex_work" && input.professorSubagentsEnabled !== false;
   const reason = intent === "complex_work"
     ? "Complex implementation or work-item transformation defaults to the highest available effort with subagents when the Professor binding permits it."

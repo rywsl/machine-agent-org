@@ -11,6 +11,7 @@ import {
 
 test("Foreman capability superset includes every Professor capability", () => {
   for (const capability of professorCapabilities) expect(foremanCapabilitySuperset).toContain(capability);
+  expect([...foremanCapabilitySuperset].sort()).toEqual([...professorCapabilities].sort());
 });
 
 test("heavy Foreman work defaults to ordered delegation while light and explicit direct work remain direct", () => {

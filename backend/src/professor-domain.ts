@@ -76,21 +76,33 @@ export type PromptLayer = {
   scopeId?: string;
   body: string;
   digest: string;
+  /** Human-readable immutable prompt version, separate from storage revision. */
+  version?: string;
   revision: number;
   enabled: boolean;
   updatedBy: string;
   updatedAt: string;
+  /** Durable audit receipt written when this revision was authored. */
+  auditReceiptId?: string;
 };
 
 export type ProfessorRunSnapshot = {
   professorId: string;
   taskId?: string;
   promptDigest: string;
+  /** Exact prompt revisions that produced promptDigest, in effective order. */
+  promptLayerIds?: string[];
+  promptLayerRevisions?: string[];
+  promptLayerVersions?: string[];
   skillDigests: string[];
   /** Immutable version IDs used to derive skillDigests for this run. */
   skillVersionIds?: string[];
   /** Provenance digests for the pinned skill versions. */
   skillProvenanceDigests?: string[];
+  /** Exact host-owned tool bindings active for this run. */
+  toolBindingIds?: string[];
+  /** Digest of the host-owned tool pack used for this run. */
+  toolPackRevision?: string;
   permissionDigest: string;
   effort: string;
   codeRevisions: Record<string, string>;
@@ -121,6 +133,11 @@ function nonEmpty(value: unknown, field: string, max = 512): string {
 function stringList(value: unknown, field: string): string[] {
   if (!Array.isArray(value) || value.some(item => typeof item !== "string" || !item.trim())) throw new Error(`PROFESSOR_${field.toUpperCase()}_INVALID`);
   return [...new Set(value.map(item => String(item).trim()))].sort();
+}
+
+function orderedStringList(value: unknown, field: string): string[] {
+  if (!Array.isArray(value) || value.some(item => typeof item !== "string" || !item.trim())) throw new Error(`PROFESSOR_${field.toUpperCase()}_INVALID`);
+  return value.map(item => String(item).trim());
 }
 
 export function validateProfessorAgent(agent: ProfessorAgent): ProfessorAgent {
@@ -195,10 +212,21 @@ export function resolveProfessorPrompt(layers: readonly PromptLayer[], now = clo
     digest: nonEmpty(layer.digest, "prompt_digest", 128),
     updatedBy: nonEmpty(layer.updatedBy, "prompt_updated_by"),
     updatedAt: nonEmpty(layer.updatedAt || now, "prompt_updated_at", 64),
+    ...(layer.version === undefined ? {} : { version: nonEmpty(layer.version, "prompt_version", 64) }),
+    ...(layer.auditReceiptId === undefined ? {} : { auditReceiptId: nonEmpty(layer.auditReceiptId, "prompt_audit_receipt", 256) }),
     revision: Number.isSafeInteger(layer.revision) && layer.revision >= 0 ? layer.revision : (() => { throw new Error("PROFESSOR_PROMPT_REVISION_INVALID"); })(),
   })).sort((a, b) => promptRanks[a.scope] - promptRanks[b.scope] || a.id.localeCompare(b.id) || a.revision - b.revision);
-  const body = selected.map(layer => layer.body).join("\n\n");
-  return { body, digest: digestBytes(canonicalBytes({ layers: selected.map(layer => ({ id: layer.id, scope: layer.scope, ...(layer.scopeId ? { scopeId: layer.scopeId } : {}), digest: layer.digest, revision: layer.revision })), body })), layers: selected };
+  // A scope/id represents one effective override. Keep only the newest enabled
+  // revision so a stale row cannot silently duplicate prompt text in a run.
+  const latest = new Map<string, typeof selected[number]>();
+  for (const layer of selected) {
+    const key = `${layer.scope}:${layer.scopeId ?? layer.id}`;
+    const previous = latest.get(key);
+    if (!previous || layer.revision >= previous.revision) latest.set(key, layer);
+  }
+  const effective = [...latest.values()].sort((a, b) => promptRanks[a.scope] - promptRanks[b.scope] || a.id.localeCompare(b.id) || a.revision - b.revision);
+  const body = effective.map(layer => layer.body).join("\n\n");
+  return { body, digest: digestBytes(canonicalBytes({ layers: effective.map(layer => ({ id: layer.id, scope: layer.scope, ...(layer.scopeId ? { scopeId: layer.scopeId } : {}), digest: layer.digest, revision: layer.revision, ...(layer.version ? { version: layer.version } : {}) })), body })), layers: effective };
 }
 
 export function createProfessorRunSnapshot(input: Omit<ProfessorRunSnapshot, "snapshotDigest">): ProfessorRunSnapshot {
@@ -214,9 +242,14 @@ export function createProfessorRunSnapshot(input: Omit<ProfessorRunSnapshot, "sn
     professorId,
     ...(input.taskId ? { taskId: input.taskId } : {}),
     promptDigest,
+    ...(input.promptLayerIds ? { promptLayerIds: orderedStringList(input.promptLayerIds, "prompt_layer_ids") } : {}),
+    ...(input.promptLayerRevisions ? { promptLayerRevisions: orderedStringList(input.promptLayerRevisions, "prompt_layer_revisions") } : {}),
+    ...(input.promptLayerVersions ? { promptLayerVersions: orderedStringList(input.promptLayerVersions, "prompt_layer_versions") } : {}),
     skillDigests,
     ...(skillVersionIds ? { skillVersionIds } : {}),
     ...(skillProvenanceDigests ? { skillProvenanceDigests } : {}),
+    ...(input.toolBindingIds ? { toolBindingIds: orderedStringList(input.toolBindingIds, "tool_binding_ids") } : {}),
+    ...(input.toolPackRevision ? { toolPackRevision: nonEmpty(input.toolPackRevision, "tool_pack_revision", 256) } : {}),
     permissionDigest,
     effort,
     codeRevisions,

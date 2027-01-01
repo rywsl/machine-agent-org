@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { handleProfessorDevelopmentHttp } from "../src/professor-development-http";
+import { bindBuiltinProfessorSkills, builtinProfessorSkills, defaultProfessorToolBindings } from "../src/professor-catalog";
 
 type E = any;
 function repo() {
@@ -50,6 +51,60 @@ test("starts and controls a Professor run with owner fencing", async () => {
   expect(created?.status).toBe(201);
   const denied = await handleProfessorDevelopmentHttp(new Request("http://localhost/api/v1/professors/p1/runs", { method: "POST", body: "{}" }), "/api/v1/professors/p1/runs", { role: "professor", professorId: "p2" }, store, respond, "/api/v1", runtime);
   expect(denied?.status).toBe(403);
+});
+
+test("Professor capability catalog exposes metadata first and lazy skill details", async () => {
+  const store = repo();
+  const at = "2027-01-01T00:00:00.000Z";
+  await store.save("professor_agents", { id: "professor.research", status: "active", revision: 1, payload: { id: "professor.research", kind: "researcher" } });
+  const skills = builtinProfessorSkills(at);
+  const bindings = bindBuiltinProfessorSkills("professor.research", "researcher", at);
+  for (const skill of skills) await store.save("professor_skills", { id: skill.id, status: skill.status, revision: 1, payload: skill });
+  for (const binding of bindings) await store.save("professor_skill_bindings", { id: `${binding.professorId}:${binding.skillId}`, status: "active", revision: 1, payload: binding });
+  for (const binding of defaultProfessorToolBindings("professor.research", "researcher", at)) await store.save("professor_tool_bindings", { id: `${binding.professorId}:${binding.toolId}`, status: "active", revision: binding.revision, payload: binding });
+  const catalog = await handleProfessorDevelopmentHttp(new Request("http://localhost/api/v1/professors/professor.research/skills/catalog"), "/api/v1/professors/professor.research/skills/catalog", { role: "foreman" }, store, respond, "/api/v1");
+  expect(catalog?.status).toBe(200);
+  const catalogBody = await parse(catalog!);
+  expect(catalogBody.entries.length).toBeGreaterThan(10);
+  expect(catalogBody.entries[0]).not.toHaveProperty("content");
+  const details = await handleProfessorDevelopmentHttp(new Request("http://localhost/api/v1/professors/professor.research/skills/details?ids=mao.skill.research.sources"), "/api/v1/professors/professor.research/skills/details", { role: "professor", professorId: "professor.research" }, store, respond, "/api/v1");
+  expect(details?.status).toBe(200);
+  expect((await parse(details!)).details[0].content).toContain("Network and repository research");
+  const empty = await handleProfessorDevelopmentHttp(new Request("http://localhost/api/v1/professors/professor.research/skills/details"), "/api/v1/professors/professor.research/skills/details", { role: "professor", professorId: "professor.research" }, store, respond, "/api/v1");
+  expect(empty?.status).toBe(400);
+  const tools = await handleProfessorDevelopmentHttp(new Request("http://localhost/api/v1/professors/professor.research/tools/catalog"), "/api/v1/professors/professor.research/tools/catalog", { role: "foreman" }, store, respond, "/api/v1");
+  expect(tools?.status).toBe(200);
+  expect((await parse(tools!)).entries.some((entry: { toolId: string }) => entry.toolId === "research.browser.step")).toBe(true);
+  const asyncCatalog = await handleProfessorDevelopmentHttp(new Request("http://localhost/api/async/professors/professor.research/skills/catalog"), "/api/async/professors/professor.research/skills/catalog", { role: "foreman" }, store, respond, "/api/async");
+  expect(asyncCatalog?.status).toBe(200);
+  expect((await parse(asyncCatalog!)).digest).toBe(catalogBody.digest);
+});
+
+test("Professor run snapshots rebuild effort, permission and tool lineage from host records", async () => {
+  const store = repo();
+  await store.save("professor_agents", {
+    id: "p-host", status: "active", revision: 3,
+    payload: { id: "p-host", effort: "xhigh" },
+  });
+  await store.save("professor_grants", {
+    id: "grant:p-host", status: "active", revision: 2,
+    payload: { id: "grant:p-host", professorId: "p-host", capabilities: ["project.read"], projectIds: ["project-1"] },
+  });
+  await store.save("professor_tool_bindings", {
+    id: "binding:p-host:code.read", status: "active", revision: 4,
+    payload: { professorId: "p-host", toolId: "code.read", enabled: true, permission: "read", revision: 4, updatedBy: "host", updatedAt: "2027-01-01T00:00:00Z" },
+  });
+  let seen: any;
+  const runtime = { start: async (input: any) => { seen = input; return { id: "r-host", professorId: input.professorId, status: "queued", snapshot: { effort: input.effort, permissionDigest: input.permissionDigest, toolBindingIds: input.toolBindingIds, toolPackRevision: input.toolPackRevision } }; }, list: async () => [], get: async () => ({ id: "r-host", professorId: "p-host", status: "queued" }), pause: async () => ({ id: "r-host", professorId: "p-host", status: "paused" }), resume: async () => ({ id: "r-host", professorId: "p-host", status: "queued" }), cancel: async () => ({ id: "r-host", professorId: "p-host", status: "cancelled" }) } as unknown as ProfessorRuntime;
+  const created = await handleProfessorDevelopmentHttp(new Request("http://localhost/api/v1/professors/p-host/runs", {
+    method: "POST",
+    body: JSON.stringify({ promptLayers: [], permissionDigest: "forged-permission", effort: "forged-effort" }),
+  }), "/api/v1/professors/p-host/runs", { role: "professor", professorId: "p-host" }, store, respond, "/api/v1", runtime);
+  expect(created?.status).toBe(201);
+  expect(seen.effort).toBe("xhigh");
+  expect(seen.permissionDigest).not.toBe("forged-permission");
+  expect(seen.toolBindingIds).toEqual(["p-host:code.read"]);
+  expect(seen.toolPackRevision).toMatch(/^sha256:/);
 });
 
 test("Professor request bodies cannot override host-owned identity, scope or capabilities", async () => {

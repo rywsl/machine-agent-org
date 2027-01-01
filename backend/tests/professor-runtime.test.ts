@@ -3,6 +3,7 @@ import { SqliteStore } from "../src/db";
 import { ProfessorRuntime, ProfessorRuntimeWorker } from "../src/professor-runtime";
 import type { PromptLayer } from "../src/professor-domain";
 import { createApp } from "../src/server";
+import { seedDefaultProfessorsSync } from "../src/professor-defaults";
 
 const layer = (body = "Develop safely"): PromptLayer => ({ id: "global", scope: "global", body, digest: `digest-${body}`, revision: 1, enabled: true, updatedBy: "foreman", updatedAt: "2026-01-01T00:00:00Z" });
 const input = { professorId: "prof:one", task: "task", projectId: "project:one", promptLayers: [layer()], skillDigests: ["skill:v1"], permissionDigest: "perm:v1", effort: "high", codeRevisions: { repo: "abc" }, input: { issue: "one" } };
@@ -13,6 +14,8 @@ test("Professor runtime persists immutable snapshots and terminal receipts", asy
   const queued = await runtime.start(input);
   expect(queued.status).toBe("queued");
   expect(queued.snapshot.promptDigest).toBeTruthy();
+  expect(queued.snapshot.promptLayerIds).toEqual(["global"]);
+  expect(queued.snapshot.promptLayerRevisions).toEqual(["1"]);
   const done = await runtime.execute(queued.id!, async context => {
     expect(context.snapshot.snapshotDigest).toBe(queued.snapshot.snapshotDigest);
     return { output: { ok: true }, artifacts: ["artifact:one"] };
@@ -26,6 +29,42 @@ test("Professor runtime persists immutable snapshots and terminal receipts", asy
   const reopened = await new ProfessorRuntime(store.db).get(queued.id!);
   expect(reopened?.snapshot.snapshotDigest).toBe(queued.snapshot.snapshotDigest);
   expect(reopened?.output).toEqual({ ok: true });
+  store.db.close();
+});
+
+test("Professor runtime persists host-owned tool binding lineage in the snapshot", async () => {
+  const store = new SqliteStore(":memory:", ":memory:");
+  const runtime = new ProfessorRuntime(store.db, { now: () => "2026-01-01T00:00:00Z" });
+  const run = await runtime.start({ ...input, toolBindingIds: ["prof:one:code.read"], toolPackRevision: "sha256:tool-pack" });
+  expect(run.snapshot.toolBindingIds).toEqual(["prof:one:code.read"]);
+  expect(run.snapshot.toolPackRevision).toBe("sha256:tool-pack");
+  const persisted = await runtime.get(run.id!);
+  expect(persisted?.snapshot.toolBindingIds).toEqual(["prof:one:code.read"]);
+  store.db.close();
+});
+
+test("Professor runtime resolves durable default and scoped prompt layers instead of caller layers", async () => {
+  const store = new SqliteStore(":memory:", ":memory:");
+  seedDefaultProfessorsSync(store.db, { now: () => new Date("2027-01-01T00:00:00Z") });
+  const repo = store.db;
+  const projectLayer = {
+    id: "prompt:professor.research:project:project-1:1",
+    scope: "project", scopeId: "project-1", body: "Project-specific evidence rule.",
+    text: "Project-specific evidence rule.", digest: "sha256:project", version: "1.0.0", revision: 1,
+    enabled: true, updatedBy: "human:owner", updatedAt: "2027-01-01T00:00:00Z", auditReceiptId: "receipt:project",
+  };
+  repo.query("INSERT INTO professor_prompt_revisions (id,scope,scope_id,revision,digest,payload,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?)")
+    .run(projectLayer.id, projectLayer.scope, projectLayer.scopeId, projectLayer.revision, projectLayer.digest, JSON.stringify(projectLayer), projectLayer.updatedAt, projectLayer.updatedAt);
+  const runtime = new ProfessorRuntime(store.db, { now: () => "2027-01-01T00:00:00Z" });
+  const run = await runtime.start({
+    professorId: "professor.research", projectId: "project-1", promptLayers: [{ id: "caller-forged", scope: "work-item", body: "Caller text must be ignored", digest: "caller", revision: 1, enabled: true, updatedBy: "caller", updatedAt: "2027-01-01T00:00:00Z" }],
+    permissionDigest: "permission", effort: "low",
+  });
+  expect(run.prompt).toContain("Identity: Research Professor");
+  expect(run.prompt).toContain("Project-specific evidence rule.");
+  expect(run.prompt).not.toContain("Caller text must be ignored");
+  expect(run.snapshot.promptLayerIds).toEqual(["prompt:professor.research:1", projectLayer.id]);
+  expect(run.snapshot.promptLayerVersions).toEqual(["1.0.0", "1.0.0"]);
   store.db.close();
 });
 

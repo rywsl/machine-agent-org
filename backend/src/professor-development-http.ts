@@ -1,5 +1,5 @@
 import type { ProfessorDevelopmentRepository, PersistedEntity } from "./professor-development-store";
-import type { ProfessorRuntime, ProfessorRunInput } from "./professor-runtime";
+import { resolveProfessorPromptLayers, type ProfessorRuntime, type ProfessorRunInput } from "./professor-runtime";
 import type { ProfessorRuntimeWorker } from "./professor-runtime";
 import type { ProfessorClaimWorker } from "./professor-claim-worker";
 import type { MaoActionRuntime } from "./mao-action-runtime";
@@ -23,8 +23,9 @@ import { assertEnvironmentPromotionOrder, transitionEnvironment, type Environmen
 import { assertActionPermission, transitionActionRun, validateActionDefinition, type ActionRun } from "./mao-actions";
 import { randomUuid, SystemClock, type Clock } from "./legacy/foundation";
 import { addProfessorSkillVersion, assertProfessorSkillCanTrash, createProfessorSkill, createProfessorSkillFromPstackCandidate, hideProfessorSkill, restoreProfessorSkill, transitionProfessorSkillStatus, validateProfessorSkill, type ProfessorSkill, type ProfessorSkillReview } from "./professor-skills";
-import { defaultProfessorToolBindings, professorSkillDigests, updateProfessorToolBinding, validateProfessorToolBinding, type ProfessorToolBinding } from "./professor-catalog";
-import { normalizeProfessorAgentPayload, transitionProfessorStatus, validateProfessorAgent, type ProfessorAgent } from "./professor-domain";
+import { defaultProfessorToolBindings, professorSkillDigests, professorToolBindingDigest, updateProfessorToolBinding, validateProfessorToolBinding, type ProfessorToolBinding } from "./professor-catalog";
+import { loadProfessorSkillDetails, summarizeProfessorSkills, summarizeProfessorTools } from "./professor-capability-pack";
+import { normalizeProfessorAgentPayload, resolveProfessorPrompt, transitionProfessorStatus, validateProfessorAgent, type ProfessorAgent } from "./professor-domain";
 import { importPstack, pstackSkillCandidates, PROFESSOR_PSTACK_ROOT } from "./pstack-importer";
 import { createGitProviderAdapter, GitProviderTransportError } from "./git-provider-adapter";
 import { handleOperatorPerceptionHttp, type OperatorPerceptionHttpOptions } from "./operator-perception-http";
@@ -71,7 +72,7 @@ const readBody = async (request: Request): Promise<Record<string, unknown>> => {
  */
 const professorHostFields = new Set([
   "capabilities", "productionWrite", "author", "authorContext", "grant",
-  "professorId", "professor_id", "groupId", "group_id", "scope", "scopeId", "scope_id",
+  "professorId", "professor_id", "groupId", "group_id", "groupIds", "group_ids", "scope", "scopeId", "scope_id",
   "projectId", "project_id", "projectIds", "project_ids", "ownerProfessorId", "owner_professor_id",
   "businessSystemId", "business_system_id", "businessSystemIds", "business_system_ids",
   "senderId", "recipientId", "principal", "fork", "forkDigest",
@@ -226,6 +227,9 @@ export async function handleProfessorDevelopmentHttp(
   const professorGroups = new RegExp("^/professor-groups(?:/([^/]+))?$").exec(relative);
   const professorAction = new RegExp("^/professors/([^/]+)/(enable|disable|pause|effort)$").exec(relative);
   const professorTools = new RegExp("^/professors/([^/]+)/tools(?:/([^/]+))?$ ".trim()).exec(relative);
+  const professorSkillCatalog = new RegExp("^/professors/([^/]+)/skills/catalog$").exec(relative);
+  const professorSkillDetails = new RegExp("^/professors/([^/]+)/skills/details$").exec(relative);
+  const professorToolCatalog = new RegExp("^/professors/([^/]+)/tools/catalog$").exec(relative);
   const professorPrompts = new RegExp("^/professors/([^/]+)/prompts(?:/([^/]+))?$").exec(relative);
   const professorOwnedSkills = new RegExp("^/professors/([^/]+)/skills(?:/([^/]+))?$").exec(relative);
   const skillAction = new RegExp("^/professor-skills/([^/]+)/(trial|activate|review|hide|trash|restore|versions|usage)$").exec(relative);
@@ -274,10 +278,8 @@ export async function handleProfessorDevelopmentHttp(
     const professor = await repository.get("professor_agents", professorId);
     if (!professor) throw new Error("PROFESSOR_NOT_FOUND");
     const payload = professor.payload ?? {};
-    const promptRows = await repository.list("professor_prompt_revisions");
-    const promptDigests = promptRows.filter(row => String(row.payload.scopeId ?? row.payload.scope_id ?? "") === professorId || String(row.payload.scope ?? "") === "global")
-      .sort((a, b) => Number(b.revision ?? 0) - Number(a.revision ?? 0));
-    const promptDigest = digestOrHash(promptDigests[0]?.payload.digest ?? payload.defaultPromptRevision, { professorId, prompt: promptDigests.map(row => row.payload.digest ?? row.payload.body ?? row.id) });
+    const promptLayers = await resolveProfessorPromptLayers(repository, { professorId, ...(projectId ? { projectId } : {}), ...(taskId ? { taskId, workItemId: taskId } : {}), promptLayers: [] });
+    const promptDigest = resolveProfessorPrompt(promptLayers, now()).digest;
     const bindings = await repository.list("professor_skill_bindings");
     const skills = await repository.list("professor_skills");
     const skillIds = bindings.filter(row => String(row.payload.professorId ?? row.payload.professor_id ?? "") === professorId && row.payload.enabled !== false && row.payload.hiddenByProfessor !== true)
@@ -637,6 +639,37 @@ export async function handleProfessorDevelopmentHttp(
     const record = entity(id, body, existing?.payload ?? { id, scope: "platform", enabled: true }); record.revision = existing ? Number(existing.revision ?? 0) + 1 : 1; record.createdAt = existing?.createdAt ?? record.createdAt;
     await repository.saveProfessorGroup(record); return respond(record, existing ? 200 : 201);
   }
+  if (professorSkillCatalog || professorSkillDetails || professorToolCatalog) {
+    const route = professorSkillCatalog ?? professorSkillDetails ?? professorToolCatalog;
+    const professorId = idOf(route![1]);
+    const currentProfessor = await repository.get("professor_agents", professorId);
+    if (!currentProfessor) return respond({ code: "PROFESSOR_NOT_FOUND" }, 404);
+    if (principal.role === "professor" && principal.professorId !== professorId) return respond({ code: "PROFESSOR_ID_MISMATCH" }, 403);
+    if (method !== "GET") return respond({ code: "METHOD_NOT_ALLOWED" }, 405);
+    const query = new URL(request.url).searchParams;
+    const projectId = query.get("projectId")?.trim() || undefined;
+    if (!projectAllowed(principal, projectId)) return respond({ code: "FORBIDDEN_SCOPE" }, 403);
+    const skillRows = await repository.list("professor_skills");
+    const bindingRows = await repository.list("professor_skill_bindings", "professor_id=?", [professorId]);
+    const skillPayloads = skillRows.map(row => row.payload as never).filter((skill: Record<string, unknown>) => {
+      const ownerProject = typeof skill.projectId === "string" ? skill.projectId : undefined;
+      return !ownerProject || !projectId || ownerProject === projectId;
+    });
+    const bindingPayloads = bindingRows.map(row => row.payload as never);
+    if (professorSkillCatalog) return respond({ professorId, ...(projectId ? { projectId } : {}), ...summarizeProfessorSkills(skillPayloads, bindingPayloads) });
+    if (professorSkillDetails) {
+      const ids = (query.get("ids") ?? "").split(",").map(id => id.trim()).filter(Boolean);
+      if (!ids.length) return respond({ code: "PROFESSOR_SKILL_IDS_REQUIRED" }, 400);
+      try {
+        const details = loadProfessorSkillDetails(skillPayloads, bindingPayloads, ids, { requireBinding: principal.role === "professor" });
+        return respond({ professorId, ...(projectId ? { projectId } : {}), details });
+      } catch (error) { return respond({ code: error instanceof Error ? error.message : "PROFESSOR_SKILL_DETAIL_INVALID" }, 409); }
+    }
+    const toolRows = await repository.list("professor_tool_bindings", "professor_id=?", [professorId]);
+    let toolPayloads = toolRows.map(row => row.payload as unknown as ProfessorToolBinding);
+    if (!toolPayloads.length) toolPayloads = defaultProfessorToolBindings(professorId, String(currentProfessor.payload.kind ?? currentProfessor.payload.role ?? "developer"), now(), principalActorId(principal));
+    return respond({ professorId, ...summarizeProfessorTools(toolPayloads) });
+  }
   if (professorTools) {
     const professorId = idOf(professorTools[1]);
     const toolId = professorTools[2] ? idOf(professorTools[2]) : undefined;
@@ -686,14 +719,51 @@ export async function handleProfessorDevelopmentHttp(
   }
   if (professorPrompts) {
     const professorId = idOf(professorPrompts[1]); if (principal.role === "professor" && principal.professorId !== professorId) return respond({ code: "PROFESSOR_ID_MISMATCH" }, 403);
-    if (method === "GET") return respond(await repository.list("professor_prompt_revisions", "scope_id=?", [professorId]));
+    if (method === "GET") {
+      const query = new URL(request.url).searchParams;
+      const projectId = query.get("projectId")?.trim() || undefined;
+      const repositoryId = query.get("repositoryId")?.trim() || undefined;
+      const workItemId = query.get("workItemId")?.trim() || query.get("taskId")?.trim() || undefined;
+      if (projectId && !projectAllowed(principal, projectId)) return respond({ code: "FORBIDDEN_SCOPE" }, 403);
+      if (projectId || repositoryId || workItemId || query.get("includeInherited") === "true") {
+        const layers = await resolveProfessorPromptLayers(repository, { professorId, ...(projectId ? { projectId } : {}), ...(repositoryId ? { repositoryId } : {}), ...(workItemId ? { taskId: workItemId, workItemId } : {}), promptLayers: [] });
+        return respond(layers);
+      }
+      return respond(await repository.list("professor_prompt_revisions", "scope_id=?", [professorId]));
+    }
     if (method !== "PUT" || !canWrite(principal)) return method === "PUT" ? forbidden() : respond({ code: "METHOD_NOT_ALLOWED" }, 405);
-    const body = await readCommandBody(request, principal); const layer = idOf(professorPrompts[2]) || String(body.id ?? "default"); const promptId = `${professorId}:${layer}`;
-    const existing = await repository.get("professor_prompt_revisions", promptId);
-    if (existing && body.expectedRevision !== undefined && Number(body.expectedRevision) !== Number(existing.revision ?? 1)) return respond({ code: "PROFESSOR_PROMPT_REVISION_CONFLICT" }, 409);
-    const record = entity(promptId, body, { id: promptId, scope: "professor", scopeId: professorId, digest: String(body.digest ?? "") });
-    record.revision = existing ? Number(existing.revision ?? 0) + 1 : 1; record.createdAt = existing?.createdAt ?? record.createdAt;
-    await repository.saveProfessorPromptRevision(record); await auditProfessorChange("professor.prompt.update", promptId, principal, existing?.revision, record.revision, { professorId, layer }); return respond(record, existing ? 200 : 201);
+    const body = await readCommandBody(request, principal);
+    const layerKey = idOf(professorPrompts[2]) || String(body.layer ?? body.id ?? "default");
+    const pathParts = layerKey.split(":");
+    const requestedScope = typeof body.scope === "string" ? body.scope : (pathParts[0] === "global" || pathParts[0] === "group" || pathParts[0] === "professor" || pathParts[0] === "project" || pathParts[0] === "repository" || pathParts[0] === "work-item" ? pathParts[0] : "professor");
+    const scope = requestedScope as "global" | "group" | "professor" | "project" | "repository" | "work-item";
+    if (!["global", "group", "professor", "project", "repository", "work-item"].includes(scope)) return respond({ code: "PROFESSOR_PROMPT_SCOPE_INVALID" }, 400);
+    if (principal.role === "professor" && scope !== "professor") return respond({ code: "PROFESSOR_PROMPT_SCOPE_FORBIDDEN" }, 403);
+    const fromPath = pathParts.length > 1 ? pathParts.slice(1).join(":") : undefined;
+    const scopeId = scope === "global" ? undefined : (typeof body.scopeId === "string" && body.scopeId.trim() ? body.scopeId.trim() : (scope === "professor" ? professorId : fromPath));
+    if (scope !== "global" && !scopeId) return respond({ code: "PROFESSOR_PROMPT_SCOPE_ID_REQUIRED" }, 400);
+    if (scope === "professor" && scopeId !== professorId) return respond({ code: "PROFESSOR_PROMPT_SCOPE_MISMATCH" }, 403);
+    if (scope === "project" && !projectAllowed(principal, scopeId)) return respond({ code: "FORBIDDEN_SCOPE" }, 403);
+    const promptBody = typeof body.body === "string" ? body.body.trim() : typeof body.text === "string" ? body.text.trim() : "";
+    if (!promptBody || promptBody.length > 200_000) return respond({ code: "PROFESSOR_PROMPT_BODY_INVALID" }, 400);
+    const where = scopeId === undefined ? "scope=? AND scope_id IS NULL" : "scope=? AND scope_id=?";
+    const rows = await repository.list("professor_prompt_revisions", where, scopeId === undefined ? [scope] : [scope, scopeId]);
+    const legacyId = `${professorId}:${layerKey}`;
+    const legacy = await repository.get("professor_prompt_revisions", legacyId);
+    const existing = [...rows, ...(legacy ? [legacy] : [])].sort((a, b) => Number(b.revision ?? 0) - Number(a.revision ?? 0))[0];
+    const previousRevision = Number(existing?.revision ?? 0);
+    if (body.expectedRevision !== undefined && Number(body.expectedRevision) !== previousRevision) return respond({ code: "PROFESSOR_PROMPT_REVISION_CONFLICT" }, 409);
+    const revision = previousRevision + 1;
+    const version = typeof body.version === "string" && body.version.trim() ? body.version.trim() : (existing?.payload.version ? `${String(existing.payload.version)}.${revision}` : `1.0.${revision}`);
+    const digest = digestValue({ schema: "mao.professor-prompt/1", professorId, scope, ...(scopeId ? { scopeId } : {}), body: promptBody, version, revision });
+    const promptId = `prompt:${professorId}:${scope}:${scopeId ?? "global"}:${revision}`;
+    const auditReceiptId = `prompt-audit:${promptId}`;
+    const payload = { id: promptId, professorId, scope, ...(scopeId ? { scopeId } : {}), body: promptBody, text: promptBody, digest, version, revision, enabled: body.enabled !== false, updatedBy: principalActorId(principal), createdBy: existing?.payload.createdBy ?? principalActorId(principal), auditReceiptId };
+    const record = entity(promptId, payload, { id: promptId, scope, scopeId: scopeId ?? null, digest, status: payload.enabled ? "active" : "disabled" });
+    record.revision = revision;
+    await repository.saveProfessorPromptRevision(record);
+    await auditProfessorChange("professor.prompt.update", promptId, principal, previousRevision || undefined, revision, { professorId, promptId: `${professorId}:${layerKey}`, scope, ...(scopeId ? { scopeId } : {}), version, digest, auditReceiptId });
+    return respond(record, existing ? 200 : 201);
   }
   if (professorOwnedSkills) {
     const professorId = idOf(professorOwnedSkills[1]); if (principal.role === "professor" && principal.professorId !== professorId) return respond({ code: "PROFESSOR_ID_MISMATCH" }, 403);
@@ -1396,7 +1466,40 @@ export async function handleProfessorDevelopmentHttp(
     }
     if (method !== "POST" || !canWrite(principal)) return method === "POST" ? forbidden() : respond({ code: "METHOD_NOT_ALLOWED" }, 405);
     const body = await readCommandBody(request, principal);
-    if (typeof body.permissionDigest !== "string" || !body.permissionDigest || typeof body.effort !== "string" || !body.effort) return respond({ code: "PROFESSOR_RUN_INPUT_INVALID" }, 400);
+    // Effort, permission and tool lineage are host-owned facts. Ignore any
+    // caller-provided values and rebuild them from the durable Professor,
+    // grant and binding records for this run.
+    const professorRecord = await repository.get("professor_agents", professorId);
+    const professorPayload = professorRecord?.payload ?? {};
+    const effort = typeof professorPayload.effort === "string" && professorPayload.effort.trim() ? professorPayload.effort.trim() : "high";
+    const grants = (await repository.list("professor_grants", "professor_id=?", [professorId]))
+      .filter(row => String(row.payload.professorId ?? row.payload.professor_id ?? professorId) === professorId)
+      .map(row => ({ id: row.id, revision: row.revision ?? 1, payload: row.payload }))
+      .sort((a, b) => a.id.localeCompare(b.id) || a.revision - b.revision);
+    const permissionDigest = digestValue({ professorId, grants });
+    const toolRows = await repository.list("professor_tool_bindings", "professor_id=?", [professorId]);
+    let toolBindingIds: string[] = [];
+    let toolPackRevision = "";
+    try {
+      const activeToolBindings = toolRows.length
+        ? toolRows
+          .filter(row => row.payload.enabled !== false && row.payload.status !== "disabled" && row.status !== "disabled")
+          .map(row => ({
+            professorId,
+            toolId: String(row.payload.toolId ?? row.payload.tool_id ?? "") as ProfessorToolBinding["toolId"],
+            enabled: row.payload.enabled !== false,
+            permission: String(row.payload.permission ?? "read") as ProfessorToolBinding["permission"],
+            revision: Number(row.payload.revision ?? row.revision ?? 1),
+            updatedBy: String(row.payload.updatedBy ?? row.payload.updated_by ?? "mao.host"),
+            updatedAt: String(row.payload.updatedAt ?? row.payload.updated_at ?? row.updatedAt ?? now()),
+          } satisfies ProfessorToolBinding))
+        : defaultProfessorToolBindings(professorId, String(professorPayload.kind ?? professorPayload.role ?? "developer"), now(), "mao.host");
+      const validated = activeToolBindings.map(validateProfessorToolBinding);
+      toolBindingIds = validated.map(binding => `${binding.professorId}:${binding.toolId}`).sort();
+      toolPackRevision = professorToolBindingDigest(validated);
+    } catch {
+      return respond({ code: "PROFESSOR_TOOL_SNAPSHOT_INVALID" }, 409);
+    }
     const bindings = await repository.list("professor_skill_bindings", "professor_id=?", [professorId]);
     const skills = await repository.list("professor_skills");
     const activeBindings = bindings.filter(row => row.payload.enabled !== false && row.payload.hiddenByProfessor !== true);
@@ -1416,7 +1519,24 @@ export async function handleProfessorDevelopmentHttp(
     } catch {
       return respond({ code: "PROFESSOR_SKILL_SNAPSHOT_INVALID" }, 409);
     }
-    const input = { ...body, professorId, skillDigests, skillVersionIds, skillProvenanceDigests, promptLayers: Array.isArray(body.promptLayers) ? body.promptLayers : [] } as unknown as ProfessorRunInput;
+    const input = {
+      ...body,
+      professorId,
+      skillDigests,
+      skillVersionIds,
+      skillProvenanceDigests,
+      toolBindingIds,
+      toolPackRevision,
+      permissionDigest,
+      effort,
+      // Prompt layers are host-owned. Runtime resolves the effective global →
+      // group → professor → project → repository → work-item chain from the
+      // durable prompt revision table and ignores caller-supplied layers.
+      promptLayers: [],
+      groupIds: [],
+      ...(typeof body.repositoryId === "string" ? { repositoryId: body.repositoryId } : {}),
+      ...(typeof body.workItemId === "string" ? { workItemId: body.workItemId } : {}),
+    } as unknown as ProfessorRunInput;
     try {
       const run = await runtime.start(input);
       if (options.runtimeWorker && run.id) void options.runtimeWorker.dispatch(run.id).catch(() => undefined);

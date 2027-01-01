@@ -1,6 +1,6 @@
 import { canonicalBytes, clockTimestamp, digestBytes, randomUuid, SystemClock } from "./legacy/foundation";
 import { createProfessorRunSnapshot, resolveProfessorPrompt, snapshotMatches, type ProfessorRunSnapshot, type PromptLayer } from "./professor-domain";
-import { professorDevelopmentRepository, type PersistedEntity } from "./professor-development-store";
+import { professorDevelopmentRepository, type PersistedEntity, type ProfessorDevelopmentRepository } from "./professor-development-store";
 import type { AsyncStateDatabase, StateDatabase } from "./state-database";
 
 export type ProfessorRunStatus = "queued" | "running" | "paused" | "completed" | "failed" | "cancelled";
@@ -9,10 +9,16 @@ export type ProfessorRunInput = {
   task?: string;
   taskId?: string;
   projectId?: string;
-  promptLayers: PromptLayer[];
+  /** Optional trusted layers for in-process callers. HTTP callers must leave this empty. */
+  promptLayers?: PromptLayer[];
+  groupIds?: string[];
+  repositoryId?: string;
+  workItemId?: string;
   skillDigests?: string[];
   skillVersionIds?: string[];
   skillProvenanceDigests?: string[];
+  toolBindingIds?: string[];
+  toolPackRevision?: string;
   permissionDigest: string;
   effort: string;
   codeRevisions?: Record<string, string>;
@@ -70,6 +76,58 @@ const runtimeClock = new SystemClock();
 const atNow = () => clockTimestamp(runtimeClock);
 const asObject = (value: unknown): Record<string, unknown> => value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
 
+function promptLayerFromEntity(row: PersistedEntity): PromptLayer | undefined {
+  const payload = asObject(row.payload);
+  const scope = String(payload.scope ?? "") as PromptLayer["scope"];
+  if (!["global", "group", "professor", "project", "repository", "work-item"].includes(scope)) return undefined;
+  const body = typeof payload.body === "string" ? payload.body : typeof payload.text === "string" ? payload.text : "";
+  const scopeId = typeof payload.scopeId === "string" ? payload.scopeId : typeof payload.scope_id === "string" ? payload.scope_id : undefined;
+  const digest = typeof payload.digest === "string" ? payload.digest : "";
+  if (!body.trim() || !digest.trim()) return undefined;
+  return {
+    id: row.id,
+    scope,
+    ...(scopeId ? { scopeId } : {}),
+    body,
+    digest,
+    ...(typeof payload.version === "string" ? { version: payload.version } : {}),
+    revision: Number(payload.revision ?? row.revision ?? 1),
+    enabled: payload.enabled !== false && row.status !== "disabled",
+    updatedBy: String(payload.updatedBy ?? payload.updated_by ?? "mao.host"),
+    updatedAt: String(payload.updatedAt ?? payload.updated_at ?? row.updatedAt ?? new Date(0).toISOString()),
+    ...(typeof payload.auditReceiptId === "string" ? { auditReceiptId: payload.auditReceiptId } : {}),
+  };
+}
+
+/** Resolve host-owned prompt layers for a run. Caller-provided layers are only
+ * used when no durable prompt rows match, which preserves direct in-process
+ * tests and keeps HTTP from accepting prompt metadata supplied by a caller. */
+export async function resolveProfessorPromptLayers(
+  repository: ProfessorDevelopmentRepository,
+  input: Pick<ProfessorRunInput, "professorId" | "projectId" | "taskId" | "workItemId" | "repositoryId" | "groupIds" | "promptLayers">,
+): Promise<PromptLayer[]> {
+  const professor = await repository.get("professor_agents", input.professorId);
+  const professorPayload = professor?.payload ?? {};
+  const groups = new Set<string>([
+    ...(Array.isArray(input.groupIds) ? input.groupIds.filter((id): id is string => typeof id === "string") : []),
+    ...(Array.isArray(professorPayload.groupIds) ? professorPayload.groupIds.filter((id): id is string => typeof id === "string") : []),
+    ...(Array.isArray(professorPayload.group_ids) ? professorPayload.group_ids.filter((id): id is string => typeof id === "string") : []),
+  ]);
+  const workItemId = input.workItemId ?? input.taskId;
+  const rows = await repository.list("professor_prompt_revisions");
+  const selected = rows.map(promptLayerFromEntity).filter((layer): layer is PromptLayer => {
+    if (!layer) return false;
+    if (layer.scope === "global") return true;
+    if (layer.scope === "group") return Boolean(layer.scopeId && groups.has(layer.scopeId));
+    if (layer.scope === "professor") return layer.scopeId === input.professorId;
+    if (layer.scope === "project") return Boolean(input.projectId && layer.scopeId === input.projectId);
+    if (layer.scope === "repository") return Boolean(input.repositoryId && layer.scopeId === input.repositoryId);
+    return Boolean(workItemId && layer.scopeId === workItemId);
+  });
+  const trustedInherited = (input.promptLayers ?? []).filter(layer => layer.id.startsWith("inherited:"));
+  return selected.length ? [...selected, ...trustedInherited] : (input.promptLayers ?? []);
+}
+
 function parseRun(entity: PersistedEntity): ProfessorRun {
   const value = asObject(entity.payload) as Partial<ProfessorRun>;
   if (typeof value.professorId !== "string" || !value.snapshot || typeof value.snapshot !== "object") throw new Error("PROFESSOR_RUN_CORRUPT");
@@ -90,14 +148,15 @@ export class ProfessorRuntime {
 
   async start(input: ProfessorRunInput, options: { parentRunId?: string } = {}): Promise<ProfessorRun> {
     if (typeof input.professorId !== "string" || !input.professorId.trim()) throw new Error("PROFESSOR_ID_REQUIRED");
-    if (!Array.isArray(input.promptLayers)) throw new Error("PROFESSOR_PROMPT_LAYERS_INVALID");
+    if (input.promptLayers !== undefined && !Array.isArray(input.promptLayers)) throw new Error("PROFESSOR_PROMPT_LAYERS_INVALID");
     if (options.parentRunId) {
       const parent = await this.get(options.parentRunId);
       if (!parent) throw new Error("PROFESSOR_PARENT_RUN_NOT_FOUND");
       if (parent.snapshot.professorId !== input.professorId) throw new Error("PROFESSOR_SUBAGENT_OWNER_MISMATCH");
       if (parent.status === "cancelled" || parent.status === "failed") throw new Error("PROFESSOR_PARENT_RUN_NOT_ACTIVE");
     }
-    const resolved = resolveProfessorPrompt(input.promptLayers, this.now());
+    const promptLayers = await resolveProfessorPromptLayers(this.repository, input);
+    const resolved = resolveProfessorPrompt(promptLayers, this.now());
     const snapshot = createProfessorRunSnapshot({
       professorId: input.professorId,
       ...(input.taskId ? { taskId: input.taskId } : {}),
@@ -105,6 +164,11 @@ export class ProfessorRuntime {
       skillDigests: input.skillDigests ?? [],
       ...(input.skillVersionIds ? { skillVersionIds: input.skillVersionIds } : {}),
       ...(input.skillProvenanceDigests ? { skillProvenanceDigests: input.skillProvenanceDigests } : {}),
+      promptLayerIds: resolved.layers.map(layer => layer.id),
+      promptLayerRevisions: resolved.layers.map(layer => String(layer.revision)),
+      promptLayerVersions: resolved.layers.map(layer => layer.version ?? `revision:${layer.revision}`),
+      ...(input.toolBindingIds ? { toolBindingIds: input.toolBindingIds } : {}),
+      ...(input.toolPackRevision ? { toolPackRevision: input.toolPackRevision } : {}),
       permissionDigest: input.permissionDigest,
       effort: input.effort,
       codeRevisions: input.codeRevisions ?? {},
@@ -179,7 +243,7 @@ export class ProfessorRuntime {
     const parent = await this.require(parentRunId);
     return this.start({ professorId: parent.professorId, task: input.task, taskId: input.taskId, projectId: input.projectId,
       promptLayers: [{ id: `inherited:${parentRunId}`, scope: "work-item", body: parent.prompt, digest: digestBytes(canonicalBytes(parent.prompt)), revision: parent.generation, enabled: true, updatedBy: parent.professorId, updatedAt: this.now() }],
-      skillDigests: parent.snapshot.skillDigests, permissionDigest: parent.snapshot.permissionDigest, effort: parent.snapshot.effort,
+      skillDigests: parent.snapshot.skillDigests, ...(parent.snapshot.toolBindingIds ? { toolBindingIds: parent.snapshot.toolBindingIds } : {}), ...(parent.snapshot.toolPackRevision ? { toolPackRevision: parent.snapshot.toolPackRevision } : {}), permissionDigest: parent.snapshot.permissionDigest, effort: parent.snapshot.effort,
       codeRevisions: parent.snapshot.codeRevisions, workItemRevision: parent.snapshot.workItemRevision, environmentRevision: parent.snapshot.environmentRevision, input: input.input }, { parentRunId });
   }
 

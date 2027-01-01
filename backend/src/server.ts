@@ -1516,7 +1516,7 @@ export function createApp(options: BackendAppOptions = {}): BackendApp {
     if (professorRuntimeWorker) runInBackground(professorRuntimeWorker.recover().then(() => undefined).catch(() => undefined));
     if (professorClaimWorker) runInBackground(professorClaimWorker.recover().then(() => undefined).catch(() => undefined));
     runInBackground(maoActionRuntime.recoverPendingFromStore().then(() => undefined).catch(() => undefined));
-    runInBackground(professorSubscriptionDispatcher(store.professorDevelopment, { clock: store.clock, uuid: store.uuid }).recover().catch(() => {
+    runInBackground(professorSubscriptionDispatcher(store.professorDevelopment, { clock: store.clock, uuid: store.uuid }).recover().then(() => undefined).catch(() => {
       // Expired Professor claims remain persisted and will be retried on the next recovery pass.
     }));
     runInBackground(interactiveInterfaceSupervisor.reconcile());
@@ -1606,7 +1606,11 @@ export function createApp(options: BackendAppOptions = {}): BackendApp {
         runtimeWorker: professorRuntimeWorker,
         claimWorker: professorClaimWorker,
         perception: options.perception,
-        gitCredentialVault: { put: (ref, value) => storage.secret.put(ref, value), get: (ref) => storage.secret.get(ref), delete: (ref) => storage.secret.delete(ref) },
+        gitCredentialVault: {
+          put: async (ref, value) => { await storage.secret.put(ref, value); },
+          get: (ref) => storage.secret.get(ref),
+          delete: async ref => { await storage.secret.delete(ref); },
+        },
       }, maoActionRuntime);
       if (professorRoute) return professorRoute;
     }
@@ -1705,7 +1709,7 @@ export function createApp(options: BackendAppOptions = {}): BackendApp {
       if (interactiveInterfacePath[2] === "operations" && request.method === "POST") {
         try {
           const body = await readJson(request);
-          const actor = { id: managementActor(request, principal.role, principal.principalId), role: principal.role } as const;
+          const actor = { id: managementActor(request, principal.role, principal.principalId), role: principal.role === "professor" ? "operator" : principal.role } as const;
           const result = await executeInteractiveInterfaceOperation({
             interfaceId,
             requestId: body.requestId,

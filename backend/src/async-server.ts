@@ -373,6 +373,8 @@ export type AsyncBusinessAppOptions = AsyncStorageFactoryOptions & Pick<ArchiveR
   browserPerception?: import("./browser-perception").BrowserPerceptionHost;
   desktopPerception?: import("./desktop-perception").DesktopPerceptionHost;
   perceptionRuntime?: import("./perception-runtime").PerceptionRuntime;
+  /** Host-owned MCU perception capture used by Professor/operator routes. */
+  perception?: import("./operator-perception-http").OperatorPerceptionHttpOptions;
   desktopRuntime?: import("./crossdesk-local").DesktopRuntimeFactory;
   desktopApplications?: import("./capabilities/application").ApplicationResolver;
   /** Resolver used when a reviewed capability projection is consumed by Inside. */
@@ -1184,7 +1186,11 @@ export function createAsyncApp(options: AsyncBusinessAppOptions = {}): AsyncBusi
             runtimeWorker: await professorRuntimeWorkerPromise,
             claimWorker: await professorClaimWorkerPromise,
             perception: options.perception,
-            gitCredentialVault: { put: (ref, value) => storage.secret.put(ref, value), get: (ref) => storage.secret.get(ref), delete: (ref) => storage.secret.delete(ref) },
+            gitCredentialVault: {
+              put: async (ref, value) => { await storage.secret.put(ref, value); },
+              get: (ref) => storage.secret.get(ref),
+              delete: async ref => { await storage.secret.delete(ref); },
+            },
           }, await maoActionRuntimePromise);
           if (professorRoute) return professorRoute;
         }
@@ -1283,7 +1289,7 @@ export function createAsyncApp(options: AsyncBusinessAppOptions = {}): AsyncBusi
           if (interactiveInterfacePath[2] === "operations" && method === "POST") {
             try {
               const input = await textBody(request);
-              const actor = { id: managementActor(request, principal.role, principal.principalId), role: principal.role } as const;
+              const actor = { id: managementActor(request, principal.role, principal.principalId), role: principal.role === "professor" ? "operator" : principal.role } as const;
               const result = await executeInteractiveInterfaceOperation({
                 interfaceId,
                 requestId: typeof input.requestId === "string" ? input.requestId : "",

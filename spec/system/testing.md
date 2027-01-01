@@ -280,6 +280,7 @@
 | `backend/tests/professor-catalog.test.ts` | 平台内置 Professor skill catalog、builtin provenance、角色 skill bindings、skill pack digest、tool binding revision 和 production read-only tool 边界 |
 | `backend/tests/professor-blockers.test.ts` | Professor 资源阻塞、Foreman 用户动作回执与恢复边界 |
 | `backend/tests/qa-professor.test.ts` | QA Professor 的任务发布、不可变 fork、澄清问答、PR 快照和验收状态/回执不变量 |
+| `backend/tests/qa-professor-http.test.ts` | QA Professor 同步/异步 HTTP 的发布 fork、审核 fork、问题回答、阻塞和验收回执闭环 |
 | `backend/tests/development-http-state-machine.test.ts` | 同步/异步 work-item claim 的订阅归属、revision fencing、跨项目拒绝、production environment/Action 只读和 unknown reconcile 输入校验 |
 | `backend/tests/development-work-items.test.ts` | Epic 到 Sub-task 层级、suspend/todo 审批、订阅匹配、claim 幂等与 lease |
 | `backend/tests/development-environments-actions.test.ts` | development/test/production 环境、MAO Action typed argv、unknown reconcile 和 production 权限 |
@@ -519,6 +520,7 @@
 旧的阶段表和测试数量仅用于历史追踪。真实数据库、容器、浏览器与官方 Harness 的验证需要对应环境、镜像或凭据，按[开发指南](../../docs/zh-CN/development.md)单独执行。
 
 | `backend/tests/machine-local-lifecycle.test.ts` | 本机 Machine 的 Docker-like 生命周期、start/started/stop/stopped/restart/remove、generation fencing、脚本作者责任、Foreman 交接和故障证据，纯 Bun 单元验收，不依赖外部软件 |
+
 
 
 

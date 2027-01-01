@@ -21,7 +21,16 @@ describe("default Professor catalog seed", () => {
     ]);
     for (const [legacy, canonical] of Object.entries(defaultProfessorIdAliases)) expect(canonicalDefaultProfessorId(legacy)).toBe(canonical);
     expect(canonicalDefaultProfessorId("professor.research")).toBe("professor.research");
-  });  test("sync seed creates the stable platform instances with skills, tools, prompts, and grants", () => {
+  });
+  test("default prompt content carries identity, delegation, and runtime boundaries", () => {
+    for (const definition of defaultProfessorCatalog) {
+      expect(definition.prompt).toContain("Identity:");
+      expect(definition.prompt).toContain("Responsibilities:");
+      expect(definition.prompt).toContain("Delegation and communication:");
+      expect(definition.prompt).toContain("Runtime constraints:");
+    }
+  });
+  test("sync seed creates the stable platform instances with skills, tools, prompts, and grants", () => {
     const store = new SqliteStore(":memory:", ":memory:");
     const ids = seedDefaultProfessorsSync(store.db, fixedClock);
     expect(ids).toEqual(expectedIds());

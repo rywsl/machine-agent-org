@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { SqliteStore } from "../src/db";
 import { ProfessorRuntime, ProfessorRuntimeWorker } from "../src/professor-runtime";
 import type { PromptLayer } from "../src/professor-domain";
+import { createApp } from "../src/server";
 
 const layer = (body = "Develop safely"): PromptLayer => ({ id: "global", scope: "global", body, digest: `digest-${body}`, revision: 1, enabled: true, updatedBy: "foreman", updatedAt: "2026-01-01T00:00:00Z" });
 const input = { professorId: "prof:one", task: "task", projectId: "project:one", promptLayers: [layer()], skillDigests: ["skill:v1"], permissionDigest: "perm:v1", effort: "high", codeRevisions: { repo: "abc" }, input: { issue: "one" } };
@@ -114,4 +115,29 @@ test("Professor runtime worker deduplicates concurrent dispatch for one run", as
   expect(calls).toBe(1);
   worker.stop();
   store.db.close();
+});
+
+test("default sync application fails a Professor run closed when no Harness is configured", async () => {
+  const app = createApp({ dbPath: ":memory:", legacyPath: ":memory:", dispatchWork: false });
+  try {
+    const response = await app.fetch(new Request("http://localhost/api/v1/professors/prof:default/runs", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ promptLayers: [], permissionDigest: "permission:default", effort: "medium" }),
+    }));
+    expect(response.status).toBe(201);
+    const queued = await response.json() as { id: string; status: string };
+    expect(queued.status).toBe("queued");
+    const deadline = Date.now() + 2_000;
+    let status = "queued";
+    while (Date.now() < deadline && status === "queued") {
+      await new Promise(resolve => setTimeout(resolve, 10));
+      status = String(app.store.db.query<{ status: string }>("SELECT status FROM professor_runs WHERE id=?").get(queued.id)?.status ?? "");
+    }
+    expect(status).toBe("failed");
+    const payload = app.store.db.query<{ payload: string }>("SELECT payload FROM professor_runs WHERE id=?").get(queued.id);
+    expect(JSON.parse(payload!.payload)).toMatchObject({ error: "PROFESSOR_EXECUTOR_UNAVAILABLE", receiptId: expect.any(String) });
+  } finally {
+    await app.shutdown();
+  }
 });

@@ -78,7 +78,7 @@ import { handleFactorySystemsProfessorHttp } from "./factory-systems-professor-h
 import { handleFactoryReleasePipelineHttp } from "./factory-release-pipeline-http";
 import type { FactoryReleasePipeline } from "./factory-release-pipeline";
 import { professorSubscriptionDispatcher } from "./development-subscription-dispatcher";
-import { ProfessorRuntime, ProfessorRuntimeWorker, type ProfessorExecutor, type ProfessorExecutorResolver } from "./professor-runtime";
+import { ProfessorRuntime, ProfessorRuntimeWorker, unavailableProfessorExecutor, type ProfessorExecutor, type ProfessorExecutorResolver } from "./professor-runtime";
 import { ProfessorClaimWorker } from "./professor-claim-worker";
 import { professorHarnessExecutor, type ProfessorHarnessExecutorOptions } from "./professor-harness";
 import { MaoActionRuntime } from "./mao-action-runtime";
@@ -597,10 +597,11 @@ export function createAsyncApp(options: AsyncBusinessAppOptions = {}): AsyncBusi
   const professorRuntimeWorkerPromise = professorRuntimePromise.then(runtime => {
     const configured = options.professor ?? options.dispatchers?.professor;
     const executor = configured?.executor ?? (configured?.harness ? professorHarnessExecutor(configured.harness) : undefined);
-    const hasExecutor = Boolean(executor || configured?.resolveExecutor);
-    return hasExecutor
-      ? new ProfessorRuntimeWorker(runtime, { executor, resolveExecutor: configured?.resolveExecutor, maxConcurrent: configured?.maxConcurrent })
-      : undefined;
+    return new ProfessorRuntimeWorker(runtime, {
+      executor: executor ?? (!configured?.resolveExecutor ? unavailableProfessorExecutor : undefined),
+      resolveExecutor: configured?.resolveExecutor,
+      maxConcurrent: configured?.maxConcurrent,
+    });
   });
   const professorClaimWorkerPromise = Promise.all([storePromise, professorRuntimePromise, professorRuntimeWorkerPromise]).then(([store, runtime, worker]) => worker
     ? new ProfessorClaimWorker(store.professorDevelopment, runtime, worker, { clock: store.clock, uuid: store.uuid })

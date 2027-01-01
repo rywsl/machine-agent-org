@@ -16,6 +16,34 @@ test("production defaults to the complete control loop and opts into async worke
   expect(controlPlaneMode({ MAO_STORAGE_MODE: "production", MAO_ASYNC_SQL: "1" })).toBe("async");
 });
 
+test("default async application fails a Professor run closed when no Harness is configured", async () => {
+  const root = mkdtempSync(join(tmpdir(), "mao-async-professor-runtime-"));
+  const app = createAsyncApp({ root, env: { MAO_STORAGE_MODE: "local", FACTORY_ROOT: root, MAO_SQLITE_DSN: "sqlite://:memory:" } });
+  try {
+    const response = await app.fetch(new Request("http://localhost/api/v1/professors/prof:default/runs", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ promptLayers: [], permissionDigest: "permission:default", effort: "medium" }),
+    }));
+    expect(response.status).toBe(201);
+    const queued = await response.json() as { id: string; status: string };
+    expect(queued.status).toBe("queued");
+    const store = await app.store;
+    const deadline = Date.now() + 2_000;
+    let status = "queued";
+    while (Date.now() < deadline && status === "queued") {
+      await new Promise(resolve => setTimeout(resolve, 10));
+      status = String((await store.db.query<{ status: string }>("SELECT status FROM professor_runs WHERE id=?").get(queued.id))?.status ?? "");
+    }
+    expect(status).toBe("failed");
+    const payload = await store.db.query<{ payload: string }>("SELECT payload FROM professor_runs WHERE id=?").get(queued.id);
+    expect(JSON.parse(payload!.payload)).toMatchObject({ error: "PROFESSOR_EXECUTOR_UNAVAILABLE", receiptId: expect.any(String) });
+  } finally {
+    await app.shutdown();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("async asset type filters recognize both metadata formats before pagination", async () => {
   const root = mkdtempSync(join(tmpdir(), "mao-async-asset-filter-"));
   const app = createAsyncApp({ root, env: { MAO_STORAGE_MODE: "local", FACTORY_ROOT: root, MAO_SQLITE_DSN: "sqlite://:memory:" } });

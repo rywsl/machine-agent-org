@@ -79,7 +79,7 @@ import { handleFactorySystemsProfessorHttp } from "./factory-systems-professor-h
 import { handleFactoryReleasePipelineHttp } from "./factory-release-pipeline-http";
 import type { FactoryReleasePipeline } from "./factory-release-pipeline";
 import { professorSubscriptionDispatcher } from "./development-subscription-dispatcher";
-import { ProfessorRuntime, ProfessorRuntimeWorker, type ProfessorExecutor, type ProfessorExecutorResolver } from "./professor-runtime";
+import { ProfessorRuntime, ProfessorRuntimeWorker, unavailableProfessorExecutor, type ProfessorExecutor, type ProfessorExecutorResolver } from "./professor-runtime";
 import { ProfessorClaimWorker } from "./professor-claim-worker";
 import { professorHarnessExecutor, type ProfessorHarnessExecutorOptions } from "./professor-harness";
 import { MaoActionRuntime } from "./mao-action-runtime";
@@ -723,9 +723,14 @@ export function createApp(options: BackendAppOptions = {}): BackendApp {
   const professorRuntime = new ProfessorRuntime(store.db, { now: () => store.timestamp() });
   const professorExecutor = options.professor?.executor
     ?? (options.professor?.harness ? professorHarnessExecutor(options.professor.harness) : undefined);
-  const professorRuntimeWorker = professorExecutor || options.professor?.resolveExecutor
-    ? new ProfessorRuntimeWorker(professorRuntime, { executor: professorExecutor, resolveExecutor: options.professor?.resolveExecutor, maxConcurrent: options.professor?.maxConcurrent })
-    : undefined;
+  // Always install the host-owned worker. Without a configured Harness or
+  // resolver it uses an explicit fail-closed executor so a created run gets a
+  // durable terminal failure instead of remaining queued indefinitely.
+  const professorRuntimeWorker = new ProfessorRuntimeWorker(professorRuntime, {
+    executor: professorExecutor ?? (!options.professor?.resolveExecutor ? unavailableProfessorExecutor : undefined),
+    resolveExecutor: options.professor?.resolveExecutor,
+    maxConcurrent: options.professor?.maxConcurrent,
+  });
   const professorClaimWorker = professorRuntimeWorker
     ? new ProfessorClaimWorker(store.professorDevelopment, professorRuntime, professorRuntimeWorker, { clock: store.clock, uuid: store.uuid })
     : undefined;

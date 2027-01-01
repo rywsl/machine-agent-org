@@ -4314,7 +4314,7 @@ export function createAsyncApp(options: AsyncBusinessAppOptions = {}): AsyncBusi
       if (url.pathname === scheduledTasksPath && method === "GET") {
         if (!principal || mailboxRequest) return response(scheduledTaskAccessDenied, 403);
         const patrols = principal.role === "admin" ? await business.scheduledForemanPatrols(scheduledPatrolLimit(url.searchParams.get("patrolLimit"))) : undefined;
-        return response(await readScheduledTasks(business.db, principal, patrols));
+        return response(await readScheduledTasks(business.db as import("./state-database").AsyncStateDatabase, principal, patrols));
       }
       if ((url.pathname === cancelForemanPatrolPath || url.pathname === skipExperienceReviewPath) && method === "POST") {
         if (principal?.role !== "admin" || mailboxRequest) return response(scheduledTaskAccessDenied, 403);

@@ -12,6 +12,8 @@ import { GitRepository } from "../repository";
 import { assertRefName, SHA1_FORMAT, SHA256_FORMAT, type GitObjectFormatName } from "../types";
 import { digestBytes } from "../../legacy/foundation";
 
+export type { SshSessionFactory } from "./client";
+
 export type SshExecCommand = "git-upload-pack" | "git-receive-pack";
 
 export function sshGitExecCommand(command: SshExecCommand, repositoryPath: string): string {

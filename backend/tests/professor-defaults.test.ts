@@ -46,6 +46,23 @@ describe("default Professor catalog seed", () => {
     expect(store.db.query<{ revision: number; payload: string }>("SELECT revision,payload FROM professor_agents WHERE id=?").get(id)).toMatchObject({ revision: before + 4, payload: JSON.stringify({ id, kind: "developer", name: "User override", effort: "xhigh" }) });
   });
 
+  test("seed refresh never overwrites edited prompt, skill, tool, or grant records", () => {
+    const store = new SqliteStore(":memory:", ":memory:");
+    seedDefaultProfessorsSync(store.db, fixedClock);
+    const professorId = "professor.backend-developer";
+    const skillId = "mao.skill.backend.api";
+    const toolId = "code.edit";
+    store.db.query("UPDATE professor_prompt_revisions SET payload=? WHERE id=?").run(JSON.stringify({ id: `prompt:${professorId}:1`, text: "user prompt" }), `prompt:${professorId}:1`);
+    store.db.query("UPDATE professor_skill_bindings SET payload=? WHERE professor_id=? AND skill_id=?").run(JSON.stringify({ professorId, skillId, enabled: false, hiddenByProfessor: true, pinnedVersion: "1.0.0" }), professorId, skillId);
+    store.db.query("UPDATE professor_tool_bindings SET payload=? WHERE professor_id=? AND tool_id=?").run(JSON.stringify({ professorId, toolId, enabled: false, permission: "read", revision: 9 }), professorId, toolId);
+    store.db.query("UPDATE professor_grants SET payload=? WHERE professor_id=?").run(JSON.stringify({ id: `grant:${professorId}:1`, professorId, capabilities: ["platform.read"], productionWrite: false }), professorId);
+    seedDefaultProfessorsSync(store.db, fixedClock);
+    expect(JSON.parse(store.db.query<{ payload: string }>("SELECT payload FROM professor_prompt_revisions WHERE id=?").get(`prompt:${professorId}:1`)!.payload).text).toBe("user prompt");
+    expect(JSON.parse(store.db.query<{ payload: string }>("SELECT payload FROM professor_skill_bindings WHERE professor_id=? AND skill_id=?").get(professorId, skillId)!.payload)).toMatchObject({ enabled: false, hiddenByProfessor: true });
+    expect(JSON.parse(store.db.query<{ payload: string }>("SELECT payload FROM professor_tool_bindings WHERE professor_id=? AND tool_id=?").get(professorId, toolId)!.payload)).toMatchObject({ enabled: false, revision: 9 });
+    expect(JSON.parse(store.db.query<{ payload: string }>("SELECT payload FROM professor_grants WHERE professor_id=?").get(professorId)!.payload).capabilities).toEqual(["platform.read"]);
+  });
+
   test("async seed has the same stable catalog and idempotency contract", async () => {
     const db = AsyncProviderStateDatabase.from(new BunSqliteStateProvider({ dsn: "sqlite://:memory:" }));
     const store = await AsyncBusinessStore.open(db);

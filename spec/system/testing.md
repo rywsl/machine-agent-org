@@ -279,6 +279,7 @@
 | `backend/tests/professor-skills.test.ts` | skill 版本 digest、个人 hide/restore、共享 skill 删除边界与指定 pstack 导入 |
 | `backend/tests/professor-catalog.test.ts` | 平台内置 Professor skill catalog、builtin provenance、角色 skill bindings、skill pack digest、tool binding revision 和 production read-only tool 边界 |
 | `backend/tests/professor-blockers.test.ts` | Professor 资源阻塞、Foreman 用户动作回执与恢复边界 |
+| `backend/tests/qa-professor.test.ts` | QA Professor 的任务发布、不可变 fork、澄清问答、PR 快照和验收状态/回执不变量 |
 | `backend/tests/development-http-state-machine.test.ts` | 同步/异步 work-item claim 的订阅归属、revision fencing、跨项目拒绝、production environment/Action 只读和 unknown reconcile 输入校验 |
 | `backend/tests/development-work-items.test.ts` | Epic 到 Sub-task 层级、suspend/todo 审批、订阅匹配、claim 幂等与 lease |
 | `backend/tests/development-environments-actions.test.ts` | development/test/production 环境、MAO Action typed argv、unknown reconcile 和 production 权限 |

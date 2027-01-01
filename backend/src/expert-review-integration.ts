@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import type { ExpertMeeting } from "./expert-meetings";
+import type { ExpertMeeting, ExpertMeetingMessage } from "./expert-meetings";
 import {
   createNextReviewCycle,
   createReviewComment,
@@ -50,6 +50,33 @@ export type ExpertMeetingRevisionResult = {
   cycle: ReviewCycle;
   receipt: ExpertMeetingRevisionReceipt;
 };
+
+/** Project an existing meeting message into the common comment timeline while
+ * retaining the original meeting-message row and stable message identity. */
+export function projectExpertMeetingMessageComment(input: {
+  message: ExpertMeetingMessage;
+  subjectType: ReviewSubjectType;
+  subjectId: string;
+  projectId: string;
+  subjectRevision: number;
+  reviewCycleId?: string;
+  authorKind?: string;
+  parentCommentId?: string;
+}): ReviewComment {
+  const message = input.message;
+  return createReviewComment({
+    commentId: `meeting-message:${message.id}`,
+    subjectType: input.subjectType,
+    subjectId: input.subjectId,
+    projectId: input.projectId,
+    author: { principalId: message.authorProfessorId, principalKind: input.authorKind ?? "professor" },
+    ...(input.reviewCycleId ? { reviewCycleId: input.reviewCycleId } : {}),
+    subjectRevision: input.subjectRevision,
+    ...(input.parentCommentId ? { parentCommentId: input.parentCommentId } : {}),
+    body: message.body,
+    createdAt: message.createdAt,
+  });
+}
 
 function assertForkSet(meeting: ExpertMeeting, supplied: readonly string[]): string[] {
   const expected = meeting.participants.map(participant => participant.fork.immutableDigest).sort();

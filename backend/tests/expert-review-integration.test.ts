@@ -9,7 +9,7 @@ import {
   startExpertMeeting,
 } from "../src/expert-meetings";
 import { createReviewCycle } from "../src/unified-review";
-import { createExpertMeetingRevision } from "../src/expert-review-integration";
+import { createExpertMeetingRevision, projectExpertMeetingMessageComment } from "../src/expert-review-integration";
 
 const digest = (letter: string) => `sha256:${letter.repeat(64)}`;
 const fork = (professorId: string, at: string) => createProfessorStateFork({
@@ -65,5 +65,18 @@ describe("expert meeting unified review integration", () => {
     const approved = approvedMeeting();
     expect(() => createExpertMeetingRevision(approved, previous, { ...base, meetingId: approved.id, sourceRevision: 2, participantForkDigests: approved.participants.map(participant => participant.fork.immutableDigest) })).toThrow("EXPERT_MEETING_SOURCE_REVISION_MISMATCH");
     expect(() => createExpertMeetingRevision(approved, previous, { ...base, meetingId: approved.id, participantForkDigests: [first.immutableDigest] })).toThrow("EXPERT_MEETING_FORK_SET_MISMATCH");
+  });
+
+  test("projects a retained expert meeting message into the shared comment timeline", () => {
+    const meeting = approvedMeeting();
+    const message = {
+      id: "message-1", meetingId: meeting.id, authorProfessorId: "professor.a", forkId: meeting.proposerFork.id,
+      sequence: 1, body: "The artifact needs a retry boundary", evidenceRefs: ["artifact:1"], createdAt: "2027-01-01T00:00:00.000Z",
+    };
+    const comment = projectExpertMeetingMessageComment({ message, subjectType: "design_document", subjectId: "design-1", projectId: "project-1", subjectRevision: 1, reviewCycleId: "cycle-1" });
+    expect(comment.commentId).toBe("meeting-message:message-1");
+    expect(comment.authorPrincipalId).toBe("professor.a");
+    expect(comment.reviewCycleId).toBe("cycle-1");
+    expect(comment.body).toContain("retry boundary");
   });
 });

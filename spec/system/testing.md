@@ -400,7 +400,7 @@
 | `backend/tests/foreman-research.test.ts` | 外部研究请求的公开 HTTPS、SSRF、重定向、超时、请求方法、搜索结果和临时工作区边界 |
 | `backend/tests/foreman-delegation-policy.test.ts` | Foreman capability superset、轻量/重型/紧急任务路由、显式 direct override、稳定 delegation receipt 与审计持久化 |
 | `backend/tests/foreman-injection-and-factory.test.ts` | Foreman CLI 能力目录与分层 skill 注入、Research source/report/receipt、Factory development sandbox、实验、candidate、发布、生产只读、紧急停止与回滚 |
-| `backend/tests/research-professor.test.ts` | Research Professor 任务状态、原始来源、证据摘要、可行性、研究回执与外部依赖风险 |
+| `backend/tests/research-professor.test.ts` | Research Professor 任务状态、原始来源、证据摘要、可行性、研究回执、外部搜索 gateway，以及 Research Professor 浏览器 open/observe/step/close、任务会话围栏 |
 | `backend/tests/factory-systems-professor.test.ts` | Factory Systems Professor development sandbox、生产单元/产线、实验状态、candidate 不可变性、生产只读与紧急围栏 |
 | `backend/tests/factory-systems-professor-store.test.ts` | Factory Systems Professor sandbox、unit/line、experiment、candidate、receipt 和 emergency 状态的同步/异步持久化合同 |
 | `backend/tests/factory-release-pipeline.test.ts` | QA 证据绑定、Foreman 审批、自动发布、unknown/reconcile、预定义 emergency action 与 rollback fencing |
@@ -526,8 +526,3 @@
 旧的阶段表和测试数量仅用于历史追踪。真实数据库、容器、浏览器与官方 Harness 的验证需要对应环境、镜像或凭据，按[开发指南](../../docs/zh-CN/development.md)单独执行。
 
 | `backend/tests/machine-local-lifecycle.test.ts` | 本机 Machine 的 Docker-like 生命周期、start/started/stop/stopped/restart/remove、generation fencing、脚本作者责任、Foreman 交接和故障证据，纯 Bun 单元验收，不依赖外部软件 |
-
-
-
-
-

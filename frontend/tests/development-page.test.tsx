@@ -162,6 +162,14 @@ test("development page exposes unified comments, review history, rework and huma
   for (const text of ["评论与评审", "请补充回滚证据", "评审历史", "需要修改", "返工任务", "rework-1", "人工接管", "三次有效评审失败后交给 Foreman", "需要人工接管", "sha256:fork", "receipt-review"]) expect(html).toContain(text);
 });
 
+test("development page exposes Human Lock source and human-only approval boundary", () => {
+  const html = renderToStaticMarkup(<DevelopmentPage data={{
+    projectName: "Locked project",
+    humanLocks: [{ id: "lock-1", lockId: "lock-1", selectorType: "project_item_type", subjectType: "user_story", subjectId: "story-1", enabled: true, reason: "需要人工最终批准", createdByPrincipalId: "human:owner", createdByPrincipalKind: "human", revision: 2, digest: "sha256:lock", auditReceiptId: "receipt-lock" }],
+  }} readOnly />);
+  for (const text of ["Human Lock 人工审批锁", "需要人工最终批准", "human:owner", "sha256:lock", "receipt-lock", "只能提供 advisory review，不能替代人类最终批准"]) expect(html).toContain(text);
+});
+
 test("unified review composer can target reviewable subjects and shows lifecycle states", () => {
   const html = renderToStaticMarkup(<DevelopmentPage data={{
     projectName: "Subject project",

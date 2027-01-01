@@ -137,6 +137,7 @@ export type DevelopmentReviewCycleSummary = { id: string; subjectType: string; s
 export type DevelopmentReviewSummary = { id: string; reviewCycleId: string; subjectType: string; subjectId: string; subjectRevision?: number | string; reviewerPrincipalId?: string; reviewerKind?: string; reviewerForkDigest?: string; criteriaDigest?: string; workItemRevision?: number | string; previousReviewId?: string; attempt?: number | string; decision: string; recommendationCommentIds?: string[]; reviewReceiptId?: string; createdAt?: string; updatedAt?: string };
 export type DevelopmentReworkTaskSummary = { id: string; reviewId?: string; reviewCycleId?: string; subjectType?: string; subjectId?: string; subjectRevision?: number | string; publisherPrincipalId?: string; publisherForkDigest?: string; runSnapshotDigest?: string; recommendationCommentId?: string; status: string; updatedAt?: string };
 export type DevelopmentHumanReviewSummary = { id: string; reviewCycleId?: string; subjectType?: string; subjectId?: string; status: string; summary?: string; attempt?: number | string; owner?: string; updatedAt?: string; receiptId?: string };
+export type DevelopmentHumanLockSummary = { id: string; lockId?: string; projectId?: string; selectorType?: string; selector?: Record<string, unknown>; subjectType?: string; subjectId?: string; enabled?: boolean; reason?: string; createdByPrincipalId?: string; createdByPrincipalKind?: string; revision?: number | string; digest?: string; expiresAt?: string; auditReceiptId?: string; updatedAt?: string };
 export type DevelopmentSshMachineSummary = { id: string; machineId?: string; serverId?: string; host?: string; port?: number | string; user?: string; hostKeyFingerprint?: string; connectionStatus?: string; status: string; skillPackRevision?: string; capabilityProfile?: string | Record<string, unknown>; revision?: number | string; digest?: string; receiptId?: string; updatedAt?: string };
 export type DevelopmentSshTransferSummary = { id: string; transferId?: string; machineId?: string; serverId?: string; sourceRevision?: number | string; archiveDigest?: string; remotePath?: string; requestId?: string; hostKeyFingerprint?: string; connectionGeneration?: number | string; leaseToken?: string; status: string; error?: string; reconcileReceiptId?: string; revision?: number | string; digest?: string; receiptId?: string; updatedAt?: string };
 export type DevelopmentSshCallSummary = { id: string; machineId?: string; operation?: string; skillId?: string; status: string; result?: string; error?: string; receiptId?: string; requestId?: string; updatedAt?: string };
@@ -191,6 +192,7 @@ export type DevelopmentPageData = {
   reviews?: DevelopmentReviewSummary[];
   reworkTasks?: DevelopmentReworkTaskSummary[];
   humanReviewBlockers?: DevelopmentHumanReviewSummary[];
+  humanLocks?: DevelopmentHumanLockSummary[];
   sshMachines?: DevelopmentSshMachineSummary[];
   sshTransfers?: DevelopmentSshTransferSummary[];
   sshCalls?: DevelopmentSshCallSummary[];
@@ -479,6 +481,7 @@ export function DevelopmentPage({
   const reviews = data.reviews ?? [];
   const reworkReviewTasks = data.reworkTasks ?? [];
   const humanReviewBlockers = data.humanReviewBlockers ?? [];
+  const humanLocks = data.humanLocks ?? [];
   const sshMachines = data.sshMachines ?? [];
   const sshTransfers = data.sshTransfers ?? [];
   const sshCalls = data.sshCalls ?? [];
@@ -500,9 +503,9 @@ export function DevelopmentPage({
     research: researchTasks.length + researchReports.length + researchDelegations.length,
     factory: factorySandboxes.length + factoryUnits.length + factoryLines.length + factoryExperiments.length + factoryCandidates.length,
     release: releaseCandidates.length + releaseApprovals.length + releasePublications.length + releaseEmergencyActions.length,
-    reviews: comments.length + reviewCycles.length + reviews.length + reworkReviewTasks.length + humanReviewBlockers.length,
+    reviews: comments.length + reviewCycles.length + reviews.length + reworkReviewTasks.length + humanReviewBlockers.length + humanLocks.length,
     ssh: sshMachines.length + sshTransfers.length + sshCalls.length,
-  }), [actions.length, audit.length, blockers.length, comments.length, environments.length, factoryCandidates.length, factoryExperiments.length, factoryLines.length, factorySandboxes.length, factoryUnits.length, groups.length, humanReviewBlockers.length, meetings.length, professors.length, promotionProofs.length, prompts.length, rebindTasks.length, releaseApprovals.length, releaseCandidates.length, releaseEmergencyActions.length, releasePublications.length, repositories.length, researchDelegations.length, researchReports.length, researchTasks.length, reviewCycles.length, reviews.length, reworkReviewTasks.length, skills.length, sshCalls.length, sshMachines.length, sshTransfers.length, subscriptions.length, workItems.length]);
+  }), [actions.length, audit.length, blockers.length, comments.length, environments.length, factoryCandidates.length, factoryExperiments.length, factoryLines.length, factorySandboxes.length, factoryUnits.length, groups.length, humanLocks.length, humanReviewBlockers.length, meetings.length, professors.length, promotionProofs.length, prompts.length, rebindTasks.length, releaseApprovals.length, releaseCandidates.length, releaseEmergencyActions.length, releasePublications.length, repositories.length, researchDelegations.length, researchReports.length, researchTasks.length, reviewCycles.length, reviews.length, reworkReviewTasks.length, skills.length, sshCalls.length, sshMachines.length, sshTransfers.length, subscriptions.length, workItems.length]);
   const sectionLabel: Record<Section, string> = {
     overview: "概览",
     "work-items": "工作项",
@@ -587,6 +590,16 @@ export function DevelopmentPage({
       <section className="development-review-panel">
         <SectionHeader title={local("返工任务")} count={reworkReviewTasks.length}/>
         {reworkReviewTasks.length ? <div className="development-review-history">{reworkReviewTasks.map(task => <article key={task.id} className="development-rework-record"><div><strong>{task.subjectType || "subject"} · {task.subjectId || task.id}</strong><StatusBadge status={task.status}/></div><small>review {task.reviewId || "—"} · cycle {task.reviewCycleId || "—"} · revision {task.subjectRevision ?? "—"}</small><small>publisher {task.publisherPrincipalId || "—"} · fork {task.publisherForkDigest || "—"}</small><CardMeta id={task.id} digest={task.runSnapshotDigest}/></article>)}</div> : <EmptyBlock>{local("没有待返工任务")}</EmptyBlock>}
+      </section>
+      <section className="development-review-panel">
+        <SectionHeader title={local("Human Lock 人工审批锁")} count={humanLocks.length}/>
+        {humanLocks.length ? <div className="development-review-history">{humanLocks.map(lock => <article key={lock.id} className="development-human-review" data-human-lock={lock.enabled === false ? "disabled" : "enabled"}>
+          <div><strong>{lock.subjectType && lock.subjectId ? `${lock.subjectType} · ${lock.subjectId}` : lock.selectorType || local("项目任务规则")}</strong><StatusBadge status={lock.enabled === false ? "disabled" : "human_locked"}/></div>
+          <small>{lock.reason || local("最终决定必须由人类 Principal 作出")}</small>
+          <small>{local("锁定 Principal")} · {lock.createdByPrincipalId || local("未知 Principal")}{lock.createdByPrincipalKind ? ` · ${lock.createdByPrincipalKind}` : ""}{lock.expiresAt ? ` · ${local("到期")} ${lock.expiresAt}` : ""}</small>
+          <CardMeta id={lock.lockId || lock.id} revision={lock.revision} digest={lock.digest} receiptId={lock.auditReceiptId}/>
+          <small>{local("Professor、Foreman、QA 和专家组只能提供 advisory review，不能替代人类最终批准")}</small>
+        </article>)}</div> : <EmptyBlock>{local("当前没有 Human Lock")}</EmptyBlock>}
       </section>
       <section className="development-review-panel">
         <SectionHeader title={local("人工接管")} count={humanReviewBlockers.length}/>

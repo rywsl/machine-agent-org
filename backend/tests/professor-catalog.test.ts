@@ -46,4 +46,20 @@ describe("Professor builtin catalog", () => {
     expect(updated).toMatchObject({ enabled: false, revision: 2 });
     expect(() => updateProfessorToolBinding(code, { enabled: true, updatedBy: "prof:devops", updatedAt: at, expectedRevision: 2 })).toThrow("PROFESSOR_TOOL_REVISION_CONFLICT");
   });
+
+  test("Research Professor receives the complete search and browser tool set", () => {
+    const bindings = defaultProfessorToolBindings("professor.research", "researcher", at);
+    const ids = new Set(bindings.filter(binding => binding.enabled).map(binding => binding.toolId));
+    const researchToolIds = [
+      "research.read",
+      "research.search",
+      "research.fetch",
+      "research.browser.open",
+      "research.browser.observe",
+      "research.browser.step",
+      "research.browser.close",
+    ] as const;
+    expect(researchToolIds.every(id => ids.has(id))).toBe(true);
+    expect(bindings.filter(binding => binding.toolId.startsWith("research.")).every(binding => binding.enabled)).toBe(true);
+  });
 });

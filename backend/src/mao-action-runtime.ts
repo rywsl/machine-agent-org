@@ -221,7 +221,7 @@ export class MaoActionRuntime {
     if (!receipt.receiptId || receipt.receiptId.length > 256) throw new Error("MAO_ACTION_RECEIPT_REQUIRED");
     const outputDigest = receipt.output === undefined ? undefined : inputDigest(receipt.output);
     const next = transitionActionRun(current, { type: "reconcile", outcome, receiptId: receipt.receiptId, ...(outputDigest ? { outputDigest } : {}), ...(receipt.error ? { error: receipt.error } : {}) });
-    await this.repository.saveActionReceipt({ id: receipt.receiptId, projectId: current.projectId, runId, step: "__run__", attempt: 1, effectState: "reconciled", ...(outputDigest ? { outputDigest } : {}), reconcileReceipt: receipt.receiptId, payload: { runId, outcome, ...(outputDigest ? { outputDigest } : {}), ...(receipt.error ? { error: safeText(receipt.error) } : {}) }, createdAt: nowIso(this.clock), updatedAt: nowIso(this.clock) });
+    await this.repository.saveActionReceipt({ id: receipt.receiptId, status: "reconciled", revision: 1, payload: { projectId: current.projectId, runId, step: "__run__", attempt: 1, effectState: "reconciled", ...(outputDigest ? { outputDigest } : {}), reconcileReceipt: receipt.receiptId, outcome, ...(receipt.error ? { error: safeText(receipt.error) } : {}) }, createdAt: nowIso(this.clock), updatedAt: nowIso(this.clock) });
     await this.persist(next, current.revision); await this.recordEvent(runId, "reconciled", { receiptId: receipt.receiptId, outcome, outputDigest, error: receipt.error ? safeText(receipt.error) : undefined }); return next;
   }
 
@@ -270,9 +270,10 @@ export class MaoActionRuntime {
     const stderrDigest = digestBytes(canonicalBytes(stderr));
     const artifactDigest = digestBytes(canonicalBytes({ stdoutDigest, stderrDigest }));
     const id = receiptId(this.uuid);
-    await this.repository.saveActionReceipt({ id, projectId, runId, step: step?.id ?? "__run__", attempt: 1, effectState,
-      outputDigest: artifactDigest, errorClass: error ? safeText(error) : undefined,
-      payload: { runId, projectId, step: step?.id ?? "__run__", effectState, artifactDigest, stdoutDigest, stderrDigest, stdoutSize: stdout.length, stderrSize: stderr.length, ...(result ? { exitCode: result.exitCode, durationMs: result.durationMs } : {}), ...(error ? { error: safeText(error) } : {}) },
+    await this.repository.saveActionReceipt({ id, status: effectState, revision: 1,
+      payload: { runId, projectId, step: step?.id ?? "__run__", attempt: 1, effectState,
+        outputDigest: artifactDigest, errorClass: error ? safeText(error) : undefined,
+        artifactDigest, stdoutDigest, stderrDigest, stdoutSize: stdout.length, stderrSize: stderr.length, ...(result ? { exitCode: result.exitCode, durationMs: result.durationMs } : {}), ...(error ? { error: safeText(error) } : {}) },
       createdAt: nowIso(this.clock), updatedAt: nowIso(this.clock) });
     return { receiptId: id, artifactDigest, stdoutDigest, stderrDigest, stdoutSize: stdout.length, stderrSize: stderr.length };
   }

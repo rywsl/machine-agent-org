@@ -144,9 +144,12 @@ export async function handleUnifiedReviewHttp(request: Request, pathname: string
       }
       if (method !== "POST") return fail(respond, "METHOD_NOT_ALLOWED", 405);
       const input = await bodyOf(request);
-      const subjectProject = String(input.projectId ?? "");
-      const resolvedSubjectType = subjectType ?? String(input.subjectType ?? "");
-      const resolvedSubjectId = subjectId ?? String(input.subjectId ?? "");
+      const parentRow = reply ? await one(repository, "review_comments", decodeURIComponent(reply[1]!)) : undefined;
+      const parentPayload = parentRow?.payload as Record<string, unknown> | undefined;
+      if (reply && !parentRow) return fail(respond, "REVIEW_PARENT_COMMENT_NOT_FOUND", 404);
+      const subjectProject = String(input.projectId ?? parentPayload?.projectId ?? "");
+      const resolvedSubjectType = subjectType ?? String(input.subjectType ?? parentPayload?.subjectType ?? "");
+      const resolvedSubjectId = subjectId ?? String(input.subjectId ?? parentPayload?.subjectId ?? "");
       if (!resolvedSubjectType || !resolvedSubjectId || !subjectProject || !scoped(principal, subjectProject)) return fail(respond, "FORBIDDEN_SCOPE", 403);
       const requestId = requestIdOf(input);
       if (requestId) {
@@ -169,7 +172,7 @@ export async function handleUnifiedReviewHttp(request: Request, pathname: string
         let suffix = 0;
         while (await one(repository, "review_comments", commentId)) commentId = `comment:${uuid()}:${++suffix}`;
       }
-      const created = createReviewComment({ commentId, subjectType: resolvedSubjectType as ReviewSubjectType, subjectId: resolvedSubjectId, projectId: subjectProject, author: p, reviewCycleId: typeof input.reviewCycleId === "string" ? input.reviewCycleId : undefined, subjectRevision: Number(input.subjectRevision), parentCommentId: reply ? decodeURIComponent(reply[1]!) : (typeof input.parentCommentId === "string" ? input.parentCommentId : undefined), body: String(input.body ?? ""), createdAt: now() });
+      const created = createReviewComment({ commentId, subjectType: resolvedSubjectType as ReviewSubjectType, subjectId: resolvedSubjectId, projectId: subjectProject, author: p, reviewCycleId: typeof input.reviewCycleId === "string" ? input.reviewCycleId : (typeof parentPayload?.reviewCycleId === "string" ? parentPayload.reviewCycleId : undefined), subjectRevision: Number(input.subjectRevision ?? parentPayload?.subjectRevision), parentCommentId: reply ? decodeURIComponent(reply[1]!) : (typeof input.parentCommentId === "string" ? input.parentCommentId : undefined), body: String(input.body ?? ""), createdAt: now() });
       await saveNamed(repository, "saveReviewComment", entity(created.commentId, created as unknown as Record<string, unknown>, created.status, now()));
       await saveNamed(repository, "saveReviewCommentRevision", entity(`${created.commentId}:r${created.revision}`, created as unknown as Record<string, unknown>, created.status, now()));
       const receiptId = await receipt(repository, { requestId, operation: reply ? "comment.reply" : "comment.create", projectId: subjectProject, subjectType: resolvedSubjectType, subjectId: resolvedSubjectId, reviewCycleId: created.reviewCycleId, result: { comment: created }, at: now(), uuid });

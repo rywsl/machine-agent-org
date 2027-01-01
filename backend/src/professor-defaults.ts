@@ -33,6 +33,12 @@ function promptRevision(professorId: string, body: string, now: string, actor: s
   return { id: `prompt:${professorId}:1`, scope: "professor", scopeId: professorId, revision: 1, digest, body, text: body, enabled: true, updatedBy: actor, updatedAt: now, createdBy: actor };
 }
 
+const qaGroupId = "professor-group.qa-verification";
+const qaSubscriptionDefinitions = [
+  { id: "subscription:qa:work-item", eventTypes: ["work_item.todo", "work_item.created"], types: ["task", "sub-task", "user-story", "feature", "epic"], labels: ["qa"], statuses: ["todo"] },
+  { id: "subscription:qa:pr-review", eventTypes: ["work_item.updated", "work_item.todo"], labels: ["pr-review"], statuses: ["todo"] },
+  { id: "subscription:qa:acceptance", eventTypes: ["acceptance.requested", "acceptance.failed", "acceptance.completed"], labels: ["acceptance"] },
+] as const;
 function professorPayload(definition: typeof defaultProfessorCatalog[number], now: string, actor: string, packRevision: string, toolsRevision: string) {
   return {
     id: definition.id, name: definition.name, kind: definition.kind, scope: "platform", status: "active", groupIds: [],
@@ -71,6 +77,8 @@ export function seedDefaultProfessorsSync(db: StateDatabase, clock?: Clock, acto
   const skills = builtinProfessorSkills(now, actor);
   for (const skill of skills) seedSkillSync(db, skill);
   const seeded: string[] = [];
+  insertIfMissingSync(db, "professor_groups", ["id", "scope", "project_id", "status", "revision", "payload", "created_at", "updated_at"], [qaGroupId, "platform", null, "active", 1, json({ id: qaGroupId, name: "QA and Verification", scope: "platform", status: "active", professorIds: ["professor.qa-verification"], builtin: true }), now, now], ["id"]);
+  for (const definition of qaSubscriptionDefinitions) insertIfMissingSync(db, "professor_subscriptions", ["id", "professor_id", "group_id", "project_id", "status", "revision", "payload", "created_at", "updated_at"], [definition.id, null, qaGroupId, null, "active", 1, json({ id: definition.id, groupId: qaGroupId, enabled: true, priority: 50, revision: 1, ...definition }), now, now], ["id"]);
   for (const definition of defaultProfessorCatalog) {
     const bindings = bindBuiltinProfessorSkills(definition.id, definition.kind, now, actor);
     const packRevision = professorSkillPackRevision(skills, bindings);
@@ -93,6 +101,8 @@ export async function seedDefaultProfessorsAsync(db: AsyncStateDatabase, clock?:
   const skills = builtinProfessorSkills(now, actor);
   for (const skill of skills) await seedSkillAsync(db, skill);
   const seeded: string[] = [];
+  await insertIfMissingAsync(db, "professor_groups", ["id", "scope", "project_id", "status", "revision", "payload", "created_at", "updated_at"], [qaGroupId, "platform", null, "active", 1, json({ id: qaGroupId, name: "QA and Verification", scope: "platform", status: "active", professorIds: ["professor.qa-verification"], builtin: true }), now, now], ["id"]);
+  for (const definition of qaSubscriptionDefinitions) await insertIfMissingAsync(db, "professor_subscriptions", ["id", "professor_id", "group_id", "project_id", "status", "revision", "payload", "created_at", "updated_at"], [definition.id, null, qaGroupId, null, "active", 1, json({ id: definition.id, groupId: qaGroupId, enabled: true, priority: 50, revision: 1, ...definition }), now, now], ["id"]);
   for (const definition of defaultProfessorCatalog) {
     const bindings = bindBuiltinProfessorSkills(definition.id, definition.kind, now, actor);
     const packRevision = professorSkillPackRevision(skills, bindings);
@@ -110,4 +120,8 @@ export async function seedDefaultProfessorsAsync(db: AsyncStateDatabase, clock?:
   }
   return seeded;
 }
+
+
+
+
 

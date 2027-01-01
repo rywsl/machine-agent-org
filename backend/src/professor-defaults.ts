@@ -51,14 +51,34 @@ function professorPayload(definition: typeof defaultProfessorCatalog[number], no
   };
 }
 
-function insertIfMissingSync(db: StateDatabase, table: string, columns: string[], values: unknown[], keys: string[]) {
-  const placeholders = values.map(() => "?").join(",");
-  db.query(`INSERT INTO ${table} (${columns.join(",")}) VALUES (${placeholders}) ON CONFLICT(${keys.join(",")}) DO NOTHING`).run(...values);
+function insertIfMissingSync(db: StateDatabase, table: string, _columns: string[], values: unknown[], _keys: string[]) {
+  switch (table) {
+    case "professor_skills": return db.query("INSERT INTO professor_skills (id,scope,owner_id,status,revision,payload,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?) ON CONFLICT(id) DO NOTHING").run(...values);
+    case "professor_skill_versions": return db.query("INSERT INTO professor_skill_versions (id,skill_id,version,content_digest,source_digest,status,revision,payload,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO NOTHING").run(...values);
+    case "professor_groups": return db.query("INSERT INTO professor_groups (id,scope,project_id,status,revision,payload,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?) ON CONFLICT(id) DO NOTHING").run(...values);
+    case "professor_subscriptions": return db.query("INSERT INTO professor_subscriptions (id,professor_id,group_id,project_id,status,revision,payload,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO NOTHING").run(...values);
+    case "professor_skill_bindings": return db.query("INSERT INTO professor_skill_bindings (professor_id,skill_id,status,revision,payload,created_at,updated_at) VALUES (?,?,?,?,?,?,?) ON CONFLICT(professor_id,skill_id) DO NOTHING").run(...values);
+    case "professor_tool_bindings": return db.query("INSERT INTO professor_tool_bindings (professor_id,tool_id,status,revision,payload,created_at,updated_at) VALUES (?,?,?,?,?,?,?) ON CONFLICT(professor_id,tool_id) DO NOTHING").run(...values);
+    case "professor_agents": return db.query("INSERT INTO professor_agents (id,scope,project_id,status,revision,payload,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?) ON CONFLICT(id) DO NOTHING").run(...values);
+    case "professor_prompt_revisions": return db.query("INSERT INTO professor_prompt_revisions (id,scope,scope_id,revision,digest,payload,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?) ON CONFLICT(id) DO NOTHING").run(...values);
+    case "professor_grants": return db.query("INSERT INTO professor_grants (id,professor_id,revision,payload,created_at,updated_at) VALUES (?,?,?,?,?,?) ON CONFLICT(id) DO NOTHING").run(...values);
+    default: throw new Error("PROFESSOR_DEFAULT_SEED_TABLE_INVALID");
+  }
 }
 
-async function insertIfMissingAsync(db: AsyncStateDatabase, table: string, columns: string[], values: unknown[], keys: string[]) {
-  const placeholders = values.map(() => "?").join(",");
-  await db.query(`INSERT INTO ${table} (${columns.join(",")}) VALUES (${placeholders}) ON CONFLICT(${keys.join(",")}) DO NOTHING`).run(...values);
+async function insertIfMissingAsync(db: AsyncStateDatabase, table: string, _columns: string[], values: unknown[], _keys: string[]) {
+  switch (table) {
+    case "professor_skills": return db.query("INSERT INTO professor_skills (id,scope,owner_id,status,revision,payload,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?) ON CONFLICT(id) DO NOTHING").run(...values);
+    case "professor_skill_versions": return db.query("INSERT INTO professor_skill_versions (id,skill_id,version,content_digest,source_digest,status,revision,payload,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO NOTHING").run(...values);
+    case "professor_groups": return db.query("INSERT INTO professor_groups (id,scope,project_id,status,revision,payload,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?) ON CONFLICT(id) DO NOTHING").run(...values);
+    case "professor_subscriptions": return db.query("INSERT INTO professor_subscriptions (id,professor_id,group_id,project_id,status,revision,payload,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO NOTHING").run(...values);
+    case "professor_skill_bindings": return db.query("INSERT INTO professor_skill_bindings (professor_id,skill_id,status,revision,payload,created_at,updated_at) VALUES (?,?,?,?,?,?,?) ON CONFLICT(professor_id,skill_id) DO NOTHING").run(...values);
+    case "professor_tool_bindings": return db.query("INSERT INTO professor_tool_bindings (professor_id,tool_id,status,revision,payload,created_at,updated_at) VALUES (?,?,?,?,?,?,?) ON CONFLICT(professor_id,tool_id) DO NOTHING").run(...values);
+    case "professor_agents": return db.query("INSERT INTO professor_agents (id,scope,project_id,status,revision,payload,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?) ON CONFLICT(id) DO NOTHING").run(...values);
+    case "professor_prompt_revisions": return db.query("INSERT INTO professor_prompt_revisions (id,scope,scope_id,revision,digest,payload,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?) ON CONFLICT(id) DO NOTHING").run(...values);
+    case "professor_grants": return db.query("INSERT INTO professor_grants (id,professor_id,revision,payload,created_at,updated_at) VALUES (?,?,?,?,?,?) ON CONFLICT(id) DO NOTHING").run(...values);
+    default: throw new Error("PROFESSOR_DEFAULT_SEED_TABLE_INVALID");
+  }
 }
 
 function seedSkillSync(db: StateDatabase, skill: ProfessorSkill) {

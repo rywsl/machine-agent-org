@@ -64,6 +64,22 @@ export type WebScope = { business_system_id?: string; project_id?: string };
 export const getDevelopmentProject = (projectId: string, signal?: AbortSignal) =>
   api<Record<string, unknown>>(`/api/v1/development/projects/${encodeURIComponent(projectId)}`, { signal, cache: "no-store" });
 
+export const createReviewComment = (subjectType: string, subjectId: string, body: Record<string, unknown>) =>
+  api<Record<string, unknown>>(`/api/v1/review/subjects/${encodeURIComponent(subjectType)}/${encodeURIComponent(subjectId)}/comments`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+export const replyReviewComment = (commentId: string, body: Record<string, unknown>) =>
+  api<Record<string, unknown>>(`/api/v1/review/comments/${encodeURIComponent(commentId)}/replies`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+export const editReviewComment = (commentId: string, body: Record<string, unknown>) =>
+  api<Record<string, unknown>>(`/api/v1/review/comments/${encodeURIComponent(commentId)}`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+export const submitReviewCycle = (cycleId: string, body: Record<string, unknown>) =>
+  api<Record<string, unknown>>(`/api/v1/review/cycles/${encodeURIComponent(cycleId)}/submit`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+export const takeoverReviewBlocker = (blockerId: string) =>
+  api<Record<string, unknown>>(`/api/v1/review/blockers/${encodeURIComponent(blockerId)}/takeover`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({}) });
+
+export const updateDevelopmentRebindTask = (projectId: string, taskId: string, body: Record<string, unknown>) =>
+  api<Record<string, unknown>>(`/api/v1/development/projects/${encodeURIComponent(projectId)}/rebind-tasks/${encodeURIComponent(taskId)}`, {
+    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body),
+  });
+
 export const updateProfessor = (professorId: string, patch: Record<string, unknown>) =>
   api<Record<string, unknown>>(`/api/v1/professors/${encodeURIComponent(professorId)}`, {
     method: "PATCH",

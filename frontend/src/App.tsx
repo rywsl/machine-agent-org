@@ -41,6 +41,12 @@ import {
   fetchAssetFile,
   getActiveOperators,
   getDevelopmentProject,
+  createReviewComment,
+  replyReviewComment,
+  editReviewComment,
+  submitReviewCycle,
+  takeoverReviewBlocker,
+  updateDevelopmentRebindTask,
   professorAction,
   subscribeProfessorToProject,
   updateProfessor,
@@ -5707,6 +5713,32 @@ export function App(): ReactElement {
     await updateProfessorSkillBinding(professor.id, skill.id, patch);
     await refreshDevelopmentProjection();
   }, [refreshDevelopmentProjection]);
+  const handleRebindTask = useCallback(async (task: { id: string; revision?: number | string }, body: Record<string, unknown>) => {
+    if (!developmentProjectId) return;
+    await updateDevelopmentRebindTask(developmentProjectId, task.id, { ...body, expectedRevision: Number(task.revision ?? 1) });
+    await refreshDevelopmentProjection();
+  }, [developmentProjectId, refreshDevelopmentProjection]);
+  const handleCommentCreate = useCallback(async (body: { subjectType: string; subjectId: string; body: string; parentCommentId?: string; subjectRevision?: number | string; reviewCycleId?: string }) => {
+    if (!developmentProjectId) return;
+    await createReviewComment(body.subjectType, body.subjectId, { projectId: developmentProjectId, subjectRevision: Number(body.subjectRevision ?? 1), body: body.body, reviewCycleId: body.reviewCycleId, parentCommentId: body.parentCommentId });
+    await refreshDevelopmentProjection();
+  }, [developmentProjectId, refreshDevelopmentProjection]);
+  const handleCommentReply = useCallback(async (body: { subjectType: string; subjectId: string; body: string; parentCommentId: string; subjectRevision?: number | string; reviewCycleId?: string }) => {
+    await replyReviewComment(body.parentCommentId, { projectId: developmentProjectId, subjectRevision: Number(body.subjectRevision ?? 1), body: body.body, reviewCycleId: body.reviewCycleId });
+    await refreshDevelopmentProjection();
+  }, [developmentProjectId, refreshDevelopmentProjection]);
+  const handleCommentEdit = useCallback(async (comment: { id: string; revision?: number | string }, body: string) => {
+    await editReviewComment(comment.id, { expectedRevision: Number(comment.revision ?? 1), body });
+    await refreshDevelopmentProjection();
+  }, [refreshDevelopmentProjection]);
+  const handleReviewSubmit = useCallback(async (body: { reviewCycleId: string; decision: string; recommendationCommentIds?: string[] }) => {
+    await submitReviewCycle(body.reviewCycleId, body);
+    await refreshDevelopmentProjection();
+  }, [refreshDevelopmentProjection]);
+  const handleReviewTakeover = useCallback(async (blocker: { id: string }) => {
+    await takeoverReviewBlocker(blocker.id);
+    await refreshDevelopmentProjection();
+  }, [refreshDevelopmentProjection]);
 
   const clearScopedSelection = () => {
     setWorkareaGraph(null);
@@ -6192,6 +6224,12 @@ export function App(): ReactElement {
                 onProfessorPromptSave={handleProfessorPromptSave}
                 onProfessorToolUpdate={handleProfessorToolUpdate}
                 onProfessorSkillUpdate={handleProfessorSkillUpdate}
+                onRebindTask={handleRebindTask}
+                onCommentCreate={handleCommentCreate}
+                onCommentReply={handleCommentReply}
+                onCommentEdit={handleCommentEdit}
+                onReviewSubmit={handleReviewSubmit}
+                onForemanTakeover={handleReviewTakeover}
               />
             </>
         )}

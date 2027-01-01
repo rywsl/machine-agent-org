@@ -102,8 +102,11 @@ async function validate(name: string, root: string, native: any, pixels: Uint8Ar
   check(digestBytes(dialog) === "sha256:ff3b8ed3edb77c28e1902ac3d472e0acf0d01df7c0e50b1e53f0540918290b7c", "unexpected dialog recording");
   let alternating = 0;
   const distinct = new Set<number>();
+  const hostModel = process.env.MCU_HOST_MODEL;
+  const hostModelSha256 = process.env.MCU_HOST_MODEL_SHA256;
+  check((hostModel === undefined) === (hostModelSha256 === undefined), "MCU_HOST_MODEL_PAIR");
   const source = native.createMaoV62Host({ library: required("MCU_HOST_DLL"), runtime: required("MCU_HOST_RUNTIME"),
-    threads: 4, ttl: [150000, 210000, 290000], v6: { authorized: () => true } }, () => ({
+    ...(hostModel && { model: hostModel, modelSha256: hostModelSha256 }), threads: 4, ttl: [150000, 210000, 290000], v6: { authorized: () => true } }, () => ({
     capabilities: { orderedCapture: true, independentObservation: true },
     async read() {
       const frame = alternating > 0 && alternating-- % 2 === 0 ? dialog : pixels;

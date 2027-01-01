@@ -287,6 +287,7 @@
 | `backend/tests/development-subscription-http-integration.test.ts` | HTTP work-item todo 写入触发 durable subscription claim，并在重复写入后保持幂等 |
 | `backend/tests/mao-action-runtime.test.ts` | MAO Action 定义与运行持久化、typed argv 执行、输入/输出摘要、step output schema drift、stdout/stderr/artifact digest 与 secret 脱敏、unknown effect 对账、cancel/drain、rollback child run、queued/running recovery 以及同步/异步存储一致性 |
 | `backend/tests/project-repositories.test.ts` | 多仓库、OAuth2 PKCE、token 兼容、private 默认、Foreman grant 和写权限 |
+| `backend/tests/git-provider-inventory.test.ts` | 项目内 provider 仓库列表、凭据缺失拒绝、OAuth 项目 returnTo 上下文和 durable receipt |
 | `backend/tests/git-provider-adapter.test.ts` | GitHub/GitLab provider 适配器的 scope 校验、private remote、幂等键和 provider receipt |
 | `backend/tests/expert-meetings.test.ts` | Professor 状态 fork、专家会议生命周期、消息绑定和 suspend/todo 授权 |
 | `backend/tests/expert-meetings-http.test.ts` | 专家会议 HTTP 的 host fork、消息序列、批准回执、工作项 revision fencing 与同步/异步入口 |

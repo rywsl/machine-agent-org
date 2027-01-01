@@ -1136,7 +1136,7 @@ export async function handleProfessorDevelopmentHttp(
   if (developmentProject && method === "GET") {
     const projectId = idOf(developmentProject[1]);
     if (!projectAllowed(principal, projectId)) return respond({ code: "FORBIDDEN_SCOPE" }, 403);
-    const [workItems, repositories, environments, actions, meetings, professors, subscriptions, allSkills, workItemEvents, actionRuns, allStructures, allBindings, toolBindings, qaAcceptances, qaPublications, qaReviewers, qaQuestions, qaReceipts, qaBlockers] = await Promise.all([
+    const [workItems, repositories, environments, actions, meetings, professors, subscriptions, allSkills, workItemEvents, actionRuns, allStructures, allBindings, toolBindings, qaAcceptances, qaPublications, qaReviewers, qaQuestions, qaReceipts, qaBlockers, researchTasks, researchReports, researchDelegations, factorySandboxes, factoryUnits, factoryLines, factoryExperiments, factoryCandidates, factoryReceipts, releaseCandidates, releaseApprovals, releasePublications, releaseEmergencyActions] = await Promise.all([
       repository.list("development_work_items", "project_id=?", [projectId]), repository.list("project_repositories", "project_id=?", [projectId]),
       repository.list("project_environments", "project_id=?", [projectId]), repository.list("mao_action_definitions", "project_id=?", [projectId]), repository.list("expert_meetings", "project_id=?", [projectId]),
       repository.list("professor_agents", "project_id=? OR project_id IS NULL", [projectId]),
@@ -1156,6 +1156,19 @@ export async function handleProfessorDevelopmentHttp(
       repository.list("qa_questions", "project_id=?", [projectId]).catch(() => []),
       repository.list("qa_verification_receipts", "project_id=?", [projectId]).catch(() => []),
       repository.list("human_action_blockers", "project_id=?", [projectId]).catch(() => []),
+      repository.list("research_tasks", "project_id=?", [projectId]).catch(() => []),
+      repository.list("research_reports", "task_id IN (SELECT id FROM research_tasks WHERE project_id=?)", [projectId]).catch(() => []),
+      repository.list("research_delegations", "task_id IN (SELECT id FROM research_tasks WHERE project_id=?)", [projectId]).catch(() => []),
+      repository.list("factory_sandboxes", "project_id=?", [projectId]).catch(() => []),
+      repository.list("factory_production_units", "project_id=?", [projectId]).catch(() => []),
+      repository.list("factory_production_lines", "project_id=?", [projectId]).catch(() => []),
+      repository.list("factory_experiments", "project_id=?", [projectId]).catch(() => []),
+      repository.list("factory_production_candidates", "project_id=?", [projectId]).catch(() => []),
+      repository.list("factory_receipts", "project_id=?", [projectId]).catch(() => []),
+      repository.list("production_candidates", "project_id=?", [projectId]).catch(() => []),
+      repository.list("candidate_approvals", "project_id=?", [projectId]).catch(() => []),
+      repository.list("production_publications_pipeline", "project_id=?", [projectId]).catch(() => []),
+      repository.list("production_emergency_actions", "project_id=?", [projectId]).catch(() => []),
     ]);
     const skills = allSkills.filter((skill) => {
       const payload = skill.payload ?? {};
@@ -1195,7 +1208,12 @@ export async function handleProfessorDevelopmentHttp(
       blockers: qaBlockers.filter(row => String(row.payload.taskId ?? row.payload.task_id ?? "") === String(qaPayload.taskId ?? "")).map(row => ({ id: row.id, ...row.payload })),
       receipts: qaReceipts.filter(row => String(row.payload.acceptanceId ?? row.payload.acceptance_id ?? "") === latestQa.id).map(row => ({ id: row.id, ...row.payload })),
     } : undefined;
-    return respond({ projectId, workItems, repositories, environments, actions, actionRuns, meetings, professors, subscriptions, skills, toolBindings: visibleTools, structures, bindings, perceptionReceipts, audit, ...(qaVerification ? { qaVerification } : {}) });
+    const projectRows = (rows: readonly PersistedEntity[]) => rows.map(row => ({ id: row.id, ...row.payload, status: row.payload.status ?? row.status, revision: row.revision, createdAt: row.createdAt, updatedAt: row.updatedAt }));
+    return respond({ projectId, workItems, repositories, environments, actions, actionRuns, meetings, professors, subscriptions, skills, toolBindings: visibleTools, structures, bindings, perceptionReceipts, audit,
+      researchTasks: projectRows(researchTasks), researchReports: projectRows(researchReports), researchDelegations: projectRows(researchDelegations),
+      factorySandboxes: projectRows(factorySandboxes), factoryUnits: projectRows(factoryUnits), factoryLines: projectRows(factoryLines), factoryExperiments: projectRows(factoryExperiments), factoryCandidates: projectRows(factoryCandidates), factoryReceipts: projectRows(factoryReceipts),
+      releaseCandidates: projectRows(releaseCandidates), releaseApprovals: projectRows(releaseApprovals), releasePublications: projectRows(releasePublications), releaseEmergencyActions: projectRows(releaseEmergencyActions),
+      ...(qaVerification ? { qaVerification } : {}) });
   }
   if (subscriptions) {
     const projectId = idOf(subscriptions[1]); if (!projectAllowed(principal, projectId)) return respond({ code: "FORBIDDEN_SCOPE" }, 403);

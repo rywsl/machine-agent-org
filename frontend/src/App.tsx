@@ -283,6 +283,19 @@ function normalizeDevelopmentPage(payload: Record<string, unknown>, projectId: s
     rebindTasks: rebindTasks as DevelopmentPageData["rebindTasks"],
     audit: audit as DevelopmentPageData["audit"],
     qaVerification: qaVerification as DevelopmentPageData["qaVerification"],
+    researchTasks: list("researchTasks", "research_tasks") as DevelopmentPageData["researchTasks"],
+    researchReports: list("researchReports", "research_reports") as DevelopmentPageData["researchReports"],
+    researchDelegations: list("researchDelegations", "research_delegations") as DevelopmentPageData["researchDelegations"],
+    factorySandboxes: list("factorySandboxes", "factory_sandboxes") as DevelopmentPageData["factorySandboxes"],
+    factoryUnits: list("factoryUnits", "factory_production_units") as DevelopmentPageData["factoryUnits"],
+    factoryLines: list("factoryLines", "factory_production_lines") as DevelopmentPageData["factoryLines"],
+    factoryExperiments: list("factoryExperiments", "factory_experiments") as DevelopmentPageData["factoryExperiments"],
+    factoryCandidates: list("factoryCandidates", "factory_production_candidates") as DevelopmentPageData["factoryCandidates"],
+    factoryReceipts: list("factoryReceipts", "factory_receipts") as DevelopmentPageData["factoryReceipts"],
+    releaseCandidates: list("releaseCandidates", "production_candidates") as DevelopmentPageData["releaseCandidates"],
+    releaseApprovals: list("releaseApprovals", "candidate_approvals") as DevelopmentPageData["releaseApprovals"],
+    releasePublications: list("releasePublications", "production_publications_pipeline") as DevelopmentPageData["releasePublications"],
+    releaseEmergencyActions: list("releaseEmergencyActions", "production_emergency_actions") as DevelopmentPageData["releaseEmergencyActions"],
   };
 }
 

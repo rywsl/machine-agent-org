@@ -94,6 +94,7 @@ export type DevelopmentBlockerSummary = { id: string; kind: string; status: stri
 export type DevelopmentRebindTaskSummary = { id: string; kind: string; status: string; summary: string };
 export type DevelopmentQaQuestionSummary = { id: string; targetKind?: string; targetId?: string; status: string; question: string; blocking?: boolean; answer?: string; answerReceiptId?: string; targetForkDigest?: string };
 export type DevelopmentQaVerificationSummary = { id?: string; status: string; professorId?: string; professorName?: string; taskId?: string; prId?: string; publisherForkId?: string; publisherForkDigest?: string; reviewerForkId?: string; reviewerForkDigest?: string; publisherFork?: { forkId?: string; forkDigest?: string }; reviewerFork?: { forkId?: string; forkDigest?: string }; qaSnapshotDigest?: string; qaRunSnapshotDigest?: string; headCommit?: string; diffDigest?: string; testReceiptId?: string; testRunReceiptId?: string; reviewReceiptId?: string; verificationReceiptId?: string; acceptanceCriteriaDigest?: string; criteriaCoverage?: number | string; report?: string; questions?: DevelopmentQaQuestionSummary[]; blockers?: DevelopmentBlockerSummary[]; updatedAt?: string };
+export type DevelopmentOrchestrationSummary = { id: string; name?: string; kind?: string; status: string; projectId?: string; revision?: number | string; digest?: string; receiptId?: string; detail?: string; environment?: string; createdAt?: string; updatedAt?: string };
 
 export type DevelopmentAuditEvent = {
   id: string;
@@ -127,6 +128,19 @@ export type DevelopmentPageData = {
   subscriptions?: DevelopmentSubscriptionSummary[];
   toolBindings?: DevelopmentToolBindingSummary[];
   qaVerification?: DevelopmentQaVerificationSummary;
+  researchTasks?: DevelopmentOrchestrationSummary[];
+  researchReports?: DevelopmentOrchestrationSummary[];
+  researchDelegations?: DevelopmentOrchestrationSummary[];
+  factorySandboxes?: DevelopmentOrchestrationSummary[];
+  factoryUnits?: DevelopmentOrchestrationSummary[];
+  factoryLines?: DevelopmentOrchestrationSummary[];
+  factoryExperiments?: DevelopmentOrchestrationSummary[];
+  factoryCandidates?: DevelopmentOrchestrationSummary[];
+  factoryReceipts?: DevelopmentOrchestrationSummary[];
+  releaseCandidates?: DevelopmentOrchestrationSummary[];
+  releaseApprovals?: DevelopmentOrchestrationSummary[];
+  releasePublications?: DevelopmentOrchestrationSummary[];
+  releaseEmergencyActions?: DevelopmentOrchestrationSummary[];
 };
 
 export type DevelopmentPageProps = {
@@ -150,7 +164,7 @@ export type DevelopmentPageProps = {
   onQaRerun?: (qa: DevelopmentQaVerificationSummary) => void | Promise<void>;
 };
 
-type Section = "overview" | "work-items" | "repositories" | "environments" | "professors" | "groups" | "prompts" | "skills" | "subscriptions" | "actions" | "meetings" | "proofs" | "blockers" | "audit" | "qa-verification";
+type Section = "overview" | "work-items" | "repositories" | "environments" | "professors" | "groups" | "prompts" | "skills" | "subscriptions" | "actions" | "meetings" | "proofs" | "blockers" | "audit" | "qa-verification" | "research" | "factory" | "release";
 
 const workItemTypeLabel: Record<DevelopmentWorkItemSummary["type"], string> = {
   epic: "Epic",
@@ -316,6 +330,19 @@ export function DevelopmentPage({
   const subscriptions = data.subscriptions ?? [];
   const toolBindings = data.toolBindings ?? [];
   const qaVerification = data.qaVerification;
+  const researchTasks = data.researchTasks ?? [];
+  const researchReports = data.researchReports ?? [];
+  const researchDelegations = data.researchDelegations ?? [];
+  const factorySandboxes = data.factorySandboxes ?? [];
+  const factoryUnits = data.factoryUnits ?? [];
+  const factoryLines = data.factoryLines ?? [];
+  const factoryExperiments = data.factoryExperiments ?? [];
+  const factoryCandidates = data.factoryCandidates ?? [];
+  const factoryReceipts = data.factoryReceipts ?? [];
+  const releaseCandidates = data.releaseCandidates ?? [];
+  const releaseApprovals = data.releaseApprovals ?? [];
+  const releasePublications = data.releasePublications ?? [];
+  const releaseEmergencyActions = data.releaseEmergencyActions ?? [];
   const sectionCounts = useMemo(() => ({
     "work-items": workItems.length,
     repositories: repositories.length,
@@ -331,7 +358,10 @@ export function DevelopmentPage({
     blockers: blockers.length + rebindTasks.length,
     audit: audit.length,
     "qa-verification": qaVerification ? 1 : 0,
-  }), [actions.length, audit.length, blockers.length, environments.length, groups.length, meetings.length, professors.length, promotionProofs.length, prompts.length, rebindTasks.length, repositories.length, skills.length, subscriptions.length, workItems.length]);
+    research: researchTasks.length + researchReports.length + researchDelegations.length,
+    factory: factorySandboxes.length + factoryUnits.length + factoryLines.length + factoryExperiments.length + factoryCandidates.length,
+    release: releaseCandidates.length + releaseApprovals.length + releasePublications.length + releaseEmergencyActions.length,
+  }), [actions.length, audit.length, blockers.length, environments.length, factoryCandidates.length, factoryExperiments.length, factoryLines.length, factorySandboxes.length, factoryUnits.length, groups.length, meetings.length, professors.length, promotionProofs.length, prompts.length, rebindTasks.length, releaseApprovals.length, releaseCandidates.length, releaseEmergencyActions.length, releasePublications.length, repositories.length, researchDelegations.length, researchReports.length, researchTasks.length, skills.length, subscriptions.length, workItems.length]);
   const sectionLabel: Record<Section, string> = {
     overview: "概览",
     "work-items": "工作项",
@@ -348,8 +378,11 @@ export function DevelopmentPage({
     blockers: "阻塞与待处理",
     audit: "审计记录",
     "qa-verification": "QA/Verification",
+    research: "Research Professor",
+    factory: "Factory Systems",
+    release: "自动发布",
   };
-  const tabs: Section[] = ["overview", "work-items", "repositories", "environments", "professors", "groups", "prompts", "skills", "subscriptions", "actions", "meetings", "proofs", "blockers", "audit", "qa-verification"];
+  const tabs: Section[] = ["overview", "work-items", "repositories", "environments", "professors", "groups", "prompts", "skills", "subscriptions", "actions", "meetings", "proofs", "blockers", "audit", "qa-verification", "research", "factory", "release"];
   const selectSection = (next: Section) => {
     setSection(next);
     setMobileDetailOpen(next !== "overview");
@@ -425,6 +458,12 @@ export function DevelopmentPage({
   };
   const renderSkills = () => skills.length ? <div className="development-skill-grid">{skills.map(skill => <article className="development-skill-card" key={skill.id}><strong>{skill.name}</strong><span>{skill.scope} · {skill.status}</span><CardMeta id={skill.id} />{skill.version && <small>{skill.version}</small>}</article>)}</div> : <EmptyBlock>{local("当前项目还没有 Skill")}</EmptyBlock>;
   const renderSubscriptions = () => subscriptions.length ? <div className="development-subscription-list">{subscriptions.map(subscription => <article className="development-subscription-row" key={subscription.id}><strong>{subscription.professorId || subscription.groupId || subscription.id}</strong><StatusBadge status={subscription.status}/><small>{subscription.event || subscription.labels?.join(" · ") || local("项目订阅")}</small><CardMeta id={subscription.id}/></article>)}</div> : <EmptyBlock>{local("当前项目还没有 Professor 订阅")}</EmptyBlock>;
+  const renderOrchestration = (items: DevelopmentOrchestrationSummary[], emptyText: string) => items.length
+    ? <div className="development-action-list">{items.map(item => <article className="development-action-row" key={item.id}><span><strong>{item.name || item.kind || item.id}</strong><small>{item.detail || item.environment || item.kind || ""}{item.revision !== undefined ? ` · revision ${item.revision}` : ""}</small><CardMeta id={item.id} digest={item.digest} receiptId={item.receiptId}/></span><StatusBadge status={item.status}/></article>)}</div>
+    : <EmptyBlock>{local(emptyText)}</EmptyBlock>;
+  const renderResearch = () => <div className="development-orchestration"><section><SectionHeader title={local("研究任务")} count={researchTasks.length}/>{renderOrchestration(researchTasks, "暂无研究任务")}</section><section><SectionHeader title={local("研究报告")} count={researchReports.length}/>{renderOrchestration(researchReports, "暂无研究报告")}</section><section><SectionHeader title={local("研究委派回执")} count={researchDelegations.length}/>{renderOrchestration(researchDelegations, "暂无研究委派")}</section></div>;
+  const renderFactory = () => <div className="development-orchestration"><section><SectionHeader title={local("Development sandbox")} count={factorySandboxes.length}/>{renderOrchestration(factorySandboxes, "暂无 sandbox")}</section><section><SectionHeader title={local("Production Units")} count={factoryUnits.length}/>{renderOrchestration(factoryUnits, "暂无生产单元")}</section><section><SectionHeader title={local("Production Lines")} count={factoryLines.length}/>{renderOrchestration(factoryLines, "暂无生产线")}</section><section><SectionHeader title={local("实验运行")} count={factoryExperiments.length}/>{renderOrchestration(factoryExperiments, "暂无实验")}</section><section><SectionHeader title={local("Factory candidates")} count={factoryCandidates.length}/>{renderOrchestration(factoryCandidates, "暂无 candidate")}</section><section><SectionHeader title={local("Factory receipts")} count={factoryReceipts.length}/>{renderOrchestration(factoryReceipts, "暂无工厂回执")}</section></div>;
+  const renderRelease = () => <div className="development-orchestration"><section><SectionHeader title={local("Production candidates")} count={releaseCandidates.length}/>{renderOrchestration(releaseCandidates, "暂无发布 candidate")}</section><section><SectionHeader title={local("Foreman approvals")} count={releaseApprovals.length}/>{renderOrchestration(releaseApprovals, "暂无审批回执")}</section><section><SectionHeader title={local("Automatic publication")} count={releasePublications.length}/>{renderOrchestration(releasePublications, "暂无发布记录")}</section><section><SectionHeader title={local("Emergency actions")} count={releaseEmergencyActions.length}/>{renderOrchestration(releaseEmergencyActions, "暂无紧急动作")}</section></div>;
   const renderQaVerification = () => {
     if (!qaVerification) return <EmptyBlock>{local("当前项目还没有 QA/Verification 验收")}</EmptyBlock>;
     const questions = qaVerification.questions ?? [];
@@ -468,6 +507,7 @@ export function DevelopmentPage({
     {section === "overview" && <div className="development-overview">
       <div className="development-stat-grid">{[
         ["工作项", workItems.length, "work-items"], ["仓库", repositories.length, "repositories"], ["Professor", professors.length, "professors"], ["Action", actions.length, "actions"],
+        ["Research", researchTasks.length + researchReports.length, "research"], ["Factory", factorySandboxes.length + factoryCandidates.length, "factory"], ["发布", releaseCandidates.length + releasePublications.length, "release"],
       ].map(([label, count, target]) => <button type="button" key={String(target)} className="development-stat-card" onClick={() => selectSection(target as Section)}><small>{label}</small><strong>{count}</strong><span>{local("查看详情")}</span></button>)}</div>
       <div className="development-overview-grid">
         <section className="development-panel"><SectionHeader title={local("工作项") } count={workItems.length} onView={() => selectSection("work-items")}/>{renderWorkItems(5)}</section>
@@ -483,6 +523,9 @@ export function DevelopmentPage({
         <section className="development-panel"><SectionHeader title={local("晋升证明") } count={promotionProofs.length} onView={() => selectSection("proofs")}/>{renderProofs()}</section>
         <section className="development-panel"><SectionHeader title={local("阻塞与待处理") } count={blockers.length + rebindTasks.length} onView={() => selectSection("blockers")}/>{renderBlockers()}</section>
         <section className="development-panel"><SectionHeader title={local("QA/Verification") } count={qaVerification ? 1 : 0} onView={() => selectSection("qa-verification")}/>{renderQaVerification()}</section>
+        <section className="development-panel"><SectionHeader title={local("Research Professor") } count={researchTasks.length + researchReports.length} onView={() => selectSection("research")}/>{renderResearch()}</section>
+        <section className="development-panel"><SectionHeader title={local("Factory Systems") } count={factorySandboxes.length + factoryCandidates.length} onView={() => selectSection("factory")}/>{renderFactory()}</section>
+        <section className="development-panel"><SectionHeader title={local("自动发布") } count={releaseCandidates.length + releasePublications.length} onView={() => selectSection("release")}/>{renderRelease()}</section>
       </div>
       <section className="development-panel"><SectionHeader title={local("最近审计") } count={audit.length} onView={() => selectSection("audit")}/>{renderAudit(5)}</section>
     </div>}
@@ -501,7 +544,10 @@ export function DevelopmentPage({
     {section === "blockers" && <section className="development-panel development-single-panel"><SectionHeader title={local("阻塞与待处理") } count={blockers.length + rebindTasks.length}/>{renderBlockers()}</section>}
     {section === "audit" && <section className="development-panel development-single-panel"><SectionHeader title={local("审计记录") } count={audit.length}/>{renderAudit()}</section>}
     {section === "qa-verification" && <section className="development-panel development-single-panel"><SectionHeader title={local("QA/Verification") } count={qaVerification ? 1 : 0}/>{renderQaVerification()}</section>}
-    {!workItems.length && !repositories.length && !environments.length && !professors.length && !groups.length && !prompts.length && !skills.length && !subscriptions.length && !actions.length && !meetings.length && !promotionProofs.length && !blockers.length && !rebindTasks.length && !audit.length && <div className="development-first-run" role="status"><strong>{local("项目开发视图已准备就绪")}</strong><span>{empty} · {local("连接项目数据后，这里会显示工作项、仓库、环境和 Agent 活动")}</span></div>}
+    {section === "research" && <section className="development-panel development-single-panel"><SectionHeader title={local("Research Professor") } count={sectionCounts.research}/>{renderResearch()}</section>}
+    {section === "factory" && <section className="development-panel development-single-panel"><SectionHeader title={local("Factory Systems") } count={sectionCounts.factory}/>{renderFactory()}</section>}
+    {section === "release" && <section className="development-panel development-single-panel"><SectionHeader title={local("自动发布") } count={sectionCounts.release}/>{renderRelease()}</section>}
+    {!workItems.length && !repositories.length && !environments.length && !professors.length && !groups.length && !prompts.length && !skills.length && !subscriptions.length && !actions.length && !meetings.length && !promotionProofs.length && !blockers.length && !rebindTasks.length && !audit.length && !researchTasks.length && !factorySandboxes.length && !releaseCandidates.length && <div className="development-first-run" role="status"><strong>{local("项目开发视图已准备就绪")}</strong><span>{empty} · {local("连接项目数据后，这里会显示工作项、仓库、环境和 Agent 活动")}</span></div>}
   </section>;
 }
 

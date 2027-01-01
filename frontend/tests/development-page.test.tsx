@@ -121,3 +121,22 @@ test("development page exposes QA verification evidence, forks, questions and re
   }} readOnly />);
   for (const text of ["QA/Verification Professor", "需要澄清", "fork-publisher", "fork-reviewer", "sha256:qa", "abc123", "test-receipt", "review-receipt", "verification-receipt", "75%", "请确认兼容性范围", "等待任务发布者回答"]) expect(html).toContain(text);
 });
+
+test("development page exposes Research, Factory Systems and automatic release evidence", () => {
+  const html = renderToStaticMarkup(<DevelopmentPage data={{
+    projectName: "Video factory",
+    researchTasks: [{ id: "research-1", name: "Compare codecs", status: "researching", kind: "task" }],
+    researchReports: [{ id: "report-1", name: "Codec report", status: "completed", kind: "report" }],
+    researchDelegations: [{ id: "delegation-1", name: "Research receipt", status: "completed", kind: "delegation" }],
+    factorySandboxes: [{ id: "sandbox-1", name: "Development sandbox", status: "ready", environment: "development" }],
+    factoryUnits: [{ id: "unit-1", name: "Decode unit", status: "ready", kind: "production_unit" }],
+    factoryLines: [{ id: "line-1", name: "Video line", status: "ready", kind: "production_line" }],
+    factoryExperiments: [{ id: "experiment-1", name: "Stress replay", status: "succeeded", kind: "experiment" }],
+    factoryCandidates: [{ id: "factory-candidate-1", name: "Factory candidate", status: "immutable", kind: "candidate" }],
+    releaseCandidates: [{ id: "candidate-1", name: "Release candidate", status: "approved", kind: "candidate" }],
+    releaseApprovals: [{ id: "approval-1", name: "Foreman approval", status: "approved", kind: "approval" }],
+    releasePublications: [{ id: "publication-1", name: "Automatic publication", status: "published", kind: "publication" }],
+    releaseEmergencyActions: [{ id: "emergency-1", name: "Emergency stop", status: "applied", kind: "emergency" }],
+  }} />);
+  for (const text of ["Research Professor", "Factory Systems", "自动发布", "Compare codecs", "Development sandbox", "Decode unit", "Video line", "Stress replay", "Release candidate", "Foreman approval", "Automatic publication", "Emergency stop"]) expect(html).toContain(text);
+});

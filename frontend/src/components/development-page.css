@@ -26,6 +26,8 @@
 .development-link-button { padding: 0; border: 0; color: var(--accent-primary); background: transparent; cursor: pointer; font: inherit; font-size: 12px; }
 .development-empty { padding: 20px 8px; color: var(--text-secondary); text-align: center; font-size: 13px; }
 .development-work-items, .development-action-list, .development-meeting-list, .development-professor-grid { display: grid; gap: 8px; }
+.development-orchestration { display: grid; gap: 16px; }
+.development-orchestration > section { display: grid; gap: 8px; }
 .development-work-item, .development-action-row, .development-meeting-row, .development-professor-card, .development-repository-card, .development-environment-card { width: 100%; border: 1px solid var(--border-default); border-radius: 10px; color: var(--text-primary); background: var(--surface-sunken); cursor: pointer; font: inherit; text-align: left; }
 .development-work-item { display: grid; gap: 5px; padding: 11px 12px; }
 .development-work-item:hover, .development-action-row:hover, .development-meeting-row:hover, .development-professor-card:hover, .development-repository-card:hover, .development-environment-card:hover { border-color: var(--accent-primary); }

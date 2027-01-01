@@ -21,8 +21,8 @@ test("Professor can hide and restore only its own binding", () => {
   const skill = base();
   const binding = bindProfessorSkill(skill, { professorId: "prof-1", enabled: true, hiddenByProfessor: false, pinnedVersion: "1", updatedAt: "2027-01-01T00:00:00Z" });
   const hidden = hideProfessorSkill(binding, "prof-1", "does not fit this project", "2027-01-02T00:00:00Z");
-  expect(hidden).toMatchObject({ enabled: false, hiddenByProfessor: true });
-  expect(restoreProfessorSkill(hidden, "prof-1", "2027-01-03T00:00:00Z")).toMatchObject({ enabled: true, hiddenByProfessor: false });
+  expect(hidden).toMatchObject({ enabled: false, hiddenByProfessor: true, revision: 2, updatedBy: "prof-1" });
+  expect(restoreProfessorSkill(hidden, "prof-1", "2027-01-03T00:00:00Z")).toMatchObject({ enabled: true, hiddenByProfessor: false, revision: 3, updatedBy: "prof-1" });
   expect(() => hideProfessorSkill(binding, "prof-2", "no", "2027-01-02T00:00:00Z")).toThrow("PROFESSOR_SKILL_BINDING_OWNER_REQUIRED");
 });
 

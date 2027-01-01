@@ -173,7 +173,7 @@ export function builtinSkillIdsForProfessorKind(kind: string): string[] {
 
 export function bindBuiltinProfessorSkills(professorId: string, kind: string, now: string, actor = "mao.platform.catalog"): ProfessorSkillBinding[] {
   const skills = new Map(builtinProfessorSkills(now, actor).map(skill => [skill.id, skill]));
-  return builtinSkillIdsForProfessorKind(kind).map(skillId => bindProfessorSkill(skills.get(skillId)!, { professorId, enabled: true, hiddenByProfessor: false, pinnedVersion: "1.0.0", updatedAt: now }));
+  return builtinSkillIdsForProfessorKind(kind).map(skillId => bindProfessorSkill(skills.get(skillId)!, { professorId, enabled: true, hiddenByProfessor: false, pinnedVersion: "1.0.0", revision: 1, updatedBy: actor, updatedAt: now }));
 }
 
 export function professorSkillPackRevision(skills: readonly ProfessorSkill[], bindings: readonly ProfessorSkillBinding[]): string {

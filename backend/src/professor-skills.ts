@@ -59,6 +59,9 @@ export type ProfessorSkillBinding = {
   pinnedVersion: string;
   reason?: string;
   updatedAt: string;
+  /** Optional for compatibility with bindings written before audit revisions. */
+  revision?: number;
+  updatedBy?: string;
 };
 
 const scopeSet = new Set<string>(professorSkillScopes);
@@ -177,18 +180,20 @@ export function bindProfessorSkill(skill: ProfessorSkill, input: Omit<ProfessorS
   if (!skill.versions.some(version => version.version === input.pinnedVersion)) throw new Error("PROFESSOR_SKILL_VERSION_MISSING");
   if (skill.status === "trash" || skill.status === "retired") throw new Error("PROFESSOR_SKILL_NOT_BINDABLE");
   if (typeof input.enabled !== "boolean" || typeof input.hiddenByProfessor !== "boolean") throw new Error("PROFESSOR_SKILL_BINDING_INVALID");
+  if (input.revision !== undefined && (!Number.isSafeInteger(input.revision) || input.revision < 1)) throw new Error("PROFESSOR_SKILL_BINDING_REVISION_INVALID");
+  if (input.updatedBy !== undefined) nonEmpty(input.updatedBy, "binding_updated_by");
   if (input.hiddenByProfessor && !input.enabled) return { ...input, skillId: skill.id };
   return { ...input, skillId: skill.id };
 }
 
 export function hideProfessorSkill(binding: ProfessorSkillBinding, professorId: string, reason: string, updatedAt: string): ProfessorSkillBinding {
   if (binding.professorId !== professorId) throw new Error("PROFESSOR_SKILL_BINDING_OWNER_REQUIRED");
-  return { ...binding, enabled: false, hiddenByProfessor: true, reason: nonEmpty(reason, "hide_reason", 2_000), updatedAt: nonEmpty(updatedAt, "updated_at", 64) };
+  return { ...binding, enabled: false, hiddenByProfessor: true, reason: nonEmpty(reason, "hide_reason", 2_000), revision: (binding.revision ?? 1) + 1, updatedBy: professorId, updatedAt: nonEmpty(updatedAt, "updated_at", 64) };
 }
 
 export function restoreProfessorSkill(binding: ProfessorSkillBinding, professorId: string, updatedAt: string): ProfessorSkillBinding {
   if (binding.professorId !== professorId) throw new Error("PROFESSOR_SKILL_BINDING_OWNER_REQUIRED");
-  return { ...binding, enabled: true, hiddenByProfessor: false, reason: undefined, updatedAt: nonEmpty(updatedAt, "updated_at", 64) };
+  return { ...binding, enabled: true, hiddenByProfessor: false, reason: undefined, revision: (binding.revision ?? 1) + 1, updatedBy: professorId, updatedAt: nonEmpty(updatedAt, "updated_at", 64) };
 }
 
 export type ImportedPstackFile = { path: string; digest: string; size: number; content: string };

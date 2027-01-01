@@ -20,7 +20,7 @@ describe("SSH CLI contracts", () => {
     const fixture = appFixture();
     await runSshCommand(["project-upload", "project-1", "machine-1", "--source-revision", "rev-7", "--remote-path", "/srv/stage", "--request-id", "req-1"], fixture.app);
     expect(fixture.calls).toEqual([{
-      path: "/api/v1/ssh/projects/project-1/upload",
+      path: "/api/v1/ssh/commands/project.upload",
       method: "POST",
       body: { projectId: "project-1", machineId: "machine-1", sourceRevision: "rev-7", remotePath: "/srv/stage", requestId: "req-1" },
     }]);

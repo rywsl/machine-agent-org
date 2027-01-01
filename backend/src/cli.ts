@@ -423,7 +423,7 @@ export async function runSshCommand(args: string[], app: ReturnType<typeof creat
     const sourceRevision = sshFlag(args, "--source-revision");
     if (!projectId || !machineId || !sourceRevision || args[1]!.startsWith("--") || args[2]!.startsWith("--")) throw new CliUsageError(usage("ssh"));
     const body = { projectId, machineId, sourceRevision, remotePath: sshFlag(args, "--remote-path"), requestId: sshFlag(args, "--request-id") };
-    console.log(JSON.stringify(await requestJson(app, `/api/v1/ssh/projects/${encodeURIComponent(projectId)}/upload`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }), null, 2));
+    console.log(JSON.stringify(await requestJson(app, "/api/v1/ssh/commands/project.upload", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }), null, 2));
     return 0;
   }
   if (operation !== "server") throw new CliUsageError(unknownCommand("ssh", operation));

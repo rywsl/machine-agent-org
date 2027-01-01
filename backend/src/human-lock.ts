@@ -169,6 +169,12 @@ export function resolveHumanLock(rules: readonly HumanLock[], context: HumanLock
   return { locked: !!lock, ...(lock ? { lock } : {}), matchedLocks, inherited: !!lock && !direct.some(item => item.lockId === lock.lockId), specificity: lock ? specificity(lock) : 0, snapshotDigest: digest(matchedLocks.map(item => ({ lockId: item.lockId, revision: item.revision, digest: item.digest }))) };
 }
 
+export function assertHumanLockSnapshotFresh(snapshotDigest: string, rules: readonly HumanLock[], context: HumanLockSubjectContext, at = nowDefault()): HumanLockResolution {
+  const resolution = resolveHumanLock(rules, context, at);
+  if (snapshotDigest !== resolution.snapshotDigest) throw new Error("HUMAN_LOCK_SNAPSHOT_STALE");
+  return resolution;
+}
+
 export function assertHumanLockAllowsDecision(resolution: HumanLockResolution, decision: string, principal: HumanPrincipal): void {
   if (!resolution.locked) return;
   if (decision === "accepted" || decision === "approved" || decision === "published") throw new Error("HUMAN_LOCK_FINAL_DECISION_REQUIRED");

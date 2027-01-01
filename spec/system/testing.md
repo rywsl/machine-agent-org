@@ -270,10 +270,12 @@
 | `backend/tests/operator-program-delivery.test.ts` | 不依赖 MCU 的实际 CLI 派发、 双控制面下技能独立试用、漏交后修复、拒绝重复执行、Machine 交付、暂停恢复及幂等 |
 | `backend/tests/operator-skills.test.ts` | 工位自存技能、独立运行验证、并发试用与授权分享 |
 | `backend/tests/professor-domain.test.ts` | Professor 身份、生命周期、提示词层级、生产写入拒绝和不可变运行快照 |
+| `backend/tests/professor-defaults.test.ts` | 同步/异步平台默认 Professor catalog seed、七个稳定实例、默认 skills/tools/prompt/grant、幂等性和用户修改保留 |
 | `backend/tests/professor-auth.test.ts` | Professor principal、grant scope、能力解析和非 Professor 拒绝 |
 | `backend/tests/professor-auth-routes.test.ts` | 同步与异步 HTTP 路由的 Professor 读取范围和生产单元写入拒绝 |
 | `backend/tests/professor-development-http.test.ts` | Professor 研发 HTTP API 的同步异步权限、项目范围和生产只读边界 |
 | `backend/tests/professor-skills.test.ts` | skill 版本 digest、个人 hide/restore、共享 skill 删除边界与指定 pstack 导入 |
+| `backend/tests/professor-catalog.test.ts` | 平台内置 Professor skill catalog、builtin provenance、角色 skill bindings、skill pack digest、tool binding revision 和 production read-only tool 边界 |
 | `backend/tests/professor-blockers.test.ts` | Professor 资源阻塞、Foreman 用户动作回执与恢复边界 |
 | `backend/tests/development-http-state-machine.test.ts` | 同步/异步 work-item claim 的订阅归属、revision fencing、跨项目拒绝、production environment/Action 只读和 unknown reconcile 输入校验 |
 | `backend/tests/development-work-items.test.ts` | Epic 到 Sub-task 层级、suspend/todo 审批、订阅匹配、claim 幂等与 lease |

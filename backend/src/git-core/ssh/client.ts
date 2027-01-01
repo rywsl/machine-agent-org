@@ -796,6 +796,11 @@ export type SshSession = {
   close(): Promise<void>;
 };
 
+/** Shared factory contract used by Git SSH and SSH Machine transports. */
+export type SshSessionFactory = {
+  connect(remote: GitRemote, signer: GitSshSigner, hostKeyPolicy: SshHostKeyPolicy, signal?: AbortSignal): Promise<SshSession>;
+};
+
 export function algorithmFromHostKey(blob: Buffer): { algorithm: string; publicKey: ReturnType<typeof createPublicKey> } {
   const name = readSshString(blob, 0);
   const algorithm = name.value.toString("ascii");

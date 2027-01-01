@@ -321,7 +321,7 @@ export class ProfessorRuntime {
   }
 
   private async require(id: string) { const run = await this.get(id); if (!run) throw new Error("PROFESSOR_RUN_NOT_FOUND"); return run; }
-  private async persist(id: string, run: StoredRun) { await this.repository.saveProfessorRun({ id, status: run.status, revision: run.generation, payload: run as unknown as Record<string, unknown>, updatedAt: this.now() }); }
+  private async persist(id: string, run: ProfessorRun) { await this.repository.saveProfessorRun({ id, status: run.status, revision: run.generation, payload: run as unknown as Record<string, unknown>, updatedAt: this.now() }); }
   private async finishClaim(claimId: string, generation: number, leaseToken: string, status: string, terminalReceipt?: string) {
     const current = await this.repository.get("professor_run_claims", claimId);
     if (current && String(current.payload.leaseToken ?? "") !== leaseToken) return;

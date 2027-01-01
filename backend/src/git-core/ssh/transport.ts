@@ -3,7 +3,7 @@ import { join } from "node:path";
 import type { GitRemote, GitSshSigner, SshHostKeyPolicy } from "../../git-credentials";
 import { sshErrorCodes, SshTransportError } from "./errors";
 import { requireHostKey, type SshHostKey } from "./host-key";
-import { TcpSshSessionFactory, type SshExecDuplexOptions, type SshExecDuplexResult, type SshSession as ClientSshSession } from "./client";
+import { TcpSshSessionFactory, type SshExecDuplexOptions, type SshExecDuplexResult, type SshSession as ClientSshSession, type SshSessionFactory } from "./client";
 import { parseAdvertisement, type GitAdvertisement } from "../protocol/advertisement";
 import { buildReceivePackRequest, buildUploadPackRequest, parseReportStatus, parseUploadPackResponse } from "../protocol/smart-http";
 import { decodePktLine, decodePktLines, encodePktLine, pktDelimiter, pktFlush, pktResponseEnd, PktLineDecoder, type PktLine } from "../protocol/pkt-line";
@@ -25,10 +25,6 @@ export function sshGitExecCommand(command: SshExecCommand, repositoryPath: strin
 }
 
 export type SshTransportSession = ClientSshSession;
-
-export interface SshSessionFactory {
-  connect(remote: GitRemote, signer: GitSshSigner, hostKeyPolicy: SshHostKeyPolicy, signal?: AbortSignal): Promise<SshTransportSession>;
-}
 
 export type SshGitTransportOptions = { factory?: SshSessionFactory; tcp?: boolean };
 

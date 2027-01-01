@@ -114,7 +114,7 @@ export function professorHarnessExecutor(options: ProfessorHarnessExecutorOption
           transport: interfaceType ?? definition.transportPreference,
         },
       }).effort;
-      const executionPolicy = renderPrompt("shared.professor-runtime", options.promptLocale ?? getActivePlatformSettings().promptLocale);
+      const executionPolicy = renderPrompt("shared.professor-runtime", options.profile.promptLocale ?? getActivePlatformSettings().promptLocale);
       const request: HarnessSessionRequest = {
         task: `${context.prompt}\n\n${executionPolicy}\n\n[MAO_PROFESSOR_RUN]\n${input}\n[/MAO_PROFESSOR_RUN]`,
         contract: options.contract ?? "Professor must return a concise structured result. Do not write production configuration or data. Report blockers and unknown effects explicitly.",

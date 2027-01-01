@@ -116,6 +116,8 @@ function isPromiseLike(value: unknown): value is PromiseLike<unknown> {
 
 export class ProfessorDevelopmentRepository {
   constructor(private readonly db: StateDatabase | AsyncStateDatabase, private readonly options: { clock?: Clock; uuid?: () => string } = {}) {}
+  /** Explicit database boundary for shared command services. */
+  stateDatabase(): StateDatabase | AsyncStateDatabase { return this.db; }
   /** Explicitly supports both legacy sync providers and Promise-only providers. */
   private async resolve<T>(value: T | Promise<T>): Promise<T> {
     return isPromiseLike(value) ? await value : value;

@@ -11,8 +11,7 @@ const readBody = async (request: Request): Promise<Record<string, unknown>> => {
 };
 const allowed = (principal: Principal, projectId?: string) => !projectId || !principal.scoped || principal.role === "admin" || Boolean(principal.projects?.has("*") || principal.projects?.has(projectId));
 const writable = (principal: Principal) => principal.role === "admin" || principal.role === "foreman" || principal.role === "professor";
-const databaseOf = (repository: ProfessorDevelopmentRepository) => (repository as unknown as { db: import("./state-database").StateDatabase | import("./state-database").AsyncStateDatabase }).db;
-const response = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json; charset=utf-8" } });
+const databaseOf = (repository: ProfessorDevelopmentRepository) => repository.stateDatabase();
 const receiptProjection = (row: Record<string, unknown>) => {
   let payload: Record<string, unknown> = {};
   if (typeof row.payload === "string") { try { const value = JSON.parse(row.payload); if (value && typeof value === "object" && !Array.isArray(value)) payload = value as Record<string, unknown>; } catch { /* redacted projection remains available */ } }

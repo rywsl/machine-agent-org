@@ -55,6 +55,10 @@ test("promotion requires matching successful Action revision and environment", (
   const run: ActionRun = { id: "run-1", definitionId: "action-1", definitionRevision: "rev-1", projectId: "project-1", environment: "development", repositoryRevisions: {}, status: "succeeded", inputDigest: "sha256:" + "a".repeat(64), outputDigest: "sha256:" + "b".repeat(64), receiptId: "r" };
   expect(() => assertActionPromotion(definition, run, "development")).not.toThrow();
   expect(() => assertActionPromotion(definition, { ...run, status: "failed" }, "development")).toThrow();
+  expect(() => assertActionPromotion(definition, { ...run, projectId: "project-2" }, "development")).toThrow();
+  expect(() => assertActionPromotion(definition, { ...run, environment: "test" }, "development")).toThrow();
+  expect(() => assertActionPromotion(definition, { ...run, outputDigest: undefined }, "development")).toThrow();
+  expect(() => assertActionPromotion(definition, { ...run, receiptId: undefined }, "development")).toThrow();
   expect(() => assertActionPromotion(definition, run, "production")).toThrow();
 });
 

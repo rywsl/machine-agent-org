@@ -142,7 +142,10 @@ export function transitionActionRun(run: ActionRun, event: ActionRunEvent): Acti
 
 export function assertActionPromotion(definition: MaoActionDefinition, run: ActionRun, target: EnvironmentKind): void {
   if (!definition.enabled || run.definitionId !== definition.id || run.definitionRevision !== definition.revision) fail("MAO_ACTION_REVISION_MISMATCH", "Action run 与定义 revision 不一致");
+  if (run.projectId !== definition.projectId) fail("MAO_ACTION_PROJECT_MISMATCH", "Action run 与定义项目不一致");
+  if (run.environment !== definition.environment) fail("MAO_ACTION_ENVIRONMENT_MISMATCH", "Action run 与定义环境不一致");
   if (run.status !== "succeeded") fail("MAO_ACTION_NOT_VERIFIED", "只有成功 Action 可以生成晋升候选");
+  if (!run.outputDigest || !run.receiptId) fail("MAO_ACTION_RECEIPT_REQUIRED", "成功 Action 必须存在输出摘要和终端回执");
   if (target === "production" && definition.environment !== "production") fail("MAO_ACTION_ENVIRONMENT_MISMATCH", "生产晋升必须使用 production Action");
   if (target !== definition.environment) fail("MAO_ACTION_ENVIRONMENT_MISMATCH", "Action 目标环境不匹配");
 }

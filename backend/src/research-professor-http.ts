@@ -44,6 +44,27 @@ const stringValue = (value: unknown, fallback = "") => typeof value === "string"
 const asEntity = (id: string, payload: Record<string, unknown>, status?: string, now = new SystemClock().now().toISOString(), revision = 1): PersistedEntity => ({ id, payload, status, revision, createdAt: stringValue(payload.createdAt, now), updatedAt: now });
 const errorCode = (cause: unknown) => cause instanceof Error ? cause.message : "RESEARCH_REQUEST_INVALID";
 const digestValue = (value: unknown) => `sha256:${createHash("sha256").update(JSON.stringify(value ?? null)).digest("hex")}`;
+const isProfessorTaskOwner = (principal: ResearchPrincipal | undefined, task: ResearchTask) => principal?.role !== "professor" || task.researchProfessorId === principal.professorId;
+const assertProfessorTaskOwner = (principal: ResearchPrincipal | undefined, task: ResearchTask) => {
+  if (!isProfessorTaskOwner(principal, task)) throw new Error("RESEARCH_TASK_NOT_OWNED");
+};
+const fetchEvidence = (result: unknown): Record<string, unknown> => {
+  if (!result || typeof result !== "object" || Array.isArray(result)) throw new Error("RESEARCH_FETCH_RESULT_INVALID");
+  const evidence = (result as Record<string, unknown>).evidence;
+  if (!evidence || typeof evidence !== "object" || Array.isArray(evidence)) throw new Error("RESEARCH_FETCH_RESULT_INVALID");
+  const value = evidence as Record<string, unknown>;
+  if (typeof value.finalUrl !== "string" || !value.finalUrl.trim() || typeof value.digest !== "string" || !value.digest.trim()
+    || typeof value.status !== "number" || !Number.isInteger(value.status) || value.status < 200 || value.status >= 300) {
+    throw new Error("RESEARCH_FETCH_RESULT_INVALID");
+  }
+  try {
+    const parsed = new URL(value.finalUrl);
+    if (parsed.protocol !== "https:" && parsed.protocol !== "http:") throw new Error("invalid protocol");
+  } catch {
+    throw new Error("RESEARCH_FETCH_RESULT_INVALID");
+  }
+  return value;
+};
 
 export async function handleResearchProfessorHttp(request: Request, options: ResearchProfessorHttpOptions): Promise<Response | undefined> {
   const url = new URL(request.url);
@@ -59,7 +80,12 @@ export async function handleResearchProfessorHttp(request: Request, options: Res
   try {
     if (request.method === "GET" && path === "/research/tasks") {
       const projectId = url.searchParams.get("projectId");
-      const tasks = await repository.list("research_tasks", projectId ? "project_id=?" : "1=1", projectId ? [projectId] : []);
+      const professorId = options.principal?.role === "professor" ? options.principal.professorId : undefined;
+      const where = professorId
+        ? (projectId ? "research_professor_id=? AND project_id=?" : "research_professor_id=?")
+        : (projectId ? "project_id=?" : "1=1");
+      const params = professorId ? (projectId ? [professorId, projectId] : [professorId]) : (projectId ? [projectId] : []);
+      const tasks = await repository.list("research_tasks", where, params);
       return json({ tasks });
     }
     if (request.method === "POST" && path === "/research/tasks") {
@@ -85,12 +111,16 @@ export async function handleResearchProfessorHttp(request: Request, options: Res
     const browserListMatch = /^\/research\/tasks\/([^/]+)\/browser$/.exec(path);
     if (browserListMatch && request.method === "GET") {
       const taskId = decodeURIComponent(browserListMatch[1]!);
-      if (!(await repository.get("research_tasks", taskId))) return json({ code: "RESEARCH_TASK_NOT_FOUND" }, 404);
+      const taskEntity = await repository.get("research_tasks", taskId);
+      if (!taskEntity) return json({ code: "RESEARCH_TASK_NOT_FOUND" }, 404);
+      assertProfessorTaskOwner(options.principal, taskEntity.payload as unknown as ResearchTask);
       return json({ receipts: await repository.list("research_browser_receipts", "task_id=?", [taskId]) });
     }
     if (fetchReceiptListMatch && request.method === "GET") {
       const taskId = decodeURIComponent(fetchReceiptListMatch[1]!);
-      if (!(await repository.get("research_tasks", taskId))) return json({ code: "RESEARCH_TASK_NOT_FOUND" }, 404);
+      const taskEntity = await repository.get("research_tasks", taskId);
+      if (!taskEntity) return json({ code: "RESEARCH_TASK_NOT_FOUND" }, 404);
+      assertProfessorTaskOwner(options.principal, taskEntity.payload as unknown as ResearchTask);
       return json({ receipts: await repository.list("research_fetch_receipts", "task_id=?", [taskId]) });
     }
     if (browserMatch) {
@@ -100,6 +130,7 @@ export async function handleResearchProfessorHttp(request: Request, options: Res
       const taskEntity = await repository.get("research_tasks", taskId);
       if (!taskEntity) return json({ code: "RESEARCH_TASK_NOT_FOUND" }, 404);
       const task = taskEntity.payload as unknown as ResearchTask;
+      assertProfessorTaskOwner(options.principal, task);
       const input = await bodyOf(request);
       const operation = browserMatch[2]! as "open" | "observe" | "step" | "close";
       const gatewayOp = `research.browser.${operation}` as "research.browser.open" | "research.browser.observe" | "research.browser.step" | "research.browser.close";
@@ -128,6 +159,7 @@ export async function handleResearchProfessorHttp(request: Request, options: Res
       const taskEntity = await repository.get("research_tasks", taskId);
       if (!taskEntity) return json({ code: "RESEARCH_TASK_NOT_FOUND" }, 404);
       const task = taskEntity.payload as unknown as ResearchTask;
+      assertProfessorTaskOwner(options.principal, task);
       if (request.method === "GET" && !action) return json({ task });
       if (request.method === "GET" && action === "sources") return json({ sources: await repository.list("research_sources", "task_id=?", [taskId]) });
       if (request.method === "GET" && action === "evidence") return json({ evidence: await repository.list("research_evidence", "task_id=?", [taskId]) });
@@ -168,9 +200,8 @@ export async function handleResearchProfessorHttp(request: Request, options: Res
         const args: Record<string, unknown> = { url: urlValue };
         for (const key of ["method", "headers", "body", "maxBytes"]) if (input[key] !== undefined) args[key] = input[key];
         const result = await options.researchGateway.execute("research.fetch", args, { inboxId: `research:${task.id}`, projectId: task.projectId });
-        const value = result && typeof result === "object" ? result as Record<string, unknown> : { value: result };
-        const evidence = value.evidence && typeof value.evidence === "object" ? value.evidence as Record<string, unknown> : {};
-        const sourceUrl = stringValue(evidence.finalUrl, urlValue);
+        const evidence = fetchEvidence(result);
+        const sourceUrl = evidence.finalUrl as string;
         const source = createResearchSource({ sourceId: `research-source:${uuid()}`, taskId, url: sourceUrl, title: typeof evidence.title === "string" ? evidence.title : undefined, sourceKind: "web_page", fetchedAt: now(), responseStatus: typeof evidence.status === "number" ? evidence.status : undefined, contentType: typeof evidence.contentType === "string" ? evidence.contentType : undefined, verificationStatus: "unverified", citation: typeof evidence.summary === "string" ? evidence.summary : undefined, ...(typeof evidence.digest === "string" ? { sourceDigest: evidence.digest } : {}) });
         await repository.saveResearchSource(asEntity(source.sourceId, source as unknown as Record<string, unknown>, source.verificationStatus, now()));
         const receiptId = `research-fetch:${uuid()}`;
@@ -263,9 +294,15 @@ export async function handleResearchProfessorHttp(request: Request, options: Res
     if (delegationMatch) {
       if (request.method === "POST" && !delegationMatch[1]) {
         const input = await bodyOf(request);
+        const taskId = stringValue(input.taskId);
+        if (options.principal?.role === "professor") {
+          const taskEntity = taskId ? await repository.get("research_tasks", taskId) : undefined;
+          if (!taskEntity) return json({ code: "RESEARCH_TASK_NOT_FOUND" }, 404);
+          assertProfessorTaskOwner(options.principal, taskEntity.payload as unknown as ResearchTask);
+        }
         const delegation = createResearchDelegation({
           delegationId: stringValue(input.delegationId) || `delegation:${uuid()}`,
-          taskId: stringValue(input.taskId),
+          taskId,
           foremanId: options.foremanId || options.principal?.principalId || options.principal?.professorId || "foreman",
           professorId: options.researchProfessorId || "professor.research",
           status: "pending",
@@ -278,6 +315,12 @@ export async function handleResearchProfessorHttp(request: Request, options: Res
         const id = decodeURIComponent(delegationMatch[1]);
         const current = await repository.get("research_delegations", id);
         if (!current) return json({ code: "RESEARCH_DELEGATION_NOT_FOUND" }, 404);
+        if (options.principal?.role === "professor") {
+          const delegation = current.payload as unknown as ResearchDelegationReceipt;
+          const taskEntity = delegation.taskId ? await repository.get("research_tasks", delegation.taskId) : undefined;
+          if (!taskEntity) return json({ code: "RESEARCH_TASK_NOT_FOUND" }, 404);
+          assertProfessorTaskOwner(options.principal, taskEntity.payload as unknown as ResearchTask);
+        }
         const input = await bodyOf(request);
         const next = { ...(current.payload as unknown as ResearchDelegationReceipt), status: stringValue(input.status, "completed") as ResearchTaskStatus, ...(typeof input.resultDigest === "string" ? { resultDigest: input.resultDigest } : {}), ...(typeof input.researchReceiptId === "string" ? { researchReceiptId: input.researchReceiptId } : {}), updatedAt: now() };
         await repository.saveResearchDelegation(asEntity(id, next as unknown as Record<string, unknown>, next.status, now()));
@@ -286,6 +329,7 @@ export async function handleResearchProfessorHttp(request: Request, options: Res
     }
     return undefined;
   } catch (cause) {
-    return json({ code: errorCode(cause) }, 400);
+    const code = errorCode(cause);
+    return json({ code }, code === "RESEARCH_TASK_NOT_OWNED" ? 403 : 400);
   }
 }

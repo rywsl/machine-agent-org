@@ -113,5 +113,5 @@ test("concurrent execution is fenced at the queued-to-running transition", async
   release();
   const results = await Promise.allSettled([first, second]);
   expect(results.filter(item => item.status === "fulfilled")).toHaveLength(1);
-  expect(results.filter(item => item.status === "rejected").map(item => String((item as PromiseRejectedResult).reason))).toEqual(["Error: 只有 queued Action 可以启动"]);
+  expect(results.filter(item => item.status === "rejected").map(item => String((item as PromiseRejectedResult).reason))).toEqual(["FactoryError: 只有 queued Action 可以启动"]);
 });

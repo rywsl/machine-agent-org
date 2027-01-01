@@ -1,4 +1,3 @@
-import type { ProfessorDevelopmentRepository } from "./professor-development-store";
 import { createProductionCandidate, type FactoryReleasePipeline, type QaVerificationEvidence } from "./factory-release-pipeline";
 import { randomUuid, SystemClock, type Clock } from "./legacy/foundation";
 

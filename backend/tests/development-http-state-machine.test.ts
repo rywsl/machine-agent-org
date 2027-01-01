@@ -64,3 +64,35 @@ test("reconcile rejects non-terminal outcomes before touching an Action run", as
   expect(result?.status).toBe(400);
   expect((await store.professorDevelopment.get("mao_action_runs", "run"))?.status).toBe("unknown");
 });
+
+test("Action run HTTP requires POST, fences cancellation, and requires a reconcile receipt", async () => {
+  const { store } = fixture();
+  await store.professorDevelopment.saveActionDefinition({ id: "action", status: "active", revision: 1, payload: {
+    id: "action", projectId: "project", name: "build", environment: "development", revision: "rev-1", enabled: true,
+    steps: [{ id: "step", argv: ["bun", "--version"] }], inputSchema: {}, outputSchema: {},
+  } });
+  const principal = { role: "foreman", scoped: true, projects: new Set(["project"]) };
+  const get = await call(store, "/api/v1/development/actions/action/run", principal, { method: "GET" });
+  expect(get?.status).toBe(405);
+  const created = await call(store, "/api/v1/development/actions/action/run", principal, { method: "POST", body: JSON.stringify({ id: "run", expectedRevision: 1 }) });
+  expect(created?.status).toBe(202);
+  const stale = await call(store, "/api/v1/development/action-runs/run/cancel", principal, { method: "POST", body: JSON.stringify({ expectedRevision: 99 }) });
+  expect(stale?.status).toBe(409);
+  const cancelled = await call(store, "/api/v1/development/action-runs/run/cancel", principal, { method: "POST", body: JSON.stringify({ expectedRevision: 1 }) });
+  expect(cancelled?.status).toBe(200);
+  expect((await store.professorDevelopment.get("mao_action_runs", "run"))?.status).toBe("cancelled");
+  await store.professorDevelopment.saveActionRun({ id: "unknown", status: "unknown", revision: 1, payload: { id: "unknown", projectId: "project", definitionId: "action", environment: "development", status: "unknown" } });
+  const missingReceipt = await call(store, "/api/v1/development/action-runs/unknown/reconcile", principal, { method: "POST", body: JSON.stringify({ outcome: "failed" }) });
+  expect(missingReceipt?.status).toBe(400);
+});
+
+test("Action run HTTP rejects malformed definitions before creating a queued run", async () => {
+  const { store } = fixture();
+  await store.professorDevelopment.saveActionDefinition({ id: "bad", status: "active", revision: 1, payload: {
+    id: "bad", projectId: "project", name: "bad", environment: "development", revision: "rev-1", enabled: true,
+    steps: [{ id: "step", command: "bun run build", argv: ["bun"] }], inputSchema: {}, outputSchema: {},
+  } });
+  const result = await call(store, "/api/v1/development/actions/bad/run", { role: "foreman", scoped: true, projects: new Set(["project"]) }, { method: "POST", body: JSON.stringify({ id: "bad-run" }) });
+  expect(result?.status).toBe(400);
+  expect(await store.professorDevelopment.get("mao_action_runs", "bad-run")).toBeUndefined();
+});

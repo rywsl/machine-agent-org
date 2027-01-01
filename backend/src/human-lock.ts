@@ -192,6 +192,7 @@ export function createHumanLockDecisionReceipt(input: Omit<HumanLockDecisionRece
 }
 
 export function updateHumanLock(previous: HumanLock, input: { enabled?: boolean; reason?: string; expiresAt?: string; actor: HumanPrincipal; expectedRevision?: number; updatedAt?: string }): HumanLock {
+  assertHumanPrincipal(input.actor);
   if (input.expectedRevision !== undefined && input.expectedRevision !== previous.revision) throw new Error("HUMAN_LOCK_REVISION_CONFLICT");
   const enabled = input.enabled ?? previous.enabled;
   const reason = input.reason === undefined ? previous.reason : text(input.reason, "HUMAN_LOCK_REASON_REQUIRED", 4_000);

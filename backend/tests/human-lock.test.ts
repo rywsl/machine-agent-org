@@ -41,6 +41,7 @@ describe("Human Lock domain", () => {
     expect(next.revision).toBe(2);
     expect(next.digest).not.toBe(lock.digest);
     expect(() => updateHumanLock(lock, { enabled: false, actor: human, expectedRevision: 4 })).toThrow("HUMAN_LOCK_REVISION_CONFLICT");
+    expect(() => updateHumanLock(lock, { enabled: false, actor: professor })).toThrow("HUMAN_LOCK_HUMAN_PRINCIPAL_REQUIRED");
   });
 
   test("human lock and receipt persist with stable IDs", async () => {

@@ -127,10 +127,64 @@ export class FactoryReleasePipeline {
   async create(candidate: ProductionCandidate) { if (await this.getCandidate(candidate.id)) fail("RELEASE_CANDIDATE_EXISTS", "candidate 已存在"); return this.saveCandidate(candidate); }
   async verify(candidateId: string, evidence: QaVerificationEvidence) { const current = await this.getCandidate(candidateId); if (!current) fail("RELEASE_CANDIDATE_NOT_FOUND", "candidate 不存在"); return this.saveCandidate(verifyProductionCandidate(current, evidence)); }
   async approve(candidateId: string, approval: { approverId: string; approverRole: string; at: string }, evidence: QaVerificationEvidence) { const current = await this.getCandidate(candidateId); if (!current) fail("RELEASE_CANDIDATE_NOT_FOUND", "candidate 不存在"); const result = approveProductionCandidate(current, approval, evidence); await this.saveCandidate(result.candidate); await this.saveApproval(result.approval); return result; }
+  private async persistApprovalAndRunning(candidate: ProductionCandidate, approval: CandidateApproval, publication: PublicationAttempt): Promise<void> {
+    const writeAsync = async (repository: ProfessorDevelopmentRepository) => {
+      await repository.saveProductionCandidate(this.entity(candidate.id, candidate as unknown as Record<string, unknown>, candidate.status));
+      await repository.saveCandidateApproval(this.entity(approval.id, approval as unknown as Record<string, unknown>, "approved"));
+      await repository.saveProductionPublication(this.entity(publication.id, publication as unknown as Record<string, unknown>, publication.status));
+    };
+    const transactional = this.repository as ProfessorDevelopmentRepository & {
+      transaction?: (work: (repository: ProfessorDevelopmentRepository) => Promise<void>) => Promise<void>;
+      transactionSync?: (work: (repository: ProfessorDevelopmentRepository) => void) => void;
+    };
+    if (typeof transactional.transaction === "function") {
+      try {
+        await transactional.transaction(writeAsync);
+        return;
+      } catch (error) {
+        if (!(error instanceof Error) || error.message !== "PROFESSOR_DEVELOPMENT_SYNC_TRANSACTION_REQUIRED") throw error;
+      }
+    }
+    if (typeof transactional.transactionSync === "function") {
+      transactional.transactionSync(repository => {
+        repository.saveImmediate("production_candidates", this.entity(candidate.id, candidate as unknown as Record<string, unknown>, candidate.status), { project_id: candidate.projectId });
+        repository.saveImmediate("candidate_approvals", this.entity(approval.id, approval as unknown as Record<string, unknown>, "approved"), { candidate_id: approval.candidateId, project_id: approval.projectId });
+        repository.saveImmediate("production_publications_pipeline", this.entity(publication.id, publication as unknown as Record<string, unknown>, publication.status), { candidate_id: publication.candidateId, project_id: publication.projectId });
+      });
+      return;
+    }
+    // Compatibility for lightweight repository fakes and legacy adapters. Real
+    // sync/async repositories take one of the atomic branches above.
+    await writeAsync(this.repository);
+  }
+  private async executePublication(candidate: ProductionCandidate, running: PublicationAttempt): Promise<PublicationAttempt> {
+    try {
+      const result = await this.adapter.publish(candidate, running);
+      const done = transitionPublication(running, { type: "succeed", ...result, at: this.now() });
+      await this.repository.saveProductionPublication(this.entity(running.id, done as unknown as Record<string, unknown>, done.status));
+      await this.saveCandidate({ ...candidate, status: "published", publishedAt: done.updatedAt });
+      return done;
+    } catch (error) {
+      const unknown = transitionPublication(running, { type: "unknown", error: error instanceof Error ? error.message : "publication effect unknown", at: this.now() });
+      await this.repository.saveProductionPublication(this.entity(running.id, unknown as unknown as Record<string, unknown>, unknown.status));
+      return unknown;
+    }
+  }
   /** The normal release path calls this after a Foreman approval receipt. It keeps approval and publication in one durable command boundary. */
   async approveAndPublish(candidateId: string, approval: { approverId: string; approverRole: string; at: string }, evidence: QaVerificationEvidence, requestId: string, leaseToken: string) {
-    const approved = await this.approve(candidateId, approval, evidence);
-    const publication = await this.publish(approved.candidate.id, requestId, leaseToken);
+    const current = await this.getCandidate(candidateId); if (!current) fail("RELEASE_CANDIDATE_NOT_FOUND", "candidate 不存在");
+    const approved = approveProductionCandidate(current, approval, evidence);
+    const id = `publication:${text(requestId, "RELEASE_REQUEST_ID_INVALID")}`;
+    const existing = await this.repository.get("production_publications_pipeline", id);
+    if (existing) {
+      const publication = existing.payload as unknown as PublicationAttempt;
+      if (publication.candidateId !== candidateId || publication.candidateDigest !== approved.candidate.candidateDigest) fail("RELEASE_REQUEST_REUSED", "requestId 已绑定其他 candidate");
+      return { ...approved, publication };
+    }
+    const queued: PublicationAttempt = { id, candidateId, projectId: approved.candidate.projectId, requestId, status: "queued", candidateDigest: approved.candidate.candidateDigest, expectedGeneration: approved.candidate.generation, leaseToken: text(leaseToken, "RELEASE_LEASE_REQUIRED"), createdAt: this.now(), updatedAt: this.now() };
+    const running = transitionPublication(queued, { type: "start", at: this.now() });
+    await this.persistApprovalAndRunning(approved.candidate, approved.approval, running);
+    const publication = await this.executePublication(approved.candidate, running);
     return { ...approved, publication };
   }
   async publish(candidateId: string, requestId: string, leaseToken: string): Promise<PublicationAttempt> {
@@ -143,8 +197,7 @@ export class FactoryReleasePipeline {
     }
     const queued: PublicationAttempt = { id, candidateId, projectId: candidate.projectId, requestId, status: "queued", candidateDigest: candidate.candidateDigest, expectedGeneration: candidate.generation, leaseToken: text(leaseToken, "RELEASE_LEASE_REQUIRED"), createdAt: this.now(), updatedAt: this.now() };
     const running = transitionPublication(queued, { type: "start", at: this.now() }); await this.repository.saveProductionPublication(this.entity(id, running as unknown as Record<string, unknown>, running.status));
-    try { const result = await this.adapter.publish(candidate, running); const done = transitionPublication(running, { type: "succeed", ...result, at: this.now() }); await this.repository.saveProductionPublication(this.entity(id, done as unknown as Record<string, unknown>, done.status)); await this.saveCandidate({ ...candidate, status: "published", publishedAt: done.updatedAt }); return done; }
-    catch (error) { const unknown = transitionPublication(running, { type: "unknown", error: error instanceof Error ? error.message : "publication effect unknown", at: this.now() }); await this.repository.saveProductionPublication(this.entity(id, unknown as unknown as Record<string, unknown>, unknown.status)); return unknown; }
+    return this.executePublication(candidate, running);
   }
   async reconcile(publicationId: string, receiptId: string, receiptDigest?: string) { const row = await this.repository.get("production_publications_pipeline", publicationId); if (!row) fail("RELEASE_PUBLICATION_NOT_FOUND", "publication 不存在"); const next = transitionPublication(row.payload as unknown as PublicationAttempt, { type: "reconcile", receiptId, ...(receiptDigest ? { receiptDigest } : {}) }); await this.repository.saveProductionPublication(this.entity(next.id, next as unknown as Record<string, unknown>, next.status)); return next; }
   async emergency(action: EmergencyAction) { assertEmergencyAction(action); await this.repository.saveEmergencyAction(this.entity(action.id, action as unknown as Record<string, unknown>, action.status)); if (!this.adapter.emergency) return action; try { const result = await this.adapter.emergency(action); const done = { ...action, status: "applied" as const, receiptId: result.receiptId, updatedAt: this.now() }; await this.repository.saveEmergencyAction(this.entity(done.id, done as unknown as Record<string, unknown>, done.status)); return done; } catch { const unknown = { ...action, status: "unknown" as const, updatedAt: this.now() }; await this.repository.saveEmergencyAction(this.entity(unknown.id, unknown as unknown as Record<string, unknown>, unknown.status)); return unknown; } }

@@ -239,10 +239,14 @@ export async function handleUnifiedReviewHttp(request: Request, pathname: string
         const requestId = typeof input.requestId === "string" && input.requestId.trim() ? input.requestId.trim() : undefined;
         if (requestId) {
           const priorReceipt = (await rows(repository, "review_receipts")).find(item => String((item.payload as Record<string, unknown>).requestId ?? "") === requestId);
-          if (priorReceipt) return json(respond, { review: priorReceipt.payload, receipt: priorReceipt.payload, idempotent: true });
+          if (priorReceipt) return json(respond, { review: priorReceipt.payload, receipt: priorReceipt.payload, receiptId: (priorReceipt.payload as Record<string, unknown>).reviewReceiptId ?? (priorReceipt.payload as Record<string, unknown>).receiptId, idempotent: true });
         }
         const duplicate = (await rows(repository, "review_records", "review_cycle_id=? AND subject_revision=? AND reviewer_fork_digest=? AND criteria_digest=?", [cycleId, current.subjectRevision, reviewerForkDigest, criteriaDigest]))[0];
-        if (duplicate) return json(respond, { review: duplicate.payload, idempotent: true });
+        if (duplicate) {
+          const duplicatePayload = duplicate.payload as Record<string, unknown>;
+          const duplicateReceipt = duplicatePayload.reviewReceiptId ? await one(repository, "review_receipts", String(duplicatePayload.reviewReceiptId)) : undefined;
+          return json(respond, { review: duplicatePayload, receipt: duplicateReceipt?.payload, receiptId: duplicatePayload.reviewReceiptId, idempotent: true });
+        }
         const operationalFailure = isOperationalReviewFailure(input.operationalFailureKind);
         const review = createReviewRecord({ reviewId: typeof input.reviewId === "string" ? input.reviewId : `review:${uuid()}`, cycle: current, reviewer: p, reviewerForkDigest, criteriaDigest, workItemRevision: input.workItemRevision === undefined ? undefined : Number(input.workItemRevision), previousReviewId: typeof input.previousReviewId === "string" ? input.previousReviewId : undefined, decision, recommendationCommentIds: Array.isArray(input.recommendationCommentIds) ? input.recommendationCommentIds.filter((v): v is string => typeof v === "string") : [], reviewReceiptId: `review-receipt:${uuid()}`, reviewReceiptDigest: digest({ cycleId, decision, subjectRevision: current.subjectRevision, reviewerForkDigest, criteriaDigest, operationalFailureKind: input.operationalFailureKind }), operationalFailure, createdAt: now() });
         const recommendation = review.recommendationCommentIds.length ? await rows(repository, "review_comments", `comment_id IN (${review.recommendationCommentIds.map(() => "?").join(",")}) AND project_id=?`, [...review.recommendationCommentIds, current.projectId]) : [];

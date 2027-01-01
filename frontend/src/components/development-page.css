@@ -88,3 +88,19 @@
 @media (max-width: 560px) { .repository-binding-form { grid-template-columns: 1fr; }.repository-binding-heading { align-items: flex-start; }.repository-binding-card { align-items: flex-start; }.repository-binding-actions { width: 100%; } }
 @media (max-width: 900px) { .development-stat-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }.development-overview-grid { grid-template-columns: 1fr; } }
 @media (max-width: 560px) { .development-heading { display: grid; }.development-heading-meta { padding-top: 0; }.development-stat-grid, .development-repository-grid, .development-environment-grid { grid-template-columns: 1fr; }.development-tabs button { padding-inline: 9px; font-size: 12px; }.development-page[data-mobile-detail="true"] .development-tabs { display: none; }.development-mobile-detail-header { display: grid; grid-template-columns: auto 1fr; gap: 4px 10px; align-items: center; margin-bottom: 12px; }.development-mobile-detail-header button { grid-row: 1 / span 2; padding: 8px 10px; border: 1px solid var(--border-default); border-radius: 8px; color: var(--text-primary); background: var(--surface-raised); cursor: pointer; font: inherit; font-size: 12px; }.development-mobile-detail-header strong { font-size: 15px; }.development-mobile-detail-header span { color: var(--text-secondary); font-size: 11px; } }
+
+
+.development-qa-verification { display: grid; gap: 1rem; }
+.development-qa-summary { display: flex; align-items: center; gap: .8rem; flex-wrap: wrap; }
+.development-qa-summary > div { display: grid; gap: .2rem; flex: 1 1 14rem; }
+.development-qa-summary small, .development-qa-question small { color: var(--muted, #6b7280); }
+.development-qa-coverage { font-weight: 600; }
+.development-qa-facts { display: grid; grid-template-columns: minmax(8rem, max-content) 1fr; gap: .45rem .8rem; margin: 0; }
+.development-qa-facts dt { color: var(--muted, #6b7280); }
+.development-qa-facts dd { margin: 0; overflow-wrap: anywhere; }
+.development-qa-report, .development-qa-questions, .development-qa-blockers { display: grid; gap: .6rem; }
+.development-qa-question, .development-qa-blockers article { display: grid; gap: .35rem; padding: .75rem; border: 1px solid var(--border, #d6dbe1); border-radius: .6rem; }
+.development-qa-question > div { display: flex; gap: .5rem; align-items: center; flex-wrap: wrap; }
+.development-qa-question p { margin: 0; white-space: pre-wrap; }
+.development-qa-blocking { color: var(--danger, #b42318); font-weight: 600; }
+@media (max-width: 640px) { .development-qa-facts { grid-template-columns: 1fr; } .development-qa-facts dd { margin-bottom: .35rem; } }

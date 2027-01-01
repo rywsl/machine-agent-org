@@ -244,6 +244,8 @@ function normalizeDevelopmentPage(payload: Record<string, unknown>, projectId: s
   const auditRows = list("audit", "audit_events").length
     ? list("audit", "audit_events")
     : [...list("workItemEvents", "work_item_events"), ...list("actionEvents", "action_events"), ...actionRows];
+  const qaRaw = payload.qaVerification ?? payload.qa_verification ?? payload.qaAcceptance ?? payload.qa_acceptance;
+  const qaVerification = qaRaw && typeof qaRaw === "object" && !Array.isArray(qaRaw) ? qaRaw as Record<string, unknown> : undefined;
   const audit = auditRows.map((item: any) => {
     const payload = item.payload && typeof item.payload === "object" && !Array.isArray(item.payload) ? item.payload : {};
     const status = String(item.status ?? payload.status ?? payload.state ?? payload.effectState ?? "");
@@ -280,6 +282,7 @@ function normalizeDevelopmentPage(payload: Record<string, unknown>, projectId: s
     blockers: blockers as DevelopmentPageData["blockers"],
     rebindTasks: rebindTasks as DevelopmentPageData["rebindTasks"],
     audit: audit as DevelopmentPageData["audit"],
+    qaVerification: qaVerification as DevelopmentPageData["qaVerification"],
   };
 }
 

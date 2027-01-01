@@ -92,6 +92,8 @@ export type DevelopmentMeetingSummary = {
 export type DevelopmentPromotionProofSummary = { id: string; skill?: string; decision: string; revision?: number; digest?: string; receiptId?: string; updatedAt?: string };
 export type DevelopmentBlockerSummary = { id: string; kind: string; status: string; summary: string; owner?: string; updatedAt?: string };
 export type DevelopmentRebindTaskSummary = { id: string; kind: string; status: string; summary: string };
+export type DevelopmentQaQuestionSummary = { id: string; targetKind?: string; targetId?: string; status: string; question: string; blocking?: boolean; answer?: string; answerReceiptId?: string; targetForkDigest?: string };
+export type DevelopmentQaVerificationSummary = { id?: string; status: string; professorId?: string; professorName?: string; taskId?: string; prId?: string; publisherForkId?: string; publisherForkDigest?: string; reviewerForkId?: string; reviewerForkDigest?: string; qaSnapshotDigest?: string; headCommit?: string; diffDigest?: string; testReceiptId?: string; reviewReceiptId?: string; verificationReceiptId?: string; criteriaCoverage?: number | string; report?: string; questions?: DevelopmentQaQuestionSummary[]; blockers?: DevelopmentBlockerSummary[]; updatedAt?: string };
 
 export type DevelopmentAuditEvent = {
   id: string;
@@ -124,6 +126,7 @@ export type DevelopmentPageData = {
   skills?: DevelopmentSkillSummary[];
   subscriptions?: DevelopmentSubscriptionSummary[];
   toolBindings?: DevelopmentToolBindingSummary[];
+  qaVerification?: DevelopmentQaVerificationSummary;
 };
 
 export type DevelopmentPageProps = {
@@ -143,9 +146,11 @@ export type DevelopmentPageProps = {
   onProfessorSkillUpdate?: (professor: DevelopmentProfessorSummary, skill: DevelopmentSkillSummary, patch: Record<string, unknown>) => void | Promise<void>;
   onProfessorAudit?: (professor: DevelopmentProfessorSummary) => void;
   onProfessorRuns?: (professor: DevelopmentProfessorSummary) => void;
+  onQaQuestion?: (question: DevelopmentQaQuestionSummary, body: Record<string, unknown>) => void | Promise<void>;
+  onQaRerun?: (qa: DevelopmentQaVerificationSummary) => void | Promise<void>;
 };
 
-type Section = "overview" | "work-items" | "repositories" | "environments" | "professors" | "groups" | "prompts" | "skills" | "subscriptions" | "actions" | "meetings" | "proofs" | "blockers" | "audit";
+type Section = "overview" | "work-items" | "repositories" | "environments" | "professors" | "groups" | "prompts" | "skills" | "subscriptions" | "actions" | "meetings" | "proofs" | "blockers" | "audit" | "qa-verification";
 
 const workItemTypeLabel: Record<DevelopmentWorkItemSummary["type"], string> = {
   epic: "Epic",
@@ -186,6 +191,12 @@ const statusLabels: Record<string, string> = {
   suspend: "已暂停",
   todo: "待处理",
   unavailable: "不可用",
+  preparing: "准备验收",
+  needs_clarification: "需要澄清",
+  testing: "测试中",
+  changes_requested: "需要修改",
+  accepted: "已验收",
+  ready_for_review: "待审核",
   unknown: "未确认",
 };
 
@@ -282,6 +293,8 @@ export function DevelopmentPage({
   onProfessorPromptSave,
   onProfessorToolUpdate,
   onProfessorSkillUpdate,
+  onQaQuestion,
+  onQaRerun,
 }: DevelopmentPageProps) {
   useLocale();
   const [section, setSection] = useState<Section>("overview");
@@ -301,6 +314,7 @@ export function DevelopmentPage({
   const skills = data.skills ?? [];
   const subscriptions = data.subscriptions ?? [];
   const toolBindings = data.toolBindings ?? [];
+  const qaVerification = data.qaVerification;
   const sectionCounts = useMemo(() => ({
     "work-items": workItems.length,
     repositories: repositories.length,
@@ -315,6 +329,7 @@ export function DevelopmentPage({
     proofs: promotionProofs.length,
     blockers: blockers.length + rebindTasks.length,
     audit: audit.length,
+    "qa-verification": qaVerification ? 1 : 0,
   }), [actions.length, audit.length, blockers.length, environments.length, groups.length, meetings.length, professors.length, promotionProofs.length, prompts.length, rebindTasks.length, repositories.length, skills.length, subscriptions.length, workItems.length]);
   const sectionLabel: Record<Section, string> = {
     overview: "概览",
@@ -331,8 +346,9 @@ export function DevelopmentPage({
     proofs: "晋升证明",
     blockers: "阻塞与待处理",
     audit: "审计记录",
+    "qa-verification": "QA/Verification",
   };
-  const tabs: Section[] = ["overview", "work-items", "repositories", "environments", "professors", "groups", "prompts", "skills", "subscriptions", "actions", "meetings", "proofs", "blockers", "audit"];
+  const tabs: Section[] = ["overview", "work-items", "repositories", "environments", "professors", "groups", "prompts", "skills", "subscriptions", "actions", "meetings", "proofs", "blockers", "audit", "qa-verification"];
   const selectSection = (next: Section) => {
     setSection(next);
     setMobileDetailOpen(next !== "overview");
@@ -408,6 +424,28 @@ export function DevelopmentPage({
   };
   const renderSkills = () => skills.length ? <div className="development-skill-grid">{skills.map(skill => <article className="development-skill-card" key={skill.id}><strong>{skill.name}</strong><span>{skill.scope} · {skill.status}</span><CardMeta id={skill.id} />{skill.version && <small>{skill.version}</small>}</article>)}</div> : <EmptyBlock>{local("当前项目还没有 Skill")}</EmptyBlock>;
   const renderSubscriptions = () => subscriptions.length ? <div className="development-subscription-list">{subscriptions.map(subscription => <article className="development-subscription-row" key={subscription.id}><strong>{subscription.professorId || subscription.groupId || subscription.id}</strong><StatusBadge status={subscription.status}/><small>{subscription.event || subscription.labels?.join(" · ") || local("项目订阅")}</small><CardMeta id={subscription.id}/></article>)}</div> : <EmptyBlock>{local("当前项目还没有 Professor 订阅")}</EmptyBlock>;
+  const renderQaVerification = () => {
+    if (!qaVerification) return <EmptyBlock>{local("当前项目还没有 QA/Verification 验收")}</EmptyBlock>;
+    const questions = qaVerification.questions ?? [];
+    const qaBlockers = qaVerification.blockers ?? [];
+    return <div className="development-qa-verification" data-qa-status={qaVerification.status}>
+      <div className="development-qa-summary"><div><strong>{qaVerification.professorName || qaVerification.professorId || local("QA/Verification Professor")}</strong><small>{qaVerification.prId ? `PR ${qaVerification.prId}` : qaVerification.taskId ? `Task ${qaVerification.taskId}` : local("等待任务")}</small></div><StatusBadge status={qaVerification.status}/>{qaVerification.criteriaCoverage !== undefined && <span className="development-qa-coverage">验收标准覆盖率 {qaVerification.criteriaCoverage}%</span>}</div>
+      <dl className="development-qa-facts">
+        {qaVerification.publisherForkDigest && <><dt>任务发布 fork</dt><dd>{qaVerification.publisherForkId || "publisher"} · {qaVerification.publisherForkDigest}</dd></>}
+        {qaVerification.reviewerForkDigest && <><dt>审核 fork</dt><dd>{qaVerification.reviewerForkId || "reviewer"} · {qaVerification.reviewerForkDigest}</dd></>}
+        {qaVerification.qaSnapshotDigest && <><dt>QA run snapshot</dt><dd>{qaVerification.qaSnapshotDigest}</dd></>}
+        {qaVerification.headCommit && <><dt>PR head commit</dt><dd>{qaVerification.headCommit}</dd></>}
+        {qaVerification.diffDigest && <><dt>diff digest</dt><dd>{qaVerification.diffDigest}</dd></>}
+        {qaVerification.testReceiptId && <><dt>测试回执</dt><dd>{qaVerification.testReceiptId}</dd></>}
+        {qaVerification.reviewReceiptId && <><dt>审核回执</dt><dd>{qaVerification.reviewReceiptId}</dd></>}
+        {qaVerification.verificationReceiptId && <><dt>验收回执</dt><dd>{qaVerification.verificationReceiptId}</dd></>}
+      </dl>
+      {qaVerification.report && <article className="development-qa-report"><strong>验收报告</strong><p>{qaVerification.report}</p></article>}
+      {!!questions.length && <div className="development-qa-questions"><strong>待回答问题</strong>{questions.map(question => <article className="development-qa-question" key={question.id}><div><StatusBadge status={question.status}/>{question.blocking && <span className="development-qa-blocking">阻塞</span>}<strong>{question.question}</strong></div><small>{question.targetKind || "target"}{question.targetId ? ` · ${question.targetId}` : ""}{question.targetForkDigest ? ` · fork ${question.targetForkDigest}` : ""}</small>{question.answer && <p>{question.answer}{question.answerReceiptId ? ` · receipt ${question.answerReceiptId}` : ""}</p>}{question.status === "open" && onQaQuestion && !readOnly && <button type="button" className="secondary-button" onClick={() => void onQaQuestion(question, { status: "answered" })}>记录回答</button>}</article>)}</div>}
+      {!!qaBlockers.length && <div className="development-qa-blockers"><strong>QA 阻塞</strong>{qaBlockers.map(blocker => <article key={blocker.id}><StatusBadge status={blocker.status}/><span>{blocker.summary}</span><CardMeta id={blocker.id}/></article>)}</div>}
+      {onQaRerun && !readOnly && <button type="button" className="primary-button" onClick={() => void onQaRerun(qaVerification)}>重新运行验收</button>}
+    </div>;
+  };
 
   const hasOffline = data.stage === "offline" || data.stage === "unavailable";
   const hasStale = data.stage === "stale";
@@ -439,6 +477,7 @@ export function DevelopmentPage({
         <section className="development-panel"><SectionHeader title={local("专家会议") } count={meetings.length} onView={() => selectSection("meetings")}/>{renderMeetings(4)}</section>
         <section className="development-panel"><SectionHeader title={local("晋升证明") } count={promotionProofs.length} onView={() => selectSection("proofs")}/>{renderProofs()}</section>
         <section className="development-panel"><SectionHeader title={local("阻塞与待处理") } count={blockers.length + rebindTasks.length} onView={() => selectSection("blockers")}/>{renderBlockers()}</section>
+        <section className="development-panel"><SectionHeader title={local("QA/Verification") } count={qaVerification ? 1 : 0} onView={() => selectSection("qa-verification")}/>{renderQaVerification()}</section>
       </div>
       <section className="development-panel"><SectionHeader title={local("最近审计") } count={audit.length} onView={() => selectSection("audit")}/>{renderAudit(5)}</section>
     </div>}
@@ -456,7 +495,9 @@ export function DevelopmentPage({
     {section === "proofs" && <section className="development-panel development-single-panel"><SectionHeader title={local("晋升证明") } count={promotionProofs.length}/>{renderProofs()}</section>}
     {section === "blockers" && <section className="development-panel development-single-panel"><SectionHeader title={local("阻塞与待处理") } count={blockers.length + rebindTasks.length}/>{renderBlockers()}</section>}
     {section === "audit" && <section className="development-panel development-single-panel"><SectionHeader title={local("审计记录") } count={audit.length}/>{renderAudit()}</section>}
+    {section === "qa-verification" && <section className="development-panel development-single-panel"><SectionHeader title={local("QA/Verification") } count={qaVerification ? 1 : 0}/>{renderQaVerification()}</section>}
     {!workItems.length && !repositories.length && !environments.length && !professors.length && !groups.length && !prompts.length && !skills.length && !subscriptions.length && !actions.length && !meetings.length && !promotionProofs.length && !blockers.length && !rebindTasks.length && !audit.length && <div className="development-first-run" role="status"><strong>{local("项目开发视图已准备就绪")}</strong><span>{empty} · {local("连接项目数据后，这里会显示工作项、仓库、环境和 Agent 活动")}</span></div>}
   </section>;
 }
+
 

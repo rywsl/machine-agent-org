@@ -106,3 +106,18 @@ test("Professor configuration UI exposes prompt, skill and tool binding actions"
   for (const text of ["保存 prompt revision", "Tool bindings", "Skill bindings", "隐藏", "恢复显示", "onProfessorToolUpdate", "onProfessorSkillUpdate"]) expect(source).toContain(text);
   for (const text of ["updateProfessorPrompt", "updateProfessorSkillBinding", "updateProfessorToolBinding", "/tools/"]) expect(api).toContain(text);
 });
+
+
+test("development page exposes QA verification evidence, forks, questions and receipts", () => {
+  const html = renderToStaticMarkup(<DevelopmentPage data={{
+    projectName: "QA project",
+    qaVerification: {
+      status: "needs_clarification", professorName: "QA/Verification Professor", prId: "PR-7", taskId: "task-7",
+      publisherForkId: "fork-publisher", publisherForkDigest: "sha256:publisher", reviewerForkId: "fork-reviewer", reviewerForkDigest: "sha256:reviewer",
+      qaSnapshotDigest: "sha256:qa", headCommit: "abc123", diffDigest: "sha256:diff", testReceiptId: "test-receipt", reviewReceiptId: "review-receipt", verificationReceiptId: "verification-receipt", criteriaCoverage: 75,
+      questions: [{ id: "question-1", status: "open", question: "请确认兼容性范围", targetKind: "task_publisher", blocking: true, targetForkDigest: "sha256:publisher" }],
+      blockers: [{ id: "blocker-1", kind: "needs_clarification", status: "blocked", summary: "等待任务发布者回答" }],
+    },
+  }} readOnly />);
+  for (const text of ["QA/Verification Professor", "需要澄清", "fork-publisher", "fork-reviewer", "sha256:qa", "abc123", "test-receipt", "review-receipt", "verification-receipt", "75%", "请确认兼容性范围", "等待任务发布者回答"]) expect(html).toContain(text);
+});

@@ -74,7 +74,8 @@ function related(row: Record<string, unknown>, projects: Set<string>, table?: st
     || (table === "professor_skill_bindings" && String(payload.professorId ?? "").startsWith("professor."))
     || (table === "professor_skill_versions" && String(payload.skillId ?? "").startsWith("mao.skill."))
     || (table === "professor_tool_bindings" && String(payload.professorId ?? "").startsWith("professor."))
-    || (table === "professor_subscriptions" && id.startsWith("subscription:qa:"));
+    || (table === "professor_subscriptions" && id.startsWith("subscription:qa:"))
+    || (table === "professor_audit_events" && (id.startsWith("audit:prompt:") || payload.action === "professor.prompt.seed"));
   return !platformCatalog;
 }
 

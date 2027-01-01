@@ -42,6 +42,11 @@ export async function handleResearchProfessorHttp(request: Request, options: Res
   const uuid = options.uuid ?? randomUuid;
   const repository = options.repository;
   try {
+    if (request.method === "GET" && path === "/research/tasks") {
+      const projectId = url.searchParams.get("projectId");
+      const tasks = await repository.list("research_tasks", projectId ? "project_id=?" : "1=1", projectId ? [projectId] : []);
+      return json({ tasks });
+    }
     if (request.method === "POST" && path === "/research/tasks") {
       const input = await bodyOf(request);
       const actor = stringValue(input.requestedBy) || options.principal?.principalId || options.principal?.professorId || "foreman";

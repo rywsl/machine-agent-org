@@ -66,6 +66,28 @@ test("Git provider adapter classifies transport loss as uncertain for durable re
   await expect(adapter.createRemote(repository, { provider: "github", host: "github.com", owner: "acme", name: "lost-video", private: true }, "request-lost")).rejects.toBeInstanceOf(GitProviderTransportError);
 });
 
+test("Git provider adapter rejects a private create when the provider reports public", async () => {
+  const adapter = createGitProviderAdapter({
+    readCredential: async () => "token",
+    fetch: async (url, init) => {
+      if (String(url).endsWith("/user")) return Response.json({ login: "acme" });
+      if (init?.method === "POST") return Response.json({ id: 88, full_name: "acme/public-by-mistake", clone_url: "https://github.com/acme/public-by-mistake.git", private: false }, { status: 201 });
+      return Response.json({ full_name: "acme/video" });
+    },
+  });
+  await expect(adapter.createRemote(repository, { provider: "github", host: "github.com", owner: "acme", name: "public-by-mistake", private: true }, "request-private-mismatch"))
+    .rejects.toThrow("GIT_PROVIDER_PRIVACY_MISMATCH");
+});
+
+test("Git provider adapter rejects reconciliation without an authoritative privacy state", async () => {
+  const adapter = createGitProviderAdapter({
+    readCredential: async () => "token",
+    fetch: async () => Response.json({ id: 89, full_name: "acme/unknown-privacy", clone_url: "https://github.com/acme/unknown-privacy.git" }),
+  });
+  await expect(adapter.reconcileCreateRemote(repository, { provider: "github", host: "github.com", owner: "acme", name: "unknown-privacy", private: true }, "request-privacy-unknown"))
+    .rejects.toThrow("GIT_PROVIDER_PRIVACY_UNCONFIRMED");
+});
+
 test("GitLab reconciliation encodes the namespace path and preserves private visibility", async () => {
   const gitlab: ProjectRepository = { ...repository, provider: "gitlab", host: "gitlab.example", owner: "group", name: "video" };
   let requested = "";

@@ -35,6 +35,20 @@ const providerToken = (headers: Headers): string | undefined => headers.get("x-g
   ?? headers.get("trace-id")
   ?? undefined;
 
+function providerPrivateState(body: Record<string, unknown>): boolean | undefined {
+  if (typeof body.private === "boolean") return body.private;
+  if (body.visibility === "private") return true;
+  if (body.visibility === "public" || body.visibility === "internal") return false;
+  return undefined;
+}
+
+function requireRequestedPrivacy(body: Record<string, unknown>, requestedPrivate: boolean): boolean {
+  const actual = providerPrivateState(body);
+  if (actual === undefined) throw new Error("GIT_PROVIDER_PRIVACY_UNCONFIRMED");
+  if (actual !== requestedPrivate) throw new Error("GIT_PROVIDER_PRIVACY_MISMATCH");
+  return actual;
+}
+
 async function providerRequest(fetcher: GitProviderFetch, url: string, token: string, init: RequestInit): Promise<{ response: Response; body: Record<string, unknown> }> {
   let response: Response;
   try {
@@ -139,10 +153,11 @@ export function createGitProviderAdapter(input: { fetch?: GitProviderFetch; read
       const remoteUrl = typeof body.clone_url === "string" ? body.clone_url : typeof body.http_url_to_repo === "string" ? body.http_url_to_repo : `https://${repository.host}/${request.owner}/${request.name}.git`;
       const fullName = typeof body.full_name === "string" ? body.full_name : typeof body.path_with_namespace === "string" ? body.path_with_namespace : `${request.owner}/${request.name}`;
       if (fullName.toLowerCase() !== `${request.owner}/${request.name}`.toLowerCase()) throw new Error("PROJECT_REPOSITORY_PROVIDER_SCOPE_MISMATCH");
+      const isPrivate = requireRequestedPrivacy(body, request.private !== false);
       return {
         remoteId: String(body.id ?? `${request.owner}/${request.name}`),
         remoteUrl,
-        private: body.private === true || body.visibility === "private" || request.private !== false,
+        private: isPrivate,
         providerReceiptId: providerToken(response.headers) ?? `provider:${requestId}`,
         ...(typeof body.default_branch === "string" ? { defaultBranch: body.default_branch } : {}),
       };
@@ -161,10 +176,11 @@ export function createGitProviderAdapter(input: { fetch?: GitProviderFetch; read
       const fullName = typeof body.full_name === "string" ? body.full_name : typeof body.path_with_namespace === "string" ? body.path_with_namespace : `${request.owner}/${request.name}`;
       if (fullName.toLowerCase() !== `${request.owner}/${request.name}`.toLowerCase()) throw new Error("PROJECT_REPOSITORY_PROVIDER_SCOPE_MISMATCH");
       const remoteUrl = typeof body.clone_url === "string" ? body.clone_url : typeof body.http_url_to_repo === "string" ? body.http_url_to_repo : `https://${repository.host}/${request.owner}/${request.name}.git`;
+      const isPrivate = requireRequestedPrivacy(body, request.private !== false);
       return {
         remoteId: String(body.id ?? `${request.owner}/${request.name}`),
         remoteUrl,
-        private: body.private === true || body.visibility === "private" || request.private !== false,
+        private: isPrivate,
         providerReceiptId: providerToken(response.headers) ?? `provider:${requestId}:reconcile`,
         ...(typeof body.default_branch === "string" ? { defaultBranch: body.default_branch } : {}),
       };

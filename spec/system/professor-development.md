@@ -49,7 +49,7 @@ Professor 负责持续研究、开发、验证、文档和技能维护。Operato
 
 Professor 身份包含稳定 ID、kind、scope、状态和治理 grant。默认 grant 提供平台数据、项目代码、文档、skills、开发环境和直接 Professor 通信能力。生产配置和生产数据始终只读，生产写入只能经 Foreman 治理并由 Operator 执行。Professor principal 不得被粗暴映射为 admin。
 
-项目可以绑定多个仓库。仓库有 provider、remote、purpose、private、验证状态和写权限，主仓库最多一个。GitHub 和 GitLab 默认 OAuth2 PKCE，保留 token 登录兼容。OAuth state、cookie、expiry、provider 和 remote 必须验证，secret 只保存 Vault 引用。新外部仓库或创建仓库需要 Foreman grant，默认 private。
+项目可以绑定多个仓库。仓库有 provider、remote、purpose、private、验证状态和写权限，主仓库最多一个。GitHub 和 GitLab 默认 OAuth2 PKCE，保留 token 登录兼容。OAuth state、cookie、expiry、provider 和 remote 必须验证，secret 只保存 Vault 引用。新外部仓库或创建仓库需要 Foreman grant，默认 private。创建和对账必须以 provider 返回的隐私状态为权威，缺少该状态或与请求不一致时失败关闭。
 
 `create-remote` 使用调用方提供的稳定 `requestId` 作为幂等键并写入 `mao_action_receipts`。Provider transport 丢失响应时，回执进入 `unknown`，响应带 `needsReconcile=true`。`POST /api/v1/development/repositories/:repositoryId/create-remote/reconcile`（异步入口路径等价）只按 owner/name 执行 provider GET，成功后回写同一回执。对账不得再次 POST 创建仓库，不能把 `unknown` 直接重放成新的创建请求。真实 GitHub/GitLab OAuth、第三方幂等保证和在线 provider 对账仍属于外部验收。
 

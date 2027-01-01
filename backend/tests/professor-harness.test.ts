@@ -71,6 +71,7 @@ test("Professor Harness adapter selects Harness-specific highest effort for comp
     profile: { runtime: "codex", model: "gpt-6.2-astra", baseUrl: "https://api.openai.com", interfaceType: "official-cli", cwd: process.cwd(), env: {} },
     spawn: (command) => { consultationArgv = command; return processFor([JSON.stringify({ type: "assistant", text: "done" }), JSON.stringify({ type: "result", result: "" })]); },
   });
-  await consultation({ ...context, snapshot: { ...context.snapshot, executionIntent: "ordinary_delegation", subagentsEnabled: false, effort: "high" } });
+  const consultationResult = await consultation({ ...context, snapshot: { ...context.snapshot, executionIntent: "ordinary_delegation", subagentsEnabled: false, effort: "high" } });
   expect(consultationArgv).toContain('model_reasoning_effort="max"');
+  expect(consultationResult.usage).toMatchObject({ effectiveEffort: "max", snapshotEffort: "high", subagentsEnabled: false });
 });

@@ -150,7 +150,21 @@ export function professorHarnessExecutor(options: ProfessorHarnessExecutorOption
         if (harnessEventTerminal(event)) terminal = true;
       }
       if (!terminal) throw new Error("professor-harness-did-not-finish");
-      return { output: parseOutput(output.join("")), artifacts: [...artifacts] };
+      return {
+        output: parseOutput(output.join("")),
+        artifacts: [...artifacts],
+        // The immutable run snapshot is created before the selected Harness
+        // advertises its model-specific options. Persist the host-selected
+        // value in run usage so the actual execution remains auditable even
+        // when the static snapshot used its configured fallback effort.
+        usage: {
+          effectiveEffort: policyEffort,
+          snapshotEffort: context.snapshot.effort,
+          effortSelection: context.snapshot.effortSelection ?? "configured",
+          subagentsEnabled: context.snapshot.subagentsEnabled === true,
+          executionPolicyRevision: context.snapshot.executionPolicyRevision,
+        },
+      };
     } finally {
       context.signal.removeEventListener("abort", abort);
       await turn.close().catch(() => undefined);

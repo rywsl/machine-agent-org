@@ -280,7 +280,7 @@
 | `backend/tests/professor-defaults.test.ts` | 同步/异步平台默认 Professor catalog seed、八个稳定实例、默认 skills/tools/prompt/grant、prompt version/digest/audit receipt、幂等性和用户修改保留 |
 | `backend/tests/professor-auth.test.ts` | Professor principal、grant scope、能力解析和非 Professor 拒绝 |
 | `backend/tests/professor-auth-routes.test.ts` | 同步与异步 HTTP 路由的 Professor 读取范围和生产单元写入拒绝 |
-| `backend/tests/professor-development-http.test.ts` | Professor 研发 HTTP API 的同步异步权限、项目范围、生产只读边界，以及归档 rebind task 的 Vault reference、revision fencing 和 scope |
+| `backend/tests/professor-development-http.test.ts` | Professor 研发 HTTP API 的同步异步权限、项目范围、生产只读边界、仅提供 work-item 类型时的复杂任务分类、host-owned execution policy，以及归档 rebind task 的 Vault reference、revision fencing 和 scope |
 | `backend/tests/professor-config-http.test.ts` | Professor 创建的 kind 规范化、暂停操作、tool binding revision/audit、prompt version/revision、host-owned digest 和生产 tool 写入拒绝 |
 | `backend/tests/professor-skills.test.ts` | skill 版本 digest、个人 hide/restore、共享 skill 删除边界与指定 pstack 导入 |
 | `backend/tests/professor-catalog.test.ts` | 平台内置 Professor skill catalog、builtin provenance、角色 skill bindings、skill pack digest、tool binding revision 和 production read-only tool 边界 |
@@ -304,7 +304,7 @@
 | `backend/tests/professor-runtime.test.ts` | Professor 常驻 turn、effort、subagent、prompt layer IDs/revisions/versions、工具 lineage、暂停恢复和 durable run 合同 |
 | `backend/tests/professor-execution-policy.test.ts` | 复杂工作与普通委派的 Professor effort/subagents 默认策略、任务分类、Harness 最高 effort 选择和 Professor binding 限制 |
 | `backend/tests/professor-claim-worker.test.ts` | subscription claim 到 Professor runtime 的绑定、claim-to-run receipt、完成/blocked/unknown 终态和恢复边界 |
-| `backend/tests/professor-harness.test.ts` | Host 注入的 Professor Harness executor 会话命名空间、结构化完成/阻塞/未知回执与控制面无模型调用 |
+| `backend/tests/professor-harness.test.ts` | Host 注入的 Professor Harness executor 会话命名空间、结构化完成/阻塞/未知回执、实际 effective effort、快照 fallback effort、subagents 状态、运行 usage 审计与控制面无模型调用 |
 | `backend/tests/operator-promotion-gate.test.ts` | MCU 感知结构修订与脚本绑定、输出后置条件、作者上下文覆盖证明和 script-primary 晋升门槛 |
 | `backend/tests/operator-promotion-integration.test.ts` | durable perception structure/binding registry、伪造结构忽略、缺失绑定拒绝、结构漂移拒绝和 promotion proof receipt links |
 | `backend/tests/operator-perception-registry.test.ts` | host-owned canonical capture/binding HTTP、host facts、scope fencing、machine revision/generation drift、operation idempotency、binding projection 和 receipt redaction |

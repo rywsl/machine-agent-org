@@ -110,6 +110,29 @@ test("Professor run snapshots rebuild effort, permission and tool lineage from h
   expect(seen.executionPolicyRevision).toBe("professor-execution-policy/1");
 });
 
+test("Professor HTTP classifies a board work-item type as complex without requiring an id", async () => {
+  const store = repo();
+  await store.save("professor_agents", {
+    id: "p-board", status: "active", revision: 1,
+    payload: { id: "p-board", effort: "high", subagentsEnabled: true },
+  });
+  let seen: any;
+  const runtime = {
+    start: async (input: any) => { seen = input; return { id: "r-board", professorId: input.professorId, status: "queued" }; },
+    list: async () => [], get: async () => ({ id: "r-board", professorId: "p-board", status: "queued" }),
+    pause: async () => ({ id: "r-board", professorId: "p-board", status: "paused" }),
+    resume: async () => ({ id: "r-board", professorId: "p-board", status: "queued" }),
+    cancel: async () => ({ id: "r-board", professorId: "p-board", status: "cancelled" }),
+  } as unknown as ProfessorRuntime;
+  const created = await handleProfessorDevelopmentHttp(new Request("http://localhost/api/v1/professors/p-board/runs", {
+    method: "POST", body: JSON.stringify({ workItemType: "epic", task: "transform the epic" }),
+  }), "/api/v1/professors/p-board/runs", { role: "foreman" }, store, respond, "/api/v1", runtime);
+  expect(created?.status).toBe(201);
+  expect(seen.executionSource).toBe("work-item");
+  expect(seen.executionIntent).toBe("complex_work");
+  expect(seen.subagentsEnabled).toBe(true);
+});
+
 test("Professor request bodies cannot override host-owned identity, scope or capabilities", async () => {
   const store = repo();
   const created = await handleProfessorDevelopmentHttp(new Request("http://localhost/api/v1/projects/proj/work-items", {

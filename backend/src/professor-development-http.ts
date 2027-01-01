@@ -1484,14 +1484,16 @@ export async function handleProfessorDevelopmentHttp(
     const professorRecord = await repository.get("professor_agents", professorId);
     const professorPayload = professorRecord?.payload ?? {};
     const configuredEffort = typeof professorPayload.effort === "string" && professorPayload.effort.trim() ? professorPayload.effort.trim() : "high";
-    const executionSource = typeof body.workItemId === "string" || typeof body.taskId === "string"
+    const workItemType = typeof body.workItemType === "string" ? body.workItemType.trim().toLowerCase().replaceAll("-", "_") : "";
+    const boardWorkItemType = ["epic", "feature", "user_story", "task", "sub_task"].includes(workItemType);
+    const executionSource = typeof body.workItemId === "string" || typeof body.taskId === "string" || boardWorkItemType
       ? "work-item" as const
       : principal.role === "professor" ? "professor" as const : "foreman" as const;
     const policy = resolveProfessorExecutionPolicy({
       source: executionSource,
       task: body.task,
       workItemId: body.workItemId ?? body.taskId,
-      workItemType: body.workItemType,
+      workItemType,
       configuredEffort,
       professorSubagentsEnabled: professorPayload.subagentsEnabled,
     });
@@ -1554,7 +1556,7 @@ export async function handleProfessorDevelopmentHttp(
       effort: policy.effort,
       executionIntent: policy.intent,
       executionSource,
-      workItemType: typeof body.workItemType === "string" ? body.workItemType : undefined,
+      workItemType: workItemType || undefined,
       subagentsEnabled: policy.subagentsEnabled,
       allowAutonomousEscalation: policy.allowAutonomousEscalation,
       effortSelection: policy.effortSelection,

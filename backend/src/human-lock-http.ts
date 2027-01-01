@@ -29,6 +29,82 @@ const rows = (repo: ProfessorDevelopmentRepository, table: string, where = "1=1"
 const one = (repo: ProfessorDevelopmentRepository, table: string, id: string) => repo.get(table, id);
 const json = (respond: Respond, body: unknown, status = 200) => respond(body, status);
 const fail = (respond: Respond, code: string, status = 400) => respond({ code }, status);
+const subjectTypes = new Set<HumanLockSubjectContext["subjectType"]>(["epic", "feature", "user_story", "task", "sub_task", "other"]);
+const subjectType = (value: unknown): HumanLockSubjectContext["subjectType"] => {
+  const normalized = String(value ?? "other").trim().toLowerCase().replaceAll("-", "_").replaceAll(" ", "_");
+  return subjectTypes.has(normalized as HumanLockSubjectContext["subjectType"])
+    ? normalized as HumanLockSubjectContext["subjectType"] : "other";
+};
+const payloadText = (payload: Record<string, unknown>, ...keys: string[]): string | undefined => {
+  for (const key of keys) if (typeof payload[key] === "string" && String(payload[key]).trim()) return String(payload[key]).trim();
+  return undefined;
+};
+const payloadLabel = (payload: Record<string, unknown>): string | undefined => {
+  const value = payload.labels ?? payload.label;
+  if (Array.isArray(value)) {
+    const labels = value.filter((item): item is string => typeof item === "string" && item.trim()).map(item => item.trim());
+    return labels.length ? labels.join(",") : undefined;
+  }
+  return typeof value === "string" && value.trim() ? value.trim() : undefined;
+};
+
+/** Build a subject context from host-owned work-item rows. Query/body ancestor
+ * contexts are deliberately ignored so a caller cannot smuggle in or remove
+ * a parent Human Lock. */
+const subjectContext = async (
+  repository: ProfessorDevelopmentRepository,
+  hints: Partial<HumanLockSubjectContext> | undefined,
+): Promise<HumanLockSubjectContext | undefined> => {
+  const requestedId = typeof hints?.subjectId === "string" && hints.subjectId.trim() ? hints.subjectId.trim() : undefined;
+  const chain: PersistedEntity[] = [];
+  const seen = new Set<string>();
+  let row = requestedId ? await one(repository, "development_work_items", requestedId) : undefined;
+  while (row && !seen.has(row.id) && chain.length < 64) {
+    seen.add(row.id);
+    chain.push(row);
+    const payload = row.payload ?? {};
+    const parentId = payloadText(payload, "parentId", "parent_id") ?? payloadText(row as unknown as Record<string, unknown>, "parentId", "parent_id");
+    row = parentId ? await one(repository, "development_work_items", parentId) : undefined;
+  }
+  if (!chain.length) {
+    if (!hints?.projectId || !hints.subjectId) return undefined;
+    return {
+      projectId: hints.projectId,
+      subjectType: subjectType(hints.subjectType),
+      subjectId: hints.subjectId,
+      ...(hints.parentId ? { parentId: hints.parentId } : {}),
+      ...(hints.itemType ? { itemType: hints.itemType } : {}),
+      ...(hints.label ? { label: hints.label } : {}),
+      ...(hints.repositoryId ? { repositoryId: hints.repositoryId } : {}),
+      ...(hints.subscriptionId ? { subscriptionId: hints.subscriptionId } : {}),
+      ...(hints.platform ? { platform: hints.platform } : {}),
+    };
+  }
+  const contexts = chain.map(item => {
+    const payload = item.payload ?? {};
+    const id = payloadText(payload, "id") ?? item.id;
+    const type = subjectType(payloadText(payload, "type", "itemType", "item_type") ?? payloadText(item as unknown as Record<string, unknown>, "itemType", "item_type") ?? item.status);
+    const projectId = payloadText(payload, "projectId", "project_id") ?? payloadText(item as unknown as Record<string, unknown>, "projectId", "project_id") ?? "";
+    const parentId = payloadText(payload, "parentId", "parent_id") ?? payloadText(item as unknown as Record<string, unknown>, "parentId", "parent_id");
+    return {
+      projectId,
+      subjectType: type,
+      subjectId: id,
+      ...(parentId ? { parentId } : {}),
+      itemType: type,
+      ...(payloadLabel(payload) ? { label: payloadLabel(payload) } : {}),
+      ...(payloadText(payload, "repositoryId", "repository_id") ? { repositoryId: payloadText(payload, "repositoryId", "repository_id") } : {}),
+      ...(payloadText(payload, "subscriptionId", "subscription_id") ? { subscriptionId: payloadText(payload, "subscriptionId", "subscription_id") } : {}),
+      ...(payloadText(payload, "platform") ? { platform: payloadText(payload, "platform") } : {}),
+    } satisfies HumanLockSubjectContext;
+  });
+  const current = contexts[0]!;
+  const ancestors = contexts.slice(1);
+  return {
+    ...current,
+    ...(ancestors.length ? { ancestorIds: ancestors.map(item => item.subjectId), ancestorContexts: ancestors } : {}),
+  };
+};
 const priorRequest = async (repo: ProfessorDevelopmentRepository, requestId: unknown) => {
   if (typeof requestId !== "string" || !requestId.trim()) return undefined;
   const [locks, receipts] = await Promise.all([rows(repo, "human_locks"), rows(repo, "human_lock_receipts")]);
@@ -79,9 +155,30 @@ export async function handleHumanLockHttp(request: Request, pathname: string, pr
     if (item && method === "GET") {
       const q = new URL(request.url).searchParams;
       if (q.get("resolve") === "true") {
-        const context = JSON.parse(q.get("context") ?? "{}") as HumanLockSubjectContext;
         const all = (await rows(repository, "human_locks", "1=1")).map(value => value.payload as unknown as HumanLock);
-        return json(respond, { resolution: resolveHumanLock(all, context, now()) });
+        // The context query is only a hint for the subject identity. Any
+        // ancestorIds/ancestorContexts supplied by a caller are discarded and
+        // rebuilt from the durable development_work_items parent chain.
+        let hints: Partial<HumanLockSubjectContext> = {};
+        try {
+          const parsed = JSON.parse(q.get("context") ?? "{}") as Record<string, unknown>;
+          hints = {
+            projectId: typeof parsed.projectId === "string" ? parsed.projectId : current.projectId,
+            subjectId: typeof parsed.subjectId === "string" ? parsed.subjectId : current.subjectId ?? current.selector.subjectId,
+            subjectType: subjectType(parsed.subjectType ?? current.subjectType ?? current.selector.subjectType ?? current.selector.itemType),
+            parentId: typeof parsed.parentId === "string" ? parsed.parentId : current.selector.parentId,
+            itemType: typeof parsed.itemType === "string" ? parsed.itemType : undefined,
+            label: typeof parsed.label === "string" ? parsed.label : undefined,
+            repositoryId: typeof parsed.repositoryId === "string" ? parsed.repositoryId : undefined,
+            subscriptionId: typeof parsed.subscriptionId === "string" ? parsed.subscriptionId : undefined,
+            platform: typeof parsed.platform === "string" ? parsed.platform : undefined,
+          };
+        } catch {
+          hints = { projectId: current.projectId, subjectId: current.subjectId ?? current.selector.subjectId, subjectType: subjectType(current.subjectType ?? current.selector.subjectType ?? current.selector.itemType), itemType: current.selector.itemType };
+        }
+        const context = await subjectContext(repository, hints);
+        if (!context) return fail(respond, "HUMAN_LOCK_SUBJECT_CONTEXT_REQUIRED", 400);
+        return json(respond, { resolution: resolveHumanLock(all, context, now()), context });
       }
       return json(respond, { lock: current, receipts: (await rows(repository, "human_lock_receipts", "lock_id=?", [id])).map(value => value.payload) });
     }
@@ -103,8 +200,24 @@ export async function handleHumanLockHttp(request: Request, pathname: string, pr
       }
       const decision = String(input.decision ?? (action[2] === "resolve" ? "human_approved" : "")) as HumanLockDecision;
       const subjectId = String(input.subjectId ?? current.subjectId ?? current.selector.subjectId ?? "");
-      const receipt = createHumanLockDecisionReceipt({ lockId: id, principal: principalValue, subjectId, subjectRevision: Number(input.subjectRevision ?? 1), reviewCycleId: typeof input.reviewCycleId === "string" ? input.reviewCycleId : undefined, reviewerForkDigest: typeof input.reviewerForkDigest === "string" ? input.reviewerForkDigest : undefined, criteriaDigest: typeof input.criteriaDigest === "string" ? input.criteriaDigest : undefined, decision, reason: String(input.reason ?? ""), recommendationCommentIds: Array.isArray(input.recommendationCommentIds) ? input.recommendationCommentIds.filter((value): value is string => typeof value === "string") : [], previousRevision: input.previousRevision === undefined ? undefined : Number(input.previousRevision), nextRevision: input.nextRevision === undefined ? undefined : Number(input.nextRevision), createdAt: now() });
-      assertHumanLockAllowsDecision({ locked: true, lock: current, matchedLocks: [current], inherited: false, specificity: 100, snapshotDigest: current.digest }, decision, principalValue);
+      const context = await subjectContext(repository, {
+        projectId: typeof input.projectId === "string" ? input.projectId : current.projectId,
+        subjectId,
+        subjectType: subjectType(input.subjectType ?? current.subjectType ?? current.selector.subjectType ?? current.selector.itemType),
+        itemType: typeof input.itemType === "string" ? input.itemType : current.selector.itemType,
+        parentId: typeof input.parentId === "string" ? input.parentId : current.selector.parentId,
+        label: typeof input.label === "string" ? input.label : undefined,
+        repositoryId: typeof input.repositoryId === "string" ? input.repositoryId : undefined,
+        subscriptionId: typeof input.subscriptionId === "string" ? input.subscriptionId : undefined,
+        platform: typeof input.platform === "string" ? input.platform : undefined,
+      });
+      if (!context) return fail(respond, "HUMAN_LOCK_SUBJECT_CONTEXT_REQUIRED", 400);
+      const allLocks = (await rows(repository, "human_locks", "1=1")).map(value => value.payload as unknown as HumanLock);
+      const resolution = resolveHumanLock(allLocks, context, now());
+      if (!resolution.locked) return fail(respond, "HUMAN_LOCK_NOT_ACTIVE_FOR_SUBJECT", 409);
+      if (!resolution.matchedLocks.some(lock => lock.lockId === id)) return fail(respond, "HUMAN_LOCK_NOT_ACTIVE_FOR_SUBJECT", 409);
+      const receipt = createHumanLockDecisionReceipt({ lockId: resolution.lock!.lockId, principal: principalValue, subjectId: context.subjectId, subjectRevision: Number(input.subjectRevision ?? 1), reviewCycleId: typeof input.reviewCycleId === "string" ? input.reviewCycleId : undefined, reviewerForkDigest: typeof input.reviewerForkDigest === "string" ? input.reviewerForkDigest : undefined, criteriaDigest: typeof input.criteriaDigest === "string" ? input.criteriaDigest : undefined, decision, reason: String(input.reason ?? ""), recommendationCommentIds: Array.isArray(input.recommendationCommentIds) ? input.recommendationCommentIds.filter((value): value is string => typeof value === "string") : [], previousRevision: input.previousRevision === undefined ? undefined : Number(input.previousRevision), nextRevision: input.nextRevision === undefined ? undefined : Number(input.nextRevision), createdAt: now() });
+      assertHumanLockAllowsDecision(resolution, decision, principalValue);
       await save(repository, "saveHumanLockReceipt", entity(receipt.receiptId, { ...receipt, ...(typeof input.requestId === "string" ? { requestId: input.requestId } : {}) } as unknown as Record<string, unknown>, "completed", now()));
       if (receipt.reviewCycleId && (decision === "human_approved" || decision === "human_rejected")) {
         const cycleRow = await one(repository, "review_cycles", receipt.reviewCycleId);

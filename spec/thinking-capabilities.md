@@ -12,6 +12,6 @@
 | Z.AI | GLM-5.4、5.3、5.3 Flash 始终思考，可选 low、high、max。5.2 支持跳过、high、max。 | [Z.AI](https://docs.z.ai/api-reference/llm/chat-completion) |
 | 阿里云百炼 | Qwen 3.8 Omni Flash 提供关闭、low、medium、xhigh。Qwen4 Max、3.8 Max、3.8 Flash 已确认支持开关。百炼 MiniMax M4、M3.1 Flash 提供 low、medium、high、xhigh、max。 | [百炼](https://help.aliyun.com/zh/model-studio/deep-thinking) · [Omni](https://help.aliyun.com/zh/model-studio/qwen-omni) |
 
-Codex CLI 写入 model_reasoning_effort，Claude CLI 使用 --effort。ACP 使用已选型号的配置项或型号目录中的强度后缀。自定义端点及跨厂商 Harness 组合优先读取实际会话元数据。
+Codex CLI 写入 model_reasoning_effort，Claude CLI 使用 --effort。ACP 使用已选型号的配置项或型号目录中的强度后缀。自定义端点及跨厂商 Harness 组合优先读取实际会话元数据。Host 同时保存 `noSubagentOptions` capability metadata，表示普通委派在不启用 subagents 时可安全使用的 effort 集合。该集合按 Harness 和模型语义解析，不能通过全局排除某个名称推断。
 
 新增版本型号在对应厂商端点与 Harness 下沿用家族代表型号的档位。例如 Codex 的 gpt-6.3-xxx 以 gpt-6.2-sol 为基准，Luna 变体沿用 Luna 档位。具体型号目录和 ACP 实际声明优先，包括空选项。自定义端点按运行时声明配置。

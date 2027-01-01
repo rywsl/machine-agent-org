@@ -58,6 +58,11 @@ describe("Research Professor HTTP", () => {
   test("only the Research Professor principal may use Professor-scoped research routes", async () => {
     const response = await handleResearchProfessorHttp(req("POST", "/research/tasks", { question: "q", searchScope: ["s"] }), { repository: open(), principal: { role: "professor", professorId: "professor.backend_developer" } });
     expect(response?.status).toBe(403);
+  test("Research Professor routes fail closed when a Professor identity is missing", async () => {
+    const response = await handleResearchProfessorHttp(req("POST", "/research/tasks", { question: "q", searchScope: ["s"] }), { repository: open(), principal: { role: "professor" } });
+    expect(response?.status).toBe(403);
+    expect(await response?.json()).toMatchObject({ code: "RESEARCH_PROFESSOR_ID_REQUIRED" });
+  });
   });
   test("delegation receipt records completion without fabricating research", async () => {
     const repository = open();

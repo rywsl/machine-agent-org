@@ -92,7 +92,7 @@ Foreman 介入新外部 Git、生产发布、生产变更、人工阻塞、权�
 前端开发页面应展示看板层级、项目仓库、环境与 MAO Action、Professor 与组、skill registry、专家会议和审计记录。支持用户配置默认提示词、组提示词、个体提示词、订阅和屏蔽自己的 skill。生产配置和数据在界面中只读，离线和空状态必须明确显示。
 
 项目可以绑定多个 GitHub/GitLab 仓库并通过 OAuth2 或 token 完成验证。仓库创建权限、环境 promotion、Action receipt、专家会议决策和脚本晋升证明都应可导航到对应项目、revision、run 和审计事件。同步 `/api/v1` 与异步 `/api/async` 必须提供等价权限和错误语义。
-Research Professor 的研究 HTTP 入口必须覆盖完整的 host-owned 研究能力。除 `POST /research/tasks/:taskId/search` 外，还提供 `POST /research/tasks/:taskId/fetch`，由 `ForemanResearchGateway` 执行 `research.fetch`，将最终 URL、状态、内容类型、摘要和 source digest 保存为 task-owned verified source，并保存 fetch receipt。fetch 的 URL、方法、headers、body 和 maxBytes 受 gateway 的公开 HTTPS、SSRF、重定向、超时和请求方法策略约束，缺少 gateway 或 URL 时必须返回明确错误，不得伪造来源。浏览器链路提供 `POST /research/tasks/:taskId/browser/open|observe|step|close` 和 `GET /research/tasks/:taskId/browser`，每个操作保存 gateway result、request digest、result digest 和 task/session 归属。Research Professor 不直接持有浏览器进程，浏览器 session 只能由同一 task 创建和使用。同步与异步入口必须保持上述路由、权限、错误码、来源和回执语义一致。
+Research Professor 的研究 HTTP 入口必须覆盖完整的 host-owned 研究能力。除 `POST /research/tasks/:taskId/search` 外，还提供 `POST /research/tasks/:taskId/fetch`，由 `ForemanResearchGateway` 执行 `research.fetch`，将最终 URL、状态、内容类型、摘要和 source digest 保存为 task-owned `unverified` source，并保存 durable fetch receipt。报告证据校验完成后才可将 source 标记为 verified。fetch 的 URL、方法、headers、body 和 maxBytes 受 gateway 的公开 HTTPS、SSRF、重定向、超时和请求方法策略约束，缺少 gateway 或 URL 时必须返回明确错误，不得伪造来源。浏览器链路提供 `POST /research/tasks/:taskId/browser/open|observe|step|close` 和 `GET /research/tasks/:taskId/browser`，fetch 回执提供 `GET /research/tasks/:taskId/fetch-receipts`，每个操作保存 gateway result、request digest、result digest 和 task/session 归属。Research Professor 不直接持有浏览器进程，浏览器 session 只能由同一 task 创建和使用。同步与异步入口必须保持上述路由、权限、错误码、来源和回执语义一致。
 
 ## 7. 验收测试
 

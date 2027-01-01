@@ -5766,6 +5766,10 @@ export function App(): ReactElement {
     await decideHumanLock(lock.lockId || lock.id, { decision, reason });
     await refreshDevelopmentProjection();
   }, [refreshDevelopmentProjection]);
+  const handleHumanLockAction = useCallback(async (lock: { lockId?: string; id: string }, action: "rework_requested" | "qa_review_requested" | "expert_review_requested" | "expert_modify_requested", reason: string) => {
+    await decideHumanLock(lock.lockId || lock.id, { decision: action, reason });
+    await refreshDevelopmentProjection();
+  }, [refreshDevelopmentProjection]);
   const handleHumanLockUnlock = useCallback(async (lock: { lockId?: string; id: string }, reason: string) => {
     await unlockHumanLock(lock.lockId || lock.id, { reason });
     await refreshDevelopmentProjection();
@@ -6262,6 +6266,7 @@ export function App(): ReactElement {
                 onReviewSubmit={handleReviewSubmit}
                 onForemanTakeover={handleReviewTakeover}
                 onHumanLockDecision={handleHumanLockDecision}
+                onHumanLockAction={handleHumanLockAction}
                 onHumanLockUnlock={handleHumanLockUnlock}
               />
             </>

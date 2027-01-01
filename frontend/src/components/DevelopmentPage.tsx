@@ -227,6 +227,7 @@ export type DevelopmentPageProps = {
   onReviewSubmit?: (body: { reviewCycleId: string; decision: string; recommendationCommentIds?: string[] }) => void | Promise<void>;
   onForemanTakeover?: (blocker: DevelopmentHumanReviewSummary) => void | Promise<void>;
   onHumanLockDecision?: (lock: DevelopmentHumanLockSummary, decision: "human_approved" | "human_rejected", reason: string) => void | Promise<void>;
+  onHumanLockAction?: (lock: DevelopmentHumanLockSummary, action: "rework_requested" | "qa_review_requested" | "expert_review_requested" | "expert_modify_requested", reason: string) => void | Promise<void>;
   onHumanLockUnlock?: (lock: DevelopmentHumanLockSummary, reason: string) => void | Promise<void>;
 };
 
@@ -448,6 +449,7 @@ export function DevelopmentPage({
   onReviewSubmit,
   onForemanTakeover,
   onHumanLockDecision,
+  onHumanLockAction,
   onHumanLockUnlock,
 }: DevelopmentPageProps) {
   useLocale();
@@ -600,17 +602,32 @@ export function DevelopmentPage({
       </section>
       <section className="development-review-panel">
         <SectionHeader title={local("Human Lock 人工审批锁")} count={humanLocks.length}/>
-        {humanLocks.length ? <div className="development-review-history">{humanLocks.map(lock => <article key={lock.id} className="development-human-review" data-human-lock={lock.enabled === false ? "disabled" : "enabled"}>
+        {humanLocks.length ? <div className="development-review-history">{humanLocks.map(lock => {
+          const currentCycle = reviewCycles
+            .filter(cycle => (!lock.subjectId || cycle.subjectId === lock.subjectId) && (!lock.subjectType || cycle.subjectType === lock.subjectType))
+            .sort((left, right) => Number(right.attempt ?? 0) - Number(left.attempt ?? 0))[0];
+          const selectorText = lock.selector && Object.keys(lock.selector).length ? JSON.stringify(lock.selector) : "—";
+          const principalRole = String(data.principalRole ?? "").toLowerCase();
+          const humanPrincipal = data.principalKind === "human" && (!principalRole || ["user", "human", "admin"].includes(principalRole));
+          const ask = (action: "rework_requested" | "qa_review_requested" | "expert_review_requested" | "expert_modify_requested", label: string) => {
+            const reason = window.prompt(local(`输入${label}原因`));
+            if (reason?.trim()) void onHumanLockAction?.(lock, action, reason.trim());
+          };
+          return <article key={lock.id} className="development-human-review" data-human-lock={lock.enabled === false ? "disabled" : "enabled"}>
           <div><strong>{lock.subjectType && lock.subjectId ? `${lock.subjectType} · ${lock.subjectId}` : lock.selectorType || local("项目任务规则")}</strong><StatusBadge status={lock.enabled === false ? "disabled" : "human_locked"}/></div>
+          <small>{local("匹配规则")} · {lock.selectorType || local("未声明")} · {selectorText}</small>
           <small>{lock.reason || local("最终决定必须由人类 Principal 作出")}</small>
           <small>{local("锁定 Principal")} · {lock.createdByPrincipalId || local("未知 Principal")}{lock.createdByPrincipalKind ? ` · ${lock.createdByPrincipalKind}` : ""}{lock.expiresAt ? ` · ${local("到期")} ${lock.expiresAt}` : ""}</small>
+          {currentCycle && <small>{local("当前 review cycle")} · {currentCycle.id} · {local("attempt")} {currentCycle.attempt ?? 0} · <StatusBadge status={currentCycle.status}/></small>}
           <CardMeta id={lock.lockId || lock.id} revision={lock.revision} digest={lock.digest} receiptId={lock.auditReceiptId}/>
           <small>{local("Professor、Foreman、QA 和专家组只能提供 advisory review，不能替代人类最终批准")}</small>
-          {data.principalKind === "human" && lock.enabled !== false && !readOnly && <div className="development-comment-actions">
+          {humanPrincipal && lock.enabled !== false && !readOnly && <div className="development-comment-actions">
             {onHumanLockDecision && <><button type="button" onClick={() => { const reason = window.prompt(local("输入人类批准原因")); if (reason?.trim()) void onHumanLockDecision(lock, "human_approved", reason.trim()); }}>{local("人类批准")}</button><button type="button" onClick={() => { const reason = window.prompt(local("输入人类拒绝原因")); if (reason?.trim()) void onHumanLockDecision(lock, "human_rejected", reason.trim()); }}>{local("人类拒绝")}</button></>}
+            {onHumanLockAction && <><button type="button" onClick={() => ask("rework_requested", "要求原始 Agent 返工")}>{local("要求原始 Agent 返工")}</button><button type="button" onClick={() => ask("qa_review_requested", "要求 QA/Verification 评审")}>{local("要求 QA 评审")}</button><button type="button" onClick={() => ask("expert_review_requested", "要求专家组评审")}>{local("要求专家组评审")}</button><button type="button" onClick={() => ask("expert_modify_requested", "要求专家组直接修改")}>{local("要求专家组直接修改")}</button></>}
             {onHumanLockUnlock && <button type="button" onClick={() => { const reason = window.prompt(local("输入解除 Human Lock 的原因")); if (reason?.trim()) void onHumanLockUnlock(lock, reason.trim()); }}>{local("解除 Human Lock")}</button>}
           </div>}
-        </article>)}</div> : <EmptyBlock>{local("当前没有 Human Lock")}</EmptyBlock>}
+        </article>;
+        })}</div> : <EmptyBlock>{local("当前没有 Human Lock")}</EmptyBlock>}
       </section>
       <section className="development-review-panel">
         <SectionHeader title={local("人工接管")} count={humanReviewBlockers.length}/>

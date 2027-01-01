@@ -181,6 +181,23 @@ test("Human Lock final controls render only for a human Principal", () => {
   expect(agent).not.toContain("人类拒绝");
 });
 
+test("Human Lock human workflow exposes rework, QA and expert actions with the matching rule", () => {
+  const lock = { id: "lock-2", lockId: "lock-2", selectorType: "project_item_type", selector: { projectId: "project-1", itemType: "user_story" }, subjectType: "user_story", subjectId: "story-2", enabled: true, reason: "需要人工最终批准" };
+  const html = renderToStaticMarkup(<DevelopmentPage data={{ projectName: "Human workflow", principalKind: "human", principalRole: "user", humanLocks: [lock], reviewCycles: [{ id: "cycle-2", subjectType: "user_story", subjectId: "story-2", status: "human_approval_pending", attempt: 2 }] }} onHumanLockDecision={() => undefined} onHumanLockAction={() => undefined} onHumanLockUnlock={() => undefined} />);
+  for (const text of ["匹配规则", "project_item_type", "itemType", "当前 review cycle", "cycle-2", "要求原始 Agent 返工", "要求 QA 评审", "要求专家组评审", "要求专家组直接修改"]) expect(html).toContain(text);
+});
+
+test("Human Lock workflow actions remain hidden for agent or professor roles", () => {
+  const lock = { id: "lock-3", lockId: "lock-3", selectorType: "subject", subjectType: "task", subjectId: "task-3", enabled: true, reason: "manual gate" };
+  const professor = renderToStaticMarkup(<DevelopmentPage data={{ projectName: "Agent workflow", principalKind: "human", principalRole: "professor", humanLocks: [lock] }} onHumanLockAction={() => undefined} />);
+  const agent = renderToStaticMarkup(<DevelopmentPage data={{ projectName: "Agent workflow", principalKind: "agent", humanLocks: [lock] }} onHumanLockAction={() => undefined} />);
+  for (const html of [professor, agent]) {
+    expect(html).not.toContain("要求原始 Agent 返工");
+    expect(html).not.toContain("要求 QA 评审");
+    expect(html).not.toContain("要求专家组直接修改");
+  }
+});
+
 test("unified review composer can target reviewable subjects and shows lifecycle states", () => {
   const html = renderToStaticMarkup(<DevelopmentPage data={{
     projectName: "Subject project",

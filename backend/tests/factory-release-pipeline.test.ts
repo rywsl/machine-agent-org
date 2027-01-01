@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { approveProductionCandidate, assertCandidateEvidence, assertEmergencyAction, createProductionCandidate, FactoryReleasePipeline, transitionPublication, verifyProductionCandidate, type PublicationAttempt } from "../src/factory-release-pipeline";
+import { handleFactoryReleasePipelineHttp } from "../src/factory-release-pipeline-http";
 
 const digest = (char: string) => `sha256:${char.repeat(64)}`;
 const candidateInput = () => ({ id: "candidate-1", projectId: "project-1", sourceEnvironment: "test" as const, sourceEnvironmentRevision: "test-rev", repositoryRevision: { app: "commit-1" }, configurationDigest: digest("a"), permissionScopeDigest: digest("b"), productionUnitDigest: digest("c"), productionLineDigest: digest("d"), acceptanceCriteriaDigest: digest("e"), experimentReceiptIds: ["experiment-1"], testReceiptIds: ["test-1"], qaVerificationReceiptId: "qa-1", qaVerificationDigest: digest("f"), createdBy: "factory", createdAt: "2027-01-01T00:00:00.000Z" });
@@ -30,6 +31,13 @@ test("emergency actions are fenced and limited to predefined operations", () => 
   expect(() => assertEmergencyAction({ action: "stop_line", actorRole: "factory_systems", reason: "safety", targetGeneration: 2, leaseToken: "lease" })).not.toThrow();
   expect(() => assertEmergencyAction({ action: "stop_line", actorRole: "professor" as never, reason: "safety", targetGeneration: 2, leaseToken: "lease" })).toThrow();
   expect(() => assertEmergencyAction({ action: "arbitrary" as never, actorRole: "foreman", reason: "safety", targetGeneration: 2, leaseToken: "lease" })).toThrow();
+});
+
+test("release routes fail closed when the host publication adapter is not configured", async () => {
+  const request = new Request("http://localhost/api/v1/development/projects/project-1/release/candidates", { method: "GET" });
+  const result = await handleFactoryReleasePipelineHttp(request, "/api/v1/development/projects/project-1/release/candidates", { role: "foreman", principalId: "foreman-1" }, undefined, (body, status = 200) => new Response(JSON.stringify(body), { status }), "/api/v1");
+  expect(result?.status).toBe(503);
+  expect(await result?.json()).toMatchObject({ code: "RELEASE_PIPELINE_UNAVAILABLE" });
 });
 
 test("Foreman approval command can atomically continue into automatic publication", async () => {

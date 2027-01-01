@@ -146,6 +146,11 @@ export async function handleUnifiedReviewHttp(request: Request, pathname: string
         const decision = String(input.decision ?? "in_review") as ReviewDecision;
         const reviewerForkDigest = current.reviewerForkDigest;
         const criteriaDigest = current.criteriaDigest;
+        const requestId = typeof input.requestId === "string" && input.requestId.trim() ? input.requestId.trim() : undefined;
+        if (requestId) {
+          const priorReceipt = (await rows(repository, "review_receipts")).find(item => String((item.payload as Record<string, unknown>).requestId ?? "") === requestId);
+          if (priorReceipt) return json(respond, { review: priorReceipt.payload, receipt: priorReceipt.payload, idempotent: true });
+        }
         const duplicate = (await rows(repository, "review_records", "review_cycle_id=? AND subject_revision=? AND reviewer_fork_digest=? AND criteria_digest=?", [cycleId, current.subjectRevision, reviewerForkDigest, criteriaDigest]))[0];
         if (duplicate) return json(respond, { review: duplicate.payload, idempotent: true });
         const review = createReviewRecord({ reviewId: typeof input.reviewId === "string" ? input.reviewId : `review:${uuid()}`, cycle: current, reviewer: p, reviewerForkDigest, criteriaDigest, workItemRevision: input.workItemRevision === undefined ? undefined : Number(input.workItemRevision), previousReviewId: typeof input.previousReviewId === "string" ? input.previousReviewId : undefined, decision, recommendationCommentIds: Array.isArray(input.recommendationCommentIds) ? input.recommendationCommentIds.filter((v): v is string => typeof v === "string") : [], reviewReceiptId: `review-receipt:${uuid()}`, reviewReceiptDigest: digest({ cycleId, decision, subjectRevision: current.subjectRevision, reviewerForkDigest, criteriaDigest }), operationalFailure: input.operationalFailure === true, createdAt: now() });
@@ -154,7 +159,7 @@ export async function handleUnifiedReviewHttp(request: Request, pathname: string
         const outcome = applyReviewOutcome(current, review, history, recommendation.map(item => item.payload as unknown as ReviewComment), now());
         await saveNamed(repository, "saveReviewRecord", entity(review.reviewId, review as unknown as Record<string, unknown>, review.decision, now()));
         await saveNamed(repository, "saveReviewCycle", entity(outcome.cycle.reviewCycleId, outcome.cycle as unknown as Record<string, unknown>, outcome.cycle.status, now()));
-        await saveNamed(repository, "saveReviewReceipt", entity(review.reviewReceiptId, review as unknown as Record<string, unknown>, review.decision, now()));
+        await saveNamed(repository, "saveReviewReceipt", entity(review.reviewReceiptId, { ...review, ...(requestId ? { requestId } : {}) } as unknown as Record<string, unknown>, review.decision, now()));
         if (outcome.humanReviewBlocker) {
           await saveNamed(repository, "saveHumanReviewBlocker", entity(outcome.humanReviewBlocker.blockerId, outcome.humanReviewBlocker as unknown as Record<string, unknown>, outcome.humanReviewBlocker.state, now()));
           return json(respond, { cycle: outcome.cycle, review, blocker: outcome.humanReviewBlocker }, 201);

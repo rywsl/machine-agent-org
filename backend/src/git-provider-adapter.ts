@@ -3,6 +3,16 @@ import type { ProjectRepository, RepositoryCreateRequest } from "./project-repos
 export type GitProviderFetch = typeof fetch;
 export type GitProviderCredentialReader = (identityId: string) => Promise<string | undefined>;
 export type GitProviderRemoteResult = { remoteId: string; remoteUrl: string; private: boolean; providerReceiptId: string; defaultBranch?: string };
+export type GitProviderReconcileResult = GitProviderRemoteResult;
+
+/** A provider response that cannot establish whether the remote was created. */
+export class GitProviderTransportError extends Error {
+  readonly uncertain = true;
+  constructor(message = "GIT_PROVIDER_TRANSPORT_UNKNOWN") {
+    super(message);
+    this.name = "GitProviderTransportError";
+  }
+}
 
 const providerApi = (repository: ProjectRepository): string => repository.provider === "github"
   ? "https://api.github.com"
@@ -11,10 +21,15 @@ const providerApi = (repository: ProjectRepository): string => repository.provid
 const providerToken = (headers: Headers): string | undefined => headers.get("x-github-request-id") ?? headers.get("x-request-id") ?? undefined;
 
 async function providerRequest(fetcher: GitProviderFetch, url: string, token: string, init: RequestInit): Promise<{ response: Response; body: Record<string, unknown> }> {
-  const response = await fetcher(url, {
-    ...init,
-    headers: { accept: "application/json", authorization: `Bearer ${token}`, "content-type": "application/json", ...(init.headers ?? {}) },
-  });
+  let response: Response;
+  try {
+    response = await fetcher(url, {
+      ...init,
+      headers: { accept: "application/json", authorization: `Bearer ${token}`, "content-type": "application/json", ...(init.headers ?? {}) },
+    });
+  } catch (error) {
+    throw new GitProviderTransportError(error instanceof Error ? error.message : "GIT_PROVIDER_TRANSPORT_UNKNOWN");
+  }
   const parsed = await response.json().catch(() => ({}));
   const body = parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed as Record<string, unknown> : {};
   if (!response.ok) throw new Error(`GIT_PROVIDER_${response.status}`);
@@ -47,7 +62,7 @@ export function createGitProviderAdapter(input: { fetch?: GitProviderFetch; read
         : "/projects";
       const payload = repository.provider === "github"
         ? { name: request.name, ...(request.description ? { description: request.description } : {}), private: request.private !== false }
-        : { name: request.name, ...(request.description ? { description: request.description } : {}), visibility: request.private === false ? "public" : "private", namespace_id: undefined };
+        : { name: request.name, ...(request.description ? { description: request.description } : {}), visibility: request.private === false ? "public" : "private" };
       const { response, body } = await providerRequest(fetcher, `${providerApi(repository)}${path}`, token, { method: "POST", headers: { "idempotency-key": requestId }, body: JSON.stringify(payload) });
       const remoteUrl = typeof body.clone_url === "string" ? body.clone_url : typeof body.http_url_to_repo === "string" ? body.http_url_to_repo : `https://${repository.host}/${request.owner}/${request.name}.git`;
       const fullName = typeof body.full_name === "string" ? body.full_name : typeof body.path_with_namespace === "string" ? body.path_with_namespace : `${request.owner}/${request.name}`;
@@ -57,6 +72,28 @@ export function createGitProviderAdapter(input: { fetch?: GitProviderFetch; read
         remoteUrl,
         private: body.private === true || body.visibility === "private" || request.private !== false,
         providerReceiptId: providerToken(response.headers) ?? `provider:${requestId}`,
+        ...(typeof body.default_branch === "string" ? { defaultBranch: body.default_branch } : {}),
+      };
+    },
+    /**
+     * Reconcile a create request after a transport failure or lost response.
+     * The provider is queried by the canonical owner/name. No second POST is
+     * issued, so recovery cannot create a duplicate remote.
+     */
+    reconcileCreateRemote: async (repository: ProjectRepository, request: RepositoryCreateRequest, requestId: string): Promise<GitProviderReconcileResult> => {
+      const token = await tokenFor(repository);
+      const path = repository.provider === "github"
+        ? `/repos/${encodeURIComponent(request.owner)}/${encodeURIComponent(request.name)}`
+        : `/projects/${encodeURIComponent(`${request.owner}/${request.name}`)}`;
+      const { response, body } = await providerRequest(fetcher, `${providerApi(repository)}${path}`, token, { method: "GET", headers: { "idempotency-key": requestId } });
+      const fullName = typeof body.full_name === "string" ? body.full_name : typeof body.path_with_namespace === "string" ? body.path_with_namespace : `${request.owner}/${request.name}`;
+      if (fullName.toLowerCase() !== `${request.owner}/${request.name}`.toLowerCase()) throw new Error("PROJECT_REPOSITORY_PROVIDER_SCOPE_MISMATCH");
+      const remoteUrl = typeof body.clone_url === "string" ? body.clone_url : typeof body.http_url_to_repo === "string" ? body.http_url_to_repo : `https://${repository.host}/${request.owner}/${request.name}.git`;
+      return {
+        remoteId: String(body.id ?? `${request.owner}/${request.name}`),
+        remoteUrl,
+        private: body.private === true || body.visibility === "private" || request.private !== false,
+        providerReceiptId: providerToken(response.headers) ?? `provider:${requestId}:reconcile`,
         ...(typeof body.default_branch === "string" ? { defaultBranch: body.default_branch } : {}),
       };
     },

@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { createGitProviderAdapter } from "../src/git-provider-adapter";
+import { createGitProviderAdapter, GitProviderTransportError } from "../src/git-provider-adapter";
 import type { ProjectRepository } from "../src/project-repositories";
 
 const repository: ProjectRepository = {
@@ -28,4 +28,38 @@ test("Git provider adapter fails closed when provider returns a different namesp
     fetch: async () => new Response(JSON.stringify({ full_name: "other/video" }), { status: 200 }),
   });
   expect(await adapter.verifyRepository(repository)).toEqual({ verified: false, reason: "PROJECT_REPOSITORY_PROVIDER_SCOPE_MISMATCH" });
+});
+
+test("Git provider adapter reconciles a lost create response with a read and never posts again", async () => {
+  const calls: string[] = [];
+  const adapter = createGitProviderAdapter({
+    readCredential: async () => "token",
+    fetch: async (url, init) => {
+      calls.push(`${init?.method ?? "GET"} ${String(url)}`);
+      return new Response(JSON.stringify({ id: 77, full_name: "acme/lost-video", clone_url: "https://github.com/acme/lost-video.git", private: true, default_branch: "main" }), { status: 200, headers: { "x-github-request-id": "gh-reconcile-1" } });
+    },
+  });
+  const result = await adapter.reconcileCreateRemote(repository, { provider: "github", host: "github.com", owner: "acme", name: "lost-video", private: true }, "request-lost");
+  expect(result).toMatchObject({ remoteId: "77", providerReceiptId: "gh-reconcile-1", private: true });
+  expect(calls).toEqual(["GET https://api.github.com/repos/acme/lost-video"]);
+});
+
+test("Git provider adapter classifies transport loss as uncertain for durable reconcile", async () => {
+  const adapter = createGitProviderAdapter({ readCredential: async () => "token", fetch: async () => { throw new Error("socket reset"); } });
+  await expect(adapter.createRemote(repository, { provider: "github", host: "github.com", owner: "acme", name: "lost-video", private: true }, "request-lost")).rejects.toBeInstanceOf(GitProviderTransportError);
+});
+
+test("GitLab reconciliation encodes the namespace path and preserves private visibility", async () => {
+  const gitlab: ProjectRepository = { ...repository, provider: "gitlab", host: "gitlab.example", owner: "group", name: "video" };
+  let requested = "";
+  const adapter = createGitProviderAdapter({
+    readCredential: async () => "token",
+    fetch: async (url) => {
+      requested = String(url);
+      return new Response(JSON.stringify({ id: 9, path_with_namespace: "group/video", http_url_to_repo: "https://gitlab.example/group/video.git", visibility: "private" }), { status: 200, headers: { "x-request-id": "gl-reconcile-1" } });
+    },
+  });
+  const result = await adapter.reconcileCreateRemote(gitlab, { provider: "gitlab", host: "gitlab.example", owner: "group", name: "video", private: true }, "request-gl");
+  expect(requested).toBe("https://gitlab.example/api/v4/projects/group%2Fvideo");
+  expect(result).toMatchObject({ remoteId: "9", private: true, providerReceiptId: "gl-reconcile-1" });
 });

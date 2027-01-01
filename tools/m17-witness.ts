@@ -176,8 +176,8 @@ function preflightCell(config: Config, cell: Cell, mode: Mode, now: number) {
     failure("configuration", "grant_file", "invalid-objective-scope-or-cadence");
   }
   for (const line of lines) key(line, "Line", "grant_file.lines");
-  const explicitBudget = process.env.MAO_BUDGET_USD;
-  if (mode !== "protocol" && explicitBudget !== undefined && (!explicitBudget.trim() || Number(explicitBudget) !== total_usd)) {
+  const explicitBudget = process.env.MAO_BUDGET_USD?.trim();
+  if (mode !== "protocol" && explicitBudget !== undefined && explicitBudget !== "" && Number(explicitBudget) !== total_usd) {
     failure("configuration", "MAO_BUDGET_USD", "deployment-budget-conflict");
   }
   if (Date.parse(expires_at) <= now) failure("authorization", "grant_file.expires_at", "grant-expired");

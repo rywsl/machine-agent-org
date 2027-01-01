@@ -39,6 +39,10 @@ function digest(value: unknown): string {
 function digestField(value: unknown, code: string): string { const result = text(value, code); if (!/^sha256:[a-f0-9]{64}$/i.test(result)) fail(code, "必须是 sha256 摘要"); return result; }
 function list(value: unknown, code: string): string[] { if (!Array.isArray(value) || value.length > 256 || value.some(item => typeof item !== "string" || !item.length || item.length > 512)) fail(code, "发布流水线列表无效"); return [...new Set(value as string[])]; }
 function revisions(value: unknown): Record<string, string> { if (!value || typeof value !== "object" || Array.isArray(value)) fail("RELEASE_REPOSITORY_REVISION_INVALID", "repository revision 无效"); return Object.fromEntries(Object.entries(value).map(([key, item]) => [text(key, "RELEASE_REPOSITORY_REVISION_INVALID"), text(item, "RELEASE_REPOSITORY_REVISION_INVALID")])); }
+function candidateIdentity(candidate: Omit<ProductionCandidate, "candidateDigest"> | ProductionCandidate): Record<string, unknown> {
+  const { status: _status, candidateDigest: _candidateDigest, approvedBy: _approvedBy, approvedAt: _approvedAt, approvalReceiptId: _approvalReceiptId, publishedAt: _publishedAt, failure: _failure, ...identity } = candidate as ProductionCandidate;
+  return identity;
+}
 
 export function createProductionCandidate(input: Omit<ProductionCandidate, "candidateDigest" | "status" | "immutable" | "generation"> & Partial<Pick<ProductionCandidate, "status" | "generation">>): ProductionCandidate {
   if (input.sourceEnvironment !== "development" && input.sourceEnvironment !== "test") fail("RELEASE_SOURCE_ENVIRONMENT_INVALID", "candidate 只能来自 development 或 test");
@@ -54,7 +58,7 @@ export function createProductionCandidate(input: Omit<ProductionCandidate, "cand
   if (!Number.isSafeInteger(candidate.generation) || candidate.generation < 1) fail("RELEASE_GENERATION_INVALID", "candidate generation 无效");
   if (candidate.status !== "draft" && candidate.status !== "verified") fail("RELEASE_CANDIDATE_STATUS_INVALID", "candidate 初始状态无效");
   if (candidate.qaVerificationReceiptId && !candidate.qaVerificationDigest) fail("RELEASE_QA_DIGEST_REQUIRED", "QA receipt 存在时必须绑定 digest");
-  return { ...candidate, candidateDigest: digest(candidate) };
+  return { ...candidate, candidateDigest: digest(candidateIdentity(candidate)) };
 }
 
 export function assertCandidateEvidence(candidate: ProductionCandidate, evidence: QaVerificationEvidence): void {
@@ -69,7 +73,7 @@ export function assertCandidateEvidence(candidate: ProductionCandidate, evidence
   if (digest(candidate.repositoryRevision) !== digest(evidence.repositoryRevision)) fail("RELEASE_REPOSITORY_REVISION_STALE", "仓库 revision 已变化");
 }
 
-export function verifyProductionCandidate(candidate: ProductionCandidate, evidence: QaVerificationEvidence): ProductionCandidate { assertCandidateEvidence(candidate, evidence); return { ...candidate, status: "verified", qaVerificationReceiptId: evidence.qaReceiptId, qaVerificationDigest: evidence.qaReceiptDigest, candidateDigest: digest({ ...candidate, status: "verified" }) }; }
+export function verifyProductionCandidate(candidate: ProductionCandidate, evidence: QaVerificationEvidence): ProductionCandidate { assertCandidateEvidence(candidate, evidence); return { ...candidate, status: "verified", qaVerificationReceiptId: evidence.qaReceiptId, qaVerificationDigest: evidence.qaReceiptDigest, candidateDigest: candidate.candidateDigest }; }
 
 export function approveProductionCandidate(candidate: ProductionCandidate, approval: { approverId: string; approverRole: string; at: string }, evidence: QaVerificationEvidence): { candidate: ProductionCandidate; approval: CandidateApproval } {
   assertCandidateEvidence(candidate, evidence); if (candidate.status !== "verified") fail("RELEASE_CANDIDATE_NOT_VERIFIED", "只有已验证 candidate 才能审批");
@@ -77,7 +81,7 @@ export function approveProductionCandidate(candidate: ProductionCandidate, appro
   const approverId = text(approval.approverId, "RELEASE_APPROVER_INVALID"); const createdAt = text(approval.at, "RELEASE_APPROVAL_TIME_INVALID");
   const base = { candidateId: candidate.id, projectId: candidate.projectId, approverId, approverRole: approval.approverRole as "foreman" | "admin", candidateDigest: candidate.candidateDigest, qaReceiptId: evidence.qaReceiptId, qaReceiptDigest: evidence.qaReceiptDigest, permissionScopeDigest: candidate.permissionScopeDigest, createdAt };
   const approvalRecord: CandidateApproval = { id: `approval:${candidate.id}:${approverId}`, ...base, approvalDigest: digest(base) };
-  return { candidate: { ...candidate, status: "approved", approvedBy: approverId, approvedAt: createdAt, approvalReceiptId: approvalRecord.id, candidateDigest: digest({ ...candidate, status: "approved", approvalReceiptId: approvalRecord.id }) }, approval: approvalRecord };
+  return { candidate: { ...candidate, status: "approved", approvedBy: approverId, approvedAt: createdAt, approvalReceiptId: approvalRecord.id, candidateDigest: candidate.candidateDigest }, approval: approvalRecord };
 }
 
 export function transitionPublication(publication: PublicationAttempt, event: { type: "start" | "succeed" | "fail" | "unknown" | "reconcile" | "stop" | "rollback"; receiptId?: string; receiptDigest?: string; error?: string }): PublicationAttempt {

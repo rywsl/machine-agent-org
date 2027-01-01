@@ -74,6 +74,10 @@ import { isMachineProducerProof } from "./machine-provenance";
 import { configurationTaskRef } from "./machine-lifecycle-contract";
 import { professorProductionWriteForbidden } from "./professor-auth";
 import { handleProfessorDevelopmentHttp } from "./professor-development-http";
+import { handleResearchProfessorHttp } from "./research-professor-http";
+import { handleFactorySystemsProfessorHttp } from "./factory-systems-professor-http";
+import { handleFactoryReleasePipelineHttp } from "./factory-release-pipeline-http";
+import type { FactoryReleasePipeline } from "./factory-release-pipeline";
 import { professorSubscriptionDispatcher } from "./development-subscription-dispatcher";
 import { ProfessorRuntime, ProfessorRuntimeWorker, type ProfessorExecutor, type ProfessorExecutorResolver } from "./professor-runtime";
 import { ProfessorClaimWorker } from "./professor-claim-worker";
@@ -552,6 +556,7 @@ interface BackendAppOptions {
   operator?: Pick<OperatorCoordinatorOptions, "cwd" | "spawn" | "acpSpawn" | "materialStage" | "prepareSources" | "platformContractRoot" | "operatorMailbox">;
   /** Host-owned Professor Harness execution. The control plane never calls an LLM directly. */
   professor?: { executor?: ProfessorExecutor; resolveExecutor?: ProfessorExecutorResolver; harness?: ProfessorHarnessExecutorOptions; maxConcurrent?: number };
+  releasePipeline?: FactoryReleasePipeline;
   /** Host-owned MCU perception capture used by the Operator perception registry. */
   perception?: import("./operator-perception-http").OperatorPerceptionHttpOptions;
   harnessVerificationTimeoutMs?: number;
@@ -1575,6 +1580,12 @@ export function createApp(options: BackendAppOptions = {}): BackendApp {
     const machineCallback = Boolean(interactiveInterfaceReceiptPath && machineCallbackToken && request.headers.get("x-mao-machine-callback-token") === machineCallbackToken);
     if (url.pathname.startsWith("/api/") && !publicIngress && !crossdeskRegistration && !trustedMailbox && !machineCallback && (!principal || !authorizedRequest(request))) return response({ code: "AUTH_REQUIRED", message: "需要本地身份或 Bearer token" }, 401);
     if (principal) {
+      const researchRoute = await handleResearchProfessorHttp(request, { repository: store.professorDevelopment, principal });
+      if (researchRoute) return researchRoute;
+      const factoryRoute = await handleFactorySystemsProfessorHttp(request, url.pathname, principal, store.professorDevelopment, response, "/api/v1", { clock: store.clock, uuid: store.uuid });
+      if (factoryRoute) return factoryRoute;
+      const releaseRoute = await handleFactoryReleasePipelineHttp(request, url.pathname, principal, options.releasePipeline, response, "/api/v1");
+      if (releaseRoute) return releaseRoute;
       const professorRoute = await handleProfessorDevelopmentHttp(request, url.pathname, principal, store.professorDevelopment, response, "/api/v1", professorRuntime, {
         clock: store.clock,
         uuid: store.uuid,

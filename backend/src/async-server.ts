@@ -73,6 +73,10 @@ import { isMachineProducerProof } from "./machine-provenance";
 import { configurationTaskRef } from "./machine-lifecycle-contract";
 import { professorProductionWriteForbidden } from "./professor-auth";
 import { handleProfessorDevelopmentHttp } from "./professor-development-http";
+import { handleResearchProfessorHttp } from "./research-professor-http";
+import { handleFactorySystemsProfessorHttp } from "./factory-systems-professor-http";
+import { handleFactoryReleasePipelineHttp } from "./factory-release-pipeline-http";
+import type { FactoryReleasePipeline } from "./factory-release-pipeline";
 import { professorSubscriptionDispatcher } from "./development-subscription-dispatcher";
 import { ProfessorRuntime, ProfessorRuntimeWorker, type ProfessorExecutor, type ProfessorExecutorResolver } from "./professor-runtime";
 import { ProfessorClaimWorker } from "./professor-claim-worker";
@@ -358,6 +362,7 @@ export interface AsyncDispatchers {
 }
 
 export type AsyncBusinessAppOptions = AsyncStorageFactoryOptions & Pick<ArchiveReviewContext, "archiveHarnessProfiles" | "archiveHarnessSecretRef"> & {
+  releasePipeline?: FactoryReleasePipeline;
   /** Host-owned Professor Harness execution. The control plane never calls an LLM directly. */
   professor?: { executor?: ProfessorExecutor; resolveExecutor?: ProfessorExecutorResolver; harness?: ProfessorHarnessExecutorOptions; maxConcurrent?: number };
   browser?: { executable?: string; allowLoopback?: boolean };
@@ -1157,6 +1162,12 @@ export function createAsyncApp(options: AsyncBusinessAppOptions = {}): AsyncBusi
           return response({ code: "AUTH_REQUIRED", message: "需要本地身份或 Bearer token" }, 401);
         }
         if (principal) {
+          const researchRoute = await handleResearchProfessorHttp(request, { repository: business.professorDevelopment, principal });
+          if (researchRoute) return researchRoute;
+          const factoryRoute = await handleFactorySystemsProfessorHttp(request, url.pathname, principal, business.professorDevelopment, response, "/api/async", { clock: business.clock, uuid: business.uuid });
+          if (factoryRoute) return factoryRoute;
+          const releaseRoute = await handleFactoryReleasePipelineHttp(request, url.pathname, principal, options.releasePipeline, response, "/api/async");
+          if (releaseRoute) return releaseRoute;
           const professorRoute = await handleProfessorDevelopmentHttp(request, url.pathname, principal, business.professorDevelopment, response, "/api/async", await professorRuntimePromise, {
             clock: business.clock,
             uuid: business.uuid,

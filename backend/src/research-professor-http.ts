@@ -37,7 +37,7 @@ const errorCode = (cause: unknown) => cause instanceof Error ? cause.message : "
 export async function handleResearchProfessorHttp(request: Request, options: ResearchProfessorHttpOptions): Promise<Response | undefined> {
   if (!allowed(options.principal)) return json({ code: "FORBIDDEN_ROLE" }, 403);
   const url = new URL(request.url);
-  const path = url.pathname.replace(/^\/api\/v1/, "").replace(/\/$/, "") || "/";
+  const path = url.pathname.replace(/^\/api\/(?:v1|async)/, "").replace(/\/$/, "") || "/";
   const now = options.now ?? (() => new Date().toISOString());
   const uuid = options.uuid ?? randomUuid;
   const repository = options.repository;

@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { addProfessorSkillVersion, transitionProfessorSkillStatus } from "../src/professor-skills";
 import { bindBuiltinProfessorSkills, builtinProfessorSkills, createProfessorToolPack, defaultProfessorToolBindings, professorSkillDigests, professorSkillPackRevision, updateProfessorToolBinding } from "../src/professor-catalog";
+import { assertSkillDetailIntegrity, loadProfessorSkillDetails, professorLoadedSkillDigest, summarizeProfessorSkills, summarizeProfessorTools } from "../src/professor-capability-pack";
 
 const at = "2027-01-01T00:00:00Z";
 
@@ -61,5 +62,35 @@ describe("Professor builtin catalog", () => {
     ] as const;
     expect(researchToolIds.every(id => ids.has(id))).toBe(true);
     expect(bindings.filter(binding => binding.toolId.startsWith("research.")).every(binding => binding.enabled)).toBe(true);
+  });
+
+  test("skill catalog is metadata-only and detail loading is explicit and bound", () => {
+    const skills = builtinProfessorSkills(at);
+    const bindings = bindBuiltinProfessorSkills("professor.research", "researcher", at);
+    const catalog = summarizeProfessorSkills(skills, bindings);
+    expect(catalog.version).toBe(1);
+    expect(catalog.entries.length).toBe(skills.length);
+    expect(catalog.digest).toMatch(/^sha256:/);
+    expect(catalog.entries.every(entry => !Object.hasOwn(entry, "content"))).toBe(true);
+    const selected = catalog.entries.find(entry => entry.skillId === "mao.skill.research.sources")!;
+    expect(selected.bound).toBe(true);
+    expect(selected.pinnedVersion).toBe("1.0.0");
+    expect(loadProfessorSkillDetails(skills, bindings, []).length).toBe(0);
+    const details = loadProfessorSkillDetails(skills, bindings, [selected.skillId]);
+    expect(details).toHaveLength(1);
+    expect(details[0]!.content).toContain("Network and repository research");
+    assertSkillDetailIntegrity(details[0]!);
+    expect(professorLoadedSkillDigest(details)).toMatch(/^sha256:/);
+    expect(() => loadProfessorSkillDetails(skills, bindings, ["mao.skill.factory.orchestration"])).toThrow("PROFESSOR_SKILL_NOT_BOUND");
+  });
+
+  test("tool directory stays compact and carries a stable binding digest", () => {
+    const bindings = defaultProfessorToolBindings("professor.research", "researcher", at);
+    const directory = summarizeProfessorTools(bindings);
+    expect(directory.version).toBe(1);
+    expect(directory.digest).toMatch(/^sha256:/);
+    expect(directory.entries.some(entry => entry.toolId === "research.browser.step")).toBe(true);
+    expect(directory.entries.every(entry => !Object.hasOwn(entry, "schema"))).toBe(true);
+    expect(directory.entries.find(entry => entry.toolId === "research.search")?.permission).toBe("execute");
   });
 });

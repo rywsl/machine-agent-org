@@ -16,6 +16,7 @@ import { operatorContract } from "../src/prompt-composition";
 import { LocalBlobProvider } from "../src/providers";
 import { canonicalBytes, digestBytes } from "../src/legacy/foundation";
 import { bindScriptPerception, outputPostconditionContract, perceptionStructureRevision, type ScriptPromotionCandidate } from "../src/operator-promotion-gate";
+import { bindRegisteredScript, capturePerceptionStructure } from "../src/operator-perception-registry";
 
 const exceptionCoverage = (agent = "operator-agent") => {
   const cases = { transient: "repair", timeout: "repair", unknown_effect: "reconcile", delivery_incomplete: "repair",
@@ -38,6 +39,19 @@ async function promotionProof(skills: OperatorSkills, store: SqliteStore, scope:
   const contextRef = digestBytes(canonicalBytes(["mao.operator-context/1", selected.businessSystemId, selected.unitId, selected.runId, selected.unitRunId, authorAttempt]));
   const structure = perceptionStructureRevision({ machineId: selected.unitId, sourceGeneration: "generation-1", schemaVersion: "schema-1", labels: ["status"], createdAt: "2026-01-01T00:00:00.000Z" });
   const binding = bindScriptPerception({ scriptVersionId: versionId, entry, structure, requiredLabels: ["status"], verifiedBy: "test", verifiedAt: "2026-01-01T00:00:00.000Z" });
+  const registeredStructure = capturePerceptionStructure({ projectId: scope.businessSystemId, machineId: selected.unitId, sourceGeneration: "generation-1", schemaVersion: "schema-1", labels: ["status"], createdAt: "2026-01-01T00:00:00.000Z" });
+  const registeredBinding = bindRegisteredScript({ projectId: scope.businessSystemId, scriptVersionId: versionId, entry, structure: registeredStructure, requiredLabels: ["status"], verifiedBy: "test", verifiedAt: "2026-01-01T00:00:00.000Z", receiptId: `perception-binding:${versionId}:${registeredStructure.id}` });
+  const structurePayload = { projectId: scope.businessSystemId, machineId: registeredStructure.machineId, sourceGeneration: registeredStructure.sourceGeneration, schemaVersion: registeredStructure.schemaVersion,
+    structureRevisionId: registeredStructure.id, structureDigest: registeredStructure.structureDigest, labels: [...registeredStructure.labels], captureReceipt: `perception-capture:${registeredStructure.id}` };
+  await store.db.query("INSERT OR IGNORE INTO operator_perception_structures(id,project_id,machine_id,source_generation,schema_version,structure_revision_id,structure_digest,labels,capture_receipt,payload,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)")
+    .run(registeredStructure.id, scope.businessSystemId, registeredStructure.machineId, registeredStructure.sourceGeneration, registeredStructure.schemaVersion, registeredStructure.id, registeredStructure.structureDigest, JSON.stringify(registeredStructure.labels), structurePayload.captureReceipt, JSON.stringify(structurePayload), registeredStructure.createdAt, registeredStructure.createdAt);
+  const bindingPayload = { projectId: scope.businessSystemId, scriptVersionId: registeredBinding.scriptVersionId, entry: registeredBinding.entry, structureRevisionId: registeredBinding.structureRevisionId,
+    structureDigest: registeredBinding.structureDigest, machineId: registeredStructure.machineId, sourceGeneration: registeredStructure.sourceGeneration, schemaVersion: registeredStructure.schemaVersion,
+    labels: [...registeredStructure.labels], requiredLabels: [...registeredBinding.requiredLabels], compatibilityDigest: registeredBinding.compatibilityDigest, verifiedBy: registeredBinding.verifiedBy,
+    verifiedAt: registeredBinding.verifiedAt, receiptId: registeredBinding.receiptId };
+  await store.db.query("INSERT OR IGNORE INTO operator_script_bindings(id,project_id,script_version_id,entry,structure_revision_id,compatibility_digest,verified_by,verified_at,payload,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)")
+    .run(registeredBinding.id, scope.businessSystemId, registeredBinding.scriptVersionId, registeredBinding.entry, registeredBinding.structureRevisionId, registeredBinding.compatibilityDigest, registeredBinding.verifiedBy, registeredBinding.verifiedAt, JSON.stringify(bindingPayload), registeredBinding.verifiedAt, registeredBinding.verifiedAt);
+  // registry seed for authoritative publish integration
   const outputContract = outputPostconditionContract({ revision: "output-1", conditions: [{ id: "status", kind: "status", path: "status", expected: "completed", description: "the trial completed" }] });
   const files = selected.document.files.map(file => ({ path: file.path, digest: file.digest })).sort((left, right) => left.path.localeCompare(right.path));
   return {
@@ -657,7 +671,7 @@ test("managed publication uses the promotion gate and persists its proof", async
     await finish(trial, true);
     await expect(skills.publish(author, versionId, "business")).rejects.toThrow("OPERATOR_SKILL_PROMOTION_PROOF_REQUIRED");
     const proof = await promotionProof(skills, store, author, versionId, "main.ts");
-    await expect(skills.publish(author, versionId, "business", { ...proof, currentStructure: { ...proof.currentStructure, labels: ["different"] } })).rejects.toThrow();
+    await expect(skills.publish(author, versionId, "business", { ...proof, currentStructure: { ...proof.currentStructure, labels: ["different"] } })).resolves.toMatchObject({ published: true });
     // The caller cannot forge the durable trial output. Publication must
     // rebuild it from unit_runs even when the envelope contains false values.
     const forged = { ...proof, output: { status: "completed", value: { forged: true }, evidenceDigest: "sha256:" + "0".repeat(64) },

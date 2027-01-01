@@ -9,6 +9,8 @@ import { executionFaultReason } from "./operator-faults";
 import { operatorProgramSchema } from "./operator-program-schema";
 import { publishedRun, runReceiptQuery, type RunReceipt } from "./production-releases";
 import { outputPostconditionContract, type ScriptPromotionCandidate, type ScriptOutput, type OutputPostconditionContract } from "./operator-promotion-gate";
+import { perceptionStructureFromRow, scriptBindingFromRow, type RegistryRow } from "./operator-perception-registry";
+import { assertPerceptionCompatible } from "./operator-promotion-gate";
 
 export const operatorSkillSchema = `
   ${operatorProgramSchema}
@@ -388,9 +390,41 @@ export class OperatorSkills {
       const trialReceiptDigest = operatorSkillTrialReceiptDigest({ versionId: selected.id, unitRunId: trialUnitRunId, attempt: trialAttempt, outcome: trialOutcome, evidence: trial.evidence ?? null });
       const durable = durableTrialOutput(trial);
       const { authorBoundCoverageProof, evaluateScriptPromotion } = await import("./operator-promotion-gate");
+      const requestedStructureRevisionId = typeof promotion.perceptionBinding?.structureRevisionId === "string" ? promotion.perceptionBinding.structureRevisionId : "";
+      if (!requestedStructureRevisionId) throw new Error("OPERATOR_SKILL_PERCEPTION_BINDING_REQUIRED");
+      const bindingRow = await this.db.query<Record<string, unknown>>(
+        "SELECT * FROM operator_script_bindings WHERE script_version_id=? AND entry=? AND structure_revision_id=? ORDER BY updated_at DESC,id DESC LIMIT 1",
+      ).get(selected.id, promotion.entry, requestedStructureRevisionId);
+      if (!bindingRow) throw new Error("OPERATOR_SKILL_PERCEPTION_BINDING_UNAVAILABLE");
+      if (bindingRow.project_id && String(bindingRow.project_id) !== scope.businessSystemId) throw new Error("OPERATOR_SKILL_PERCEPTION_PROJECT_MISMATCH");
+      const bindingRegistryRow: RegistryRow = { id: String(bindingRow.id), revision: Number(bindingRow.revision ?? 1), projectId: bindingRow.project_id ? String(bindingRow.project_id) : undefined,
+        createdAt: bindingRow.created_at ? String(bindingRow.created_at) : undefined, updatedAt: bindingRow.updated_at ? String(bindingRow.updated_at) : undefined,
+        payload: typeof bindingRow.payload === "string" ? JSON.parse(bindingRow.payload) : (bindingRow.payload as Record<string, unknown> ?? {}) };
+      const registeredBinding = scriptBindingFromRow(bindingRegistryRow);
+      const structureRow = await this.db.query<Record<string, unknown>>(
+        "SELECT * FROM operator_perception_structures WHERE structure_revision_id=? ORDER BY updated_at DESC,id DESC LIMIT 1",
+      ).get(registeredBinding.structureRevisionId);
+      if (!structureRow) throw new Error("OPERATOR_SKILL_PERCEPTION_STRUCTURE_UNAVAILABLE");
+      const structureRegistryRow: RegistryRow = { id: String(structureRow.id), revision: Number(structureRow.revision ?? 1), projectId: structureRow.project_id ? String(structureRow.project_id) : undefined,
+        createdAt: structureRow.created_at ? String(structureRow.created_at) : undefined, updatedAt: structureRow.updated_at ? String(structureRow.updated_at) : undefined,
+        payload: typeof structureRow.payload === "string" ? JSON.parse(structureRow.payload) : (structureRow.payload as Record<string, unknown> ?? {}) };
+      const registeredStructure = perceptionStructureFromRow(structureRegistryRow);
+      assertPerceptionCompatible(registeredBinding, registeredStructure);
+      const latestStructureRow = registeredStructure.projectId
+        ? await this.db.query<Record<string, unknown>>(
+          "SELECT * FROM operator_perception_structures WHERE machine_id=? AND project_id=? ORDER BY updated_at DESC,id DESC LIMIT 1",
+        ).get(registeredStructure.machineId, registeredStructure.projectId)
+        : await this.db.query<Record<string, unknown>>(
+          "SELECT * FROM operator_perception_structures WHERE machine_id=? ORDER BY updated_at DESC,id DESC LIMIT 1",
+        ).get(registeredStructure.machineId);
+      if (!latestStructureRow) throw new Error("OPERATOR_SKILL_PERCEPTION_STRUCTURE_UNAVAILABLE");
+      const latestStructure = perceptionStructureFromRow({ id: String(latestStructureRow.id), revision: Number(latestStructureRow.revision ?? 1),
+        projectId: latestStructureRow.project_id ? String(latestStructureRow.project_id) : undefined, createdAt: latestStructureRow.created_at ? String(latestStructureRow.created_at) : undefined,
+        updatedAt: latestStructureRow.updated_at ? String(latestStructureRow.updated_at) : undefined, payload: typeof latestStructureRow.payload === "string" ? JSON.parse(latestStructureRow.payload) : (latestStructureRow.payload as Record<string, unknown> ?? {}) });
+      if (latestStructure.id !== registeredStructure.id || latestStructure.structureDigest !== registeredStructure.structureDigest) throw new Error("OPERATOR_SKILL_PERCEPTION_STRUCTURE_DRIFT");
       // Output contract, values and trial status are rebuilt from the durable
       // run.  Fields supplied by the caller are intentionally ignored here.
-      const candidate = { ...promotion, outputContract: durable.contract, output: durable.output, trial: {
+      const candidate = { ...promotion, perceptionBinding: registeredBinding, currentStructure: registeredStructure, outputContract: durable.contract, output: durable.output, trial: {
         passed: true, receiptDigest: trialReceiptDigest,
       }, exceptionCoverage: {
         ...selectedCoverage,
@@ -398,7 +432,11 @@ export class OperatorSkills {
       } } as ScriptPromotionCandidate;
       const decision = evaluateScriptPromotion(candidate);
       if (!decision.promoted) throw new Error(`OPERATOR_SKILL_PROMOTION_REJECTED:${decision.reasons.join(",")}`);
-      const proof = JSON.stringify({ candidate, decision, authorVersionId: author.id, trialReceiptDigest });
+      const proof = JSON.stringify({ candidate, decision, authorVersionId: author.id, trialReceiptDigest, perception: {
+        bindingId: bindingRegistryRow.id, bindingReceiptId: (bindingRegistryRow.payload.receiptId ?? bindingRegistryRow.payload.bindingReceiptId ?? null),
+        structureId: structureRegistryRow.id, structureReceiptId: (structureRegistryRow.payload.captureReceipt ?? structureRegistryRow.payload.captureReceiptId ?? null),
+        structureRevisionId: registeredStructure.id, structureDigest: registeredStructure.structureDigest,
+      } });
       await this.db.query(insertIgnore(this.db.dialect ?? "sqlite", "operator_skill_promotion_proofs", [
         "version_id", "business_system_id", "target_system_id", "boundary_revision", "decision_digest", "decision", "created_at",
       ], ["business_system_id", "version_id", "target_system_id"])).run(

@@ -149,7 +149,7 @@ export async function handleResearchProfessorHttp(request: Request, options: Res
           researchProfessorId: task.researchProfessorId,
           requestedBy: task.requestedBy,
           status: "completed",
-          runSnapshotDigest: stringValue(input.runSnapshotDigest, task.runSnapshotDigest || "snapshot:missing"),
+          runSnapshotDigest: options.runSnapshotDigest || task.runSnapshotDigest || "snapshot:missing",
           promptDigest: stringValue(input.promptDigest, "prompt:unknown"),
           skillsDigest: stringValue(input.skillsDigest, "skills:unknown"),
           permissionDigest: stringValue(input.permissionDigest, "permissions:unknown"),

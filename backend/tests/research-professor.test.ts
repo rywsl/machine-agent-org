@@ -55,6 +55,10 @@ describe("Research Professor HTTP", () => {
     const response = await handleResearchProfessorHttp(req("POST", "/research/tasks", { question: "q", searchScope: ["s"] }), { repository: open(), principal: { role: "user" } });
     expect(response?.status).toBe(403);
   });
+  test("only the Research Professor principal may use Professor-scoped research routes", async () => {
+    const response = await handleResearchProfessorHttp(req("POST", "/research/tasks", { question: "q", searchScope: ["s"] }), { repository: open(), principal: { role: "professor", professorId: "professor.backend_developer" } });
+    expect(response?.status).toBe(403);
+  });
   test("delegation receipt records completion without fabricating research", async () => {
     const repository = open();
     const options = { repository, principal, now: () => "2027-01-01T00:00:00.000Z", uuid: () => "fixed" };

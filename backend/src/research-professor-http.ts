@@ -50,6 +50,9 @@ export async function handleResearchProfessorHttp(request: Request, options: Res
   const path = url.pathname.replace(/^\/api\/(?:v1|async)/, "").replace(/\/$/, "") || "/";
   if (!path.startsWith("/research/")) return undefined;
   if (!allowed(options.principal)) return json({ code: "FORBIDDEN_ROLE" }, 403);
+  if (options.principal?.role === "professor" && options.principal.professorId && options.principal.professorId !== (options.researchProfessorId ?? "professor.research")) {
+    return json({ code: "RESEARCH_PROFESSOR_ID_REQUIRED" }, 403);
+  }
   const now = options.now ?? (() => new SystemClock().now().toISOString());
   const uuid = options.uuid ?? randomUuid;
   const repository = options.repository;

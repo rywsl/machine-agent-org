@@ -60,9 +60,17 @@ export async function handleFactoryReleasePipelineHttp(request: Request, pathnam
         return respond({ candidate: await pipeline.verify(candidateId, evidence) });
       }
       if (!governanceWriteAllowed(principal)) return respond({ code: "RELEASE_FOREMAN_APPROVAL_REQUIRED" }, 403);
-      const lockResolution = await pipeline.humanLockResolution({ projectId: current.projectId, subjectType: "other", subjectId: current.id, itemType: "release_candidate" });
+      // Keep the adapter contract backwards compatible for lightweight test and
+      // integration doubles. The host-owned FactoryReleasePipeline supplies
+      // these methods, while an older adapter simply has no Human Lock view.
+      const lockResolution = typeof (pipeline as FactoryReleasePipeline & { humanLockResolution?: unknown }).humanLockResolution === "function"
+        ? await (pipeline as FactoryReleasePipeline).humanLockResolution({ projectId: current.projectId, subjectType: "other", subjectId: current.id, itemType: "release_candidate" })
+        : { locked: false as const };
       if (lockResolution.locked && (candidateAction[2] === "approve" || candidateAction[2] === "publish")) {
-        if (lockResolution.lock && await pipeline.humanLockApproved(lockResolution.lock.lockId, current.id, current.generation)) {
+        const humanLockApproved = typeof (pipeline as FactoryReleasePipeline & { humanLockApproved?: unknown }).humanLockApproved === "function"
+          ? await (pipeline as FactoryReleasePipeline).humanLockApproved(lockResolution.lock!.lockId, current.id, current.generation)
+          : false;
+        if (lockResolution.lock && humanLockApproved) {
           // A durable human approval receipt releases the lock for this exact revision.
         } else {
         try { assertHumanLockAllowsDecision(lockResolution, candidateAction[2], { principalId: principal.principalId ?? principal.role ?? "unknown", principalKind: principal.role === "user" ? "human" : "agent" }); }

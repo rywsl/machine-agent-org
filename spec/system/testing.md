@@ -275,6 +275,7 @@
 | `backend/tests/professor-auth.test.ts` | Professor principal、grant scope、能力解析和非 Professor 拒绝 |
 | `backend/tests/professor-auth-routes.test.ts` | 同步与异步 HTTP 路由的 Professor 读取范围和生产单元写入拒绝 |
 | `backend/tests/professor-development-http.test.ts` | Professor 研发 HTTP API 的同步异步权限、项目范围和生产只读边界 |
+| `backend/tests/professor-config-http.test.ts` | Professor 创建的 kind 规范化、暂停操作、tool binding revision/audit 和生产 tool 写入拒绝 |
 | `backend/tests/professor-skills.test.ts` | skill 版本 digest、个人 hide/restore、共享 skill 删除边界与指定 pstack 导入 |
 | `backend/tests/professor-catalog.test.ts` | 平台内置 Professor skill catalog、builtin provenance、角色 skill bindings、skill pack digest、tool binding revision 和 production read-only tool 边界 |
 | `backend/tests/professor-blockers.test.ts` | Professor 资源阻塞、Foreman 用户动作回执与恢复边界 |

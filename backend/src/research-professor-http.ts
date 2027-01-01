@@ -1,4 +1,4 @@
-import { randomUuid } from "./legacy/foundation";
+import { randomUuid, SystemClock } from "./legacy/foundation";
 import type { ProfessorDevelopmentRepository, PersistedEntity } from "./professor-development-store";
 import {
   createResearchDelegation,
@@ -35,7 +35,7 @@ const bodyOf = async (request: Request): Promise<Record<string, unknown>> => {
   return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
 };
 const stringValue = (value: unknown, fallback = "") => typeof value === "string" ? value : fallback;
-const asEntity = (id: string, payload: Record<string, unknown>, status?: string, now = new Date().toISOString(), revision = 1): PersistedEntity => ({ id, payload, status, revision, createdAt: stringValue(payload.createdAt, now), updatedAt: now });
+const asEntity = (id: string, payload: Record<string, unknown>, status?: string, now = new SystemClock().now().toISOString(), revision = 1): PersistedEntity => ({ id, payload, status, revision, createdAt: stringValue(payload.createdAt, now), updatedAt: now });
 const errorCode = (cause: unknown) => cause instanceof Error ? cause.message : "RESEARCH_REQUEST_INVALID";
 
 export async function handleResearchProfessorHttp(request: Request, options: ResearchProfessorHttpOptions): Promise<Response | undefined> {
@@ -43,7 +43,7 @@ export async function handleResearchProfessorHttp(request: Request, options: Res
   const path = url.pathname.replace(/^\/api\/(?:v1|async)/, "").replace(/\/$/, "") || "/";
   if (!path.startsWith("/research/")) return undefined;
   if (!allowed(options.principal)) return json({ code: "FORBIDDEN_ROLE" }, 403);
-  const now = options.now ?? (() => new Date().toISOString());
+  const now = options.now ?? (() => new SystemClock().now().toISOString());
   const uuid = options.uuid ?? randomUuid;
   const repository = options.repository;
   try {

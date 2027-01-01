@@ -1,4 +1,4 @@
-import { canonicalBytes, digestBytes, randomUuid } from "./legacy/foundation";
+import { canonicalBytes, digestBytes, randomUuid, SystemClock } from "./legacy/foundation";
 
 export const researchTaskStatuses = ["pending", "researching", "needs_clarification", "blocked", "completed", "failed", "stale", "needs_reconcile"] as const;
 export type ResearchTaskStatus = typeof researchTaskStatuses[number];
@@ -104,6 +104,7 @@ const nonEmpty = (value: unknown, code: string): string => {
   if (typeof value !== "string" || value.trim().length === 0) throw new Error(code);
   return value.trim();
 };
+const defaultNow = () => new SystemClock().now().toISOString();
 const list = (value: readonly string[] | undefined): string[] => [...new Set((value ?? []).map(item => nonEmpty(item, "RESEARCH_LIST_ITEM_REQUIRED")))];
 const digest = (value: unknown) => digestBytes(canonicalBytes(value));
 const normalize = (url: string) => {
@@ -123,7 +124,7 @@ const transitionMap: Record<ResearchTaskStatus, readonly ResearchTaskStatus[]> =
 };
 
 export function createResearchTask(input: Omit<ResearchTask, "status" | "revision" | "createdAt" | "updatedAt"> & Partial<Pick<ResearchTask, "status" | "revision" | "createdAt" | "updatedAt">>): ResearchTask {
-  const now = input.createdAt ?? new Date().toISOString();
+  const now = input.createdAt ?? defaultNow();
   const question = nonEmpty(input.question, "RESEARCH_QUESTION_REQUIRED");
   const searchScope = list(input.searchScope);
   if (!searchScope.length) throw new Error("RESEARCH_SCOPE_REQUIRED");
@@ -131,7 +132,7 @@ export function createResearchTask(input: Omit<ResearchTask, "status" | "revisio
   return { ...input, question, searchScope, status: input.status ?? "pending", revision: input.revision ?? 1, createdAt: now, updatedAt: input.updatedAt ?? now };
 }
 
-export function transitionResearchTask(task: ResearchTask, status: ResearchTaskStatus, now = new Date().toISOString(), blocker?: string): ResearchTask {
+export function transitionResearchTask(task: ResearchTask, status: ResearchTaskStatus, now = defaultNow(), blocker?: string): ResearchTask {
   if (!researchTaskStatuses.includes(status)) throw new Error("RESEARCH_STATUS_INVALID");
   if (status !== task.status && !transitionMap[task.status].includes(status)) throw new Error("RESEARCH_STATUS_TRANSITION_INVALID");
   return { ...task, status, revision: task.revision + (status === task.status ? 0 : 1), updatedAt: now, ...(blocker ? { blocker } : {}) };
@@ -182,13 +183,13 @@ export function createResearchReceipt(input: Omit<ResearchReceipt, "receiptDiges
 }
 
 export function createResearchDelegation(input: Omit<ResearchDelegationReceipt, "id" | "requestDigest" | "createdAt" | "updatedAt"> & Partial<Pick<ResearchDelegationReceipt, "id" | "requestDigest" | "createdAt" | "updatedAt">>): ResearchDelegationReceipt {
-  const now = input.createdAt ?? new Date().toISOString();
+  const now = input.createdAt ?? defaultNow();
   const requestDigest = input.requestDigest ?? digest({ taskId: input.taskId, foremanId: input.foremanId, professorId: input.professorId });
   const suppliedId = (input as unknown as { delegationId?: unknown }).delegationId;
   const id = input.id ?? (typeof suppliedId === "string" && suppliedId.trim() ? suppliedId : `research-delegation:${randomUuid()}`);
   return { ...input, id, requestDigest, createdAt: now, updatedAt: input.updatedAt ?? now };
 }
 
-export function completeResearchDelegation(delegation: ResearchDelegationReceipt, result: { status: ResearchTaskStatus; resultDigest?: string; researchReceiptId?: string }, now = new Date().toISOString()): ResearchDelegationReceipt {
+export function completeResearchDelegation(delegation: ResearchDelegationReceipt, result: { status: ResearchTaskStatus; resultDigest?: string; researchReceiptId?: string }, now = defaultNow()): ResearchDelegationReceipt {
   return { ...delegation, status: result.status, ...(result.resultDigest ? { resultDigest: result.resultDigest } : {}), ...(result.researchReceiptId ? { researchReceiptId: result.researchReceiptId } : {}), updatedAt: now };
 }

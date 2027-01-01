@@ -275,13 +275,13 @@
 | `backend/tests/crossdesk-application-recovery.test.ts` | CrossDesk application MCP 在 provider 不可用、调用失败或代次变化后回到 reviewed custom 配置修复，重新连接当前代次并恢复调用，且不复用旧 provider |
 | `backend/tests/operator-program-delivery.test.ts` | 不依赖 MCU 的实际 CLI 派发、 双控制面下技能独立试用、漏交后修复、拒绝重复执行、Machine 交付、暂停恢复及幂等 |
 | `backend/tests/operator-skills.test.ts` | 工位自存技能、独立运行验证、并发试用与授权分享 |
-| `backend/tests/professor-domain.test.ts` | Professor 身份、生命周期、提示词层级、生产写入拒绝和不可变运行快照 |
+| `backend/tests/professor-domain.test.ts` | Professor 身份、生命周期、提示词层级与最新 revision 选择、prompt lineage、生产写入拒绝和不可变运行快照 |
 | `backend/tests/professor-kind-validation.test.ts` | Professor 创建的显式 kind、legacy role 规范化、非法 kind 和 project scope 校验 |
-| `backend/tests/professor-defaults.test.ts` | 同步/异步平台默认 Professor catalog seed、七个稳定实例、默认 skills/tools/prompt/grant、幂等性和用户修改保留 |
+| `backend/tests/professor-defaults.test.ts` | 同步/异步平台默认 Professor catalog seed、八个稳定实例、默认 skills/tools/prompt/grant、prompt version/digest/audit receipt、幂等性和用户修改保留 |
 | `backend/tests/professor-auth.test.ts` | Professor principal、grant scope、能力解析和非 Professor 拒绝 |
 | `backend/tests/professor-auth-routes.test.ts` | 同步与异步 HTTP 路由的 Professor 读取范围和生产单元写入拒绝 |
 | `backend/tests/professor-development-http.test.ts` | Professor 研发 HTTP API 的同步异步权限、项目范围、生产只读边界，以及归档 rebind task 的 Vault reference、revision fencing 和 scope |
-| `backend/tests/professor-config-http.test.ts` | Professor 创建的 kind 规范化、暂停操作、tool binding revision/audit 和生产 tool 写入拒绝 |
+| `backend/tests/professor-config-http.test.ts` | Professor 创建的 kind 规范化、暂停操作、tool binding revision/audit、prompt version/revision、host-owned digest 和生产 tool 写入拒绝 |
 | `backend/tests/professor-skills.test.ts` | skill 版本 digest、个人 hide/restore、共享 skill 删除边界与指定 pstack 导入 |
 | `backend/tests/professor-catalog.test.ts` | 平台内置 Professor skill catalog、builtin provenance、角色 skill bindings、skill pack digest、tool binding revision 和 production read-only tool 边界 |
 | `backend/tests/professor-blockers.test.ts` | Professor 资源阻塞、Foreman 用户动作回执与恢复边界 |
@@ -301,7 +301,7 @@
 | `backend/tests/professor-development-store.test.ts` | Professor 研发域持久化、同步异步存储、归档凭据脱敏、digest 校验、project ID 重写、schema v1/v2 兼容、运营证明表覆盖和 durable rebind task |
 | `backend/tests/professor-development-archive-professor.test.ts` | Research、Factory 和 production release Professor 数据的归档脱敏、project ID 重写和恢复验证 |
 | `backend/tests/professor-review-archive.test.ts` | 统一评论、评论 revision、review cycle、review record、rework task、human review blocker 和 review receipt 的归档脱敏、project ID 重写与恢复验证 |
-| `backend/tests/professor-runtime.test.ts` | Professor 常驻 turn、effort、subagent、暂停恢复和 durable run 合同 |
+| `backend/tests/professor-runtime.test.ts` | Professor 常驻 turn、effort、subagent、prompt layer IDs/revisions/versions、工具 lineage、暂停恢复和 durable run 合同 |
 | `backend/tests/professor-claim-worker.test.ts` | subscription claim 到 Professor runtime 的绑定、claim-to-run receipt、完成/blocked/unknown 终态和恢复边界 |
 | `backend/tests/professor-harness.test.ts` | Host 注入的 Professor Harness executor 会话命名空间、结构化完成/阻塞/未知回执与控制面无模型调用 |
 | `backend/tests/operator-promotion-gate.test.ts` | MCU 感知结构修订与脚本绑定、输出后置条件、作者上下文覆盖证明和 script-primary 晋升门槛 |

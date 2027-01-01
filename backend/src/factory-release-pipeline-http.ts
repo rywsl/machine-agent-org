@@ -37,7 +37,8 @@ export async function handleFactoryReleasePipelineHttp(request: Request, pathnam
       if (!projectAllowed(principal, projectId)) return respond({ code: "FORBIDDEN_SCOPE" }, 403);
       if (method !== "POST") return respond({ code: "METHOD_NOT_ALLOWED" }, 405);
       const input = await bodyOf(request);
-      const candidate = createProductionCandidate({ ...(input as never), id: typeof input.id === "string" ? input.id : `candidate:${uuid()}`, projectId, createdBy: actor(principal), createdAt: now() });
+      const candidateInput = { ...(input as Record<string, unknown>), id: typeof input.id === "string" ? input.id : `candidate:${uuid()}`, projectId, createdBy: actor(principal), createdAt: now() } as Parameters<typeof createProductionCandidate>[0];
+      const candidate = createProductionCandidate(candidateInput);
       await pipeline.create(candidate);
       return respond({ candidate }, 201);
     }
@@ -97,7 +98,7 @@ export async function handleFactoryReleasePipelineHttp(request: Request, pathnam
       const input = await bodyOf(request);
       const projectId = typeof input.projectId === "string" ? input.projectId : "";
       if (!projectId || !projectAllowed(principal, projectId)) return respond({ code: "FORBIDDEN_SCOPE" }, 403);
-      const action = { ...(input as never), actorId: actor(principal), actorRole: (principal.role === "professor" ? "factory_systems" : principal.role) as "foreman" | "admin" | "factory_systems", createdAt: now(), updatedAt: now(), status: "requested" as const };
+      const action = { ...(input as Record<string, unknown>), actorId: actor(principal), actorRole: (principal.role === "professor" ? "factory_systems" : principal.role) as "foreman" | "admin" | "factory_systems", createdAt: now(), updatedAt: now(), status: "requested" as const } as Parameters<typeof pipeline.emergency>[0];
       return respond({ action: await pipeline.emergency(action) }, 202);
     }
   } catch (error) { return respond({ code: error && typeof error === "object" && "code" in error ? String((error as { code: unknown }).code) : error instanceof Error ? error.message : "RELEASE_REQUEST_INVALID" }, 400); }

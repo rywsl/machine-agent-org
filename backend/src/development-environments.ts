@@ -63,7 +63,7 @@ export function createProjectEnvironments(plan: EnvironmentPlan): ProjectEnviron
   if (!plan || typeof plan.projectId !== "string" || !/^[A-Za-z0-9][A-Za-z0-9_.:@-]{0,191}$/.test(plan.projectId)) {
     fail("PROJECT_ENVIRONMENT_PROJECT_INVALID", "项目标识无效");
   }
-  const kinds: EnvironmentKind[] = ["development", ...(plan.includeTest === false ? [] : ["test"]), "production"];
+  const kinds: EnvironmentKind[] = ["development", ...(plan.includeTest === false ? [] : ["test" as const]), "production"];
   const tags = kinds.map(kind => normalizeTag(kind, plan.tags?.[kind]));
   if (new Set(tags).size !== tags.length) fail("PROJECT_ENVIRONMENT_TAG_CONFLICT", "同一项目的环境 tag 不能重复");
   return kinds.map((kind, index) => ({

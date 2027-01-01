@@ -46,8 +46,9 @@ async function authorBinding(host:Host, origin:ScriptOrigin) {
     const active = resolveOperatorBinding<Profile>(unit, await store.listHarnessProfiles());
     if ("reason" in active) unavailable();
     pinned = active.profile;
-    ref = "getHarnessProfileSecretRef" in store
-      ? await store.getHarnessProfileSecretRef(pinned.id)
+    const getHarnessProfileSecretRef = (store as Partial<AsyncBusinessStore>).getHarnessProfileSecretRef;
+    ref = typeof getHarnessProfileSecretRef === "function"
+      ? await getHarnessProfileSecretRef.call(store, pinned.id)
       : pinned.secretRef;
   } else if ("getUnitExecution" in store) {
     const old=await store.getUnitExecution(unitRunId);

@@ -79,7 +79,7 @@ Foreman 负责一次性判断、生产治理、人工阻塞、付款、登录、
 | G-05 | subscription claim 创建后没有统一 worker 绑定 Professor runtime，也没有完成、失败和唤醒回执 | 增加 `ProfessorClaimWorker`。它按 claim lease 读取 run snapshot，创建或复用 Professor run，保存 claim-to-run receipt，消费 terminal receipt，再原子更新 claim、work item、outbox 和 audit。内部领域状态变更必须写入同一 outbox，不依赖 HTTP 触发 | todo 事件、meeting approve 和人工 override 都能触发一次 claim。成功、失败、blocked、unknown 和过期重派都有可追溯链路，重启不重复领取 |
 | G-06 | MAO Action output schema 尚未真正验证，artifact digest、rollback、promotion order 和 HTTP background execution 证据不足 | `ActionRunner` 在每个 step 校验 typed output schema，持久化 stdout/stderr artifact digest，不把原文 secret 写入 event。实现 queued/running/terminal/unknown 的 durable worker、cancel/drain、reconcile、rollback 和 environment tag order | output schema 错误进入 failed 或 schema_drift。unknown 必须有 reconcile receipt。development/test/production 的 tag 顺序和 Foreman approval 在 sync/async、重启和取消演练中保持一致 |
 | G-07 | `OperatorSkills.publish()` 仍信任调用方提交的 outputContract、output.value 以及部分 proof 字段 | promotion service 从 durable trial 的 `accepted_output_contract`、`outputs`、真实 artifact、author run snapshot、MCU structure registry 和 script binding 重新构建 proof。调用方只能提交引用和 expected revision | 修改任何 proof 字段、结构 revision、author generation、output postcondition、trial receipt 或 head 后均拒绝。proof 可由独立 checker 重算，publication 只在 gate 通过后产生 |
-| G-08 | `operator_perception_structures`、`operator_script_bindings`、blocker、receipt 相关 registry 和 HTTP 读取不完整 | 建立结构化 registry、版本索引和只读投影。每次 capture、binding、trial、promotion、resource blocker 和 reconcile 都写 receipt。结构漂移必须阻止 script publication | 结构 revision、binding digest、promotion proof 和 production publication 可由 ID 逐边导航。旧 revision 不能更新新代次 |
+| G-08 | `operator_perception_structures`、`operator_script_bindings`、blocker、receipt 相关 registry 和 HTTP 读取不完整。现有 `savePerceptionStructure` 与 `saveScriptBinding` 只提供存储函数，路由仍会删除 caller 的 structure/proof 字段而没有权威替代入口，项目聚合也没有返回结构、绑定和 capture/promotion receipt | 建立由 Machine/MCU host 驱动的 canonical registry。结构只能由 host capture 或从 durable MCU record 重建，调用方不能指定 digest、generation、revision 或 project scope。binding 只能引用已存在结构并由服务重算 compatibility digest。每次 capture、binding、trial、promotion、resource blocker 和 reconcile 都写 receipt、audit 和可导航 link。结构漂移、source-generation 回退、旧 revision CAS、跨项目引用和伪造 digest 必须拒绝，promotion 只能读取 registry 的当前结构 | `structure revision → capture receipt → machine/source generation`、`script binding → structure revision → binding receipt`、`trial → promotion proof → publication receipt` 和 `blocker → Foreman/user receipt → reconcile` 均可按 ID 逐边导航。sync/async 结果一致，旧 revision 不能更新新代次，项目聚合返回有界的 structures、bindings、proofs、receipts 和 next cursor。新增 registry 集成测试、HTTP receipt 测试和 MCU 漂移回放证据 |
 | G-09 | archive 缺少 audit、blocker、meeting message、MAO receipt、provider session、perception/binding 和 rebind task 的完整 schema | 扩展 archive schema version，定义每张表的 redaction、foreign-key 重写、canonical digest、restore order 和 rebind task 状态机。恢复只写元数据，不自动执行 run 或 provider callback | 归档不含 secret。恢复后旧 run 不重放，外部 Git、付款、登录和设备凭据生成明确的 pending rebind task，并可在 UI 完成、失败、撤销和重试 |
 | G-10 | Git OAuth flow 主要在内存 `oauthFlows` 中，callback 缺 durable receipt、重启恢复和跨进程幂等。provider verify/create remote 仍是 stub | `git_provider_sessions` 持久化 state hash、PKCE verifier reference、expiry、callback receipt 和 provider identity。实现 GitHub/GitLab adapter、verify、默认 private create、旧 token identity 迁移和 Foreman grant | callback 重放返回原 receipt。重启后仍可完成或过期。创建仓库返回 provider receipt、remote ID、default private 设置和审计记录，secret 只保存在 Vault reference |
 | G-11 | DevelopmentPage 只展示部分 Professor、skills、subscriptions，缺 groups、prompt revisions、meetings、Action receipt/reconcile、promotion proof、audit、blocker 和 rebind task | 前端编排页按 project 聚合后端投影，所有卡片显示稳定 ID、revision、digest、receipt 和状态。生产配置与数据为只读，offline、empty、blocked、unknown、pending 和 stale 明确区分 | `frontend/dist` 由 served build 验证。sync/async 数据一致，桌面和普通浏览器布局均可导航到看板、仓库、环境、Professor、会议、证明、回执和审计 |
@@ -176,6 +176,74 @@ Professor 的默认高权限由 host 根据 Professor ID、scope、project 和 g
 
 `unknown_effect` 必须 reconcile 或 Foreman，`resource_required` 必须 Foreman，`schema_drift` 直接阻断。legacy inline source 只能兼容读取，不能创建 publication。
 
+### 4.4 G-08 canonical perception registry 与 receipt 链路
+
+G-08 的存储表不是公开的写入口。所有结构和绑定写入必须通过一个共享的 `OperatorPerceptionRegistry` service，由同步 HTTP、异步 HTTP、MCU host、trial worker 和 promotion service 共用。路由不得自行拼接 `PersistedEntity` 或把 caller 提交的 structure、binding、digest、generation、revision、projectId、author 或 receipt 当成事实。
+
+#### 4.4.1 权威数据来源
+
+1. `captureMachineStructure(machineId, captureContext)` 先从 host 的 Machine registry 解析 machine 所属项目、当前 application epoch、source-generation fence 和 MCU schema。host 返回的 labels/fields 只作为未信任采样，service 通过 `perceptionStructureRevision` 规范化并重新计算 `structureDigest`。请求体中的 `structureDigest`、`structureRevisionId`、`sourceGeneration`、`projectId` 和 `captureReceiptId` 一律忽略或返回 `PERCEPTION_CALLER_FACT_FORBIDDEN`。
+2. 同一 machine 的 source generation 必须由 host 的 generation comparator 判断顺序。回退 generation 返回 `PERCEPTION_SOURCE_GENERATION_CONFLICT`。同 generation 的相同 canonical digest 是幂等重放并返回原 revision/receipt。同 generation 的不同 digest 返回 `PERCEPTION_SOURCE_GENERATION_DRIFT`，不得覆盖原记录。
+3. 结构 revision 是不可变事实。已写入的 `structure_revision_id`、`structure_digest`、`schema_version`、labels 和 source generation 不能更新。新的 MCU 代次必须新增 revision。任何更新请求都只能通过新的 capture 命令建立下一 revision，并带 `expectedMachineRevision` CAS。
+4. `bindScriptVersion(scriptVersionId, entry, structureRevisionId, requiredLabels, verifier)` 只读取 durable structure 和 script head。服务重新执行 `bindScriptPerception`，计算 `requiredLabels` 与 `compatibilityDigest`，并验证 script version、entry、target system、project scope 和 structure machine 相容。caller 提交的 structure object、digest、verifiedBy、verifiedAt 或 compatibility digest 不作为权威输入。
+5. promotion service 必须按 `structureRevisionId` 从 registry 读取当前结构和 binding，再执行 `assertPerceptionCompatible`。promotion envelope 只能包含引用和 expected revision。没有 registry row、binding 已禁用、source generation 已漂移或 structure CAS 失败时，直接返回阻断错误，不写 publication。
+
+#### 4.4.2 canonical HTTP/async 端点
+
+同步 `/api/v1` 与异步 `/api/async` 必须暴露同一组语义。异步响应可以增加 `operationId`，但实体、revision、receiptId、错误码和最终状态必须一致。
+
+| 方法 | 路径 | 用途 | 权威输入 | 禁止输入 |
+|---|---|---|---|---|
+| `POST` | `/development/machines/:machineId/perception-structures/capture` | 从 host/MCU capture 新结构 | machineId、expectedMachineRevision、capture intent | projectId、sourceGeneration、structureRevisionId、structureDigest、labels 的可信声明、receiptId |
+| `GET` | `/development/machines/:machineId/perception-structures` | 按 machine 分页列出结构 revision | machineId、cursor、limit | 跨 project machine、任意 SQL filter |
+| `GET` | `/development/perception-structures/:revisionId` | 读取不可变结构及 capture receipt link | revisionId | 以 payload 覆盖结构字段 |
+| `POST` | `/development/script-versions/:scriptVersionId/perception-bindings` | 将 script entry 绑定到结构 revision | structureRevisionId、entry、requiredLabels、expectedScriptRevision | structure object/digest、compatibilityDigest、verifiedBy、verifiedAt |
+| `GET` | `/development/script-versions/:scriptVersionId/perception-bindings` | 列出 script 的结构绑定 | scriptVersionId、cursor、limit | 跨 project script |
+| `GET` | `/development/perception-bindings/:bindingId` | 读取 binding、结构 link 和 binding receipt | bindingId | 修改 binding |
+| `GET` | `/development/receipts/:receiptId` | 读取单一 redacted receipt | receiptId | 读取 secret、改写 receipt |
+| `GET` | `/development/perception-structures/:revisionId/receipts` | 读取 capture/binding/trial/promotion 关联 receipt | revisionId、cursor、limit | 通过时间窗口推断关联 |
+| `GET` | `/development/projects/:projectId` | 项目聚合增加 structures、bindings、promotionProofs、receipts 和 blockers | projectId、cursor、limit | 无界全表扫描 |
+
+所有写端点必须执行 project scope、host principal、machine-to-project 归属和 expected revision 校验。Professor 只能在其 project scope 内写 development/test registry，production 仍只读。Foreman/Admin 可以执行治理动作，但不能伪造 host capture。读取端点返回 `id`、`revision`、`canonicalDigest`、`links` 和 `nextCursor`，不返回凭据、原始截图、token 或未经批准的 machine secret。
+
+#### 4.4.3 事务和 receipt 合同
+
+每个 registry command 在一个数据库事务中完成以下顺序。
+
+1. 解析 host principal 与 machine/project scope，读取当前 machine generation 和 expected revision。
+2. 读取或 capture canonical structure，计算 canonical digest，执行 generation/CAS/compatibility 校验。
+3. 写入结构或 binding row，写入 `mao_action_receipts`，写入 `professor_audit_events`，并写入 outbox event。receipt 的 `run_id` 使用稳定前缀 `operator-perception:<machineId>:<operationId>`，`step` 使用 `capture`、`bind`、`trial`、`promote`、`block` 或 `reconcile`。
+4. receipt payload 至少包含 `projectId`、`machineId`、`sourceGeneration`、`structureRevisionId`、`structureDigest`、`bindingId`、`compatibilityDigest`、`operationId`、`actorId`、`expectedRevision`、`afterRevision` 和 `canonicalDigest`。原始结构只保存在受 digest 保护的 payload，投影使用 labels/摘要。
+5. 返回实体和 receipt link。重复 operationId 或相同 idempotency key 返回既有 receipt，不重复写入或触发外部 effect。
+
+推荐补齐的可查询字段是 `revision`、`status`、`required_labels`、`binding_receipt_id`、`canonical_digest`、`operation_id` 和 `updated_at`。`operator_perception_structures` 应增加 machine/source-generation 最新索引，`operator_script_bindings` 应增加 script/entry/current 索引。迁移必须 additive，保留旧 payload 兼容读取，禁止把旧 inline structure 自动当成已捕获的 host structure。
+
+#### 4.4.4 错误码和恢复边界
+
+| 错误码 | 条件 | 终态和恢复 |
+|---|---|---|
+| `PERCEPTION_MACHINE_NOT_FOUND` | host 没有 machine | `blocked`，由 Foreman/用户补齐 machine 绑定 |
+| `PERCEPTION_MACHINE_PROJECT_MISMATCH` | machine 不属于请求 project | 拒绝，不产生 structure 或 publication |
+| `PERCEPTION_SOURCE_GENERATION_CONFLICT` | source generation 回退或 expected revision 过期 | `409`，重新 capture 当前 host generation |
+| `PERCEPTION_SOURCE_GENERATION_DRIFT` | 同代次 canonical digest 不同 | `blocked`，要求 MCU reconcile，禁止覆盖 |
+| `PERCEPTION_STRUCTURE_DIGEST_MISMATCH` | caller 或持久行 digest 与重算值不同 | `schema_drift`，写拒绝 receipt |
+| `PERCEPTION_STRUCTURE_NOT_FOUND` | binding/promotion 引用不存在 revision | `blocked`，不能自动创建结构 |
+| `PERCEPTION_STRUCTURE_DRIFT` | binding 结构与当前 machine generation 不一致 | promotion 拒绝，保留旧 binding 供审计 |
+| `PERCEPTION_BINDING_DIGEST_MISMATCH` | compatibility digest 重算失败 | `schema_drift`，需要重新绑定 |
+| `PERCEPTION_REQUIRED_LABEL_UNAVAILABLE` | script 依赖的 label 不在结构中 | `blocked`，不能降级为视觉或 LLM 临时执行 |
+| `PERCEPTION_REVISION_CONFLICT` | 旧 revision 试图更新新代次 | `409`，读取最新 row 后重新发起 command |
+
+`unknown_effect`、`resource_required` 和 MCU 设备失联不自动重试。它们分别创建 reconcile 或 human blocker receipt，只有完成外部证据校验后才能恢复同一 generation。任何 drift、伪造 digest 或跨项目引用都不得通过 Foreman 手动强制 publication，必须建立新的 canonical structure/binding。
+
+#### 4.4.5 实现顺序
+
+1. 新增 `operator-perception-registry.ts`，封装 sync/async repository 操作、host capture adapter、digest 重算、generation comparator、CAS、receipt/audit/outbox 事务和分页 projector。
+2. 扩展 `ProfessorDevelopmentRepository` 的 sync/async 方法，增加 `getPerceptionStructure`、`listPerceptionStructures`、`getScriptBinding`、`listScriptBindings`、`listReceiptsByTarget` 和按 operationId 的幂等查询。
+3. 在 `professor-development-http.ts` 注册上述 canonical 路由，移除 caller 直接保存 structure/binding 的旁路。所有路由调用同一 registry service。
+4. 改造 `OperatorSkills.publish()`，仅接受 structureRevisionId、bindingId、trialId 等引用，内部从 registry 和 durable trial 重建 gate 输入。
+5. 更新项目聚合投影，按有界 cursor 返回 structures、bindings、promotion proofs、receipt links 和 blockers，保持旧字段兼容。
+6. 增加 sync/async HTTP、host capture、同代次幂等、代次回退、digest 伪造、跨项目、旧 revision、binding mismatch、promotion drift 和 receipt 导航测试，再做 MCU 实机或记录型 drift replay。
+
 ## 5. 行为
 
 ### 5.1 人工资源路径
@@ -232,8 +300,8 @@ MRL 负责责任人、备用责任人、lease、generation、unknown effect 和�
 | `mao_action_receipts` | `id`, `run_id`, `step`, `attempt`, `effect_state`, `output_digest`, `artifact_digest`, `error_class`, `reconcile_receipt_id` | unique `(run_id,step,attempt)`, `(effect_state,created_at)` |
 | `git_provider_sessions` | `id`, `provider`, `remote`, `state_hash`, `verifier_ref`, `expires_at`, `callback_receipt_id`, `status` | unique `state_hash`, `(status,expires_at)` |
 | `human_action_blockers` | `id`, `business_id`, `project_id`, `machine_id`, `run_id`, `attempt`, `resource_kind`, `message_digest`, `state`, `foreman_receipt_id`, `user_receipt_id` | `(state,created_at)`, `(run_id,attempt)`, `(project_id,state)` |
-| `operator_perception_structures` | `id`, `machine_id`, `source_generation`, `schema_version`, `structure_revision_id`, `structure_digest`, `capture_receipt_id` | unique `(machine_id,source_generation,structure_revision_id)`, `(machine_id,structure_revision_id)` |
-| `operator_script_bindings` | `id`, `script_version_id`, `entry`, `structure_revision_id`, `compatibility_digest`, `verified_by`, `verified_at` | unique `(script_version_id,structure_revision_id)`, `(entry,structure_revision_id)` |
+| `operator_perception_structures` | `id`, `project_id`, `revision`, `status`, `machine_id`, `source_generation`, `schema_version`, `structure_revision_id`, `structure_digest`, `canonical_digest`, `capture_receipt_id`, `operation_id`, `payload`, `created_at`, `updated_at` | unique `(machine_id,source_generation,structure_revision_id)`, unique `(machine_id,structure_revision_id)`, `(project_id,machine_id,updated_at,id)`, `(capture_receipt_id)`, `(operation_id)` |
+| `operator_script_bindings` | `id`, `project_id`, `revision`, `status`, `script_version_id`, `entry`, `structure_revision_id`, `structure_digest`, `required_labels`, `compatibility_digest`, `binding_receipt_id`, `operation_id`, `verified_by`, `verified_at`, `payload`, `created_at`, `updated_at` | unique `(script_version_id,entry,structure_revision_id)`, `(script_version_id,structure_revision_id)`, `(project_id,script_version_id,updated_at,id)`, `(binding_receipt_id)`, `(operation_id)` |
 | `operator_skill_promotion_proofs` | existing proof fields plus `checker_version`, `source_trial_id`, `recomputed_at`, `decision_receipt_id` | unique `(script_version_id,target_system_id,boundary_revision)`, `(decision,created_at)` |
 
 Migrations must expose a dry-run report, a rollback marker and a post-migration digest. A failed migration blocks startup of the affected development worker while read-only project inspection remains available.
@@ -325,7 +393,7 @@ Each drill must run against sync HTTP, async HTTP, direct worker invocation and 
 
 ### Phase 8  MCU 到 script 晋升
 
-接入 perception structure registry、binding、trial evidence、exception coverage 和 promotion proof。把 `OperatorSkills.publish()` 改成唯一 gate，补齐结构漂移、作者不匹配、覆盖缺失、输出失败、trial 缺失、并发修改和 legacy source 拒绝测试。
+先落地 `OperatorPerceptionRegistry` 及 sync/async canonical 路由，再把 perception capture、binding、trial evidence、exception coverage 和 promotion proof 接到同一 receipt/audit/outbox 事务。`OperatorSkills.publish()` 只接受 durable 引用并从 registry、作者 run snapshot 和独立 trial 重建 gate 输入，成为唯一 publication gate。补齐结构不可变、同代次幂等、generation 回退、同代次漂移、跨项目引用、伪造 digest、binding mismatch、作者不匹配、覆盖缺失、输出失败、trial 缺失、并发修改和 legacy source 拒绝测试。项目聚合必须返回有界的 structure/binding/proof/receipt links。退出条件是任一 production publication 都能从 publication receipt 反向导航到 trial、binding、structure capture 和 MCU source generation，且旧 revision 无法更新新代次。
 
 ### Phase 9  人工阻塞
 
@@ -400,7 +468,7 @@ The release record must list every G-01 through G-12 result as `closed`, `blocke
 | G-05 | `development-subscriptions.test.ts`, `professor-claim-worker.test.ts` | outbox 触发、claim-to-run receipt、完成/失败/blocked/unknown、lease 过期重派 |
 | G-06 | `development-environments-actions.test.ts`, `mao-action-runtime.test.ts` | output schema、artifact digest、unknown reconcile、rollback、tag order、cancel/drain |
 | G-07 | `operator-skills.test.ts`, `operator-promotion-integration.test.ts` | 独立重算 proof、篡改 output/author/trial/structure 拒绝、publication 原子性 |
-| G-08 | `operator-perception-registry.test.ts`, `operator-promotion-integration.test.ts` | structure capture、binding digest、结构漂移、HTTP receipt 查询 |
+| G-08 | `operator-perception-registry.test.ts`, `operator-promotion-integration.test.ts`, `professor-development-http.test.ts` | host capture 重建 digest、同代次幂等、generation 回退/漂移、binding CAS、跨项目拒绝、sync/async parity、项目聚合 receipt links、结构→binding→trial→promotion→publication 导航 |
 | G-09 | `professor-development-store.test.ts`, `professor-archive-rebind.test.ts` | 新表归档、secret redaction、ID remap、restore order、rebind task 状态机 |
 | G-10 | `project-repositories.test.ts`, `git-provider-integration.test.ts` | callback 重放、重启、verify、private create、provider reconcile、Vault revoke |
 | G-11 | `development-page.test.tsx`, `development-page-browser.test.tsx` | 完整聚合投影、生产只读、offline/empty/blocked/unknown/pending、served dist |

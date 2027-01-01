@@ -153,6 +153,22 @@ test("Professor runtime ignores caller-provided execution policy lineage", async
   store.db.close();
 });
 
+test("Professor runtime derives intent from trusted task facts instead of caller intent", async () => {
+  const store = new SqliteStore(":memory:", ":memory:");
+  const runtime = new ProfessorRuntime(store.db);
+  const run = await runtime.start({
+    ...input,
+    task: "simple lookup",
+    executionSource: "direct",
+    executionIntent: "complex_work",
+    subagentsEnabled: true,
+  });
+  expect(run.snapshot.executionIntent).toBe("simple_work");
+  expect(run.snapshot.subagentsEnabled).toBe(false);
+  expect(run.snapshot.effortSelection).toBe("configured");
+  store.db.close();
+});
+
 test("Professor runtime worker schedules injected Harness executors and recovers fenced runs", async () => {
   const store = new SqliteStore(":memory:", ":memory:");
   const runtime = new ProfessorRuntime(store.db);

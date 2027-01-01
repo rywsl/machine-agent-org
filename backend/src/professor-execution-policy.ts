@@ -41,6 +41,7 @@ export function classifyProfessorExecution(input: {
   }
   const source = typeof input.source === "string" ? input.source.toLowerCase() : "";
   if (source === "foreman" || source === "professor" || source === "delegation" || source === "consultation") return "ordinary_delegation";
+  if (source === "work-item") return "complex_work";
   const type = typeof input.workItemType === "string" ? input.workItemType.toLowerCase().replaceAll("-", "_") : "";
   if (["epic", "feature", "user_story", "task", "sub_task"].includes(type) || typeof input.workItemId === "string") return "complex_work";
   const task = typeof input.task === "string" ? input.task.toLowerCase() : "";

@@ -166,8 +166,11 @@ export class ProfessorRuntime {
     }
     const professor = await this.repository.get("professor_agents", input.professorId);
     const professorPayload = asObject(professor?.payload);
+    // `executionIntent` is retained on the input type for compatibility with
+    // older callers, but the host must derive policy from the trusted source,
+    // task and work-item facts.  A direct caller must not be able to turn a
+    // consultation into complex execution by asserting an intent value.
     const policy = resolveProfessorExecutionPolicy({
-      intent: input.executionIntent,
       source: input.executionSource,
       task: input.task,
       workItemType: input.workItemType,
@@ -279,7 +282,10 @@ export class ProfessorRuntime {
     return this.start({ professorId: parent.professorId, task: input.task, taskId: input.taskId, projectId: input.projectId,
       promptLayers: [{ id: `inherited:${parentRunId}`, scope: "work-item", body: parent.prompt, digest: digestBytes(canonicalBytes(parent.prompt)), revision: parent.generation, enabled: true, updatedBy: parent.professorId, updatedAt: this.now() }],
       skillDigests: parent.snapshot.skillDigests, ...(parent.snapshot.toolBindingIds ? { toolBindingIds: parent.snapshot.toolBindingIds } : {}), ...(parent.snapshot.toolPackRevision ? { toolPackRevision: parent.snapshot.toolPackRevision } : {}), permissionDigest: parent.snapshot.permissionDigest, effort: parent.snapshot.effort,
-      executionIntent: parent.snapshot.executionIntent ?? "complex_work", executionSource: "professor", subagentsEnabled: true,
+      // A child is an implementation run created by the runtime itself. The
+      // work-item classification keeps it in complex mode after the parent
+      // intent is no longer accepted as a caller-owned policy hint.
+      executionIntent: parent.snapshot.executionIntent ?? "complex_work", executionSource: "work-item", workItemType: "task", subagentsEnabled: true,
       codeRevisions: parent.snapshot.codeRevisions, workItemRevision: parent.snapshot.workItemRevision, environmentRevision: parent.snapshot.environmentRevision, input: input.input }, { parentRunId });
   }
 
@@ -305,7 +311,8 @@ export class ProfessorRuntime {
       permissionDigest: parent.snapshot.permissionDigest,
       effort: parent.snapshot.effort,
       executionIntent: "complex_work",
-      executionSource: "professor",
+      executionSource: "work-item",
+      workItemType: "task",
       subagentsEnabled: true,
       allowAutonomousEscalation: true,
       executionPolicyReason: `${normalizedReason} [${receiptId}]`,

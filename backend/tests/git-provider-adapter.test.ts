@@ -79,7 +79,7 @@ test("Git provider adapter lists accessible repositories with provider-specific 
   const rows = await adapter.listRepositories(repository, "front");
   expect(rows).toEqual([
     { remoteId: "7", owner: "acme", name: "frontend", remoteUrl: "https://github.com/acme/frontend.git", private: true, defaultBranch: "trunk", provider: "github" },
-    { remoteId: "8", owner: "acme", name: "docs", remoteUrl: "https://github.com/acme/docs.git", private: false, provider: "github" },
   ]);
-  expect(calls[0]).toContain("/user/repos?per_page=100&visibility=all&affiliation=owner,collaborator,organization_member&q=front");
+  expect(calls[0]).toContain("/user/repos?per_page=100&visibility=all&affiliation=owner,collaborator,organization_member");
+  expect(calls[0]).not.toContain("q=front");
 });

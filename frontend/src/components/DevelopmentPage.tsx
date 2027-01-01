@@ -141,6 +141,8 @@ export type DevelopmentPageProps = {
   onProfessorPromptSave?: (professor: DevelopmentProfessorSummary, body: Record<string, unknown>) => void | Promise<void>;
   onProfessorToolUpdate?: (professor: DevelopmentProfessorSummary, tool: DevelopmentToolBindingSummary, patch: Record<string, unknown>) => void | Promise<void>;
   onProfessorSkillUpdate?: (professor: DevelopmentProfessorSummary, skill: DevelopmentSkillSummary, patch: Record<string, unknown>) => void | Promise<void>;
+  onProfessorAudit?: (professor: DevelopmentProfessorSummary) => void;
+  onProfessorRuns?: (professor: DevelopmentProfessorSummary) => void;
 };
 
 type Section = "overview" | "work-items" | "repositories" | "environments" | "professors" | "groups" | "prompts" | "skills" | "subscriptions" | "actions" | "meetings" | "proofs" | "blockers" | "audit";
@@ -222,6 +224,8 @@ function ProfessorConfigPanel({
   onProfessorPromptSave,
   onProfessorToolUpdate,
   onProfessorSkillUpdate,
+  onProfessorAudit,
+  onProfessorRuns,
 }: {
   professor: DevelopmentProfessorSummary;
   prompts: DevelopmentPromptSummary[];
@@ -233,6 +237,8 @@ function ProfessorConfigPanel({
   onProfessorPromptSave?: DevelopmentPageProps["onProfessorPromptSave"];
   onProfessorToolUpdate?: DevelopmentPageProps["onProfessorToolUpdate"];
   onProfessorSkillUpdate?: DevelopmentPageProps["onProfessorSkillUpdate"];
+  onProfessorAudit?: DevelopmentPageProps["onProfessorAudit"];
+  onProfessorRuns?: DevelopmentPageProps["onProfessorRuns"];
 }) {
   const prompt = prompts.find(item => item.scopeId === professor.id);
   const [promptText, setPromptText] = useState(prompt?.body ?? prompt?.text ?? "");
@@ -255,6 +261,7 @@ function ProfessorConfigPanel({
     {!!tools.length && <div className="development-binding-list"><strong>{local("Tool bindings")}</strong>{tools.map(tool => <label className="development-binding-row" key={tool.id}><span>{tool.name || tool.toolId}<small>{tool.permission || "standard"} · revision {tool.revision ?? 0}</small></span><input type="checkbox" checked={tool.enabled !== false} onChange={event => void onProfessorToolUpdate?.(professor, tool, { enabled: event.target.checked, expectedRevision: tool.revision })}/></label>)}</div>}
     {!!professorSkills.length && <div className="development-binding-list"><strong>{local("Skill bindings")}</strong>{professorSkills.map(skill => <label className="development-binding-row" key={skill.id}><span>{skill.name}<small>{skill.version || ""} · {skill.status}</small></span><button type="button" onClick={() => void onProfessorSkillUpdate?.(professor, skill, { hiddenByProfessor: !skill.hiddenByProfessor })}>{skill.hiddenByProfessor ? local("恢复显示") : local("隐藏")}</button></label>)}</div>}
     <div className="development-professor-actions"><button type="button" onClick={() => void onProfessorAction?.(professor, active ? "disable" : "enable")}>{active ? local("暂停 Professor") : local("启用 Professor")}</button><button type="button" onClick={() => void onProfessorSubscribe?.(professor)}>{local("订阅到项目")}</button></div>
+    <div className="development-professor-actions"><button type="button" onClick={() => onProfessorRuns?.(professor)}>{local("查看运行状态")}</button><button type="button" onClick={() => onProfessorAudit?.(professor)}>{local("查看审计")}</button></div>
     {professor.promptDigest && <small>{local("Prompt digest")}: {professor.promptDigest}</small>}
     {professor.skillPackRevision && <small>{local("Skill pack")}: {professor.skillPackRevision}</small>}
   </div>;
@@ -376,7 +383,7 @@ export function DevelopmentPage({
           <span className="development-avatar" aria-hidden="true">{professor.name.slice(0, 1).toUpperCase()}</span><span className="development-professor-copy"><strong>{professor.name}</strong><small>{professor.kind}{professor.scope ? ` · ${professor.scope}` : ""}{professor.group ? ` · ${professor.group}` : ""}</small>{professor.currentWork && <small>{professor.currentWork}</small>}<CardMeta id={professor.id} revision={professor.revision} digest={professor.digest} receiptId={professor.receiptId}/></span><StatusBadge status={professor.status}/>
         </button>
         {!readOnly && <button type="button" className="development-link-button development-professor-configure" onClick={() => setExpandedProfessor(expanded ? undefined : professor.id)} aria-expanded={expanded}>{expanded ? local("收起配置") : local("配置")}</button>}
-        {expanded && <ProfessorConfigPanel professor={professor} prompts={prompts} skills={skills} tools={toolBindings.filter(tool => tool.professorId === professor.id)} onProfessorAction={onProfessorAction} onProfessorUpdate={onProfessorUpdate} onProfessorSubscribe={onProfessorSubscribe} onProfessorPromptSave={onProfessorPromptSave} onProfessorToolUpdate={onProfessorToolUpdate} onProfessorSkillUpdate={onProfessorSkillUpdate}/>} 
+        {expanded && <ProfessorConfigPanel professor={professor} prompts={prompts} skills={skills} tools={toolBindings.filter(tool => tool.professorId === professor.id)} onProfessorAction={onProfessorAction} onProfessorUpdate={onProfessorUpdate} onProfessorSubscribe={onProfessorSubscribe} onProfessorPromptSave={onProfessorPromptSave} onProfessorToolUpdate={onProfessorToolUpdate} onProfessorSkillUpdate={onProfessorSkillUpdate} onProfessorAudit={() => selectSection("audit")} onProfessorRuns={() => selectSection("actions")}/>} 
       </article>;
     })}</div>;
   };

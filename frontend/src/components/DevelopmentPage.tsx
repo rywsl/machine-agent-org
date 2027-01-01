@@ -138,6 +138,7 @@ export type DevelopmentReviewSummary = { id: string; reviewCycleId: string; subj
 export type DevelopmentReworkTaskSummary = { id: string; reviewId?: string; reviewCycleId?: string; subjectType?: string; subjectId?: string; subjectRevision?: number | string; publisherPrincipalId?: string; publisherForkDigest?: string; runSnapshotDigest?: string; recommendationCommentId?: string; status: string; updatedAt?: string };
 export type DevelopmentHumanReviewSummary = { id: string; reviewCycleId?: string; subjectType?: string; subjectId?: string; status: string; summary?: string; attempt?: number | string; owner?: string; updatedAt?: string; receiptId?: string };
 export type DevelopmentHumanLockSummary = { id: string; lockId?: string; projectId?: string; selectorType?: string; selector?: Record<string, unknown>; subjectType?: string; subjectId?: string; enabled?: boolean; reason?: string; createdByPrincipalId?: string; createdByPrincipalKind?: string; revision?: number | string; digest?: string; expiresAt?: string; auditReceiptId?: string; updatedAt?: string };
+export type DevelopmentHumanLockDecisionContext = { subjectId: string; subjectRevision?: number | string; reviewCycleId?: string };
 export type DevelopmentSshMachineSummary = { id: string; machineId?: string; serverId?: string; host?: string; port?: number | string; user?: string; hostKeyFingerprint?: string; connectionStatus?: string; status: string; skillPackRevision?: string; capabilityProfile?: string | Record<string, unknown>; revision?: number | string; digest?: string; receiptId?: string; updatedAt?: string };
 export type DevelopmentSshTransferSummary = { id: string; transferId?: string; machineId?: string; serverId?: string; sourceRevision?: number | string; archiveDigest?: string; remotePath?: string; requestId?: string; hostKeyFingerprint?: string; connectionGeneration?: number | string; leaseToken?: string; status: string; error?: string; reconcileReceiptId?: string; revision?: number | string; digest?: string; receiptId?: string; updatedAt?: string };
 export type DevelopmentSshCallSummary = { id: string; machineId?: string; operation?: string; skillId?: string; status: string; result?: string; error?: string; receiptId?: string; requestId?: string; updatedAt?: string };
@@ -226,8 +227,8 @@ export type DevelopmentPageProps = {
   onCommentEdit?: (comment: DevelopmentCommentSummary, body: string) => void | Promise<void>;
   onReviewSubmit?: (body: { reviewCycleId: string; decision: string; recommendationCommentIds?: string[] }) => void | Promise<void>;
   onForemanTakeover?: (blocker: DevelopmentHumanReviewSummary) => void | Promise<void>;
-  onHumanLockDecision?: (lock: DevelopmentHumanLockSummary, decision: "human_approved" | "human_rejected", reason: string) => void | Promise<void>;
-  onHumanLockAction?: (lock: DevelopmentHumanLockSummary, action: "rework_requested" | "qa_review_requested" | "expert_review_requested" | "expert_modify_requested", reason: string) => void | Promise<void>;
+  onHumanLockDecision?: (lock: DevelopmentHumanLockSummary, decision: "human_approved" | "human_rejected", reason: string, context?: DevelopmentHumanLockDecisionContext) => void | Promise<void>;
+  onHumanLockAction?: (lock: DevelopmentHumanLockSummary, action: "rework_requested" | "qa_review_requested" | "expert_review_requested" | "expert_modify_requested", reason: string, context?: DevelopmentHumanLockDecisionContext) => void | Promise<void>;
   onHumanLockUnlock?: (lock: DevelopmentHumanLockSummary, reason: string) => void | Promise<void>;
 };
 
@@ -617,9 +618,15 @@ export function DevelopmentPage({
           const selectorText = lock.selector && Object.keys(lock.selector).length ? JSON.stringify(lock.selector) : "—";
           const principalRole = String(data.principalRole ?? "").toLowerCase();
           const humanPrincipal = data.principalKind === "human" && (!principalRole || ["user", "human", "admin"].includes(principalRole));
+          const decisionContext = lock.subjectId || currentCycle?.subjectId ? {
+            subjectId: lock.subjectId || currentCycle!.subjectId,
+            ...(currentCycle?.subjectRevision !== undefined ? { subjectRevision: currentCycle.subjectRevision } : {}),
+            ...(currentCycle?.id ? { reviewCycleId: currentCycle.id } : {}),
+          } satisfies DevelopmentHumanLockDecisionContext : undefined;
           const ask = (action: "rework_requested" | "qa_review_requested" | "expert_review_requested" | "expert_modify_requested", label: string) => {
+            if (!decisionContext) return;
             const reason = window.prompt(local(`输入${label}原因`));
-            if (reason?.trim()) void onHumanLockAction?.(lock, action, reason.trim());
+            if (reason?.trim()) void onHumanLockAction?.(lock, action, reason.trim(), decisionContext);
           };
           return <article key={lock.id} className="development-human-review" data-human-lock={lock.enabled === false ? "disabled" : "enabled"}>
           <div><strong>{lock.subjectType && lock.subjectId ? `${lock.subjectType} · ${lock.subjectId}` : lock.selectorType || local("项目任务规则")}</strong><StatusBadge status={lock.enabled === false ? "disabled" : "human_locked"}/></div>
@@ -630,8 +637,8 @@ export function DevelopmentPage({
           <CardMeta id={lock.lockId || lock.id} revision={lock.revision} digest={lock.digest} receiptId={lock.auditReceiptId}/>
           <small>{local("Professor、Foreman、QA 和专家组只能提供 advisory review，不能替代人类最终批准")}</small>
           {humanPrincipal && lock.enabled !== false && !readOnly && <div className="development-comment-actions">
-            {onHumanLockDecision && <><button type="button" onClick={() => { const reason = window.prompt(local("输入人类批准原因")); if (reason?.trim()) void onHumanLockDecision(lock, "human_approved", reason.trim()); }}>{local("人类批准")}</button><button type="button" onClick={() => { const reason = window.prompt(local("输入人类拒绝原因")); if (reason?.trim()) void onHumanLockDecision(lock, "human_rejected", reason.trim()); }}>{local("人类拒绝")}</button></>}
-            {onHumanLockAction && <><button type="button" onClick={() => ask("rework_requested", "要求原始 Agent 返工")}>{local("要求原始 Agent 返工")}</button><button type="button" onClick={() => ask("qa_review_requested", "要求 QA/Verification 评审")}>{local("要求 QA 评审")}</button><button type="button" onClick={() => ask("expert_review_requested", "要求专家组评审")}>{local("要求专家组评审")}</button><button type="button" onClick={() => ask("expert_modify_requested", "要求专家组直接修改")}>{local("要求专家组直接修改")}</button></>}
+            {decisionContext && onHumanLockDecision && <><button type="button" onClick={() => { const reason = window.prompt(local("输入人类批准原因")); if (reason?.trim()) void onHumanLockDecision(lock, "human_approved", reason.trim(), decisionContext); }}>{local("人类批准")}</button><button type="button" onClick={() => { const reason = window.prompt(local("输入人类拒绝原因")); if (reason?.trim()) void onHumanLockDecision(lock, "human_rejected", reason.trim(), decisionContext); }}>{local("人类拒绝")}</button></>}
+            {decisionContext && onHumanLockAction && <><button type="button" onClick={() => ask("rework_requested", "要求原始 Agent 返工")}>{local("要求原始 Agent 返工")}</button><button type="button" onClick={() => ask("qa_review_requested", "要求 QA/Verification 评审")}>{local("要求 QA 评审")}</button><button type="button" onClick={() => ask("expert_review_requested", "要求专家组评审")}>{local("要求专家组评审")}</button><button type="button" onClick={() => ask("expert_modify_requested", "要求专家组直接修改")}>{local("要求专家组直接修改")}</button></>}
             {onHumanLockUnlock && <button type="button" onClick={() => { const reason = window.prompt(local("输入解除 Human Lock 的原因")); if (reason?.trim()) void onHumanLockUnlock(lock, reason.trim()); }}>{local("解除 Human Lock")}</button>}
           </div>}
         </article>;

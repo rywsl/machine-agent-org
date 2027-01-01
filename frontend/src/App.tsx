@@ -104,7 +104,7 @@ import { AskForemanButton } from "./components/ReferenceChipBar";
 import { BrowserNavigation, BrowserPreferences, ChromeWorkbench, DesktopIcon, MonitorIcon, useBrowserPreferences } from "./components/BrowserWorkbench";
 import { OperatorWorkbench } from "./components/OperatorWorkbench";
 import { SettingsPage } from "./components/SettingsPage";
-import { DevelopmentPage, type DevelopmentPageData, type DevelopmentProfessorSummary } from "./components/DevelopmentPage";
+import { DevelopmentPage, type DevelopmentPageData, type DevelopmentHumanLockDecisionContext, type DevelopmentProfessorSummary } from "./components/DevelopmentPage";
 import { A2AProvider } from "./components/A2AConnections";
 import { RecoveryInbox } from "./components/RecoveryInbox";
 import { ResourceLineage } from "./components/ResourceLineage";
@@ -5762,12 +5762,12 @@ export function App(): ReactElement {
     await takeoverReviewBlocker(blocker.id);
     await refreshDevelopmentProjection();
   }, [refreshDevelopmentProjection]);
-  const handleHumanLockDecision = useCallback(async (lock: { lockId?: string; id: string }, decision: "human_approved" | "human_rejected", reason: string) => {
-    await decideHumanLock(lock.lockId || lock.id, { decision, reason });
+  const handleHumanLockDecision = useCallback(async (lock: { lockId?: string; id: string }, decision: "human_approved" | "human_rejected", reason: string, context?: DevelopmentHumanLockDecisionContext) => {
+    await decideHumanLock(lock.lockId || lock.id, { decision, reason, ...context });
     await refreshDevelopmentProjection();
   }, [refreshDevelopmentProjection]);
-  const handleHumanLockAction = useCallback(async (lock: { lockId?: string; id: string }, action: "rework_requested" | "qa_review_requested" | "expert_review_requested" | "expert_modify_requested", reason: string) => {
-    await decideHumanLock(lock.lockId || lock.id, { decision: action, reason });
+  const handleHumanLockAction = useCallback(async (lock: { lockId?: string; id: string }, action: "rework_requested" | "qa_review_requested" | "expert_review_requested" | "expert_modify_requested", reason: string, context?: DevelopmentHumanLockDecisionContext) => {
+    await decideHumanLock(lock.lockId || lock.id, { decision: action, reason, ...context });
     await refreshDevelopmentProjection();
   }, [refreshDevelopmentProjection]);
   const handleHumanLockUnlock = useCallback(async (lock: { lockId?: string; id: string }, reason: string) => {

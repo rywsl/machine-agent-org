@@ -18,6 +18,18 @@ describe("Professor builtin catalog", () => {
     expect(professorSkillDigests(first, bindings)).toHaveLength(bindings.length);
   });
 
+  test("QA catalog covers evidence, review, and reconcile duties", () => {
+    const skills = new Set(builtinProfessorSkills(at).map(skill => skill.id));
+    expect([
+      "mao.skill.qa.acceptance-criteria", "mao.skill.qa.pr-diff-review", "mao.skill.qa.test-execution",
+      "mao.skill.qa.receipts-lineage", "mao.skill.qa.unknown-reconcile", "mao.skill.qa.evidence-questions",
+      "mao.skill.qa.acceptance-report",
+    ].every(id => skills.has(id))).toBe(true);
+    const ids = bindBuiltinProfessorSkills("prof:qa", "qa", at).map(binding => binding.skillId);
+    expect(ids).toContain("mao.skill.qa.acceptance-report");
+    expect(ids).toContain("mao.skill.qa.receipts-lineage");
+  });
+
   test("builtin versions cannot be mutated or trashed", () => {
     const [skill] = builtinProfessorSkills(at);
     expect(() => addProfessorSkillVersion(skill, { version: "1.0.1", content: "changed", createdBy: "prof", createdAt: at })).toThrow("PROFESSOR_BUILTIN_SKILL_IMMUTABLE");

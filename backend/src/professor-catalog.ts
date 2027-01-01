@@ -131,10 +131,17 @@ const roleSkills: Record<string, readonly [string, string, string][]> = {
   ],
   qa: [
     ["mao.skill.qa.test-plan", "Test planning", "Plan unit, integration, browser, external, recovery, and replay coverage."],
+    ["mao.skill.qa.test-execution", "Test execution", "Execute the selected test matrix, preserve command output, and distinguish pass, fail, skip, and blocked results."],
+    ["mao.skill.qa.acceptance-criteria", "Acceptance criteria parsing", "Parse user stories and specifications into observable acceptance criteria, boundary cases, and required evidence."],
+    ["mao.skill.qa.pr-diff-review", "PR diff review", "Review the complete diff and affected callers for correctness, regressions, security boundaries, and missing tests."],
     ["mao.skill.qa.failure-matrix", "Failure matrix", "Enumerate expected, unexpected, timeout, cancellation, stale, and unknown-effect cases."],
     ["mao.skill.qa.property", "Property-based testing", "Check invariants with generated inputs and minimal counterexamples."],
     ["mao.skill.qa.replay", "Replay and recovery testing", "Exercise restart, duplicate delivery, lease takeover, reconcile, and publication replay."],
+    ["mao.skill.qa.receipts-lineage", "Receipt, revision, digest, and lineage", "Trace each result to its request, revision, digest, receipt, source, and parent evidence without inferring links."],
+    ["mao.skill.qa.unknown-reconcile", "Unknown, blocked, and reconcile handling", "Keep unknown effects and blocked work explicit, request reconciliation evidence, and prevent blind retries."],
+    ["mao.skill.qa.evidence-questions", "Evidence sufficiency questions", "Ask focused questions when evidence is insufficient instead of treating missing evidence as a pass."],
     ["mao.skill.qa.proofs", "Invariants and proof obligations", "Make safety and promotion obligations explicit and independently checkable."],
+    ["mao.skill.qa.acceptance-report", "Acceptance reports and review receipts", "Produce a bounded acceptance report with findings, limitations, commands, artifacts, and a durable review receipt."],
     ["mao.skill.qa.production-readonly", "Production read-only acceptance", "Verify production writes are rejected and read-only views remain scoped and auditable."],
   ],
   devops: [

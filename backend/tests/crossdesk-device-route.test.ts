@@ -164,7 +164,7 @@ test("sync app exposes redacted CrossDesk desktop events to administrators with 
   const app = createApp({ dbPath: ":memory:", legacyPath: ":memory:", crossdeskDevices: registry, dispatchWork: false });
   try {
     const registration = registry.register(
-      registry.issue({ clusterId: "cluster-events", expiresAt: "2027-01-01T00:00:00.000Z" }).token,
+      registry.issue({ clusterId: "cluster-events", expiresAt: new Date(Date.now() + 60 * 60 * 1000).toISOString() }).token,
       { platform: "linux", arch: "x64" },
     );
     registry.upsertDesktopProjection(registration.device.deviceId, {

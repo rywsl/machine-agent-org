@@ -796,8 +796,9 @@ export function createApp(options: BackendAppOptions = {}): BackendApp {
   };
   // Start one non-blocking passive probe at startup. Route handlers can then
   // share the same promise immediately, including before the first request's
-  // async dispatch yields to the event loop.
-  void warmRuntime();
+  // async dispatch yields to the event loop. Publishing the health event stays
+  // request-driven so startup does not advance the public event cursor.
+  void runtimeHealth().catch(() => undefined);
   let runtimeReadyPromise: Promise<RuntimeHealth> | undefined;
   const ensureRuntimeHealth = async (): Promise<RuntimeHealth> => {
     if (!runtime.ensureReady) return runtimeHealth(true);
@@ -817,7 +818,11 @@ export function createApp(options: BackendAppOptions = {}): BackendApp {
     }
   };
   const ensureRuntime = async () => {
-    if (runtimeCache?.health.available && store.clock.monotonic() - runtimeCache.at < 5) return;
+    // A passive health result is sufficient only for providers without an
+    // explicit readiness handshake. Container-backed actions must still call
+    // ensureReady so image, engine and network readiness are revalidated for
+    // the current operation.
+    if (!runtime.ensureReady && runtimeCache?.health.available && store.clock.monotonic() - runtimeCache.at < 5) return;
     const health = await ensureRuntimeHealth();
     if (!health.available) throw new Error(`${provider} runtime unavailable: ${health.reason ?? "unknown"}`);
   };

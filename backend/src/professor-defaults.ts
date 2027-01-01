@@ -3,7 +3,7 @@ import type { AsyncStateDatabase, StateDatabase } from "./state-database";
 import { professorCapabilities, type ProfessorAgentKind } from "./professor-domain";
 import { builtinProfessorSkills, bindBuiltinProfessorSkills, professorSkillPackRevision, createProfessorToolPack, defaultProfessorToolBindings, type ProfessorToolBinding } from "./professor-catalog";
 import type { ProfessorSkill } from "./professor-skills";
-import { promptResources } from "./prompt-resources";
+import { staticProfessorPromptBody, staticProfessorPromptVersion } from "./professor-prompt-catalog";
 
 /** Legacy identifiers accepted on read while underscore IDs remain canonical for new seeds. */
 export const defaultProfessorIdAliases: Readonly<Record<string, string>> = {
@@ -29,29 +29,24 @@ const defaultProfessorDefinitions = [
   { id: "professor.product_documentation", name: "Product and Documentation Professor", kind: "product" },
 ] as const;
 
-function staticProfessorPrompt(professorId: string): string {
-  const file = `prompts/professor/${professorId.replace(/^professor\./, "")}.yaml`;
-  const raw = promptResources[file];
-  if (typeof raw !== "string") throw new Error(`PROFESSOR_STATIC_PROMPT_MISSING:${file}`);
-  const record = Bun.YAML.parse(raw) as { id?: string; content?: Record<string, string> };
-  if (record.id !== professorId || typeof record.content?.["en-US"] !== "string" || !record.content["en-US"].trim()) throw new Error(`PROFESSOR_STATIC_PROMPT_INVALID:${file}`);
-  return record.content["en-US"].trim();
-}
-
-export const defaultProfessorCatalog = defaultProfessorDefinitions.map(definition => ({ ...definition, prompt: staticProfessorPrompt(definition.id) }));
+export const defaultProfessorCatalog = defaultProfessorDefinitions.map(definition => ({
+  ...definition,
+  prompt: staticProfessorPromptBody(definition.id),
+  promptVersion: staticProfessorPromptVersion(definition.id),
+}));
 
 const json = (value: unknown) => JSON.stringify(value);
 const at = (clock?: Clock) => (clock ?? new SystemClock()).now().toISOString();
 const idDigest = (prefix: string, id: string) => digestBytes(canonicalBytes([prefix, id, "1"]));
 
-function promptRevision(professorId: string, body: string, now: string, actor: string) {
+function promptRevision(professorId: string, body: string, version: string, now: string, actor: string) {
   const digest = digestBytes(canonicalBytes(["mao.professor-prompt/1", professorId, body]));
   return {
     id: `prompt:${professorId}:1`,
     scope: "professor",
     scopeId: professorId,
     revision: 1,
-    version: "1.0.0",
+    version,
     digest,
     body,
     text: body,
@@ -169,7 +164,7 @@ export function seedDefaultProfessorsSync(db: StateDatabase, clock?: Clock, acto
     for (const binding of tools) insertIfMissingSync(db, "professor_tool_bindings", ["professor_id", "tool_id", "status", "revision", "payload", "created_at", "updated_at"], [binding.professorId, binding.toolId, "active", 1, json(binding), now, now], ["professor_id", "tool_id"]);
     const payload = professorPayload(definition, now, actor, packRevision, toolPack.revision, tools.map(tool => tool.toolId));
     insertIfMissingSync(db, "professor_agents", ["id", "scope", "project_id", "status", "revision", "payload", "created_at", "updated_at"], [definition.id, "platform", null, "active", 1, json(payload), now, now], ["id"]);
-    const prompt = promptRevision(definition.id, definition.prompt, now, actor);
+    const prompt = promptRevision(definition.id, definition.prompt, definition.promptVersion, now, actor);
     insertIfMissingSync(db, "professor_prompt_revisions", ["id", "scope", "scope_id", "revision", "digest", "payload", "created_at", "updated_at"], [prompt.id, prompt.scope, prompt.scopeId, prompt.revision, prompt.digest, json(prompt), now, now], ["id"]);
     const audit = promptAuditEvent(definition.id, prompt, now, actor);
     insertIfMissingSync(db, "professor_audit_events", ["id", "project_id", "actor_id", "action", "target", "before_revision", "after_revision", "receipt_id", "digest", "payload", "created_at"], [audit.id, null, audit.actorId, audit.action, audit.target, null, audit.afterRevision, audit.receiptId, audit.digest, json(audit.payload), audit.createdAt], ["id"]);
@@ -196,7 +191,7 @@ export async function seedDefaultProfessorsAsync(db: AsyncStateDatabase, clock?:
     for (const binding of tools) await insertIfMissingAsync(db, "professor_tool_bindings", ["professor_id", "tool_id", "status", "revision", "payload", "created_at", "updated_at"], [binding.professorId, binding.toolId, "active", 1, json(binding), now, now], ["professor_id", "tool_id"]);
     const payload = professorPayload(definition, now, actor, packRevision, toolPack.revision, tools.map(tool => tool.toolId));
     await insertIfMissingAsync(db, "professor_agents", ["id", "scope", "project_id", "status", "revision", "payload", "created_at", "updated_at"], [definition.id, "platform", null, "active", 1, json(payload), now, now], ["id"]);
-    const prompt = promptRevision(definition.id, definition.prompt, now, actor);
+    const prompt = promptRevision(definition.id, definition.prompt, definition.promptVersion, now, actor);
     await insertIfMissingAsync(db, "professor_prompt_revisions", ["id", "scope", "scope_id", "revision", "digest", "payload", "created_at", "updated_at"], [prompt.id, "professor", definition.id, 1, prompt.digest, json(prompt), now, now], ["id"]);
     const audit = promptAuditEvent(definition.id, prompt, now, actor);
     await insertIfMissingAsync(db, "professor_audit_events", ["id", "project_id", "actor_id", "action", "target", "before_revision", "after_revision", "receipt_id", "digest", "payload", "created_at"], [audit.id, null, audit.actorId, audit.action, audit.target, null, audit.afterRevision, audit.receiptId, audit.digest, json(audit.payload), audit.createdAt], ["id"]);

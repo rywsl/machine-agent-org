@@ -26,7 +26,7 @@ for (const prefix of ["/api/v1", "/api/async"] as const) describe(`QA Professor 
     const store = repository();
     const publisherFork = fork("professor.backend-developer");
     const reviewerFork = fork("professor.chief-architect");
-    const call = (path: string, init: RequestInit) => handleQaProfessorHttp(new Request(`http://localhost${path}`, init), path, { role: "professor", professorId: "professor.qa_verification", principalId: "professor.qa_verification" }, store, respond, prefix);
+    const call = (path: string, init: RequestInit) => handleQaProfessorHttp(new Request(`http://localhost${path}`, init), path, { role: "professor", professorId: "professor.qa_verification", principalId: "professor.qa_verification" }, store, respond, prefix, { allowCallerFork: true });
     const publicationResponse = await call(`${prefix}/qa/publications`, { method: "POST", body: JSON.stringify({ projectId: "project-1", taskId: "task-1", publisherId: "professor.backend-developer", publisherFork, workItemRevision: "work:7", descriptionDigest: "description:1", acceptanceCriteriaDigest: "criteria:1" }) });
     expect(publicationResponse?.status).toBe(201);
     const publication = await json(publicationResponse!);
@@ -47,3 +47,5 @@ for (const prefix of ["/api/v1", "/api/async"] as const) describe(`QA Professor 
     expect(acceptance.receipt).toMatchObject({ kind: "qa.verification", status: "accepted", testRunReceiptId: "test:1", reviewReceiptId: "review:1", verificationReceiptId: "verify:1" });
   });
 });
+
+

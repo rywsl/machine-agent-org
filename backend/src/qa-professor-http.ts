@@ -7,7 +7,7 @@ import { randomUuid, SystemClock, type Clock } from "./legacy/foundation";
 
 type Principal = { role?: string; principalId?: string; professorId?: string; projects?: ReadonlySet<string>; scoped?: boolean };
 type Respond = (body: unknown, status?: number) => Response;
-export type QaProfessorHttpOptions = { clock?: Clock; uuid?: () => string; resolveFork?: (actorId: string, projectId: string, taskId: string) => Promise<QaForkSnapshot | undefined>; resolveRunSnapshot?: (qaProfessorId: string, taskId: string) => Promise<string | undefined> };
+export type QaProfessorHttpOptions = { clock?: Clock; uuid?: () => string; resolveFork?: (actorId: string, projectId: string, taskId: string) => Promise<QaForkSnapshot | undefined>; resolveRunSnapshot?: (qaProfessorId: string, taskId: string) => Promise<string | undefined>; allowCallerFork?: boolean };
 const id = (value: string | undefined) => value ? decodeURIComponent(value) : "";
 const canWrite = (principal: Principal) => principal.role === "admin" || principal.role === "foreman" || principal.role === "professor";
 const allowed = (principal: Principal, projectId: string) => !principal.scoped || principal.role === "admin" || Boolean(principal.projects?.has("*") || principal.projects?.has(projectId));
@@ -36,7 +36,7 @@ export async function handleQaProfessorHttp(request: Request, pathname: string, 
       const input = await body(request); const projectId = String(input.projectId ?? ""); const taskId = String(input.taskId ?? "");
       if (!projectAllowed(projectId)) return respond({ code: "FORBIDDEN_SCOPE" }, 403);
       const publisherId = String(input.publisherId ?? principal.professorId ?? principal.principalId ?? "");
-      const fork = options.resolveFork ? await options.resolveFork(publisherId, projectId, taskId) : input.publisherFork as QaForkSnapshot;
+      const fork = options.resolveFork ? await options.resolveFork(publisherId, projectId, taskId) : options.allowCallerFork ? input.publisherFork as QaForkSnapshot : undefined;
       if (!fork) return respond({ code: "QA_PUBLISHER_FORK_REQUIRED" }, 400);
       const publication = createQaTaskPublication({ id: resourceId || `qa-publication:${taskId}`, taskId, projectId, publisherId, publisherFork: fork, workItemRevision: String(input.workItemRevision ?? ""), repositoryRevision: typeof input.repositoryRevision === "string" ? input.repositoryRevision : undefined, environmentRevision: typeof input.environmentRevision === "string" ? input.environmentRevision : undefined, descriptionDigest: String(input.descriptionDigest ?? ""), acceptanceCriteriaDigest: String(input.acceptanceCriteriaDigest ?? ""), attachmentsDigest: typeof input.attachmentsDigest === "string" ? input.attachmentsDigest : undefined, createdAt: now() });
       const record = entity(publication as unknown as Record<string, unknown>, now(), publication.id); await repository.saveQaTaskPublication(record); return respond(record, 201);
@@ -46,7 +46,7 @@ export async function handleQaProfessorHttp(request: Request, pathname: string, 
       const denied = write(); if (denied) return denied;
       const input = await body(request); const projectId = String(input.projectId ?? ""); if (!projectAllowed(projectId)) return respond({ code: "FORBIDDEN_SCOPE" }, 403);
       const reviewerId = String(input.reviewerId ?? principal.professorId ?? principal.principalId ?? ""); const taskId = String(input.taskId ?? "");
-      const fork = options.resolveFork ? await options.resolveFork(reviewerId, projectId, taskId) : input.reviewerFork as QaForkSnapshot; if (!fork) return respond({ code: "QA_REVIEWER_FORK_REQUIRED" }, 400);
+      const fork = options.resolveFork ? await options.resolveFork(reviewerId, projectId, taskId) : options.allowCallerFork ? input.reviewerFork as QaForkSnapshot : undefined; if (!fork) return respond({ code: "QA_REVIEWER_FORK_REQUIRED" }, 400);
       const snapshot = createQaReviewerSnapshot({ reviewerId, reviewerFork: fork, taskId, projectId, repositoryId: String(input.repositoryId ?? ""), prId: String(input.prId ?? ""), branch: String(input.branch ?? ""), headCommit: String(input.headCommit ?? ""), diffDigest: String(input.diffDigest ?? ""), workItemRevision: String(input.workItemRevision ?? ""), testResultsDigest: String(input.testResultsDigest ?? ""), artifactDigest: typeof input.artifactDigest === "string" ? input.artifactDigest : undefined, createdAt: now() });
       const record = entity(snapshot as unknown as Record<string, unknown>, now(), resourceId || `qa-reviewer:${snapshot.prId}:${snapshot.reviewerId}`); await repository.saveQaReviewerSnapshot(record); return respond(record, 201);
     }

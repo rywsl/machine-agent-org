@@ -84,6 +84,10 @@ async function runAcceptanceShard(files: string[], report: string, json: boolean
     join(root, "tools/test-windows.ts"),
     // Leave room for concurrent archive and restore I/O. Explicit test timeouts still take precedence.
     "--timeout=15000",
+    // Keep files within one shard serial. Bun's default file-level
+    // concurrency lets process-wide mocks and shared host resources race.
+    // Shards still run in parallel as separate processes.
+    "--max-concurrency=1",
     "--reporter=junit",
     `--reporter-outfile=${report}`,
     // The ./ prefix makes Bun run these exact files instead of treating bare paths as filename filters.

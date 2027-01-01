@@ -4,7 +4,7 @@ export const professorSkillScopes = ["platform", "group", "project", "personal"]
 export type ProfessorSkillScope = typeof professorSkillScopes[number];
 export const professorSkillStatuses = ["draft", "trial", "active", "blocked", "trash", "retired"] as const;
 export type ProfessorSkillStatus = typeof professorSkillStatuses[number];
-export const professorSkillSources = ["pstack", "web", "professor", "meeting", "project", "research"] as const;
+export const professorSkillSources = ["builtin", "pstack", "web", "professor", "meeting", "project", "research"] as const;
 export type ProfessorSkillSource = typeof professorSkillSources[number];
 
 export type ProfessorSkillVersion = {
@@ -139,6 +139,7 @@ export function createProfessorSkill(input: Omit<ProfessorSkill, "versions" | "c
 
 export function addProfessorSkillVersion(skill: ProfessorSkill, input: { version: string; content: string; createdBy: string; createdAt: string; provenance?: ProfessorSkillProvenance }): ProfessorSkill {
   validateProfessorSkill(skill);
+  if (skill.sourceKind === "builtin") throw new Error("PROFESSOR_BUILTIN_SKILL_IMMUTABLE");
   if (skill.status === "trash" || skill.status === "retired") throw new Error("PROFESSOR_SKILL_IMMUTABLE_STATUS");
   if (skill.versions.some(version => version.version === input.version)) throw new Error("PROFESSOR_SKILL_VERSION_EXISTS");
   const content = nonEmpty(input.content, "content", 1_000_000);

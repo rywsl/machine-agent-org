@@ -1,5 +1,6 @@
 import { canonicalBytes, canonicalJson, digestBytes } from "./legacy/foundation";
 import { scriptExceptionCoverageProof, validateScriptExceptionCoverage } from "./operator-skills";
+import { assertPromotionProofComplete, type PromotionProofArtifact } from "./operator-promotion-proof";
 
 export type PerceptionStructureRevision = Readonly<{
   id: string;
@@ -61,12 +62,16 @@ export type ScriptPromotionCandidate = Readonly<{
   outputContract: OutputPostconditionContract;
   output: ScriptOutput;
   trial: { passed: boolean; receiptDigest: string };
+  /** Optional persisted artifact. When omitted the gate creates one from the
+   * durable candidate fields and returns its digest in the decision. */
+  proofArtifact?: PromotionProofArtifact;
 }>;
 
 export type ScriptPromotionDecision = Readonly<{
   promoted: boolean;
   reasons: readonly string[];
   digest: string;
+  proofArtifact?: PromotionProofArtifact;
   checks: Readonly<{
     authorContext: boolean;
     exceptionCoverage: boolean;
@@ -74,6 +79,7 @@ export type ScriptPromotionDecision = Readonly<{
     perception: boolean;
     output: boolean;
     trial: boolean;
+    proof: boolean;
   }>;
 }>;
 
@@ -205,8 +211,19 @@ export function evaluateScriptPromotion(candidate: ScriptPromotionCandidate): Sc
   if (!output.passed) reasons.push(`script output postconditions failed: ${output.failures.join(",")}`);
   const trial = candidate.trial.passed && /^sha256:[0-9a-f]{64}$/.test(candidate.trial.receiptDigest);
   if (!trial) reasons.push("independent trial receipt is missing or failed");
-  const checks = { authorContext, exceptionCoverage, bundle, perception, output: output.passed, trial };
-  return { promoted: Object.values(checks).every(Boolean), reasons, checks,
+  let proof = false;
+  let proofArtifact: PromotionProofArtifact | undefined;
+  try {
+    proofArtifact = assertPromotionProofComplete(candidate, candidate.proofArtifact);
+    proof = Object.values(proofArtifact.checks).every(Boolean);
+    if (!proof) reasons.push("formal promotion proof is incomplete");
+  } catch (error) {
+    proof = false;
+    reasons.push(error instanceof Error ? error.message : "formal promotion proof is invalid");
+  }
+  const checks = { authorContext, exceptionCoverage, bundle, perception, output: output.passed, trial, proof };
+  return { promoted: Object.values(checks).every(Boolean), reasons, checks, proofArtifact,
     digest: digestBytes(canonicalBytes({ boundaryRevision: candidate.boundaryRevision, scriptVersionId: candidate.scriptVersionId,
-      authorContext: candidate.authorContext, perception: candidate.perceptionBinding.compatibilityDigest, output: candidate.outputContract.digest, checks })) };
+      authorContext: candidate.authorContext, perception: candidate.perceptionBinding.compatibilityDigest, output: candidate.outputContract.digest,
+      trial: candidate.trial.receiptDigest, ...(candidate.proofArtifact ? { proofArtifact: candidate.proofArtifact.digest } : {}), checks })) };
 }

@@ -106,6 +106,19 @@ describe("Research Professor HTTP", () => {
     expect((await repository.list("research_sources", "task_id=?", ["search-task"])).length).toBe(1);
     expect((await repository.get("research_tasks", "search-task"))?.status).toBe("researching");
   });
+  test("fetch action delegates to the host research gateway and persists verified source evidence", async () => {
+    const repository = open();
+    const gateway = { execute: async (operation: string) => {
+      expect(operation).toBe("research.fetch");
+      return { evidence: { finalUrl: "https://example.com/docs", title: "Docs", status: 200, contentType: "text/html", digest: "sha256:evidence", summary: "primary docs" }, text: "primary docs" };
+    } } as any;
+    const options = { repository, principal, researchGateway: gateway, now: () => "2027-01-01T00:00:00.000Z", uuid: () => "fetch" };
+    await handleResearchProfessorHttp(req("POST", "/research/tasks", { id: "fetch-task", question: "fetch docs", searchScope: ["official docs"] }), options);
+    const response = await handleResearchProfessorHttp(req("POST", "/research/tasks/fetch-task/fetch", { url: "https://example.com/docs" }), options);
+    expect(response?.status).toBe(200);
+    const sources = await repository.list("research_sources", "task_id=?", ["fetch-task"]);
+    expect(sources[0]?.payload).toMatchObject({ normalizedUrl: "https://example.com/docs", verificationStatus: "verified" });
+  });
   test("browser actions are exposed to Research Professor with task-owned session fencing", async () => {
     const repository = open();
     const calls: string[] = [];

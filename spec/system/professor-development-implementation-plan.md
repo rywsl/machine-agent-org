@@ -157,7 +157,7 @@ Professor 的默认高权限由 host 根据 Professor ID、scope、project 和 g
 
 Research Professor 使用 `handleResearchProfessorHttp` 接收研究问题、保存来源和证据、生成报告及 research receipt。外部搜索必须通过 host-owned `ForemanResearchGateway`，缺少 gateway 返回 `RESEARCH_GATEWAY_UNAVAILABLE`，不会伪造来源。同步 `/api/v1` 和异步 `/api/async` 使用同一 repository contract，并忽略调用方提交的 Professor、Foreman 和 run snapshot 身份字段。
 
-Research Professor 的浏览器操作使用 `/research/tasks/:taskId/browser/open|observe|step|close`，并通过 `/research/tasks/:taskId/browser` 查询浏览器 receipts。浏览器 session 只能使用同一 task 已由 host gateway 打开的 session，observe/step/close 会拒绝其他 task 的 session。每次操作保存 operation、session、request digest、result digest 和 gateway result，所有操作都经过 `ForemanResearchGateway`，Research Professor 不直接持有浏览器进程。
+Research Professor 的完整外部读取能力包括 `/research/tasks/:taskId/search`、`/research/tasks/:taskId/fetch` 和浏览器操作 `/research/tasks/:taskId/browser/open|observe|step|close`。浏览器 receipts 可通过 `/research/tasks/:taskId/browser` 查询。浏览器 session 只能使用同一 task 已由 host gateway 打开的 session，observe/step/close 会拒绝其他 task 的 session。每次搜索、抓取和浏览器操作保存 operation、session、request digest、result digest、source 或 gateway result，所有操作都经过 `ForemanResearchGateway`，Research Professor 不直接持有浏览器进程。
 
 Factory Systems Professor 只能创建 development sandbox、Production Unit、Production Line、experiment/replay/stress 和 development candidate。其 candidate 是内部实验产物，不是第二条生产发布链路。生产发布必须进入 `FactoryReleasePipeline`，验证 QA receipt、acceptance criteria、source environment revision、repository/configuration/permission digest 后才允许 Foreman 或 admin 审批。审批命令默认调用 `approveAndPublish`，自动进入 publication。发布 adapter 返回未知效果时持久化 `unknown`，只能通过 reconcile receipt 恢复，不能盲目重放。
 

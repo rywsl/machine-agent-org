@@ -41,6 +41,8 @@
 .development-status-todo, .development-status-ready, .development-status-succeeded, .development-status-approved, .development-status-active { color: #147d4a; background: color-mix(in srgb, #35bd75 15%, transparent); }
 .development-status-in-progress, .development-status-running, .development-status-deliberating, .development-status-building { color: #986215; background: color-mix(in srgb, #e3ad42 17%, transparent); }
 .development-status-failed, .development-status-blocked, .development-status-unknown, .development-status-rejected, .development-status-disabled { color: #b14444; background: color-mix(in srgb, #e56b6b 15%, transparent); }
+.development-status-changes-requested, .development-status-human-review-required { color: #b14444; background: color-mix(in srgb, #e56b6b 15%, transparent); }
+.development-status-needs-clarification { color: #986215; background: color-mix(in srgb, #e3ad42 17%, transparent); }
 .development-status-offline, .development-status-unavailable, .development-status-resource-required, .development-status-needs-reconcile { color: #986215; background: color-mix(in srgb, #e3ad42 17%, transparent); }
 .development-status-external-pending, .development-status-expired, .development-status-cancelled, .development-status-stale { color: #986215; background: color-mix(in srgb, #e3ad42 17%, transparent); }
 .development-status-suspend, .development-status-draft, .development-status-queued, .development-status-decision-pending { color: #5a62a8; background: color-mix(in srgb, #8891ef 14%, transparent); }

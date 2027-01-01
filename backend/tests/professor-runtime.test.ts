@@ -4,6 +4,7 @@ import { ProfessorRuntime, ProfessorRuntimeWorker } from "../src/professor-runti
 import type { PromptLayer } from "../src/professor-domain";
 import { createApp } from "../src/server";
 import { seedDefaultProfessorsSync } from "../src/professor-defaults";
+import { professorDevelopmentRepository } from "../src/professor-development-store";
 
 const layer = (body = "Develop safely"): PromptLayer => ({ id: "global", scope: "global", body, digest: `digest-${body}`, revision: 1, enabled: true, updatedBy: "foreman", updatedAt: "2026-01-01T00:00:00Z" });
 const input = { professorId: "prof:one", task: "task", projectId: "project:one", promptLayers: [layer()], skillDigests: ["skill:v1"], permissionDigest: "perm:v1", effort: "high", executionIntent: "complex_work" as const, executionSource: "work-item" as const, codeRevisions: { repo: "abc" }, input: { issue: "one" } };
@@ -113,6 +114,20 @@ test("ordinary delegation starts without subagents and escalates through a new i
   expect(child.input.escalationReceiptId).toMatch(/^professor-escalation:/);
   const event = store.db.query<{ payload: string }>("SELECT payload FROM professor_run_events WHERE run_id=? AND payload LIKE ? LIMIT 1").get(parent.id!, "%execution.escalated%");
   expect(JSON.parse(event!.payload)).toMatchObject({ eventType: "execution.escalated", childRunId: child.id });
+  store.db.close();
+});
+
+test("subagent escalation respects a disabled Professor binding", async () => {
+  const store = new SqliteStore(":memory:", ":memory:");
+  const repository = professorDevelopmentRepository(store.db);
+  await repository.saveProfessorAgent({
+    id: "professor.disabled-subagents", status: "active", revision: 1,
+    payload: { id: "professor.disabled-subagents", name: "Disabled", kind: "developer", scope: "platform", status: "active", groupIds: [], defaultPromptRevision: "prompt:disabled:1", defaultSkillPackRevision: "skillpack:disabled:1", effort: "high", subagentsEnabled: false, permissionTemplate: "professor.standard", createdBy: "seed", createdAt: "2027-01-01T00:00:00Z", updatedAt: "2027-01-01T00:00:00Z" },
+    createdAt: "2027-01-01T00:00:00Z", updatedAt: "2027-01-01T00:00:00Z",
+  });
+  const runtime = new ProfessorRuntime(store.db);
+  const parent = await runtime.start({ ...input, professorId: "professor.disabled-subagents", executionIntent: "ordinary_delegation", executionSource: "foreman", task: "advise on the design" });
+  await expect(runtime.escalateToSubagents(parent.id!, "complexity discovered")).rejects.toThrow("PROFESSOR_SUBAGENTS_DISABLED");
   store.db.close();
 });
 

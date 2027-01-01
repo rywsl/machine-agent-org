@@ -172,8 +172,12 @@ export class ProfessorRuntime {
       task: input.task,
       workItemType: input.workItemType,
       workItemId: input.workItemId ?? input.taskId,
-      configuredEffort: input.effort || professorPayload.effort,
-      professorSubagentsEnabled: input.subagentsEnabled ?? professorPayload.subagentsEnabled,
+      configuredEffort: typeof professorPayload.effort === "string" && professorPayload.effort.trim()
+        ? professorPayload.effort
+        : input.effort,
+      professorSubagentsEnabled: typeof professorPayload.subagentsEnabled === "boolean"
+        ? professorPayload.subagentsEnabled
+        : input.subagentsEnabled,
     });
     const promptLayers = await resolveProfessorPromptLayers(this.repository, input);
     const resolved = resolveProfessorPrompt(promptLayers, this.now());
@@ -271,6 +275,7 @@ export class ProfessorRuntime {
   async spawnSubagent(parentRunId: string, input: Omit<ProfessorRunInput, "professorId" | "promptLayers" | "skillDigests" | "permissionDigest" | "effort" | "codeRevisions"> & { input?: Record<string, unknown> }): Promise<ProfessorRun> {
     const parent = await this.require(parentRunId);
     if (parent.snapshot.subagentsEnabled !== true) throw new Error("PROFESSOR_SUBAGENTS_DISABLED");
+    await this.assertSubagentsBinding(parent.professorId);
     return this.start({ professorId: parent.professorId, task: input.task, taskId: input.taskId, projectId: input.projectId,
       promptLayers: [{ id: `inherited:${parentRunId}`, scope: "work-item", body: parent.prompt, digest: digestBytes(canonicalBytes(parent.prompt)), revision: parent.generation, enabled: true, updatedBy: parent.professorId, updatedAt: this.now() }],
       skillDigests: parent.snapshot.skillDigests, ...(parent.snapshot.toolBindingIds ? { toolBindingIds: parent.snapshot.toolBindingIds } : {}), ...(parent.snapshot.toolPackRevision ? { toolPackRevision: parent.snapshot.toolPackRevision } : {}), permissionDigest: parent.snapshot.permissionDigest, effort: parent.snapshot.effort,
@@ -284,6 +289,7 @@ export class ProfessorRuntime {
     if (terminal.has(parent.status)) throw new Error("PROFESSOR_RUN_NOT_ESCALATABLE");
     if (parent.snapshot.subagentsEnabled === true) return parent;
     if (parent.snapshot.allowAutonomousEscalation === false) throw new Error("PROFESSOR_AUTONOMOUS_ESCALATION_DISABLED");
+    await this.assertSubagentsBinding(parent.professorId);
     const normalizedReason = typeof reason === "string" && reason.trim() ? reason.trim() : "complexity discovered";
     const receiptId = `professor-escalation:${randomUuid()}`;
     const child = await this.start({
@@ -324,6 +330,12 @@ export class ProfessorRuntime {
   }
 
   private async require(id: string) { const run = await this.get(id); if (!run) throw new Error("PROFESSOR_RUN_NOT_FOUND"); return run; }
+  private async assertSubagentsBinding(professorId: string): Promise<void> {
+    const professor = await this.repository.get("professor_agents", professorId);
+    if (professor && typeof professor.payload.subagentsEnabled === "boolean" && professor.payload.subagentsEnabled === false) {
+      throw new Error("PROFESSOR_SUBAGENTS_DISABLED");
+    }
+  }
   private async persist(id: string, run: ProfessorRun) { await this.repository.saveProfessorRun({ id, status: run.status, revision: run.generation, payload: run as unknown as Record<string, unknown>, updatedAt: this.now() }); }
   private async finishClaim(claimId: string, generation: number, leaseToken: string, status: string, terminalReceipt?: string) {
     const current = await this.repository.get("professor_run_claims", claimId);

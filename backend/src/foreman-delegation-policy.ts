@@ -1,5 +1,5 @@
 import { canonicalBytes, digestBytes } from "./legacy/foundation";
-import type { ProfessorCapability } from "./professor-domain";
+import { professorCapabilities, type ProfessorCapability } from "./professor-domain";
 import type { ProfessorDevelopmentRepository, PersistedEntity } from "./professor-development-store";
 
 /** Signals used by Foreman to decide whether a task is suitable for delegation. */
@@ -44,11 +44,7 @@ export type ForemanDelegationReceipt = {
 };
 
 /** Foreman always has the complete Professor capability set. */
-export const foremanCapabilitySuperset: readonly ProfessorCapability[] = [
-  "platform.read", "production.read", "project.read", "project.write", "repository.read", "repository.write",
-  "development.execute", "test.execute", "production.propose", "professor.message", "professor.meeting",
-  "skill.manage", "prompt.manage", "subagent.spawn",
-];
+export const foremanCapabilitySuperset: readonly ProfessorCapability[] = professorCapabilities;
 
 const nonEmpty = (value: unknown, name: string): string => {
   if (typeof value !== "string" || !value.trim()) throw new Error(`FOREMAN_DELEGATION_${name.toUpperCase()}_INVALID`);

@@ -31,6 +31,7 @@ import { checkFaultRetryBinding, checkRebuiltUnits, rebuildLink, rebuildOwner, r
 import { hasMatchingOperatorFaultContract, insertOperatorFaultVerification, linkedVerifiedOperatorFaults, markOperatorFaultVerification, operatorFaultContract, operatorFaultVerificationSource, operatorFaultVerificationUnavailable, type OperatorFaultVerification } from "./operator-faults";
 import { managedScriptBinding, operatorSkillSchema, type ManagedScriptBinding } from "./operator-skills";
 import { professorDevelopmentSchema, professorDevelopmentRepository, type ProfessorDevelopmentRepository } from "./professor-development-store";
+import { seedDefaultProfessorsSync } from "./professor-defaults";
 import { activeForemanPatrol, cancellablePatrolId, consumeExperienceChanges, duePatrol, experienceReviewStateKey,
   foremanPatrolCancelledEvent, foremanPatrolMessage, foremanPatrolScheduledEvent, foremanPatrolSchema, foremanPatrolSkippedEvent, foremanPatrolWork,
   futurePatrolStart, initialPatrolSchedule, insertPatrolCancellation, lastSkippedExperienceReview, legacyExperienceReviewOccurrence,
@@ -534,6 +535,7 @@ export class SqliteStore {
       for (const statement of sqliteEventIndexes) this.db.exec(statement);
     }
     this.db.exec(foremanExperienceSchema);
+    seedDefaultProfessorsSync(this.db, this.clock);
     this.db.query(this.ignoreInsert("INSERT OR IGNORE INTO business_sequences(name,value) VALUES (?,?)"))
       .run("foreman_outbox", 0);
     this.db.query(this.ignoreInsert("INSERT OR IGNORE INTO business_sequences(name,value) VALUES (?,?)"))
@@ -5642,3 +5644,4 @@ export class SqliteStore {
     }
   }
 }
+

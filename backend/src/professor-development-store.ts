@@ -16,6 +16,7 @@ export const professorDevelopmentSchema = `
   CREATE TABLE IF NOT EXISTS professor_skill_reviews (id TEXT PRIMARY KEY, skill_id TEXT NOT NULL, version_id TEXT NOT NULL, reviewer_id TEXT NOT NULL, decision TEXT NOT NULL, receipt_id TEXT, payload TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS professor_skill_dependencies (id TEXT PRIMARY KEY, skill_id TEXT NOT NULL, dependency TEXT NOT NULL, status TEXT NOT NULL, payload TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, UNIQUE(skill_id, dependency));
   CREATE TABLE IF NOT EXISTS professor_skill_bindings (professor_id TEXT NOT NULL, skill_id TEXT NOT NULL, status TEXT NOT NULL, revision INTEGER NOT NULL DEFAULT 1, payload TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, PRIMARY KEY (professor_id, skill_id));
+  CREATE TABLE IF NOT EXISTS professor_tool_bindings (professor_id TEXT NOT NULL, tool_id TEXT NOT NULL, status TEXT NOT NULL, revision INTEGER NOT NULL DEFAULT 1, payload TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, PRIMARY KEY (professor_id, tool_id));
   CREATE TABLE IF NOT EXISTS development_work_items (id TEXT PRIMARY KEY, project_id TEXT NOT NULL, parent_id TEXT, item_type TEXT NOT NULL, status TEXT NOT NULL, revision INTEGER NOT NULL DEFAULT 1, payload TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS development_work_item_events (id TEXT PRIMARY KEY, work_item_id TEXT NOT NULL, event_type TEXT NOT NULL, revision INTEGER NOT NULL, payload TEXT NOT NULL, created_at TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS professor_subscriptions (id TEXT PRIMARY KEY, professor_id TEXT, group_id TEXT, project_id TEXT, status TEXT NOT NULL, revision INTEGER NOT NULL DEFAULT 1, payload TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
@@ -81,6 +82,7 @@ const tableConfigs = {
   professor_skill_reviews: { columns: ["id", "skill_id", "version_id", "reviewer_id", "decision", "receipt_id", "payload", "created_at", "updated_at"], keys: ["id"], sort: "updated_at" },
   professor_skill_dependencies: { columns: ["id", "skill_id", "dependency", "status", "payload", "created_at", "updated_at"], keys: ["id"], sort: "updated_at" },
   professor_skill_bindings: { columns: ["professor_id", "skill_id", "status", "revision", "payload", "created_at", "updated_at"], keys: ["professor_id", "skill_id"], sort: "updated_at" },
+  professor_tool_bindings: { columns: ["professor_id", "tool_id", "status", "revision", "payload", "created_at", "updated_at"], keys: ["professor_id", "tool_id"], sort: "updated_at" },
   development_work_items: { columns: ["id", "project_id", "parent_id", "item_type", "status", "revision", "payload", "created_at", "updated_at"], keys: ["id"], sort: "updated_at" },
   development_work_item_events: { columns: ["id", "work_item_id", "event_type", "revision", "payload", "created_at"], keys: ["id"], sort: "created_at" },
   professor_subscriptions: { columns: ["id", "professor_id", "group_id", "project_id", "status", "revision", "payload", "created_at", "updated_at"], keys: ["id"], sort: "updated_at" },
@@ -197,6 +199,9 @@ export class ProfessorDevelopmentRepository {
   async saveProfessorSkillBinding(entity: PersistedEntity) {
     return this.save("professor_skill_bindings", entity, { professor_id: String(entity.payload.professorId ?? ""), skill_id: String(entity.payload.skillId ?? "") });
   }
+  async saveProfessorToolBinding(entity: PersistedEntity) {
+    return this.save("professor_tool_bindings", entity, { professor_id: String(entity.payload.professorId ?? ""), tool_id: String(entity.payload.toolId ?? "") });
+  }
   async saveWorkItem(entity: PersistedEntity) { return this.save("development_work_items", entity, { project_id: String(entity.payload.projectId ?? ""), parent_id: entity.payload.parentId ?? null, item_type: String(entity.payload.type ?? "task") }); }
   async saveWorkItemEvent(entity: PersistedEntity) { return this.save("development_work_item_events", entity, { work_item_id: String(entity.payload.workItemId ?? ""), event_type: String(entity.payload.eventType ?? "") }); }
   async saveSubscription(entity: PersistedEntity) { return this.save("professor_subscriptions", entity, { professor_id: entity.payload.professorId ?? null, group_id: entity.payload.groupId ?? null, project_id: entity.payload.projectId ?? null }); }
@@ -231,4 +236,6 @@ function identifier(value: string): string {
 export function professorDevelopmentRepository(db: StateDatabase | AsyncStateDatabase, options: { clock?: Clock; uuid?: () => string } = {}) {
   return new ProfessorDevelopmentRepository(db, { clock: options.clock ?? defaultClock, uuid: options.uuid ?? randomUuid });
 }
+
+
 

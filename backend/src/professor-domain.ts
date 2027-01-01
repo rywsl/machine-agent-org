@@ -1,6 +1,6 @@
 import { canonicalBytes, canonicalJson, clockTimestamp, digestBytes, SystemClock } from "./legacy/foundation";
 
-export const professorAgentKinds = ["developer", "researcher", "architect", "specialist", "custom"] as const;
+export const professorAgentKinds = ["developer", "researcher", "architect", "backend", "qa", "devops", "product", "specialist", "custom"] as const;
 export type ProfessorAgentKind = typeof professorAgentKinds[number];
 export const professorScopes = ["platform", "organization", "project"] as const;
 export type ProfessorScope = typeof professorScopes[number];
@@ -209,5 +209,43 @@ export function createProfessorRunSnapshot(input: Omit<ProfessorRunSnapshot, "sn
 
 export function snapshotMatches(left: ProfessorRunSnapshot, right: ProfessorRunSnapshot): boolean {
   return left.snapshotDigest === right.snapshotDigest && canonicalJson(left) === canonicalJson(right);
+}
+
+
+
+/** Normalize a Professor command and require an explicit kind (or legacy role). */
+export function normalizeProfessorAgentPayload(
+  input: Record<string, unknown>,
+  defaults: { id: string; actorId: string; now: string; existing?: Partial<ProfessorAgent> },
+): ProfessorAgent {
+  const existing = defaults.existing;
+  const id = nonEmpty(defaults.id || input.id, "id");
+  const rawKind = input.kind ?? input.role ?? existing?.kind;
+  if (typeof rawKind !== "string" || !kindSet.has(rawKind)) throw new Error("PROFESSOR_KIND_REQUIRED");
+  const scope = (input.scope ?? existing?.scope ?? "platform") as ProfessorScope;
+  const status = (input.status ?? existing?.status ?? "provisioned") as ProfessorStatus;
+  const rawGroups = input.groupIds ?? input.group_ids ?? existing?.groupIds ?? [];
+  const projectId = input.projectId ?? input.project_id ?? existing?.projectId;
+  const createdAt = typeof input.createdAt === "string" ? input.createdAt : existing?.createdAt ?? defaults.now;
+  const candidate: ProfessorAgent = {
+    id,
+    name: nonEmpty(input.name ?? existing?.name ?? id, "name"),
+    kind: rawKind as ProfessorAgentKind,
+    status,
+    scope,
+    ...(typeof projectId === "string" && projectId.trim() ? { projectId: projectId.trim() } : {}),
+    groupIds: Array.isArray(rawGroups) ? rawGroups as string[] : [],
+    defaultPromptRevision: nonEmpty(input.defaultPromptRevision ?? input.default_prompt_revision ?? existing?.defaultPromptRevision ?? `prompt:${id}:1`, "prompt_revision"),
+    defaultSkillPackRevision: nonEmpty(input.defaultSkillPackRevision ?? input.default_skill_pack_revision ?? existing?.defaultSkillPackRevision ?? `skillpack:${id}:1`, "skill_pack_revision"),
+    effort: nonEmpty(input.effort ?? existing?.effort ?? "high", "effort", 128),
+    subagentsEnabled: typeof input.subagentsEnabled === "boolean" ? input.subagentsEnabled : existing?.subagentsEnabled ?? true,
+    permissionTemplate: nonEmpty(input.permissionTemplate ?? input.permission_template ?? existing?.permissionTemplate ?? "professor.standard", "permission_template"),
+    ...(typeof (input.toolPackRevision ?? existing?.toolPackRevision) === "string" ? { toolPackRevision: String(input.toolPackRevision ?? existing?.toolPackRevision) } : {}),
+    ...(Array.isArray(input.toolBindings ?? existing?.toolBindings) ? { toolBindings: [...new Set((input.toolBindings ?? existing?.toolBindings) as string[])] } : {}),
+    createdBy: nonEmpty(input.createdBy ?? input.created_by ?? existing?.createdBy ?? defaults.actorId, "created_by"),
+    createdAt,
+    updatedAt: defaults.now,
+  };
+  return validateProfessorAgent(candidate);
 }
 

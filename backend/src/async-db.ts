@@ -73,6 +73,7 @@ import { operatorBindingFaultReasons, operatorFaultEnvelopes, operatorFaultSchem
 import { recoverProviderRepairs } from "./machine-supervision";
 import { managedScriptBinding, operatorSkillSchema, type ManagedScriptBinding } from "./operator-skills";
 import { professorDevelopmentSchema, professorDevelopmentRepository, type ProfessorDevelopmentRepository } from "./professor-development-store";
+import { seedDefaultProfessorsAsync } from "./professor-defaults";
 import { activeForemanPatrol, cancellablePatrolId, consumeExperienceChanges, duePatrol, experienceReviewStateKey,
   foremanPatrolCancelledEvent, foremanPatrolMessage, foremanPatrolScheduledEvent, foremanPatrolSchema, foremanPatrolSkippedEvent, foremanPatrolWork,
   futurePatrolStart, initialPatrolSchedule, insertPatrolCancellation, lastSkippedExperienceReview, legacyExperienceReviewOccurrence,
@@ -757,6 +758,7 @@ export class AsyncBusinessStore {
       for (const statement of sqliteEventIndexes) await this.db.exec(statement);
     }
     if (upgradingDelivery) await restoreAsyncDeliveryHistory(this.db);
+    await seedDefaultProfessorsAsync(this.db, this.clock);
   }
 
   private businessSystemFromRow(row: any): BusinessSystem {
@@ -6513,3 +6515,5 @@ export async function openAsyncBusinessStore(storage: AsyncStorageProviders, opt
   const { AsyncProviderStateDatabase } = await import("./state-database");
   return AsyncBusinessStore.open(AsyncProviderStateDatabase.from(storage.state), options);
 }
+
+

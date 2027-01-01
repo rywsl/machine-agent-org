@@ -50,6 +50,24 @@ const decodeReviewCursor = (value: string | null): { createdAt: string; id: stri
     return { createdAt: parsed.createdAt, id: parsed.id };
   } catch { return undefined; }
 };
+const hostReviewCriteriaDigest = (input: { subjectType: string; subjectId: string; projectId: string; subjectRevision: number; criteria?: unknown }) =>
+  digest({ schema: "mao.review-criteria/1", subjectType: input.subjectType, subjectId: input.subjectId, projectId: input.projectId, subjectRevision: input.subjectRevision, criteria: input.criteria === undefined ? { kind: "default-review-contract" } : input.criteria });
+const hostReviewerForkDigest = async (repository: ProfessorDevelopmentRepository, principalId: string, projectId: string, subjectType: string, subjectId: string, subjectRevision: number) => {
+  const professor = await one(repository, "professor_agents", principalId);
+  const payload = professor?.payload ?? {};
+  const workItem = await one(repository, "development_work_items", subjectId);
+  return digest({
+    schema: "mao.review-fork/1", principalId, projectId, subjectType, subjectId, subjectRevision,
+    professorRevision: professor?.revision ?? 0,
+    professor: {
+      promptRevision: payload.defaultPromptRevision ?? payload.default_prompt_revision,
+      skillPackRevision: payload.defaultSkillPackRevision ?? payload.default_skill_pack_revision,
+      effort: payload.effort ?? "high", subagentsEnabled: payload.subagentsEnabled === true,
+      permissionTemplate: payload.permissionTemplate ?? payload.permission_template,
+    },
+    workItemRevision: workItem?.revision ?? workItem?.payload?.revision ?? 0,
+  });
+};
 const entity = (id: string, payload: Record<string, unknown>, status: string, at: string): PersistedEntity => ({ id, payload, status, revision: Number(payload.revision ?? 1), createdAt: String(payload.createdAt ?? at), updatedAt: at });
 const saveNamed = async (repo: ProfessorDevelopmentRepository, name: string, value: PersistedEntity) => {
   const fn = (repo as unknown as Record<string, unknown>)[name];
@@ -246,7 +264,13 @@ export async function handleUnifiedReviewHttp(request: Request, pathname: string
         const previous = previousRow?.payload as ReviewCycle | undefined;
         if (!previous || previous.projectId !== projectId || previous.subjectType !== String(input.subjectType) || previous.subjectId !== String(input.subjectId) || !canStartNewReviewCycle(previous, Number(input.subjectRevision))) return fail(respond, "REVIEW_NEW_REVISION_REQUIRED", 409);
       }
-      const created = createReviewCycle({ reviewCycleId: typeof input.reviewCycleId === "string" ? input.reviewCycleId : `review-cycle:${uuid()}`, subjectType: String(input.subjectType) as ReviewSubjectType, subjectId: String(input.subjectId), projectId, subjectRevision: Number(input.subjectRevision), publisher: { principalId: hostPublisherId, principalKind: hostPublisherKind }, ...(hostPublisherFork ? { publisherForkDigest: hostPublisherFork } : {}), ...(hostRunSnapshot ? { runSnapshotDigest: hostRunSnapshot } : {}), criteriaDigest: String(input.criteriaDigest ?? ""), reviewerForkDigest: String(input.reviewerForkDigest ?? "") , previousCycleId: typeof input.previousCycleId === "string" ? input.previousCycleId : undefined, createdAt: now() });
+      const subjectType = String(input.subjectType);
+      const subjectId = String(input.subjectId);
+      const subjectRevision = Number(input.subjectRevision);
+      const reviewerPrincipalId = principal.role === "professor" ? p.principalId : (typeof input.reviewerPrincipalId === "string" && input.reviewerPrincipalId.trim() ? input.reviewerPrincipalId.trim() : p.principalId);
+      const reviewerForkDigest = await hostReviewerForkDigest(repository, reviewerPrincipalId, projectId, subjectType, subjectId, subjectRevision);
+      const criteriaDigest = hostReviewCriteriaDigest({ subjectType, subjectId, projectId, subjectRevision, criteria: input.criteria });
+      const created = createReviewCycle({ reviewCycleId: typeof input.reviewCycleId === "string" ? input.reviewCycleId : `review-cycle:${uuid()}`, subjectType: subjectType as ReviewSubjectType, subjectId, projectId, subjectRevision, publisher: { principalId: hostPublisherId, principalKind: hostPublisherKind }, ...(hostPublisherFork ? { publisherForkDigest: hostPublisherFork } : {}), ...(hostRunSnapshot ? { runSnapshotDigest: hostRunSnapshot } : {}), criteriaDigest, reviewerForkDigest, previousCycleId: typeof input.previousCycleId === "string" ? input.previousCycleId : undefined, createdAt: now() });
       await saveNamed(repository, "saveReviewCycle", entity(created.reviewCycleId, created as unknown as Record<string, unknown>, created.status, now()));
       const receiptId = await receipt(repository, { requestId, operation: "review.cycle.create", projectId, subjectType: created.subjectType, subjectId: created.subjectId, reviewCycleId: created.reviewCycleId, result: { cycle: created }, at: now(), uuid });
       await audit(repository, p, "review.cycle.create", projectId, created.reviewCycleId, receiptId, { requestId, revision: 1 }, now());

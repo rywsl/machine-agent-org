@@ -87,6 +87,30 @@ describe("Unified comments and reviews HTTP", () => {
     expect(response?.status).toBe(403);
   });
 
+  test("review cycle ignores forged reviewer fork and criteria digests", async () => {
+    const repository = open();
+    const respond = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
+    const response = await handleUnifiedReviewHttp(req("POST", "/review/cycles", {
+      subjectType: "task", subjectId: "task-forged", projectId: "project-1", subjectRevision: 1,
+      reviewerForkDigest: "forged-reviewer-fork", criteriaDigest: "forged-criteria", reviewerPrincipalId: "professor.attacker",
+    }), "/api/v1/review/cycles", principal, repository, respond, "/api/v1", { uuid: () => "forged-cycle" });
+    expect(response?.status).toBe(201);
+    const cycleResponse = await response!.json() as { cycle: { reviewCycleId: string; reviewerForkDigest: string; criteriaDigest: string } };
+    const cycle = cycleResponse.cycle;
+    expect(cycle.reviewerForkDigest).toMatch(/^sha256:[a-f0-9]{64}$/);
+    expect(cycle.criteriaDigest).toMatch(/^sha256:[a-f0-9]{64}$/);
+    expect(cycle.reviewerForkDigest).not.toBe("forged-reviewer-fork");
+    expect(cycle.criteriaDigest).not.toBe("forged-criteria");
+    const cycleId = cycle.reviewCycleId;
+    const commentResponse = await handleUnifiedReviewHttp(req("POST", "/review/subjects/task/task-forged/comments", { projectId: "project-1", subjectRevision: 1, body: "Recommendation" }), "/api/v1/review/subjects/task/task-forged/comments", principal, repository, respond, "/api/v1", { uuid: () => "forged-comment" });
+    const commentId = (await commentResponse!.json() as { comment: { commentId: string } }).comment.commentId;
+    const reviewResponse = await handleUnifiedReviewHttp(req("POST", `/review/cycles/${cycleId}/submit`, { decision: "changes_requested", recommendationCommentIds: [commentId], reviewerForkDigest: "forged-submit-fork", criteriaDigest: "forged-submit-criteria" }), `/api/v1/review/cycles/${cycleId}/submit`, principal, repository, respond, "/api/v1", { uuid: () => "forged-review" });
+    expect(reviewResponse?.status).toBe(201);
+    const review = (await reviewResponse!.json() as { review: { reviewerForkDigest: string; criteriaDigest: string } }).review;
+    expect(review.reviewerForkDigest).toBe(cycle.reviewerForkDigest);
+    expect(review.criteriaDigest).toBe(cycle.criteriaDigest);
+  });
+
   test("comment listing supports a stable cursor without exposing another project", async () => {
     const repository = open();
     const options = { repository, principal, now: (() => { let i = 0; return () => `2027-01-01T00:00:0${i++}.000Z`; })(), uuid: (() => { let i = 0; return () => `cursor-${i++}`; })() };

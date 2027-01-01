@@ -21,6 +21,10 @@ type ResearchPrincipal = { role?: string; principalId?: string; professorId?: st
 export type ResearchProfessorHttpOptions = {
   repository: ProfessorDevelopmentRepository;
   principal?: ResearchPrincipal;
+  /** Host-owned facts. Request bodies cannot override these values. */
+  researchProfessorId?: string;
+  runSnapshotDigest?: string;
+  foremanId?: string;
   now?: () => string;
   uuid?: () => string;
 };
@@ -35,9 +39,10 @@ const asEntity = (id: string, payload: Record<string, unknown>, status?: string,
 const errorCode = (cause: unknown) => cause instanceof Error ? cause.message : "RESEARCH_REQUEST_INVALID";
 
 export async function handleResearchProfessorHttp(request: Request, options: ResearchProfessorHttpOptions): Promise<Response | undefined> {
-  if (!allowed(options.principal)) return json({ code: "FORBIDDEN_ROLE" }, 403);
   const url = new URL(request.url);
   const path = url.pathname.replace(/^\/api\/(?:v1|async)/, "").replace(/\/$/, "") || "/";
+  if (!path.startsWith("/research/")) return undefined;
+  if (!allowed(options.principal)) return json({ code: "FORBIDDEN_ROLE" }, 403);
   const now = options.now ?? (() => new Date().toISOString());
   const uuid = options.uuid ?? randomUuid;
   const repository = options.repository;
@@ -49,15 +54,16 @@ export async function handleResearchProfessorHttp(request: Request, options: Res
     }
     if (request.method === "POST" && path === "/research/tasks") {
       const input = await bodyOf(request);
-      const actor = stringValue(input.requestedBy) || options.principal?.principalId || options.principal?.professorId || "foreman";
+      const actor = options.principal?.principalId || options.principal?.professorId || options.principal?.role || "foreman";
+      const researchProfessorId = options.researchProfessorId || options.principal?.professorId || "professor.research";
       const task = createResearchTask({
         id: stringValue(input.id) || `research-task:${uuid()}`,
         projectId: typeof input.projectId === "string" ? input.projectId : undefined,
         question: stringValue(input.question),
         searchScope: Array.isArray(input.searchScope) ? input.searchScope.filter((item): item is string => typeof item === "string") : [],
         requestedBy: actor,
-        researchProfessorId: stringValue(input.researchProfessorId, "professor.research"),
-        ...(typeof input.runSnapshotDigest === "string" ? { runSnapshotDigest: input.runSnapshotDigest } : {}),
+        researchProfessorId,
+        ...(options.runSnapshotDigest ? { runSnapshotDigest: options.runSnapshotDigest } : {}),
         createdAt: now(),
       });
       await repository.saveResearchTask(asEntity(task.id, task as unknown as Record<string, unknown>, task.status, now(), task.revision));
@@ -167,8 +173,8 @@ export async function handleResearchProfessorHttp(request: Request, options: Res
         const delegation = createResearchDelegation({
           delegationId: stringValue(input.delegationId) || `delegation:${uuid()}`,
           taskId: stringValue(input.taskId),
-          foremanId: stringValue(input.foremanId, options.principal?.principalId || "foreman"),
-          professorId: stringValue(input.professorId, "professor.research"),
+          foremanId: options.foremanId || options.principal?.principalId || options.principal?.professorId || "foreman",
+          professorId: options.researchProfessorId || "professor.research",
           status: "pending",
           createdAt: now(),
         });

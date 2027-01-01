@@ -117,7 +117,12 @@ export class FactoryReleasePipeline {
   async approve(candidateId: string, approval: { approverId: string; approverRole: string; at: string }, evidence: QaVerificationEvidence) { const current = await this.getCandidate(candidateId); if (!current) fail("RELEASE_CANDIDATE_NOT_FOUND", "candidate 不存在"); const result = approveProductionCandidate(current, approval, evidence); await this.saveCandidate(result.candidate); await this.saveApproval(result.approval); return result; }
   async publish(candidateId: string, requestId: string, leaseToken: string): Promise<PublicationAttempt> {
     const candidate = await this.getCandidate(candidateId); if (!candidate) fail("RELEASE_CANDIDATE_NOT_FOUND", "candidate 不存在"); if (candidate.status !== "approved") fail("RELEASE_APPROVAL_REQUIRED", "未审批 candidate 不得发布");
-    const id = `publication:${text(requestId, "RELEASE_REQUEST_ID_INVALID")}`; const existing = await this.repository.get("production_publications_pipeline", id); if (existing) return existing.payload as unknown as PublicationAttempt;
+    const id = `publication:${text(requestId, "RELEASE_REQUEST_ID_INVALID")}`; const existing = await this.repository.get("production_publications_pipeline", id);
+    if (existing) {
+      const replay = existing.payload as unknown as PublicationAttempt;
+      if (replay.candidateId !== candidate.id || replay.candidateDigest !== candidate.candidateDigest) fail("RELEASE_REQUEST_REUSED", "requestId 已绑定其他 candidate");
+      return replay;
+    }
     const queued: PublicationAttempt = { id, candidateId, projectId: candidate.projectId, requestId, status: "queued", candidateDigest: candidate.candidateDigest, expectedGeneration: candidate.generation, leaseToken: text(leaseToken, "RELEASE_LEASE_REQUIRED"), createdAt: this.clock(), updatedAt: this.clock() };
     const running = transitionPublication(queued, { type: "start" }); await this.repository.saveProductionPublication(this.entity(id, running as unknown as Record<string, unknown>, running.status));
     try { const result = await this.adapter.publish(candidate, running); const done = transitionPublication(running, { type: "succeed", ...result }); await this.repository.saveProductionPublication(this.entity(id, done as unknown as Record<string, unknown>, done.status)); await this.saveCandidate({ ...candidate, status: "published", publishedAt: done.updatedAt }); return done; }

@@ -63,6 +63,17 @@ describe("default Professor catalog seed", () => {
     expect(JSON.parse(store.db.query<{ payload: string }>("SELECT payload FROM professor_grants WHERE professor_id=?").get(professorId)!.payload).capabilities).toEqual(["platform.read"]);
   });
 
+  test("QA/Verification Professor is grouped and receives QA work subscriptions", () => {
+    const store = new SqliteStore(":memory:", ":memory:");
+    seedDefaultProfessorsSync(store.db, fixedClock);
+    const qa = JSON.parse(store.db.query<{ payload: string }>("SELECT payload FROM professor_agents WHERE id=?").get("professor.qa-verification")!.payload);
+    expect(qa.name).toBe("QA and Verification Professor");
+    expect(qa.kind).toBe("qa");
+    expect(qa.groupIds).toContain("professor-group.qa-verification");
+    const subscriptions = store.db.query<{ group_id: string; payload: string }>("SELECT group_id,payload FROM professor_subscriptions WHERE group_id=? ORDER BY id").all("professor-group.qa-verification");
+    expect(subscriptions.length).toBeGreaterThanOrEqual(3);
+    expect(subscriptions.map(row => JSON.parse(row.payload).eventTypes).flat()).toEqual(expect.arrayContaining(["acceptance.requested", "work_item.todo"]));
+  });
   test("async seed has the same stable catalog and idempotency contract", async () => {
     const db = AsyncProviderStateDatabase.from(new BunSqliteStateProvider({ dsn: "sqlite://:memory:" }));
     const store = await AsyncBusinessStore.open(db);
@@ -77,3 +88,4 @@ describe("default Professor catalog seed", () => {
     expect((await store.db.query<{ count: number }>("SELECT COUNT(*) AS count FROM professor_tool_bindings").get())?.count).toBeGreaterThan(100);
   });
 });
+

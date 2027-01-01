@@ -184,7 +184,9 @@ export function createResearchReceipt(input: Omit<ResearchReceipt, "receiptDiges
 export function createResearchDelegation(input: Omit<ResearchDelegationReceipt, "id" | "requestDigest" | "createdAt" | "updatedAt"> & Partial<Pick<ResearchDelegationReceipt, "id" | "requestDigest" | "createdAt" | "updatedAt">>): ResearchDelegationReceipt {
   const now = input.createdAt ?? new Date().toISOString();
   const requestDigest = input.requestDigest ?? digest({ taskId: input.taskId, foremanId: input.foremanId, professorId: input.professorId });
-  return { ...input, id: input.id ?? `research-delegation:${randomUuid()}`, requestDigest, createdAt: now, updatedAt: input.updatedAt ?? now };
+  const suppliedId = (input as unknown as { delegationId?: unknown }).delegationId;
+  const id = input.id ?? (typeof suppliedId === "string" && suppliedId.trim() ? suppliedId : `research-delegation:${randomUuid()}`);
+  return { ...input, id, requestDigest, createdAt: now, updatedAt: input.updatedAt ?? now };
 }
 
 export function completeResearchDelegation(delegation: ResearchDelegationReceipt, result: { status: ResearchTaskStatus; resultDigest?: string; researchReceiptId?: string }, now = new Date().toISOString()): ResearchDelegationReceipt {

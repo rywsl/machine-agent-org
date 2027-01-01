@@ -364,12 +364,13 @@ function ProfessorConfigPanel({
   const [promptMessage, setPromptMessage] = useState("");
   const active = professor.status === "active" || professor.enabled !== false;
   const professorSkills = skills.filter(skill => skill.professorId === professor.id);
+  const professorGroupIds = [...new Set([...(professor.groupIds ?? []), ...(professor.group ? [professor.group] : [])])];
   const selectedParts = selectedKey.split(":");
   const selectedScope = selectedParts[0] || "professor";
   const selectedScopeId = selectedParts.slice(1).join(":") || (selectedScope === "professor" ? professor.id : undefined);
   const options = [
     { key: `global:global`, scope: "global", scopeId: undefined, label: "总提示词" },
-    ...(professor.groupIds ?? []).map(groupId => ({ key: `group:${groupId}`, scope: "group", scopeId: groupId, label: `组 · ${groups.find(group => group.id === groupId)?.name || groupId}` })),
+    ...professorGroupIds.map(groupId => ({ key: `group:${groupId}`, scope: "group", scopeId: groupId, label: `组 · ${groups.find(group => group.id === groupId)?.name || groupId}` })),
     { key: `professor:${professor.id}`, scope: "professor", scopeId: professor.id, label: `实例 · ${professor.name}` },
     ...(projectId ? [{ key: `project:${projectId}`, scope: "project", scopeId: projectId, label: `项目 · ${projectId}` }] : []),
     ...workItems.map(item => ({ key: `work-item:${item.id}`, scope: "work-item", scopeId: item.id, label: `任务 · ${item.title}` })),

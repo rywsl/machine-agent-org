@@ -53,4 +53,21 @@ describe("Professor configuration HTTP", () => {
     const productionWrite = await handleProfessorDevelopmentHttp(new Request("http://localhost/api/v1/professors/p1/tools/production.read", { method: "PUT", body: JSON.stringify({ permission: "write" }) }), "/api/v1/professors/p1/tools/production.read", { role: "admin", principalId: "human-1" }, store, respond, "/api/v1");
     expect(productionWrite?.status).toBe(409);
   });
+
+  test("recomputes prompt digest and records prompt lineage instead of trusting caller metadata", async () => {
+    const store = repo();
+    await store.saveProfessorAgent({ id: "p-prompt", status: "active", revision: 1, payload: { id: "p-prompt", name: "Prompt", kind: "backend", scope: "platform", status: "active", groupIds: [], defaultPromptRevision: "prompt:p-prompt:1", defaultSkillPackRevision: "s", effort: "high", subagentsEnabled: true, permissionTemplate: "professor.standard", createdBy: "seed", createdAt: "2027-01-01T00:00:00Z", updatedAt: "2027-01-01T00:00:00Z" }, createdAt: "2027-01-01T00:00:00Z", updatedAt: "2027-01-01T00:00:00Z" });
+    const response = await handleProfessorDevelopmentHttp(new Request("http://localhost/api/v1/professors/p-prompt/prompts/main", {
+      method: "PUT",
+      body: JSON.stringify({ body: "Follow the repository contract.", digest: "sha256:caller-forged", version: "3.2.1", expectedRevision: 0 }),
+    }), "/api/v1/professors/p-prompt/prompts/main", { role: "admin", principalId: "human-1" }, store, respond, "/api/v1");
+    expect(response?.status).toBe(201);
+    const payload = (await json(response!)).payload;
+    expect(payload.digest).toMatch(/^sha256:/);
+    expect(payload.digest).not.toBe("sha256:caller-forged");
+    expect(payload.version).toBe("3.2.1");
+    expect(payload.revision).toBe(1);
+    const audit = await store.list("professor_audit_events");
+    expect(audit.some((row: any) => row.payload?.promptId === "p-prompt:main" || row.payload?.professorId === "p-prompt")).toBe(true);
+  });
 });

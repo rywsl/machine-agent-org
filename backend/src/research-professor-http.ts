@@ -80,12 +80,18 @@ export async function handleResearchProfessorHttp(request: Request, options: Res
       return json({ task }, 201);
     }
     const taskMatch = /^\/research\/tasks\/([^/]+)(?:\/(sources|evidence|report|receipt|transition|search|fetch))?$/.exec(path);
+    const fetchReceiptListMatch = /^\/research\/tasks\/([^/]+)\/fetch-receipts$/.exec(path);
     const browserMatch = /^\/research\/tasks\/([^/]+)\/browser\/(open|observe|step|close)$/.exec(path);
     const browserListMatch = /^\/research\/tasks\/([^/]+)\/browser$/.exec(path);
     if (browserListMatch && request.method === "GET") {
       const taskId = decodeURIComponent(browserListMatch[1]!);
       if (!(await repository.get("research_tasks", taskId))) return json({ code: "RESEARCH_TASK_NOT_FOUND" }, 404);
       return json({ receipts: await repository.list("research_browser_receipts", "task_id=?", [taskId]) });
+    }
+    if (fetchReceiptListMatch && request.method === "GET") {
+      const taskId = decodeURIComponent(fetchReceiptListMatch[1]!);
+      if (!(await repository.get("research_tasks", taskId))) return json({ code: "RESEARCH_TASK_NOT_FOUND" }, 404);
+      return json({ receipts: await repository.list("research_fetch_receipts", "task_id=?", [taskId]) });
     }
     if (browserMatch) {
       if (request.method !== "POST") return json({ code: "METHOD_NOT_ALLOWED" }, 405);
@@ -165,13 +171,16 @@ export async function handleResearchProfessorHttp(request: Request, options: Res
         const value = result && typeof result === "object" ? result as Record<string, unknown> : { value: result };
         const evidence = value.evidence && typeof value.evidence === "object" ? value.evidence as Record<string, unknown> : {};
         const sourceUrl = stringValue(evidence.finalUrl, urlValue);
-        const source = createResearchSource({ sourceId: `research-source:${uuid()}`, taskId, url: sourceUrl, title: typeof evidence.title === "string" ? evidence.title : undefined, sourceKind: "web_page", fetchedAt: now(), responseStatus: typeof evidence.status === "number" ? evidence.status : undefined, contentType: typeof evidence.contentType === "string" ? evidence.contentType : undefined, verificationStatus: "verified", citation: typeof evidence.summary === "string" ? evidence.summary : undefined, ...(typeof evidence.digest === "string" ? { sourceDigest: evidence.digest } : {}) });
+        const source = createResearchSource({ sourceId: `research-source:${uuid()}`, taskId, url: sourceUrl, title: typeof evidence.title === "string" ? evidence.title : undefined, sourceKind: "web_page", fetchedAt: now(), responseStatus: typeof evidence.status === "number" ? evidence.status : undefined, contentType: typeof evidence.contentType === "string" ? evidence.contentType : undefined, verificationStatus: "unverified", citation: typeof evidence.summary === "string" ? evidence.summary : undefined, ...(typeof evidence.digest === "string" ? { sourceDigest: evidence.digest } : {}) });
         await repository.saveResearchSource(asEntity(source.sourceId, source as unknown as Record<string, unknown>, source.verificationStatus, now()));
         const receiptId = `research-fetch:${uuid()}`;
         const receipt = { id: receiptId, taskId, operation: "research.fetch", status: "completed", requestDigest: digestValue(args), resultDigest: digestValue(result), result, createdAt: now() };
-        const saveBrowserReceipt = (repository as unknown as { saveResearchBrowserReceipt?: (entity: PersistedEntity) => Promise<unknown> }).saveResearchBrowserReceipt;
-        if (typeof saveBrowserReceipt === "function") await saveBrowserReceipt.call(repository, asEntity(receiptId, receipt, "completed", now()));
-        return json({ taskId, result, source, receipt });
+        const saveFetchReceipt = (repository as unknown as { saveResearchFetchReceipt?: (entity: PersistedEntity) => Promise<unknown> }).saveResearchFetchReceipt;
+        if (typeof saveFetchReceipt === "function") await saveFetchReceipt.call(repository, asEntity(receiptId, receipt, "completed", now()));
+        const researching = task.status === "pending" || task.status === "needs_clarification" || task.status === "stale"
+          ? transitionResearchTask(task, "researching", now()) : task;
+        if (researching !== task) await repository.saveResearchTask(asEntity(task.id, researching as unknown as Record<string, unknown>, researching.status, now(), researching.revision));
+        return json({ task: researching, taskId, result, source, receipt });
       }
       if (request.method === "POST" && action === "sources") {
         const input = await bodyOf(request);

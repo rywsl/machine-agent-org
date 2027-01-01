@@ -125,7 +125,7 @@ Research Professor 的研究 HTTP 入口必须覆盖完整的 host-owned 研究�
 - 验收：`backend/tests/qa-professor-http.test.ts#persists publisher/reviewer forks, blocks wrong answers, and returns an acceptance receipt`
 - 验收：`backend/tests/research-professor.test.ts#requires evidence and freezes source/report/receipt digests`
 - 验收：`backend/tests/research-professor.test.ts#browser actions are exposed to Research Professor with task-owned session fencing`
-- 验收：`backend/tests/research-professor.test.ts#fetch action delegates to the host research gateway and persists verified source evidence`
+- 验收：`backend/tests/research-professor.test.ts#fetch action delegates to the host research gateway and persists source evidence and a fetch receipt`
 - 验收：`backend/tests/factory-systems-professor.test.ts#creates an isolated development sandbox and fences production writes`
 - 验收：`backend/tests/factory-systems-professor-store.test.ts#sync Professor repository persists Factory Systems sandbox, topology, experiments, candidates and receipts`
 - 验收：`backend/tests/factory-release-pipeline.test.ts#candidate requires QA evidence and Foreman approval before publication`

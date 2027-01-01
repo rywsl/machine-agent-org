@@ -58,11 +58,11 @@ describe("Research Professor HTTP", () => {
   test("only the Research Professor principal may use Professor-scoped research routes", async () => {
     const response = await handleResearchProfessorHttp(req("POST", "/research/tasks", { question: "q", searchScope: ["s"] }), { repository: open(), principal: { role: "professor", professorId: "professor.backend_developer" } });
     expect(response?.status).toBe(403);
+  });
   test("Research Professor routes fail closed when a Professor identity is missing", async () => {
     const response = await handleResearchProfessorHttp(req("POST", "/research/tasks", { question: "q", searchScope: ["s"] }), { repository: open(), principal: { role: "professor" } });
     expect(response?.status).toBe(403);
     expect(await response?.json()).toMatchObject({ code: "RESEARCH_PROFESSOR_ID_REQUIRED" });
-  });
   });
   test("delegation receipt records completion without fabricating research", async () => {
     const repository = open();
@@ -111,7 +111,7 @@ describe("Research Professor HTTP", () => {
     expect((await repository.list("research_sources", "task_id=?", ["search-task"])).length).toBe(1);
     expect((await repository.get("research_tasks", "search-task"))?.status).toBe("researching");
   });
-  test("fetch action delegates to the host research gateway and persists verified source evidence", async () => {
+  test("fetch action delegates to the host research gateway and persists source evidence and a fetch receipt", async () => {
     const repository = open();
     const gateway = { execute: async (operation: string) => {
       expect(operation).toBe("research.fetch");
@@ -122,7 +122,31 @@ describe("Research Professor HTTP", () => {
     const response = await handleResearchProfessorHttp(req("POST", "/research/tasks/fetch-task/fetch", { url: "https://example.com/docs" }), options);
     expect(response?.status).toBe(200);
     const sources = await repository.list("research_sources", "task_id=?", ["fetch-task"]);
-    expect(sources[0]?.payload).toMatchObject({ normalizedUrl: "https://example.com/docs", verificationStatus: "verified" });
+    expect(sources[0]?.payload).toMatchObject({ normalizedUrl: "https://example.com/docs", verificationStatus: "unverified" });
+    expect((await repository.get("research_tasks", "fetch-task"))?.status).toBe("researching");
+    expect((await repository.list("research_fetch_receipts", "task_id=?", ["fetch-task"])).length).toBe(1);
+    const receipts = await handleResearchProfessorHttp(req("GET", "/research/tasks/fetch-task/fetch-receipts"), options);
+    expect(receipts?.status).toBe(200);
+  });
+  test("fetch is available through the async Professor route and records a durable receipt", async () => {
+    const repository = open();
+    const calls: Array<{ operation: string; args: Record<string, unknown> }> = [];
+    const gateway = {
+      execute: async (operation: string, args: Record<string, unknown>) => {
+        calls.push({ operation, args });
+        return { evidence: { finalUrl: "https://example.com/api", status: 200, digest: "sha256:api" }, text: "api" };
+      },
+    } as any;
+    const options = { repository, principal: { role: "professor", professorId: "professor.research" }, researchGateway: gateway, now: () => "2027-01-01T00:00:00.000Z", uuid: () => "async-fetch" };
+    const asyncReq = (method: string, path: string, body?: unknown) => new Request(`http://localhost/api/async${path}`, { method, headers: { "content-type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
+    await handleResearchProfessorHttp(asyncReq("POST", "/research/tasks", { id: "async-fetch-task", question: "fetch api", searchScope: ["official api"] }), options);
+    const response = await handleResearchProfessorHttp(asyncReq("POST", "/research/tasks/async-fetch-task/fetch", { url: "https://example.com/api", method: "GET", maxBytes: 5000 }), options);
+    expect(response?.status).toBe(200);
+    const body = await response!.json() as Record<string, any>;
+    expect(body.receipt).toMatchObject({ operation: "research.fetch", status: "completed", taskId: "async-fetch-task" });
+    expect(body.receipt.requestDigest).toMatch(/^sha256:/);
+    expect(calls).toEqual([{ operation: "research.fetch", args: { url: "https://example.com/api", method: "GET", maxBytes: 5000 } }]);
+    expect((await repository.list("research_fetch_receipts", "task_id=?", ["async-fetch-task"])).length).toBe(1);
   });
   test("browser actions are exposed to Research Professor with task-owned session fencing", async () => {
     const repository = open();
@@ -150,5 +174,24 @@ describe("Research Professor HTTP", () => {
     expect(denied?.status).toBe(403);
     expect(calls).toEqual(["research.browser.open", "research.browser.observe", "research.browser.step", "research.browser.close"]);
     expect((await repository.list("research_browser_receipts", "task_id=?", ["browser-task"])).length).toBe(4);
+  });
+  test("browser sessions cannot cross research task boundaries and receipts are queryable", async () => {
+    const repository = open();
+    const gateway = {
+      execute: async (operation: string, args: Record<string, unknown>) => operation === "research.browser.open"
+        ? { id: "owned-session", url: String(args.url), title: "Docs" }
+        : { id: "owned-session", observed: true },
+    } as any;
+    const options = { repository, principal, researchGateway: gateway, now: () => "2027-01-01T00:00:00.000Z", uuid: () => "cross-task" };
+    await handleResearchProfessorHttp(req("POST", "/research/tasks", { id: "owner-task", question: "owner", searchScope: ["docs"] }), options);
+    await handleResearchProfessorHttp(req("POST", "/research/tasks", { id: "other-task", question: "other", searchScope: ["docs"] }), options);
+    const opened = await handleResearchProfessorHttp(req("POST", "/research/tasks/owner-task/browser/open", { url: "https://example.com" }), options);
+    expect(opened?.status).toBe(201);
+    const denied = await handleResearchProfessorHttp(req("POST", "/research/tasks/other-task/browser/observe", { sessionId: "owned-session" }), options);
+    expect(denied?.status).toBe(403);
+    expect(await denied!.json()).toMatchObject({ code: "RESEARCH_BROWSER_SESSION_NOT_OWNED" });
+    const list = await handleResearchProfessorHttp(req("GET", "/research/tasks/owner-task/browser"), options);
+    expect(list?.status).toBe(200);
+    expect((await list!.json() as { receipts: unknown[] }).receipts).toHaveLength(1);
   });
 });

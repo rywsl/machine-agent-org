@@ -2,12 +2,40 @@ import { describe, expect, test } from "bun:test";
 import { SqliteStore } from "../src/db";
 import { professorDevelopmentRepository } from "../src/professor-development-store";
 import { handleUnifiedReviewHttp } from "../src/unified-review-http";
+import { addExpertMeetingParticipant, beginExpertDeliberation, createExpertMeeting, createProfessorStateFork, decideExpertMeeting, requestExpertDecision, startExpertMeeting } from "../src/expert-meetings";
+import { createReviewCycle } from "../src/unified-review";
 
 const open = () => { const store = new SqliteStore(":memory:", ":memory:"); return professorDevelopmentRepository(store.db); };
 const req = (method: string, path: string, body?: unknown) => new Request(`http://localhost/api/v1${path}`, { method, headers: { "content-type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
 const principal = { role: "professor", principalId: "professor.backend", principalKind: "professor" };
 
 describe("Unified comments and reviews HTTP", () => {
+  test("expert meeting revision derives participant forks and decision receipt from host state and is idempotent", async () => {
+    const repository = open();
+    const digest = (letter: string) => `sha256:${letter.repeat(64)}`;
+    const makeFork = (professorId: string) => createProfessorStateFork({ professorId, promptDigest: digest("a"), skillDigests: [digest("b")], effort: "medium", permissionDigest: digest("c"), repositoryRevisions: { repo: digest("d") }, createdAt: "2027-01-01T00:00:00.000Z" }, `fork:${professorId}`);
+    const first = makeFork("professor.a");
+    let meeting = createExpertMeeting({ id: "meeting-http", projectId: "project-1", topic: "review", proposerProfessorId: "professor.a", proposerFork: first, createdAt: first.createdAt });
+    meeting = addExpertMeetingParticipant(meeting, { professorId: "professor.b", fork: makeFork("professor.b"), joinedAt: first.createdAt });
+    meeting = startExpertMeeting(meeting, first.createdAt);
+    meeting = beginExpertDeliberation(meeting, first.createdAt);
+    meeting = requestExpertDecision(meeting, first.createdAt);
+    meeting = decideExpertMeeting(meeting, { outcome: "approve", decidedBy: "professor.a", rationale: "ok", createdAt: first.createdAt });
+    await repository.saveExpertMeeting({ id: meeting.id, payload: meeting as unknown as Record<string, unknown>, status: meeting.status, revision: 1, createdAt: meeting.createdAt, updatedAt: meeting.updatedAt });
+    await repository.saveExpertMeetingDecisionReceipt({ id: "meeting-decision:meeting-http:1", payload: { meetingId: meeting.id, receiptId: "meeting-decision:meeting-http:1", decisionDigest: digest("e"), receiptDigest: digest("f") }, status: "completed", revision: 1, createdAt: meeting.createdAt, updatedAt: meeting.updatedAt });
+    const cycle = createReviewCycle({ reviewCycleId: "cycle-http", subjectType: "design_document", subjectId: "design-http", projectId: "project-1", subjectRevision: 1, publisher: { principalId: "professor.a", principalKind: "professor" }, publisherForkDigest: digest("1"), runSnapshotDigest: digest("2"), criteriaDigest: digest("3"), reviewerForkDigest: digest("4"), createdAt: meeting.createdAt });
+    await repository.saveReviewCycle({ id: cycle.reviewCycleId, payload: cycle as unknown as Record<string, unknown>, status: cycle.status, revision: 1, createdAt: cycle.createdAt, updatedAt: cycle.createdAt });
+    const principal = { role: "professor", principalId: "professor.a", professorId: "professor.a", principalKind: "agent" };
+    const body = { previousCycleId: cycle.reviewCycleId, subjectType: "design_document", subjectId: "design-http", targetRevision: 2, patchDigest: digest("5"), artifactDigest: digest("6"), commentBody: "Applied", requestId: "expert-revision-1", participantForkDigests: [digest("forged")] };
+    const respond = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status });
+    const firstResponse = await handleUnifiedReviewHttp(req("POST", "/review/expert-meetings/meeting-http/revise", body), "/api/v1/review/expert-meetings/meeting-http/revise", principal, repository, respond, "/api/v1", { uuid: () => "unused" });
+    expect(firstResponse?.status).toBe(201);
+    const secondResponse = await handleUnifiedReviewHttp(req("POST", "/review/expert-meetings/meeting-http/revise", body), "/api/v1/review/expert-meetings/meeting-http/revise", principal, repository, respond, "/api/v1", { uuid: () => "unused" });
+    expect(secondResponse?.status).toBe(200);
+    expect((await secondResponse!.json()).idempotent).toBe(true);
+    expect((await repository.list("review_cycles", "subject_id=?", ["design-http"])).length).toBe(2);
+  });
+
   test("creates replies and edits as immutable comment revisions", async () => {
     const repository = open();
     const options = { repository, principal, now: () => "2027-01-01T00:00:00.000Z", uuid: () => "fixed" };

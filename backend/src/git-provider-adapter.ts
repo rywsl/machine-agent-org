@@ -18,7 +18,13 @@ const providerApi = (repository: ProjectRepository): string => repository.provid
   ? "https://api.github.com"
   : `https://${repository.host}/api/v4`;
 
-const providerToken = (headers: Headers): string | undefined => headers.get("x-github-request-id") ?? headers.get("x-request-id") ?? undefined;
+/** Provider request identifiers are evidence only. Never treat a missing ID as success proof. */
+const providerToken = (headers: Headers): string | undefined => headers.get("x-github-request-id")
+  ?? headers.get("x-gitlab-request-id")
+  ?? headers.get("x-request-id")
+  ?? headers.get("request-id")
+  ?? headers.get("trace-id")
+  ?? undefined;
 
 async function providerRequest(fetcher: GitProviderFetch, url: string, token: string, init: RequestInit): Promise<{ response: Response; body: Record<string, unknown> }> {
   let response: Response;

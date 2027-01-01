@@ -400,6 +400,9 @@
 | `backend/tests/foreman-research.test.ts` | 外部研究请求的公开 HTTPS、SSRF、重定向、超时、请求方法、搜索结果和临时工作区边界 |
 | `backend/tests/foreman-delegation-policy.test.ts` | Foreman capability superset、轻量/重型/紧急任务路由、显式 direct override、稳定 delegation receipt 与审计持久化 |
 | `backend/tests/foreman-injection-and-factory.test.ts` | Foreman CLI 能力目录与分层 skill 注入、Research source/report/receipt、Factory development sandbox、实验、candidate、发布、生产只读、紧急停止与回滚 |
+| `backend/tests/research-professor.test.ts` | Research Professor 任务状态、原始来源、证据摘要、可行性、研究回执与外部依赖风险 |
+| `backend/tests/factory-systems-professor.test.ts` | Factory Systems Professor development sandbox、生产单元/产线、实验状态、candidate 不可变性、生产只读与紧急围栏 |
+| `backend/tests/factory-release-pipeline.test.ts` | QA 证据绑定、Foreman 审批、自动发布、unknown/reconcile、预定义 emergency action 与 rollback fencing |
 | `backend/tests/research-browser.test.ts` | Foreman/Operator 共享浏览器工作台的账号 profile、动态导航和公开地址解析边界 |
 | `backend/tests/foreman-plans-api.test.ts` | 同步和异步服务的全局计划模式、持久化版本、轮次归属和幂等执行 |
 | `backend/tests/conversion-requests.test.ts` | 转换需求跨重启合并，按冻结契约结案和回滚恢复，厂长 CLI 状态筛选 |

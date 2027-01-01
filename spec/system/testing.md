@@ -219,6 +219,11 @@
 | `backend/tests/git-sha256-http.test.ts` | SHA-256 Smart HTTP advertisement、fetch/push OID 协商和 64 字节 ref 命令。 |
 | `backend/tests/git-sha256-external.test.ts` | 独立外部验收：原生 Git 生成 SHA-256 仓库由 TypeScript repository 读取，TypeScript pack 由原生 Git 建立索引并读取，验证双向对象互操作。 |
 | `backend/tests/git-ssh-tcp.test.ts` | native-free SSH TCP KEX、加密/MAC、publickey auth、session exec 和 host-key policy fixture。 |
+| `backend/tests/ssh-core.test.ts` | 共享 SSH Core 的 native-free session、host-key pin、Vault credential reference、typed exec、受控 upload/download 和 lease fencing。 |
+| `backend/tests/ssh-machine.test.ts` | SSH server/Machine 注册合同、skill operation 的任意 shell 拒绝、ProjectTransferService 暂存校验与原子 rename、unknown transfer 和 reconcile 边界。 |
+| `backend/tests/ssh-cli.test.ts` | 结构化 SSH CLI 的 project upload、server health/inspect 命令合同，确认 CLI 只转发 typed HTTP 参数并拒绝任意 shell。 |
+| `backend/tests/ssh-machine-http.test.ts` | SSH server/Machine HTTP 注册、Vault-only credential、skill binding、machine call receipt、项目 scope 和 sync/async 路由一致性。 |
+| `backend/tests/human-lock.test.ts` | Human Lock 的 Principal 决策边界、继承规则、revision fencing 和 durable decision receipt。 |
 | `backend/tests/git-ssh-git-transport.test.ts` | SSH upload-pack/receive-pack duplex advertisement、pack fetch、receive-pack report-status、远端引用观察和 push 结果校验。 |
 | `backend/tests/git-connections-ssh.test.ts` | 未绑定主机的 deploy-key direct SSH connection 通过 GitConnections 进入 TypeScript transport，覆盖 fetch 拒绝边界、push、远端 observe 和 reconcile 语义。 |
 | `backend/tests/capability-resolution.test.ts` | 同步和异步 SANDBOX_GRANT_UNSUPPORTED capability resolution 的结构化动作、运行恢复和无镜像权限边界 |
@@ -519,7 +524,7 @@
 
 `frontend/tests/harness-credential.test.tsx` 检查凭据卡的目标、同 Harness 密钥复用、指定工位授权和选项请求。设置 `MAO_TEST_CHROME` 后，`backend/tests/web-runtime-settings.test.ts` 还验证真实弹窗提交及密钥隔离。
 
-`frontend/tests/development-page.test.tsx` 覆盖 DevelopmentPage 的统一评论时间线、回复和编辑 revision、review history、attempt、changes_requested、needs_clarification、blocked、stale、needs_reconcile、human_review_required 状态、rework task、Foreman takeover 和专家组新 revision 记录。
+`frontend/tests/development-page.test.tsx` 覆盖 DevelopmentPage 的统一评论时间线、回复和编辑 revision、review history、attempt、changes_requested、needs_clarification、blocked、stale、needs_reconcile、human_review_required 状态、rework task、Foreman takeover、专家组新 revision 记录，以及 SSH Machine、project transfer 和 machine call 投影。
 
 `frontend/tests/foreman-draft.test.ts` 覆盖同一工厂内跨单元共享草稿、独立页面内存隔离、收起重开、在途编辑、新建会话后的草稿清理，以及厂长面板默认约 465px 宽度和现有 25vw 至 50vw 调整边界。`frontend/tests/foreman-talk-history.test.ts` 覆盖同一故障的修复、重跑与验收消息归并、跨单元追加的业务归属、历史对话续聊、计划执行合并、跨页暂停恢复、增量回复和新旧会话隔离。`frontend/tests/archive-import.test.ts` 覆盖验收参数快照与整包重开。`frontend/tests/harness-settings.test.ts` 覆盖角色和 Harness 切换、网络控件及验证状态。
 

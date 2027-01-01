@@ -161,6 +161,31 @@ Epic、Feature、User Story、Task、Sub-task、PR、Research report、Factory c
 - 验收：`backend/tests/unified-review-http.test.ts#creates review cycle, deduplicates review, creates rework and human blocker after three valid failures`
 - 验收：`backend/tests/professor-review-archive.test.ts#Professor review archive preserves comments, history, rework, blockers and receipts across project remap`
 
+### 7.1 SSH Core、CLI 与 SSH Machine
+
+外部服务器通过两个入口进入同一条受控链路。用户、Foreman 或开发流程可以使用结构化 SSH CLI。重复维护由 Operator script 调用 SSH Machine。两者都复用 SSH Core、ProjectTransferService、权限、lease、generation、receipt 和 reconcile。
+
+SSH Core 复用现有 native-free TypeScript SSH session。它提供 connect、pinned host-key verification、Vault credential reference、typed exec、upload、download、cancel 和 close。typed exec 只接受受控 executable、argv 和 effect，不接受任意 shell 字符串。连接请求绑定 requestId、leaseToken、generation、超时和输出上限。连接中断、超时或关闭后的写操作进入 unknown effect，必须通过远程状态查询或 receipt reconcile 继续确认。
+
+SSH Machine 的 transport kind 固定为 ssh。每台服务器默认对应独立 Machine，保存 project、server、host、port、user、Vault reference、host-key pin、transport revision、skill-pack revision、capability profile、status 和 revision。私钥、密码、SSH Agent 路径和登录材料永远只保存 Vault reference。Machine 独立维护 lease、generation、host key、credential、receipt、failure 和 reconcile 状态。Operator 只看到 machineId、skill operation 和结构化结果，不接触 SSH 地址或登录材料。
+
+SSH skill operation 必须声明不可变 skill version、输入/输出 schema、effect、支持平台、超时、所需 capability、失败映射、写入权限和幂等查询能力。调用执行前检查 Machine 项目归属、server identity、host key、skill version、script revision、Operator claim、lease、generation、schema 和 action grant。禁止任意 shell、任意路径、环境变量注入、端口转发和 Agent forwarding。安全检查默认只读，修复操作需要额外 action grant。
+
+ProjectTransferService 是 CLI 和 SSH Machine 共用的上传服务。project.upload 先创建 immutable archive/CAS bundle，计算 source、archive 和 manifest digest，再上传到远程暂存目录。服务校验大小、digest 和 manifest，最后通过原子 rename 发布到最终目录。上传 receipt 记录 transfer、project、machine、server、source revision、remote path、requestId、host key、connection generation、lease、status 和 reconcile receipt。中断不会被 HTTP 成功或 channel close 解释为完成。unknown 状态只能通过远程 digest 查询、receipt reconcile 或人工接管恢复。
+
+同步 `/api/v1` 和异步 `/api/async` 的 SSH 路由语义一致。接口覆盖 server registration/list/status/inspect/health、SSH Machine CRUD、skill binding、machine call、project upload、transfer status、receipt 和 reconcile。所有写入都需要 Principal scope、project scope、requestId、revision、lease 或 generation、durable receipt 和 audit event。归档只保留 Vault reference 和可重绑元数据，禁止保存 secret、token、cookie 或私钥。真实 SSH 服务器验收独立于离线 fixture，未运行时不得宣称真实服务器闭环。
+
+### SSH 验收测试
+
+- 验收：`backend/tests/ssh-core.test.ts#connects through the native-free session factory and enforces host pin`
+- 验收：`backend/tests/ssh-core.test.ts#rejects arbitrary shell syntax and non-vault credentials`
+- 验收：`backend/tests/ssh-core.test.ts#uploads through a temporary path and applies lease fencing`
+- 验收：`backend/tests/ssh-machine.test.ts#SSH server and machine retain pinned host and Vault references`
+- 验收：`backend/tests/ssh-machine.test.ts#SSH skill calls reject arbitrary shell and missing fencing`
+- 验收：`backend/tests/ssh-machine.test.ts#ProjectTransferService stages, verifies, and atomically renames a bundle`
+- 验收：`backend/tests/ssh-machine.test.ts#interrupted transfer remains unknown until reconcile`
+真实 OpenSSH 服务器验收仍需显式配置外部 SSHD 和 Vault credential fixture，未配置时只能报告 fixture 证据。
+
 ## 8. 错误示范与正确示范
 
 错误做法是把 Professor 领域模块测试通过当成完整闭环，或让 Professor 直接写生产配置。正确做法是以持久化回执、权限拒绝、Action receipt、Operator 绑定和生产对账证明闭环。

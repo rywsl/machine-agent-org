@@ -85,6 +85,7 @@ Foreman 负责一次性判断、生产治理、人工阻塞、付款、登录、
 | G-11 | DevelopmentPage 只展示部分 Professor、skills、subscriptions，缺 groups、prompt revisions、meetings、Action receipt/reconcile、promotion proof、audit、blocker 和 rebind task | 前端编排页按 project 聚合后端投影，所有卡片显示稳定 ID、revision、digest、receipt 和状态。生产配置与数据为只读，offline、empty、blocked、unknown、pending 和 stale 明确区分 | `frontend/dist` 由 served build 验证。sync/async 数据一致，桌面和普通浏览器布局均可导航到看板、仓库、环境、Professor、会议、证明、回执和审计 |
 | G-12 | 全链路缺少形式化的异常覆盖证明与可保存 proof artifact | 定义异常全集、动作集合、责任人、重试条件、终态和 receipt 要求。proof checker 检查穷举、互斥、未知落点、output contract、结构绑定、责任归属和 generation fencing。Lean 或等价 checker 作为可选加强层，基础 checker 必须在生产 gate 中运行 | 缺一类异常、错误动作、无责任人、无验证用例或 proof digest 漂移均进入 blocked，不能发布。proof artifact 与 scriptVersion、boundaryRevision、author run 和 trial receipt 绑定 |
 | G-13 | 各类对象分别保存 QA question、meeting message、work-item event 或 chat，缺少统一评论、评审、返工和人工接管合同 | 新增 append-only comments、comment revisions、review cycles、review records、rework tasks、human review blockers 和 review receipts。所有对象通过 subjectType/subjectId/projectId/subjectRevision 绑定，Principal、fork、criteria、expected revision、lease 和 requestId 由同步/异步共享 command service 校验。changes_requested/rejected 必须引用 recommendation comment，第三次有效失败后停止自动重试并交给 Foreman。专家组修改必须产生新 revision 和 decision-bound patch/artifact | 任意 subject 可评论、回复、编辑和分页。重复 review 返回原 record/receipt，旧 revision 无法覆盖新 revision。非业务故障不增加 attempt，三次有效失败持久化 human blocker，人工或专家组修改产生新 revision 并自动进入新 review cycle。评论、评审、返工、blocker、receipt 可归档恢复且不重放 run |
+| G-14 | SSH Core、结构化 SSH CLI、SSH Machine 和 ProjectTransferService 尚未形成共享闭环，现有 Git SSH transport 与远程服务器维护边界需要分离 | 复用 native-free TypeScript SSH session，增加 host-key pin、Vault credential reference、typed operation、lease/generation fencing、unknown effect reconcile、SSH server/Machine/skill/transfer 持久化、sync/async HTTP、CLI contract、归档脱敏和 credential rebind。CLI 与 Operator script 必须调用同一 ProjectTransferService，禁止任意 shell、路径、端口转发和 Agent forwarding | `ssh-core.test.ts`、`ssh-machine.test.ts` 和后续 HTTP/归档验收覆盖 session、skill、transfer、fencing、unknown/reconcile、scope、receipt、archive 和真实 SSH 外部验收边界 |
 
 ### 2.4 当前集成状态
 
@@ -503,6 +504,8 @@ The release record must list every G-01 through G-12 result as `closed`, `blocke
 - `backend/tests/operator-promotion-gate.test.ts`
 - `backend/tests/operator-skills.test.ts`
 - `backend/tests/professor-development-http.test.ts`
+- `backend/tests/ssh-core.test.ts`
+- `backend/tests/ssh-machine.test.ts`
 - 验收：`backend/tests/professor-development-store.test.ts#development archive redacts credentials, validates its digest and remaps project IDs`
 - 验收：`backend/tests/professor-development-store.test.ts#async archive capture and restore share the same contract`
 - 验收：`backend/tests/professor-development-store.test.ts#archive v2 captures operational proof tables and creates durable rebind tasks`
@@ -529,6 +532,7 @@ The release record must list every G-01 through G-12 result as `closed`, `blocke
 | G-11 | `development-page.test.tsx`, `development-page-browser.test.tsx` | 完整聚合投影、生产只读、offline/empty/blocked/unknown/pending、served dist |
 | G-12 | `operator-promotion-proof.test.ts`, `formalization-fixtures.test.ts` | 异常全集穷举、未知落点、责任归属、output contract、generation fencing、proof digest |
 | G-13 | `unified-review.test.ts`, `unified-review-http.test.ts`, `professor-development-archive-professor.test.ts`, `development-review.test.tsx` | 任意 subject 的评论/回复/编辑 revision、review cycle 唯一性、recommendation comment、publisher-bound rework、有效失败计数、三次失败人工接管、非业务故障排除、Principal/revision/fork/criteria/lease/idempotency parity、专家组新 revision、归档恢复和前端状态展示 |
+| G-14 | `ssh-core.test.ts`, `ssh-machine.test.ts`, `ssh-machine-http.test.ts`, `ssh-machine-archive.test.ts` | native-free SSH Core、host-key pin、Vault reference、typed operation、SSH Machine 独立 server identity、skill/script fencing、ProjectTransferService 暂存校验与原子 rename、unknown effect reconcile、CLI/HTTP parity、归档脱敏和 credential rebind |
 
 每个测试族都应同时覆盖正常路径和至少一个中断点。涉及外部系统的场景使用可重放 fake provider 或记录型 fixture，并明确标注未执行的真实 provider 验收。
 

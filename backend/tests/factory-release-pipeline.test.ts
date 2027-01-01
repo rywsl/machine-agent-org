@@ -56,6 +56,8 @@ test("release HTTP fences governance writes and project scope", async () => {
     listCandidates: async () => [candidate],
     create: async () => candidate,
     emergency: async (action: unknown) => action,
+    humanLockResolution: async () => ({ locked: false }),
+    humanLockApproved: async () => false,
   } as any;
   const respond = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
   const request = (path: string, principal: Record<string, unknown>, body: unknown) => handleFactoryReleasePipelineHttp(
@@ -75,7 +77,7 @@ test("release HTTP fences governance writes and project scope", async () => {
 
 test("release HTTP requires a lease token for direct publication", async () => {
   const candidate = createProductionCandidate(candidateInput());
-  const pipeline = { getCandidate: async () => candidate, publish: async () => ({}) } as any;
+  const pipeline = { getCandidate: async () => candidate, publish: async () => ({}), humanLockResolution: async () => ({ locked: false }), humanLockApproved: async () => false } as any;
   const request = new Request(`http://localhost/api/v1/development/release/candidates/${candidate.id}/publish`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ evidence: evidence() }) });
   const result = await handleFactoryReleasePipelineHttp(request, new URL(request.url).pathname, { role: "foreman", principalId: "foreman" }, pipeline, (body, status = 200) => new Response(JSON.stringify(body), { status }), "/api/v1");
   expect(result?.status).toBe(400);
@@ -86,7 +88,7 @@ test("direct publication uses the durable approved candidate and does not requir
   const verified = verifyProductionCandidate(createProductionCandidate(candidateInput()), evidence());
   const approved = approveProductionCandidate(verified, { approverId: "foreman", approverRole: "foreman", at: "2027-01-01T00:01:00.000Z" }, evidence()).candidate;
   let called = false;
-  const pipeline = { getCandidate: async () => approved, publish: async (_id: string, _requestId: string, lease: string) => { called = lease === "lease"; return { id: "publication:request", status: "running" }; } } as any;
+  const pipeline = { getCandidate: async () => approved, publish: async (_id: string, _requestId: string, lease: string) => { called = lease === "lease"; return { id: "publication:request", status: "running" }; }, humanLockResolution: async () => ({ locked: false }), humanLockApproved: async () => false } as any;
   const request = new Request(`http://localhost/api/v1/development/release/candidates/${approved.id}/publish`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ requestId: "request", leaseToken: "lease" }) });
   const result = await handleFactoryReleasePipelineHttp(request, new URL(request.url).pathname, { role: "foreman", principalId: "foreman" }, pipeline, (body, status = 200) => new Response(JSON.stringify(body), { status }), "/api/v1");
   expect(result?.status).toBe(202);

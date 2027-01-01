@@ -286,7 +286,7 @@ export function applyReviewOutcome(
 /** Create the next cycle only after the subject has a strictly newer revision. */
 export function createNextReviewCycle(
   previous: ReviewCycle,
-  input: Omit<Parameters<typeof createReviewCycle>[0], "subjectType" | "subjectId" | "projectId" | "subjectRevision" | "previousCycleId"> & {
+  input: Omit<Parameters<typeof createReviewCycle>[0], "subjectType" | "subjectId" | "projectId" | "subjectRevision" | "previousCycleId" | "publisher"> & {
     subjectRevision: number;
     publisher?: ReviewPrincipal;
   },

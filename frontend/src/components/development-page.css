@@ -104,3 +104,6 @@
 .development-qa-question p { margin: 0; white-space: pre-wrap; }
 .development-qa-blocking { color: var(--danger, #b42318); font-weight: 600; }
 @media (max-width: 640px) { .development-qa-facts { grid-template-columns: 1fr; } .development-qa-facts dd { margin-bottom: .35rem; } }
+
+.development-qa-answer { display: grid; gap: .45rem; }
+.development-qa-answer textarea { width: 100%; min-height: 3.5rem; }

@@ -299,6 +299,7 @@ export function DevelopmentPage({
   useLocale();
   const [section, setSection] = useState<Section>("overview");
   const [mobileDetailOpen, setMobileDetailOpen] = useState(false);
+  const [qaAnswers, setQaAnswers] = useState<Record<string, string>>({});
   const workItems = data.workItems ?? [];
   const repositories = data.repositories ?? [];
   const environments = data.environments ?? [];
@@ -445,7 +446,7 @@ export function DevelopmentPage({
         {qaVerification.verificationReceiptId && <><dt>验收回执</dt><dd>{qaVerification.verificationReceiptId}</dd></>}
       </dl>
       {qaVerification.report && <article className="development-qa-report"><strong>验收报告</strong><p>{qaVerification.report}</p></article>}
-      {!!questions.length && <div className="development-qa-questions"><strong>待回答问题</strong>{questions.map(question => <article className="development-qa-question" key={question.id}><div><StatusBadge status={question.status}/>{question.blocking && <span className="development-qa-blocking">阻塞</span>}<strong>{question.question}</strong></div><small>{question.targetKind || "target"}{question.targetId ? ` · ${question.targetId}` : ""}{question.targetForkDigest ? ` · fork ${question.targetForkDigest}` : ""}</small>{question.answer && <p>{question.answer}{question.answerReceiptId ? ` · receipt ${question.answerReceiptId}` : ""}</p>}{question.status === "open" && onQaQuestion && !readOnly && <button type="button" className="secondary-button" onClick={() => void onQaQuestion(question, { status: "answered" })}>记录回答</button>}</article>)}</div>}
+      {!!questions.length && <div className="development-qa-questions"><strong>待回答问题</strong>{questions.map(question => <article className="development-qa-question" key={question.id}><div><StatusBadge status={question.status}/>{question.blocking && <span className="development-qa-blocking">阻塞</span>}<strong>{question.question}</strong></div><small>{question.targetKind || "target"}{question.targetId ? ` · ${question.targetId}` : ""}{question.targetForkDigest ? ` · fork ${question.targetForkDigest}` : ""}</small>{question.answer && <p>{question.answer}{question.answerReceiptId ? ` · receipt ${question.answerReceiptId}` : ""}</p>}{question.status === "open" && onQaQuestion && !readOnly && <div className="development-qa-answer"><textarea rows={2} value={qaAnswers[question.id] || ""} onChange={event => setQaAnswers(current => ({ ...current, [question.id]: event.target.value }))} placeholder="输入带回执的回答"/><button type="button" className="secondary-button" disabled={!qaAnswers[question.id]?.trim()} onClick={() => void onQaQuestion(question, { status: "answered", answer: qaAnswers[question.id].trim(), targetForkDigest: question.targetForkDigest })}>记录回答</button></div>}</article>)}</div>}
       {!!qaBlockers.length && <div className="development-qa-blockers"><strong>QA 阻塞</strong>{qaBlockers.map(blocker => <article key={blocker.id}><StatusBadge status={blocker.status}/><span>{blocker.summary}</span><CardMeta id={blocker.id}/></article>)}</div>}
       {onQaRerun && !readOnly && <button type="button" className="primary-button" onClick={() => void onQaRerun(qaVerification)}>重新运行验收</button>}
     </div>;

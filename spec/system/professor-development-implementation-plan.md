@@ -104,6 +104,22 @@ Foreman 负责一次性判断、生产治理、人工阻塞、付款、登录、
 | G-11 | closed-code | 开发看板覆盖 groups、prompts、skills、meetings、proofs、blockers、rebind、audit、稳定 ID/revision/digest/receipt、pending/resource_required/needs_reconcile/stale/offline 和移动详情返回。served dist 已构建并返回 HTTP 200 | 真实浏览器 bootstrap API、真实设备移动端交互和在线/离线切换演练 |
 | G-12 | closed-code | `operator-promotion-proof.ts` 生成并独立重算 `mao.operator-promotion-proof/1` artifact，穷举异常全集、动作互斥、责任归属、unknown sink、output contract、MCU binding 和 generation fence。artifact digest 与 scriptVersion、boundaryRevision、author context、trial receipt、bundle、structure 和 output evidence 绑定，并由 promotion gate 运行 | 真实生产 trial 回放、Lean 或等价外部证明器属于发布证据阶段。在线 provider/MCU/生产基础设施不可用时标记 external-pending |
 
+### 2.5 外部验收记录
+
+本节记录 2027 年 1 月 1 日在当前提交 `96422a1b` 上执行的外部验收。外部验收使用已安装的 Chrome，不下载或安装额外软件。
+
+| 验收面 | 命令 | 结果 | 边界 |
+|---|---|---|---|
+| 标记外部套件、真实 Chrome、CrossDesk/浏览器/原生 Git | `$env:MAO_TEST_GIT_HOSTED='1'; bun run acceptance:external` | 347 pass、2 skip、0 fail，349 tests、33 files | OpenSSH 用例因未设置 `MAO_TEST_SSHD` 跳过，Windows named-pipe agent 因未设置 `MAO_TEST_SSH_PIPE_AGENT` 跳过 |
+| Web served build 浏览器验收 | `bun test --preload ./tools/test-windows.ts --timeout=15000 ./backend/tests/web-runtime-settings.test.ts` | 31 pass、0 fail，真实 Chrome | 覆盖九语切换、bootstrap 失败恢复、移动视口、浏览器授权、Machine 浏览、Git 表单和 Foreman 页面 |
+| 公共 Git hosted fetch | `MAO_TEST_GIT_HOSTED=1` 下由 `acceptance:external` 执行 | GitHub 和 GitLab 公共 v2 fetch 通过 | 这不是 GitHub/GitLab OAuth、create-remote 或在线 provider reconcile 验收 |
+| CrossDesk/MCU fixture 和 perception | `acceptance:external` 中的 CrossDesk、desktop、perception 文件 | 相关标记用例通过 | 真实 MCU host capture 仍需要外部宿主变量 |
+| proof/recovery 领域验收 | `bun run verify:bun` | 2760 pass、0 fail，348 files | 通过的是 MAO 内置 checker、Lean decision-table 对照和恢复 fixture，不代表外部 Lean 可执行文件已运行 |
+
+仓库当前没有 `playwright.config.*`、Playwright spec 文件或 `@playwright/test` 依赖。`.playwright-cli` 和 `.playwright-mcp` 仅包含录制产物。因此本次没有可执行的 Playwright 测试可运行，浏览器外部证据来自 `rebrowser-puppeteer-core` 标记测试，不能将其表述为 Playwright 通过。
+
+外部环境仍保持显式 pending。真实 MCU/CrossDesk host capture 和 production publication replay 需要 `MCU_HOST_ROOT`、`MCU_HOST_DLL`、`MCU_HOST_RUNTIME`、`MCU_V5_TIMED_INPUT` 以及真实 CrossDesk host。真实 GitHub/GitLab OAuth、默认 private create-remote 和在线 reconcile 需要对应 provider OAuth 凭据与测试环境。真实 production trial replay 需要生产 trial 数据和 publication endpoint。Lean 外部 checker 需要 `lean`/`lake` 或等价 checker，并通过 `LEAN_EXE` 或项目约定的固定工具链启用。
+
 ## 3. 接口
 
 ### 3.1 角色约束

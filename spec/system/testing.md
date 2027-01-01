@@ -472,6 +472,8 @@
 
 `backend/tests/web-runtime-settings.test.ts` 检查厂长时间线、事项回执、运行、业务包与交付状态的本地化，以及 Git 身份表单的创建、刷新和撤销。设置 `MAO_TEST_CHROME` 后还检查九语往返切换、提示词独立性、浏览器授权弹窗标题、用户名称、实时调用与历史记录的状态，以及暂停和恢复时的说明。`frontend/tests/foreman-draft.test.ts` 核对引用类型与用户原文的显示。`frontend/tests/i18n.test.ts` 验证九语目录、插值和复数、原始内容与诊断标识，并检查 JSX 正文、标题、占位和无障碍属性中直接写入的中文常量，`backend/tests/business-recycle.test.ts` 将 README 语言列表与删除确认契约对照。
 
+当前仓库没有可执行的 Playwright 测试配置、spec 或依赖。`.playwright-cli` 和 `.playwright-mcp` 是录制产物目录，不是测试入口。真实浏览器外部验收由 `backend/tests/web-runtime-settings.test.ts` 等标记文件中的 `rebrowser-puppeteer-core` 用例完成，并由 `bun run acceptance:external` 统一执行。不能把这组 Puppeteer 验收报告为 Playwright 验收。
+
 `frontend/tests/action-messages.test.tsx` 验证事项卡片仅本地化类型、参数与模板全部匹配的平台通知和上传回执，保留用户原文。`frontend/tests/project-upload.test.tsx` 检查只有待处理的厂长上传卡提供本地项目选择，以及浏览器端的私密文件过滤、相对路径和答复内容。
 
 `frontend/tests/browser-authorization.test.ts` 检查普通登录卡缺少活动页面时的操作提示、验证状态、九语授权页签及工作台错误提示。

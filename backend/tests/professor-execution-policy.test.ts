@@ -73,3 +73,20 @@ test("Professor can keep a simple task direct even when its binding permits suba
     effortSelection: "configured",
   });
 });
+
+test("natural-language board work in Chinese defaults to complex execution", () => {
+  for (const task of ["实现一个看板任务", "把史诗转化为用户故事", "完成用户故事的实现"]) {
+    const policy = resolveProfessorExecutionPolicy({
+      task,
+      configuredEffort: "low",
+      professorSubagentsEnabled: true,
+      harnessOptions: ["medium", "high", "max", "ultra"],
+    });
+    expect(policy).toMatchObject({
+      intent: "complex_work",
+      effort: "ultra",
+      subagentsEnabled: true,
+      effortSelection: "highest_available",
+    });
+  }
+});

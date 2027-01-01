@@ -37,6 +37,10 @@ describe("default Professor catalog seed", () => {
       if (row.id === "professor.factory_systems") expect(payload.localizedNames).toEqual({ "zh-CN": "工厂系统教授" });
     }
     expect(store.db.query("SELECT COUNT(*) AS count FROM professor_prompt_revisions").get<{ count: number }>()?.count).toBe(defaultProfessorCatalog.length);
+    const prompt = JSON.parse(store.db.query<{ payload: string }>("SELECT payload FROM professor_prompt_revisions WHERE id=?").get("prompt:professor.research:1")!.payload);
+    expect(prompt).toMatchObject({ version: "1.0.0", auditReceiptId: "prompt-audit:professor.research:1", revision: 1, enabled: true });
+    expect(prompt.digest).toMatch(/^sha256:/);
+    expect(store.db.query("SELECT COUNT(*) AS count FROM professor_audit_events WHERE action=?").get<{ count: number }>("professor.prompt.seed")?.count).toBe(defaultProfessorCatalog.length);
     expect(store.db.query("SELECT COUNT(*) AS count FROM professor_grants").get<{ count: number }>()?.count).toBe(defaultProfessorCatalog.length);
     expect(store.db.query("SELECT COUNT(*) AS count FROM professor_skills").get<{ count: number }>()?.count).toBeGreaterThan(30);
     expect(store.db.query("SELECT COUNT(*) AS count FROM professor_tool_bindings").get<{ count: number }>()?.count).toBeGreaterThan(100);
@@ -100,6 +104,9 @@ describe("default Professor catalog seed", () => {
     expect(agents.every(row => JSON.parse(row.payload).builtin === true && JSON.parse(row.payload).kind !== "custom")).toBe(true);
     expect((await store.db.query<{ count: number }>("SELECT COUNT(*) AS count FROM professor_skill_bindings").get())?.count).toBeGreaterThan(70);
     expect((await store.db.query<{ count: number }>("SELECT COUNT(*) AS count FROM professor_tool_bindings").get())?.count).toBeGreaterThan(100);
+    const prompt = JSON.parse((await store.db.query<{ payload: string }>("SELECT payload FROM professor_prompt_revisions WHERE id=?").get("prompt:professor.research:1"))!.payload);
+    expect(prompt).toMatchObject({ version: "1.0.0", auditReceiptId: "prompt-audit:professor.research:1" });
+    expect((await store.db.query<{ count: number }>("SELECT COUNT(*) AS count FROM professor_audit_events WHERE action=?").get("professor.prompt.seed"))?.count).toBe(defaultProfessorCatalog.length);
   });
 });
 

@@ -3,7 +3,7 @@ import { SqliteStore } from "../src/db";
 import { AsyncBusinessStore } from "../src/async-db";
 import { AsyncProviderStateDatabase } from "../src/state-database";
 import { BunSqliteStateProvider } from "../src/storage-bun-sql";
-import { defaultProfessorCatalog, seedDefaultProfessorsAsync, seedDefaultProfessorsSync } from "../src/professor-defaults";
+import { canonicalDefaultProfessorId, defaultProfessorCatalog, defaultProfessorIdAliases, seedDefaultProfessorsAsync, seedDefaultProfessorsSync } from "../src/professor-defaults";
 
 const at = "2027-01-01T00:00:00.000Z";
 const fixedClock = { now: () => new Date(at) };
@@ -13,7 +13,15 @@ function expectedIds() {
 }
 
 describe("default Professor catalog seed", () => {
-  test("sync seed creates the stable platform instances with skills, tools, prompts, and grants", () => {
+  test("uses underscore identifiers and canonicalizes legacy aliases", () => {
+    expect(defaultProfessorCatalog.map(item => item.id)).toEqual([
+      "professor.chief_architect", "professor.research", "professor.factory_systems",
+      "professor.frontend_developer", "professor.backend_developer", "professor.qa_verification",
+      "professor.devops_release", "professor.product_documentation",
+    ]);
+    for (const [legacy, canonical] of Object.entries(defaultProfessorIdAliases)) expect(canonicalDefaultProfessorId(legacy)).toBe(canonical);
+    expect(canonicalDefaultProfessorId("professor.research")).toBe("professor.research");
+  });  test("sync seed creates the stable platform instances with skills, tools, prompts, and grants", () => {
     const store = new SqliteStore(":memory:", ":memory:");
     const ids = seedDefaultProfessorsSync(store.db, fixedClock);
     expect(ids).toEqual(expectedIds());
@@ -93,6 +101,9 @@ describe("default Professor catalog seed", () => {
     expect((await store.db.query<{ count: number }>("SELECT COUNT(*) AS count FROM professor_tool_bindings").get())?.count).toBeGreaterThan(100);
   });
 });
+
+
+
 
 
 

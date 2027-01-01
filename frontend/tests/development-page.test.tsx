@@ -170,6 +170,17 @@ test("development page exposes Human Lock source and human-only approval boundar
   for (const text of ["Human Lock 人工审批锁", "需要人工最终批准", "human:owner", "sha256:lock", "receipt-lock", "只能提供 advisory review，不能替代人类最终批准"]) expect(html).toContain(text);
 });
 
+test("Human Lock final controls render only for a human Principal", () => {
+  const lock = { id: "lock-1", lockId: "lock-1", subjectType: "task", subjectId: "task-1", enabled: true, reason: "manual gate" };
+  const human = renderToStaticMarkup(<DevelopmentPage data={{ projectName: "Human", principalKind: "human", humanLocks: [lock] }} onHumanLockDecision={() => undefined} onHumanLockUnlock={() => undefined} />);
+  expect(human).toContain("人类批准");
+  expect(human).toContain("人类拒绝");
+  expect(human).toContain("解除 Human Lock");
+  const agent = renderToStaticMarkup(<DevelopmentPage data={{ projectName: "Agent", principalKind: "agent", humanLocks: [lock] }} onHumanLockDecision={() => undefined} onHumanLockUnlock={() => undefined} />);
+  expect(agent).not.toContain("人类批准");
+  expect(agent).not.toContain("人类拒绝");
+});
+
 test("unified review composer can target reviewable subjects and shows lifecycle states", () => {
   const html = renderToStaticMarkup(<DevelopmentPage data={{
     projectName: "Subject project",

@@ -40,6 +40,46 @@ test("release routes fail closed when the host publication adapter is not config
   expect(await result?.json()).toMatchObject({ code: "RELEASE_PIPELINE_UNAVAILABLE" });
 });
 
+test("release HTTP fences governance writes and project scope", async () => {
+  const candidate = createProductionCandidate(candidateInput());
+  const publication = { id: "publication:foreign", candidateId: candidate.id, projectId: candidate.projectId, requestId: "foreign", status: "unknown", candidateDigest: candidate.candidateDigest, expectedGeneration: 1, leaseToken: "lease", createdAt: candidate.createdAt, updatedAt: candidate.createdAt };
+  const pipeline = {
+    getCandidate: async () => candidate,
+    getPublication: async () => publication,
+    verify: async () => candidate,
+    approve: async () => ({ candidate, approval: {} }),
+    approveAndPublish: async () => ({ candidate, approval: {}, publication }),
+    publish: async () => publication,
+    reconcile: async () => publication,
+    listCandidates: async () => [candidate],
+    create: async () => candidate,
+    emergency: async (action: unknown) => action,
+  } as any;
+  const respond = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
+  const request = (path: string, principal: Record<string, unknown>, body: unknown) => handleFactoryReleasePipelineHttp(
+    new Request(`http://localhost${path}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }),
+    path, principal, pipeline, respond, "/api/v1",
+  );
+  const evidenceBody = { evidence: evidence(), leaseToken: "lease", requestId: "request" };
+  const professor = await request(`/api/v1/development/release/candidates/${candidate.id}/approve`, { role: "professor", professorId: "professor.factory_systems", scoped: false }, evidenceBody);
+  expect(professor?.status).toBe(403);
+  expect(await professor!.json()).toMatchObject({ code: "RELEASE_FOREMAN_APPROVAL_REQUIRED" });
+  const foreign = await request(`/api/v1/development/release/candidates/${candidate.id}/publish`, { role: "foreman", principalId: "foreman", scoped: true, projects: new Set(["other-project"]) }, { leaseToken: "lease" });
+  expect(foreign?.status).toBe(403);
+  expect(await foreign!.json()).toMatchObject({ code: "FORBIDDEN_SCOPE" });
+  const reconcile = await request(`/api/v1/development/release/publications/${publication.id}/reconcile`, { role: "professor", professorId: "professor.factory_systems" }, { receiptId: "receipt" });
+  expect(reconcile?.status).toBe(403);
+});
+
+test("release HTTP requires a lease token for direct publication", async () => {
+  const candidate = createProductionCandidate(candidateInput());
+  const pipeline = { getCandidate: async () => candidate, publish: async () => ({}) } as any;
+  const request = new Request(`http://localhost/api/v1/development/release/candidates/${candidate.id}/publish`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ evidence: evidence() }) });
+  const result = await handleFactoryReleasePipelineHttp(request, new URL(request.url).pathname, { role: "foreman", principalId: "foreman" }, pipeline, (body, status = 200) => new Response(JSON.stringify(body), { status }), "/api/v1");
+  expect(result?.status).toBe(400);
+  expect(await result!.json()).toMatchObject({ code: "RELEASE_LEASE_REQUIRED" });
+});
+
 test("Foreman approval command can atomically continue into automatic publication", async () => {
   const rows = new Map<string, any>();
   const repository = { get: async (_table: string, id: string) => rows.get(id), saveProductionCandidate: async (row: any) => rows.set(row.id, row), saveCandidateApproval: async (row: any) => rows.set(row.id, row), saveProductionPublication: async (row: any) => rows.set(row.id, row), saveEmergencyAction: async (row: any) => rows.set(row.id, row) } as any;

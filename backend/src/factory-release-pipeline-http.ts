@@ -7,6 +7,7 @@ const actor = (principal: Principal) => principal.principalId ?? principal.profe
 const bodyOf = async (request: Request): Promise<Record<string, unknown>> => { const value = await request.json().catch(() => ({})); return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {}; };
 const allowed = (principal: Principal) => principal.role === "admin" || principal.role === "foreman" || principal.role === "professor";
 const projectAllowed = (principal: Principal, projectId: string) => !principal.scoped || principal.role === "admin" || Boolean(principal.projects?.has("*") || principal.projects?.has(projectId));
+const governanceWriteAllowed = (principal: Principal) => principal.role === "admin" || principal.role === "foreman";
 type Options = { clock?: Clock; uuid?: () => string };
 
 /** Optional HTTP adapter for the durable release pipeline. The app mounts it only when a host-owned pipeline is supplied. */
@@ -41,15 +42,21 @@ export async function handleFactoryReleasePipelineHttp(request: Request, pathnam
     }
     if (publication && method === "GET") {
       const value = await pipeline.getPublication(decodeURIComponent(publication[1]!));
-      return value ? respond({ publication: value }) : respond({ code: "RELEASE_PUBLICATION_NOT_FOUND" }, 404);
+      if (!value) return respond({ code: "RELEASE_PUBLICATION_NOT_FOUND" }, 404);
+      if (!projectAllowed(principal, value.projectId)) return respond({ code: "FORBIDDEN_SCOPE" }, 403);
+      return respond({ publication: value });
     }
     if (candidateAction) {
       if (method !== "POST") return respond({ code: "METHOD_NOT_ALLOWED" }, 405);
       const candidateId = decodeURIComponent(candidateAction[1]!);
+      const current = await pipeline.getCandidate(candidateId);
+      if (!current) return respond({ code: "RELEASE_CANDIDATE_NOT_FOUND" }, 404);
+      if (!projectAllowed(principal, current.projectId)) return respond({ code: "FORBIDDEN_SCOPE" }, 403);
       const input = await bodyOf(request);
       const evidence = input.evidence as QaVerificationEvidence;
       if (!evidence || typeof evidence !== "object") return respond({ code: "RELEASE_QA_EVIDENCE_REQUIRED" }, 400);
       if (candidateAction[2] === "verify") return respond({ candidate: await pipeline.verify(candidateId, evidence) });
+      if (!governanceWriteAllowed(principal)) return respond({ code: "RELEASE_FOREMAN_APPROVAL_REQUIRED" }, 403);
       if (candidateAction[2] === "approve") {
         const approval = { approverId: actor(principal), approverRole: principal.role ?? "", at: now() };
         if (input.autoPublish === false) return respond(await pipeline.approve(candidateId, approval, evidence));
@@ -57,16 +64,25 @@ export async function handleFactoryReleasePipelineHttp(request: Request, pathnam
         const result = await pipeline.approveAndPublish(candidateId, approval, evidence, String(input.requestId ?? uuid()), input.leaseToken);
         return respond(result, 202);
       }
-      return respond({ publication: await pipeline.publish(candidateId, String(input.requestId ?? uuid()), String(input.leaseToken ?? "")) }, 202);
+      if (typeof input.leaseToken !== "string" || !input.leaseToken) return respond({ code: "RELEASE_LEASE_REQUIRED" }, 400);
+      return respond({ publication: await pipeline.publish(candidateId, String(input.requestId ?? uuid()), input.leaseToken) }, 202);
     }
     if (reconcile) {
       if (method !== "POST") return respond({ code: "METHOD_NOT_ALLOWED" }, 405);
+      if (!governanceWriteAllowed(principal)) return respond({ code: "RELEASE_FOREMAN_APPROVAL_REQUIRED" }, 403);
+      const publicationId = decodeURIComponent(reconcile[1]!);
+      const current = await pipeline.getPublication(publicationId);
+      if (!current) return respond({ code: "RELEASE_PUBLICATION_NOT_FOUND" }, 404);
+      if (!projectAllowed(principal, current.projectId)) return respond({ code: "FORBIDDEN_SCOPE" }, 403);
       const input = await bodyOf(request);
-      return respond({ publication: await pipeline.reconcile(decodeURIComponent(reconcile[1]!), String(input.receiptId ?? ""), typeof input.receiptDigest === "string" ? input.receiptDigest : undefined) });
+      if (typeof input.receiptId !== "string" || !input.receiptId) return respond({ code: "RELEASE_RECONCILE_RECEIPT_REQUIRED" }, 400);
+      return respond({ publication: await pipeline.reconcile(publicationId, input.receiptId, typeof input.receiptDigest === "string" ? input.receiptDigest : undefined) });
     }
     if (emergency) {
       if (method !== "POST") return respond({ code: "METHOD_NOT_ALLOWED" }, 405);
       const input = await bodyOf(request);
+      const projectId = typeof input.projectId === "string" ? input.projectId : "";
+      if (!projectId || !projectAllowed(principal, projectId)) return respond({ code: "FORBIDDEN_SCOPE" }, 403);
       const action = { ...(input as never), actorId: actor(principal), actorRole: (principal.role === "professor" ? "factory_systems" : principal.role) as "foreman" | "admin" | "factory_systems", createdAt: now(), updatedAt: now(), status: "requested" as const };
       return respond({ action: await pipeline.emergency(action) }, 202);
     }

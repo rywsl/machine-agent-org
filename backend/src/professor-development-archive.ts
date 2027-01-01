@@ -151,6 +151,13 @@ function rewrite(value: unknown, ids: ReadonlyMap<string, string>): unknown {
   return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, rewrite(item, ids)]));
 }
 
+/** Preserve redacted rows whose credential columns are schema-required. The
+ * inert marker keeps metadata restorable until its rebind task is completed. */
+function restoreRedactedRequiredColumns(table: string, columns: Record<string, unknown>): void {
+  if (table === "ssh_servers" && columns.credential_ref === null) columns.credential_ref = "[REDACTED_CREDENTIAL_REF]";
+  if ((table === "ssh_transfers" || table === "ssh_call_receipts") && columns.lease_token === null) columns.lease_token = "[REDACTED_CREDENTIAL]";
+}
+
 /** Restores metadata rows without secret values. Existing rows remain authoritative. */
 export async function restoreProfessorDevelopmentArchive(
   db: AsyncStateDatabase,
@@ -185,6 +192,7 @@ export async function restoreProfessorDevelopmentArchive(
       const payload = rewrite(parsePayload(columns.payload), projectIds);
       columns.payload = JSON.stringify(payload);
     }
+    restoreRedactedRequiredColumns(row.table, columns);
     const names = Object.keys(columns).filter(key => /^[A-Za-z_][A-Za-z0-9_]*$/.test(key));
     if (!names.length) continue;
     const placeholders = names.map(() => "?").join(",");
@@ -242,6 +250,7 @@ export function restoreProfessorDevelopmentArchiveSync(
     }
     if (typeof columns.project_id === "string") columns.project_id = projectIds.get(columns.project_id) ?? columns.project_id;
     if (typeof columns.payload === "string") columns.payload = JSON.stringify(rewrite(parsePayload(columns.payload), projectIds));
+    restoreRedactedRequiredColumns(row.table, columns);
     const names = Object.keys(columns).filter(key => /^[A-Za-z_][A-Za-z0-9_]*$/.test(key));
     if (!names.length) continue;
     const safeTable = row.table;

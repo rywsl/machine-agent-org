@@ -221,6 +221,7 @@
 | `backend/tests/git-ssh-tcp.test.ts` | native-free SSH TCP KEX、加密/MAC、publickey auth、session exec 和 host-key policy fixture。 |
 | `backend/tests/ssh-core.test.ts` | 共享 SSH Core 的 native-free session、host-key pin、Vault credential reference、typed exec、受控 upload/download 和 lease fencing。 |
 | `backend/tests/ssh-machine.test.ts` | SSH server/Machine 注册合同、skill operation 的任意 shell 拒绝、ProjectTransferService 暂存校验与原子 rename、unknown transfer 和 reconcile 边界。 |
+| `backend/tests/ssh-machine-archive.test.ts` | SSH server、Machine 和 transfer 归档的 Vault/lease 脱敏、项目 ID 重写、恢复后的 unknown 状态和 rebind placeholder。 |
 | `backend/tests/ssh-cli.test.ts` | 结构化 SSH CLI 的 project upload、server health/inspect 命令合同，确认 CLI 只转发 typed HTTP 参数并拒绝任意 shell。 |
 | `backend/tests/ssh-machine-http.test.ts` | SSH server/Machine HTTP 注册、Vault-only credential、skill binding、machine call receipt、项目 scope 和 sync/async 路由一致性。 |
 | `backend/tests/human-lock.test.ts` | Human Lock 的 Principal 决策边界、继承规则、revision fencing 和 durable decision receipt。 |

@@ -42,6 +42,7 @@ import { projectPerceptionStructure, projectScriptBinding } from "./operator-per
 import { handleQaProfessorHttp, type QaProfessorHttpOptions } from "./qa-professor-http";
 import { projectCurrentQaAcceptance, qaActionBinding } from "./qa-professor-evidence";
 import { handleFactorySystemsProfessorHttp } from "./factory-systems-professor-http";
+import { handleSkillEvaluationHttp } from "./skill-evaluation-http";
 import {
   assertExternalGitGrant,
   createGitOAuthPkceStart,
@@ -179,6 +180,8 @@ export async function handleProfessorDevelopmentHttp(
   if (perceptionRoute) return perceptionRoute;
   const factoryRoute = await handleFactorySystemsProfessorHttp(request, pathname, principal, repository, respond, prefix, options);
   if (factoryRoute) return factoryRoute;
+  const skillEvaluationRoute = await handleSkillEvaluationHttp(request, pathname, principal, repository, respond, prefix);
+  if (skillEvaluationRoute) return skillEvaluationRoute;
   const clock = options.clock ?? defaultClock;
   const uuid = options.uuid ?? randomUuid;
   const now = () => clock.now().toISOString();

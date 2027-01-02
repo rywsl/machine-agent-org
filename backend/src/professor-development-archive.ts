@@ -22,11 +22,11 @@ const delegationTables = [
   "delegation_context_snapshots", "delegation_evidence_refs", "delegation_receipts",
 ] as const;
 const delegationTableNames = new Set<string>(delegationTables);
-const projectIndexedTables = new Set<string>([...delegationTables, "performance_records"]);
+const projectIndexedTables = new Set<string>([...delegationTables, "performance_records", "learning_records", "diagnostic_envelopes"]);
 const tables = [
   "professor_agents", "professor_groups", "professor_grants", "professor_prompt_revisions", "professor_runs", "professor_run_events", "professor_messages",
   ...delegationTables,
-  "performance_records",
+  "performance_records", "learning_records", "diagnostic_envelopes",
   "professor_skills", "professor_skill_versions", "professor_skill_trash", "professor_skill_reviews", "professor_skill_dependencies", "professor_skill_bindings", "professor_tool_bindings", "development_work_items", "development_work_item_events", "professor_subscriptions",
   "development_work_item_claims", "project_repositories", "project_repository_auth", "project_environments", "mao_action_definitions", "mao_action_runs", "mao_action_events", "expert_meetings", "expert_meeting_forks", "expert_meeting_messages", "expert_meeting_decision_receipts",
   "operator_skill_versions", "operator_skill_heads", "operator_skill_attempts", "operator_skill_publications", "operator_skill_promotion_proofs",
@@ -79,6 +79,10 @@ function parsePayload(value: unknown): Json {
 }
 
 function related(row: Record<string, unknown>, projects: Set<string>, table: string, runIds: Set<string>): boolean {
+  if (table === "learning_records") {
+    const record = parsePayload(row.payload);
+    return typeof row.project_id === "string" && projects.has(row.project_id) && record.projectId === row.project_id && record.id === row.id;
+  }
   if (table === "performance_records") {
     const record = parsePayload(row.payload);
     return typeof row.project_id === "string" && projects.has(row.project_id) && record.projectId === row.project_id
@@ -302,6 +306,17 @@ function restorePerformanceRecord(columns: Json, ids: ReadonlyMap<string, string
  * happens to equal the old project ID. Only rewrite the enclosing scope. */
 function restoreScope(table: string, columns: Json, ids: ReadonlyMap<string, string>, restoredAt?: string) {
   if (table === "performance_records") return restorePerformanceRecord(columns, ids, restoredAt);
+  if (table === "learning_records") {
+    const payload = rewrite(parsePayload(columns.payload), ids) as Json;
+    const status = String(payload.status ?? columns.status ?? "active");
+    if (["queued", "running", "in_progress"].includes(status)) {
+      payload.status = "needs_review"; payload.generation = Number(payload.generation ?? columns.generation ?? 0) + 1;
+      payload.archiveRestore = { originalStatus: status, restoredAt, replayed: false };
+    }
+    columns.project_id = payload.projectId; columns.status = payload.status; columns.generation = payload.generation ?? columns.generation;
+    columns.payload = JSON.stringify(payload);
+    return;
+  }
   if (typeof columns.project_id === "string") columns.project_id = ids.get(columns.project_id) ?? columns.project_id;
   if (typeof columns.payload !== "string") return;
   const payload = parsePayload(columns.payload);

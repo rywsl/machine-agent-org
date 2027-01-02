@@ -5,6 +5,13 @@ import { sshMachineSchema } from "./ssh-machine";
 /** Additive persistence schema for Professor and development orchestration. */
 export const professorDevelopmentSchema = `
   ${sshMachineSchema}
+  CREATE TABLE IF NOT EXISTS learning_records (
+    id TEXT PRIMARY KEY, project_id TEXT NOT NULL, kind TEXT NOT NULL, subject_type TEXT NOT NULL, subject_id TEXT NOT NULL,
+    request_id TEXT NOT NULL, status TEXT NOT NULL, revision INTEGER NOT NULL, generation INTEGER NOT NULL,
+    digest TEXT NOT NULL, payload TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS learning_records_scope ON learning_records(project_id,kind,updated_at,id);
+  CREATE INDEX IF NOT EXISTS learning_records_subject ON learning_records(project_id,subject_type,subject_id,updated_at,id);
   CREATE TABLE IF NOT EXISTS performance_records (
     id TEXT PRIMARY KEY, project_id TEXT NOT NULL, kind TEXT NOT NULL, subject_id TEXT NOT NULL,
     request_id TEXT NOT NULL, status TEXT NOT NULL, revision INTEGER NOT NULL, generation INTEGER NOT NULL,
@@ -13,6 +20,19 @@ export const professorDevelopmentSchema = `
   CREATE INDEX IF NOT EXISTS performance_records_scope ON performance_records(project_id,kind,subject_id,updated_at);
   CREATE INDEX IF NOT EXISTS performance_records_request ON performance_records(project_id,request_id,kind);
   CREATE INDEX IF NOT EXISTS performance_records_patrol ON performance_records(kind,project_id,id);
+  CREATE TABLE IF NOT EXISTS adversarial_reviews (
+    id TEXT PRIMARY KEY, project_id TEXT NOT NULL, subject_type TEXT NOT NULL, subject_id TEXT NOT NULL,
+    subject_revision INTEGER NOT NULL, request_id TEXT NOT NULL, status TEXT NOT NULL, revision INTEGER NOT NULL,
+    digest TEXT NOT NULL, payload TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+    UNIQUE(project_id,subject_id,subject_revision,request_id)
+  );
+  CREATE INDEX IF NOT EXISTS adversarial_reviews_scope ON adversarial_reviews(project_id,subject_type,subject_id,subject_revision);
+  CREATE TABLE IF NOT EXISTS diagnostic_envelopes (
+    id TEXT PRIMARY KEY, project_id TEXT, category TEXT NOT NULL, code TEXT NOT NULL,
+    status TEXT NOT NULL, revision INTEGER NOT NULL, payload TEXT NOT NULL,
+    created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS diagnostic_envelopes_scope ON diagnostic_envelopes(project_id,category,created_at,id);
   CREATE TABLE IF NOT EXISTS delegations (id TEXT PRIMARY KEY, project_id TEXT NOT NULL, sender_id TEXT NOT NULL, recipient_id TEXT NOT NULL, request_id TEXT NOT NULL, status TEXT NOT NULL, revision INTEGER NOT NULL, payload TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, UNIQUE(project_id,sender_id,request_id));
   CREATE INDEX IF NOT EXISTS idx_delegations_scope ON delegations(project_id,created_at);
   CREATE TABLE IF NOT EXISTS delegation_bodies (id TEXT PRIMARY KEY, project_id TEXT NOT NULL, delegation_id TEXT NOT NULL, status TEXT NOT NULL, revision INTEGER NOT NULL, payload TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
@@ -78,6 +98,8 @@ export const professorDevelopmentSchema = `
   CREATE TABLE IF NOT EXISTS production_publications_pipeline (id TEXT PRIMARY KEY, candidate_id TEXT NOT NULL, project_id TEXT NOT NULL, status TEXT NOT NULL, revision INTEGER NOT NULL DEFAULT 1, payload TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS production_emergency_actions (id TEXT PRIMARY KEY, project_id TEXT NOT NULL, target_id TEXT NOT NULL, status TEXT NOT NULL, revision INTEGER NOT NULL DEFAULT 1, payload TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS professor_development_outbox (id TEXT PRIMARY KEY, project_id TEXT, event_type TEXT NOT NULL, aggregate_id TEXT NOT NULL, status TEXT NOT NULL, payload TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+  CREATE TABLE IF NOT EXISTS foreman_scheduling_snapshots (id TEXT PRIMARY KEY, project_id TEXT NOT NULL, work_item_id TEXT NOT NULL, work_item_revision INTEGER NOT NULL, event_type TEXT NOT NULL, digest TEXT NOT NULL, payload TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+  CREATE INDEX IF NOT EXISTS foreman_scheduling_snapshots_scope ON foreman_scheduling_snapshots(project_id, work_item_id, work_item_revision, event_type);
   CREATE TABLE IF NOT EXISTS professor_run_claims (id TEXT PRIMARY KEY, run_id TEXT NOT NULL, generation INTEGER NOT NULL, lease_token TEXT NOT NULL, worker_id TEXT NOT NULL, lease_until TEXT, terminal_receipt TEXT, payload TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS development_subscription_deliveries (id TEXT PRIMARY KEY, event_id TEXT NOT NULL, claim_key TEXT NOT NULL, attempt INTEGER NOT NULL DEFAULT 1, status TEXT NOT NULL, lease_until TEXT, payload TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS git_provider_sessions (id TEXT PRIMARY KEY, project_id TEXT, provider TEXT NOT NULL, remote TEXT, state_hash TEXT NOT NULL, cookie_hash TEXT, verifier_ref TEXT, expires_at INTEGER, callback_receipt TEXT, payload TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
@@ -129,7 +151,10 @@ const decode = <T>(value: string): T => JSON.parse(value) as T;
 const defaultClock = new SystemClock();
 
 const tableConfigs = {
+  learning_records: { columns: ["id", "project_id", "kind", "subject_type", "subject_id", "request_id", "status", "revision", "generation", "digest", "payload", "created_at", "updated_at"], keys: ["id"], sort: "updated_at" },
   performance_records: { columns: ["id", "project_id", "kind", "subject_id", "request_id", "status", "revision", "generation", "digest", "payload", "created_at", "updated_at"], keys: ["id"], sort: "updated_at" },
+  adversarial_reviews: { columns: ["id", "project_id", "subject_type", "subject_id", "subject_revision", "request_id", "status", "revision", "digest", "payload", "created_at", "updated_at"], keys: ["id"], sort: "updated_at" },
+  diagnostic_envelopes: { columns: ["id", "project_id", "category", "code", "status", "revision", "payload", "created_at", "updated_at"], keys: ["id"], sort: "created_at" },
   delegations: { columns: ["id", "project_id", "sender_id", "recipient_id", "request_id", "status", "revision", "payload", "created_at", "updated_at"], keys: ["id"], sort: "created_at" },
   delegation_bodies: { columns: ["id", "project_id", "delegation_id", "status", "revision", "payload", "created_at", "updated_at"], keys: ["id"], sort: "created_at" },
   delegation_replies: { columns: ["id", "project_id", "delegation_id", "status", "revision", "payload", "created_at", "updated_at"], keys: ["id"], sort: "created_at" },
@@ -191,6 +216,7 @@ const tableConfigs = {
   production_publications_pipeline: { columns: ["id", "candidate_id", "project_id", "status", "revision", "payload", "created_at", "updated_at"], keys: ["id"], sort: "updated_at" },
   production_emergency_actions: { columns: ["id", "project_id", "target_id", "status", "revision", "payload", "created_at", "updated_at"], keys: ["id"], sort: "updated_at" },
   professor_development_outbox: { columns: ["id", "project_id", "event_type", "aggregate_id", "status", "payload", "created_at", "updated_at"], keys: ["id"], sort: "created_at" },
+  foreman_scheduling_snapshots: { columns: ["id", "project_id", "work_item_id", "work_item_revision", "event_type", "digest", "payload", "created_at", "updated_at"], keys: ["id"], sort: "created_at" },
   professor_run_claims: { columns: ["id", "run_id", "generation", "lease_token", "worker_id", "lease_until", "terminal_receipt", "payload", "created_at", "updated_at"], keys: ["id"], sort: "updated_at" },
   development_subscription_deliveries: { columns: ["id", "event_id", "claim_key", "attempt", "status", "lease_until", "payload", "created_at", "updated_at"], keys: ["id"], sort: "updated_at" },
   git_provider_sessions: { columns: ["id", "project_id", "provider", "remote", "state_hash", "cookie_hash", "verifier_ref", "expires_at", "callback_receipt", "payload", "created_at", "updated_at"], keys: ["id"], sort: "updated_at" },
@@ -375,6 +401,9 @@ export class ProfessorDevelopmentRepository {
   async saveProductionPublication(entity: PersistedEntity) { return this.save("production_publications_pipeline", entity, { candidate_id: String(entity.payload.candidateId ?? ""), project_id: String(entity.payload.projectId ?? "") }); }
   async saveEmergencyAction(entity: PersistedEntity) { return this.save("production_emergency_actions", entity, { project_id: String(entity.payload.projectId ?? ""), target_id: String(entity.payload.targetId ?? "") }); }
   async saveProfessorDevelopmentOutbox(entity: PersistedEntity) { return this.save("professor_development_outbox", entity, { project_id: entity.payload.projectId ?? null, event_type: String(entity.payload.eventType ?? ""), aggregate_id: String(entity.payload.aggregateId ?? ""), status: String(entity.payload.status ?? "pending") }); }
+  async saveForemanSchedulingSnapshot(entity: PersistedEntity) { return this.save("foreman_scheduling_snapshots", entity, { project_id: String(entity.payload.projectId ?? ""), work_item_id: String(entity.payload.workItemId ?? ""), work_item_revision: Number(entity.payload.workItemRevision ?? 1), event_type: String(entity.payload.eventType ?? ""), digest: String(entity.payload.digest ?? "") }); }
+  async saveLearningRecord(entity: PersistedEntity) { return this.save("learning_records", entity, { project_id: String(entity.payload.projectId ?? ""), kind: String(entity.payload.kind ?? ""), subject_type: String(entity.payload.subjectType ?? ""), subject_id: String(entity.payload.subjectId ?? ""), request_id: String(entity.payload.requestId ?? ""), generation: Number(entity.payload.generation ?? 0), digest: String(entity.payload.digest ?? "") }); }
+  async saveDiagnosticEnvelope(entity: PersistedEntity) { return this.save("diagnostic_envelopes", entity, { project_id: entity.payload.projectId ?? null, category: String(entity.payload.category ?? "unknown"), code: String(entity.payload.code ?? ""), status: String(entity.payload.status ?? "open") }); }
   async saveProfessorRunClaim(entity: PersistedEntity) { return this.save("professor_run_claims", entity, { run_id: String(entity.payload.runId ?? ""), generation: Number(entity.payload.generation ?? 1), lease_token: String(entity.payload.leaseToken ?? ""), worker_id: String(entity.payload.workerId ?? ""), lease_until: entity.payload.leaseUntil ?? null, terminal_receipt: entity.payload.terminalReceipt ?? null }); }
   async saveSubscriptionDelivery(entity: PersistedEntity) { return this.save("development_subscription_deliveries", entity, { event_id: String(entity.payload.eventId ?? ""), claim_key: String(entity.payload.claimKey ?? ""), attempt: Number(entity.payload.attempt ?? 1), lease_until: entity.payload.leaseUntil ?? null }); }
   async saveGitProviderSession(entity: PersistedEntity) { return this.save("git_provider_sessions", entity, { project_id: entity.payload.projectId ?? null, provider: String(entity.payload.provider ?? ""), remote: entity.payload.remote ?? null, state_hash: String(entity.payload.stateHash ?? ""), cookie_hash: entity.payload.cookieHash ?? null, verifier_ref: entity.payload.verifierRef ?? null, expires_at: entity.payload.expiresAt ?? null, callback_receipt: entity.payload.callbackReceipt ?? null }); }

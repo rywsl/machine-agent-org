@@ -3,7 +3,8 @@ import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, rmSync, symli
 import { delimiter, dirname, join, resolve } from "node:path";
 import { freemem, tmpdir } from "node:os";
 import { strict as assert } from "node:assert";
-import { resolveChrome } from "../backend/src/chrome-install";`r`nimport { testTimeoutArg } from "./test-timeout";
+import { resolveChrome } from "../backend/src/chrome-install";
+import { testTimeoutArg } from "./test-timeout";
 
 const root = resolve(import.meta.dir, "..");
 const temp = mkdtempSync(join(tmpdir(), "mao local acceptance "));

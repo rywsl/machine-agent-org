@@ -74,6 +74,37 @@ test("assigns process, loopback and wall-clock locks for worker integration test
   expect(result.capacity).toBe(1);
 });
 
+test("classifies only the audited process-isolated paths with the bounded parallel lock", () => {
+  const paths = [
+    "backend/tests/dynamic-map-literal.test.ts",
+    "backend/tests/dynamic-map.test.ts",
+    "backend/tests/dynamic-plan.test.ts",
+    "backend/tests/dynamic-subline.test.ts",
+    "backend/tests/dynamic-switch.test.ts",
+    "backend/tests/dynamic-until.test.ts",
+    "backend/tests/operator-tools.test.ts",
+    "backend/tests/admit-runtime.test.ts",
+    "backend/tests/legacy-contract.test.ts",
+    "backend/tests/legacy-gate.test.ts",
+    "backend/tests/legacy-scheduler.test.ts",
+  ];
+  for (const path of paths) {
+    const result = classifyTestSource(path, "const child = Bun.spawn([process.execPath]);");
+    expect(result.tags).toEqual(["process-isolated"]);
+    expect(result.locks).toEqual(["process-isolated"]);
+    expect(result.lane).toBe("process-isolated");
+    expect(result.capacity).toBe(3);
+  }
+});
+
+test("keeps unreviewed process tests on the conservative child-process lock", () => {
+  const result = classifyTestSource("backend/tests/a2a-mailboxes.test.ts", "const child = Bun.spawn([process.execPath]);");
+  expect(result.tags).toEqual(["process"]);
+  expect(result.locks).toEqual(["child-process"]);
+  expect(result.lane).toBe("child-process");
+  expect(result.capacity).toBe(1);
+});
+
 test("manual overrides replace derived scheduling facts", () => {
   const result = classifyTestSource("backend/tests/slow.test.ts", "", {
     tags: ["sqlite"],

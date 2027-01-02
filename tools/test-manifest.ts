@@ -7,6 +7,7 @@ export type TestResourceTag =
   | "sqlite"
   | "archive"
   | "process"
+  | "process-isolated"
   | "network"
   | "realtime"
   | "global-mock"
@@ -16,13 +17,14 @@ export type TestResourceTag =
 export type TestResourceLock =
   | "archive-io"
   | "child-process"
+  | "process-isolated"
   | "file-sqlite"
   | "loopback"
   | "wall-clock"
   | "global-mock"
   | "large-io";
 
-export type TestExecutionLane = "fast" | "archive-heavy" | "child-process" | "file-sqlite" | "loopback" | "timed" | "global-mock";
+export type TestExecutionLane = "fast" | "archive-heavy" | "child-process" | "process-isolated" | "file-sqlite" | "loopback" | "timed" | "global-mock";
 /** Kept as a compatibility alias for callers that used the earlier name. */
 export type TestExecutionPool = TestExecutionLane;
 
@@ -50,9 +52,11 @@ export type TestManifestEntry = {
 
 export type TestManifestInput = { path: string; source?: string; external?: boolean; override?: TestManifestOverride };
 
+type InferredTestResourceTag = Exclude<TestResourceTag, "pure" | "external" | "process-isolated">;
+
 const externalMarker = /^\/\/\s*@external-acceptance-file\b/m;
 
-const sourcePatterns: Record<Exclude<TestResourceTag, "pure" | "external">, RegExp[]> = {
+const sourcePatterns: Record<InferredTestResourceTag, RegExp[]> = {
   sqlite: [
     /\b(?:SqliteStore|SQLite|sqlite|Bun\.SQL|StateDatabase|openAsyncBusinessStore)\b/i,
     /(?:FACTORY_DB_PATH|MAO_SQLITE_DSN|storage[-_]providers?|async[-_]db|legacy[-_]authority)/i,
@@ -87,6 +91,7 @@ const sourcePatterns: Record<Exclude<TestResourceTag, "pure" | "external">, RegE
 export const testResourceCapacity: Readonly<Record<TestResourceLock, number>> = {
   "archive-io": 1,
   "child-process": 1,
+  "process-isolated": 3,
   "file-sqlite": 2,
   loopback: 2,
   "wall-clock": 1,
@@ -98,6 +103,7 @@ const tagLocks: Record<Exclude<TestResourceTag, "pure" | "external">, TestResour
   sqlite: ["file-sqlite"],
   archive: ["archive-io"],
   process: ["child-process"],
+  "process-isolated": ["process-isolated"],
   network: ["loopback"],
   realtime: ["wall-clock"],
   "global-mock": ["global-mock"],
@@ -108,11 +114,31 @@ const lanePriority: Array<[TestExecutionLane, TestResourceTag]> = [
   ["global-mock", "global-mock"],
   ["archive-heavy", "archive"],
   ["archive-heavy", "large-io"],
+  ["process-isolated", "process-isolated"],
   ["child-process", "process"],
   ["timed", "realtime"],
   ["file-sqlite", "sqlite"],
   ["loopback", "network"],
 ];
+
+/**
+ * Process-only tests with an explicit private temporary root. Keep this list
+ * conservative. New entries require a source audit because a child process can
+ * still share host state even when the test itself creates a temp directory.
+ */
+const processIsolatedPaths = new Set([
+  "backend/tests/dynamic-map-literal.test.ts",
+  "backend/tests/dynamic-map.test.ts",
+  "backend/tests/dynamic-plan.test.ts",
+  "backend/tests/dynamic-subline.test.ts",
+  "backend/tests/dynamic-switch.test.ts",
+  "backend/tests/dynamic-until.test.ts",
+  "backend/tests/operator-tools.test.ts",
+  "backend/tests/admit-runtime.test.ts",
+  "backend/tests/legacy-contract.test.ts",
+  "backend/tests/legacy-gate.test.ts",
+  "backend/tests/legacy-scheduler.test.ts",
+]);
 
 function normalizePath(path: string): string {
   return path.replaceAll("\\", "/").replace(/^\.\//, "");
@@ -147,15 +173,22 @@ export function classifyTestSource(
   const text = `${normalized}\n${source}`;
   const tags: TestResourceTag[] = [];
   if (options.external || externalMarker.test(source)) tags.push("external");
-  for (const tag of Object.keys(sourcePatterns) as Array<Exclude<TestResourceTag, "pure" | "external">>) {
+  for (const tag of Object.keys(sourcePatterns) as Array<InferredTestResourceTag>) {
     const input = tag === "archive" || tag === "realtime" || tag === "large-io" ? source : text;
     if (sourcePatterns[tag].some(pattern => pattern.test(input))) tags.push(tag);
   }
   if (tags.length === (tags.includes("external") ? 1 : 0)) tags.push("pure");
 
+  const isolatedProcess = !options.override?.tags
+    && !options.override?.locks
+    && !options.override?.lane
+    && tags.length === 1
+    && tags[0] === "process"
+    && processIsolatedPaths.has(normalized);
+  const derivedTags = isolatedProcess ? ["process-isolated" as const] : tags;
   const selectedTags = options.override?.tags
     ? [...new Set([...options.override.tags, ...(tags.includes("external") ? ["external" as const] : [])])]
-    : tags;
+    : derivedTags;
   const locks = [...new Set(options.override?.locks ?? selectedTags.flatMap(tag => tagLocks[tag as keyof typeof tagLocks] ?? []))];
   const capacity = options.override?.capacity !== undefined
     ? Math.max(1, Math.trunc(options.override.capacity))

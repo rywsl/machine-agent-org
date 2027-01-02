@@ -40,6 +40,11 @@ const subagentOnlyEffortsByRuntime: Record<string, readonly string[]> = {
   codex: ["ultra"],
 };
 
+export function thinkingOptionsWithoutSubagents(runtime: unknown, options: readonly string[]): string[] {
+  const subagentOnly = new Set(subagentOnlyEffortsByRuntime[String(runtime ?? "").trim().toLowerCase()] ?? []);
+  return options.filter(value => !subagentOnly.has(value));
+}
+
 // Specific variants precede the general family. Each rule inherits an exact
 // model row so future catalog edits also update its compatibility defaults.
 const families: Array<[RegExp, string]> = [
@@ -116,8 +121,7 @@ export function thinkingCapabilities(target: Target) {
   const empty = (): ThinkingCapabilities => ({ options: [], noSubagentOptions: [] });
   const withMetadata = (options: readonly string[]): ThinkingCapabilities => {
     const values = [...new Set(options.filter(value => typeof value === "string" && value.trim()))];
-    const subagentOnly = new Set(subagentOnlyEffortsByRuntime[String(target.runtime ?? "").trim().toLowerCase()] ?? []);
-    return { options: values, noSubagentOptions: values.filter(value => !subagentOnly.has(value)) };
+    return { options: values, noSubagentOptions: thinkingOptionsWithoutSubagents(target.runtime, values) };
   };
   const endpoint = connection(target);
   let host = "";

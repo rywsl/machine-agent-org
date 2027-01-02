@@ -218,3 +218,78 @@ describe("Research Professor HTTP", () => {
     expect((await list!.json() as { receipts: unknown[] }).receipts).toHaveLength(1);
   });
 });
+
+test("project research binds original delegation, evidence, report and current factory dependency across both prefixes", async () => {
+  const { handleFactorySystemsProfessorHttp } = await import("../src/factory-systems-professor-http");
+  const { AsyncProviderStateDatabase } = await import("../src/state-database");
+  const { BunSqliteStateProvider } = await import("../src/storage-bun-sql");
+  const { professorDevelopmentSchema } = await import("../src/professor-development-store");
+  for (const prefix of ["/api/v1", "/api/async"] as const) {
+    const asyncDb = prefix === "/api/async" ? AsyncProviderStateDatabase.from(new BunSqliteStateProvider({ dsn: "sqlite://:memory:" })) : undefined;
+    if (asyncDb) await asyncDb.exec(professorDevelopmentSchema);
+    const repository = asyncDb ? professorDevelopmentRepository(asyncDb) : open();
+    const projectId = "research-video";
+    const investigator = { role: "professor", professorId: "professor.research", scoped: true, projects: new Set([projectId]) };
+    const post = async (path: string, input: object, actor: Parameters<typeof handleResearchProfessorHttp>[1]["principal"], status = 201) => {
+      const request = new Request("http://localhost" + prefix + path, {
+        method: "POST", body: JSON.stringify(input), headers: { "content-type": "application/json" },
+      });
+      const response = path.startsWith("/research/") ? await handleResearchProfessorHttp(request, { repository, principal: actor })
+        : await handleFactorySystemsProfessorHttp(request, prefix + path, actor!, repository,
+          (body, status = 200) => Response.json(body, { status }), prefix);
+      const result = await response?.json();
+      if (response?.status !== status) throw new Error(path + " returned " + response?.status + " " + JSON.stringify(result));
+      return result;
+    };
+    try {
+      const question = "Which video container should be tested?";
+      const create = { id: "video", projectId, question, searchScope: ["original docs"], requestId: "video-1", delegationId: "forged" };
+      await post("/research/tasks", { ...create, id: "foreign", runId: "unknown", parentDelegationId: "spoof" }, investigator, 403);
+      const direct = await post("/research/tasks", { ...create, id: "direct", direct: true }, principal);
+      expect(direct.task.delegationId).toBeUndefined();
+      expect(direct.task.researchProfessorId).toBe(principal.principalId);
+      const { task, delegation } = await post("/research/tasks", create, principal);
+      expect(task.delegationId).toBe(delegation.delegationId);
+      expect(task.delegationId).not.toBe("forged");
+      const record = (await repository.get("delegations", task.delegationId))!.payload;
+      expect(record).toMatchObject({ projectId, senderPrincipalId: principal.principalId, recipientPrincipalId: investigator.professorId });
+      expect((await repository.get("delegation_bodies", String(record.requestRef)))!.payload.body).toBe(question);
+      expect((await post("/research/tasks", create, principal, 200)).task.delegationId).toBe(task.delegationId);
+      expect((await post("/research/delegations", { taskId: task.id }, principal, 200)).delegation.delegationId).toBe(task.delegationId);
+      await post("/research/tasks/video/transition", { status: "completed" }, principal, 409);
+      await post("/research/delegations/" + task.delegationId + "/complete", { resultDigest: "forged" }, principal, 409);
+      await post("/research/tasks/video/report", { id: "forged" }, principal, 403);
+      await post("/research/tasks/video/report", { id: "missing" }, investigator, 400);
+      await post("/research/tasks/video/sources", { sourceId: "source", url: "https://example.org/video" }, { ...investigator, projects: new Set(["other"]) }, 403);
+      expect(await repository.list("delegation_replies")).toHaveLength(0);
+      await post("/research/tasks/video/sources", { sourceId: "source", url: "https://example.org/video" }, investigator);
+      await post("/research/tasks/video/evidence", { sourceId: "source", evidenceId: "evidence", summary: "Video encoding", claims: ["Video support"] }, investigator);
+      const originalBody = "Test the selected container in an isolated sandbox.";
+      const completed = await post("/research/tasks/video/report", { id: "report", feasibility: "feasible", originalBody, internalExperimentProposals: ["Compare throughput"] }, investigator);
+      const { replyId } = completed.report;
+      expect(replyId).toBeTruthy();
+      expect(completed.task.replyId).toBe(replyId);
+      expect(completed.receipt.delegationId).toBe(task.delegationId);
+      expect((await repository.get("delegation_replies", replyId))!.payload).toMatchObject({ delegationId: task.delegationId, artifactRefs: ["report"] });
+      expect((await repository.list("delegation_bodies")).some(row => row.payload.body === originalBody)).toBe(true);
+      expect((await repository.list("delegation_evidence_refs")).map(row => row.payload.kind).sort()).toEqual(["research_evidence", "research_report", "research_source"]);
+      expect((await post("/research/delegations/" + task.delegationId + "/complete", {}, principal, 200)).delegation.replyId).toBe(replyId);
+      const factory = { role: "professor", professorId: "professor.factory_systems" };
+      const route = "/development/projects/" + projectId + "/factory/sandboxes";
+      const sandbox = await post(route, { id: "sandbox", researchReportId: "report" }, factory);
+      const links = await repository.list("delegation_relations", "delegation_id=?", [sandbox.payload.delegationId]);
+      expect(links[0]!.payload).toMatchObject({ relation: "research_basis", upstreamDelegationId: task.delegationId, replyId, artifactId: "report" });
+      await post("/research/tasks/video/transition", { status: "stale" }, investigator, 200);
+      await post(route, { id: "stale", researchReportId: "report" }, factory, 400);
+      expect(await repository.get("factory_sandboxes", "stale")).toBeFalsy();
+      const revised = await post("/research/tasks/video/report", { id: "report-v2", feasibility: "partially_feasible", originalBody: "Retest latency." }, investigator);
+      expect(revised.report.replyId).not.toBe(replyId);
+      expect((await repository.get("delegation_replies", revised.report.replyId))!.payload.supersedesReplyId).toBe(replyId);
+      expect((await repository.get("delegations", sandbox.payload.delegationId))!.payload.dependencyStale).toBe(true);
+      expect((await repository.get("research_reports", "report"))!.payload.replyId).toBe(replyId);
+      await post(route, { id: "superseded", researchReportId: "report" }, factory, 400);
+      const newSandbox = await post(route, { id: "v2", researchReportId: "report-v2" }, factory);
+      expect((await repository.get("delegations", newSandbox.payload.delegationId))!.payload.dependencyStale).toBeFalsy();
+    } finally { await repository.stateDatabase().close(); }
+  }
+});

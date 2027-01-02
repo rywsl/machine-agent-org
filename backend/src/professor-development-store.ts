@@ -5,6 +5,21 @@ import { sshMachineSchema } from "./ssh-machine";
 /** Additive persistence schema for Professor and development orchestration. */
 export const professorDevelopmentSchema = `
   ${sshMachineSchema}
+  CREATE TABLE IF NOT EXISTS delegations (id TEXT PRIMARY KEY, project_id TEXT NOT NULL, sender_id TEXT NOT NULL, recipient_id TEXT NOT NULL, request_id TEXT NOT NULL, status TEXT NOT NULL, revision INTEGER NOT NULL, payload TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, UNIQUE(project_id,sender_id,request_id));
+  CREATE INDEX IF NOT EXISTS idx_delegations_scope ON delegations(project_id,created_at);
+  CREATE TABLE IF NOT EXISTS delegation_bodies (id TEXT PRIMARY KEY, project_id TEXT NOT NULL, delegation_id TEXT NOT NULL, status TEXT NOT NULL, revision INTEGER NOT NULL, payload TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+  CREATE INDEX IF NOT EXISTS idx_delegation_bodies_scope ON delegation_bodies(project_id,delegation_id);
+  CREATE TABLE IF NOT EXISTS delegation_replies (id TEXT PRIMARY KEY, project_id TEXT NOT NULL, delegation_id TEXT NOT NULL, status TEXT NOT NULL, revision INTEGER NOT NULL, payload TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+  CREATE INDEX IF NOT EXISTS idx_delegation_replies_scope ON delegation_replies(project_id,delegation_id);
+  CREATE TABLE IF NOT EXISTS delegation_relations (id TEXT PRIMARY KEY, project_id TEXT NOT NULL, delegation_id TEXT NOT NULL, upstream_id TEXT NOT NULL, status TEXT NOT NULL, revision INTEGER NOT NULL, payload TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+  CREATE INDEX IF NOT EXISTS idx_delegation_relations_scope ON delegation_relations(project_id,delegation_id);
+  CREATE TABLE IF NOT EXISTS delegation_context_snapshots (id TEXT PRIMARY KEY, project_id TEXT NOT NULL, delegation_id TEXT NOT NULL, status TEXT NOT NULL, revision INTEGER NOT NULL, payload TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+  CREATE INDEX IF NOT EXISTS idx_delegation_context_snapshots_scope ON delegation_context_snapshots(project_id,delegation_id);
+  CREATE TABLE IF NOT EXISTS delegation_evidence_refs (id TEXT PRIMARY KEY, project_id TEXT NOT NULL, delegation_id TEXT NOT NULL, status TEXT NOT NULL, revision INTEGER NOT NULL, payload TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+  CREATE INDEX IF NOT EXISTS idx_delegation_evidence_refs_scope ON delegation_evidence_refs(project_id,delegation_id);
+  CREATE TABLE IF NOT EXISTS delegation_receipts (id TEXT PRIMARY KEY, project_id TEXT NOT NULL, delegation_id TEXT NOT NULL, status TEXT NOT NULL, revision INTEGER NOT NULL, payload TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+  CREATE INDEX IF NOT EXISTS idx_delegation_receipts_scope ON delegation_receipts(project_id,delegation_id);
+  CREATE INDEX IF NOT EXISTS idx_delegation_downstream ON delegation_relations(project_id,upstream_id);
   CREATE TABLE IF NOT EXISTS professor_agents (id TEXT PRIMARY KEY, scope TEXT NOT NULL, project_id TEXT, status TEXT NOT NULL, revision INTEGER NOT NULL DEFAULT 1, payload TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS professor_groups (id TEXT PRIMARY KEY, scope TEXT NOT NULL, project_id TEXT, status TEXT NOT NULL, revision INTEGER NOT NULL DEFAULT 1, payload TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS professor_grants (id TEXT PRIMARY KEY, professor_id TEXT NOT NULL, revision INTEGER NOT NULL DEFAULT 1, payload TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
@@ -40,6 +55,7 @@ export const professorDevelopmentSchema = `
   CREATE TABLE IF NOT EXISTS review_rework_tasks (id TEXT PRIMARY KEY, project_id TEXT NOT NULL, subject_type TEXT NOT NULL, subject_id TEXT NOT NULL, subject_revision INTEGER NOT NULL, review_id TEXT NOT NULL, review_cycle_id TEXT NOT NULL, assigned_principal_id TEXT NOT NULL, status TEXT NOT NULL, attempt INTEGER NOT NULL, payload TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS human_review_blockers (id TEXT PRIMARY KEY, project_id TEXT NOT NULL, subject_type TEXT NOT NULL, subject_id TEXT NOT NULL, review_cycle_id TEXT NOT NULL, state TEXT NOT NULL, payload TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS review_receipts (id TEXT PRIMARY KEY, project_id TEXT NOT NULL, subject_type TEXT NOT NULL, subject_id TEXT NOT NULL, review_cycle_id TEXT NOT NULL, review_id TEXT, status TEXT NOT NULL, receipt_digest TEXT NOT NULL, payload TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+  CREATE TABLE IF NOT EXISTS professor_command_fence (id TEXT PRIMARY KEY);
   CREATE TABLE IF NOT EXISTS human_locks (id TEXT PRIMARY KEY, project_id TEXT, selector_type TEXT NOT NULL, subject_type TEXT, subject_id TEXT, enabled INTEGER NOT NULL, revision INTEGER NOT NULL, digest TEXT NOT NULL, payload TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS human_lock_receipts (id TEXT PRIMARY KEY, lock_id TEXT NOT NULL, project_id TEXT, subject_id TEXT NOT NULL, subject_revision INTEGER NOT NULL, principal_id TEXT NOT NULL, principal_kind TEXT NOT NULL, decision TEXT NOT NULL, digest TEXT NOT NULL, payload TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS human_lock_action_requests (id TEXT PRIMARY KEY, lock_id TEXT NOT NULL, project_id TEXT, subject_type TEXT NOT NULL, subject_id TEXT NOT NULL, subject_revision INTEGER NOT NULL, review_cycle_id TEXT NOT NULL DEFAULT '', action TEXT NOT NULL, requested_by_principal_id TEXT NOT NULL, requested_by_principal_kind TEXT NOT NULL, target_kind TEXT NOT NULL, target_id TEXT NOT NULL, status TEXT NOT NULL, receipt_id TEXT NOT NULL, digest TEXT NOT NULL, payload TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, UNIQUE(lock_id, subject_id, subject_revision, review_cycle_id, action));
@@ -105,6 +121,13 @@ const decode = <T>(value: string): T => JSON.parse(value) as T;
 const defaultClock = new SystemClock();
 
 const tableConfigs = {
+  delegations: { columns: ["id", "project_id", "sender_id", "recipient_id", "request_id", "status", "revision", "payload", "created_at", "updated_at"], keys: ["id"], sort: "created_at" },
+  delegation_bodies: { columns: ["id", "project_id", "delegation_id", "status", "revision", "payload", "created_at", "updated_at"], keys: ["id"], sort: "created_at" },
+  delegation_replies: { columns: ["id", "project_id", "delegation_id", "status", "revision", "payload", "created_at", "updated_at"], keys: ["id"], sort: "created_at" },
+  delegation_relations: { columns: ["id", "project_id", "delegation_id", "upstream_id", "status", "revision", "payload", "created_at", "updated_at"], keys: ["id"], sort: "created_at" },
+  delegation_context_snapshots: { columns: ["id", "project_id", "delegation_id", "status", "revision", "payload", "created_at", "updated_at"], keys: ["id"], sort: "created_at" },
+  delegation_evidence_refs: { columns: ["id", "project_id", "delegation_id", "status", "revision", "payload", "created_at", "updated_at"], keys: ["id"], sort: "created_at" },
+  delegation_receipts: { columns: ["id", "project_id", "delegation_id", "status", "revision", "payload", "created_at", "updated_at"], keys: ["id"], sort: "created_at" },
   professor_agents: { columns: ["id", "scope", "project_id", "status", "revision", "payload", "created_at", "updated_at"], keys: ["id"], sort: "updated_at" },
   professor_groups: { columns: ["id", "scope", "project_id", "status", "revision", "payload", "created_at", "updated_at"], keys: ["id"], sort: "updated_at" },
   professor_grants: { columns: ["id", "professor_id", "revision", "payload", "created_at", "updated_at"], keys: ["id"], sort: "updated_at" },
@@ -198,6 +221,7 @@ export class ProfessorDevelopmentRepository {
   constructor(private readonly db: StateDatabase | AsyncStateDatabase, private readonly options: { clock?: Clock; uuid?: () => string } = {}) {}
   /** Explicit database boundary for shared command services. */
   stateDatabase(): StateDatabase | AsyncStateDatabase { return this.db; }
+  now(): Date { return (this.options.clock ?? defaultClock).now(); }
   /** Explicitly supports both legacy sync providers and Promise-only providers. */
   private async resolve<T>(value: T | Promise<T>): Promise<T> {
     return isPromiseLike(value) ? await value : value;

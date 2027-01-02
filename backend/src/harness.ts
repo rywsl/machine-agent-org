@@ -144,6 +144,8 @@ export interface HarnessDefinition {
 export interface HarnessSessionRequest {
   promptLibrary?: PromptLibrary;
   onAcpConfiguration?: (info: { model?: string; agent?: string; version?: string; effort?: string; efforts: string[] }) => void;
+  /** Adaptive runs may negotiate a tier on the first turn, after ACP advertises its model options. */
+  selectAcpEffort?: (options: string[]) => string | undefined;
   promptLocale?: import("./platform-settings").PlatformLocale;
   task: string;
   contract: string;
@@ -159,7 +161,7 @@ export interface HarnessSessionRequest {
   requireModelSelection?: boolean;
   /** Requested reasoning depth. Official transports may expose this as a CLI or ACP option. */
   thinkingEffort?: string;
-  /** Host-owned Professor subagent policy. False removes the ACP subagents capability. */
+  /** Host-owned Professor subagent policy. Undefined preserves non-Professor defaults. */
   subagentsEnabled?: boolean;
   /** Requested context window in tokens when the official Harness exposes it. */
   contextTokens?: number;
@@ -200,6 +202,9 @@ export interface HarnessSessionRequest {
   foremanMailbox?: string;
   platformContractRoot?: string;
   operatorMailbox?: string;
+  /** Private Professor CtlServer using the same requests/responses mount layout. */
+  professorMailbox?: boolean;
+  professorMailboxMcp?: boolean;
   objectiveWorkerMcp?: ObjectiveWorkerMcp;
   /** Additional MCP servers declared for this session. */
   mcpServers?: readonly HarnessMcpServer[];
@@ -487,6 +492,9 @@ export function officialCliInvocation(definition: HarnessDefinition, request: Ha
   const executable = resolveHarnessExecutable(definition, request.containerImage);
   if (definition.id === "codex") {
     const reasoning = request.thinkingEffort ? ["-c", `model_reasoning_effort=${JSON.stringify(request.thinkingEffort)}`] : [];
+    const agents = request.subagentsEnabled === undefined ? [] : request.subagentsEnabled
+      ? ["-c", "features.multi_agent=true"]
+      : ["-c", "features.multi_agent=false", "-c", "features.multi_agent_v2=false"];
     // Codex does not consume OPENAI_BASE_URL as a provider override. Keep the
     // user-supplied OpenAI-compatible endpoint isolated in a named provider so
     // the official CLI sends Responses requests to the configured gateway.
@@ -500,19 +508,28 @@ export function officialCliInvocation(definition: HarnessDefinition, request: Ha
     const foremanContainer = codexCliForemanContainer(request);
     const fullOperatorContainer = request.operatorHarnessAccess === "full_container" && Boolean(request.containerImage) && !request.trustedForeman;
     const unattended = foremanContainer && request.foremanManagement || fullOperatorContainer || request.containerImage && request.operatorWritableWorkspace;
-    const mailboxOnly = request.externalForeman || request.foremanMode === "plan" && !foremanContainer;
-    const writable = request.foremanMailbox ? [request.containerImage ? foremanMailboxTarget + "/requests" : join(request.foremanMailbox, "requests")] : [];
+    const professorRoot = request.professorMailbox && !request.externalForeman && !request.foremanMode && request.operatorMailbox;
+    const mailboxBridge = professorRoot && request.professorMailboxMcp && !request.containerImage ? [
+      "-c", 'mcp_servers.mao_professor.command="bun"',
+      "-c", `mcp_servers.mao_professor.args=${JSON.stringify(["--no-env-file", join(professorRoot, "responses", "professor-bridge.mjs"), professorRoot])}`,
+      "-c", "mcp_servers.mao_professor.required=true",
+      "-c", 'mcp_servers.mao_professor.tools.mailbox.approval_mode="approve"',
+    ] : [];
+    const mailboxOnly = professorRoot || request.externalForeman || request.foremanMode === "plan" && !foremanContainer;
+    const writable = mailboxBridge.length ? [] : professorRoot ? [request.containerImage ? operatorMailboxTarget + "/requests" : join(professorRoot, "requests")]
+      : request.foremanMailbox ? [request.containerImage ? foremanMailboxTarget + "/requests" : join(request.foremanMailbox, "requests")] : [];
     const access = mailboxOnly
       ? [
         "-c", 'approval_policy="never"',
+        ...mailboxBridge,
         "-c", 'sandbox_mode="workspace-write"',
-        "-c", `sandbox_workspace_write.writable_roots=${JSON.stringify(request.externalForeman ? writable : [foremanMailboxTarget + "/requests"])}`,
+        "-c", `sandbox_workspace_write.writable_roots=${JSON.stringify(professorRoot || request.externalForeman ? writable : [foremanMailboxTarget + "/requests"])}`,
         "-c", "sandbox_workspace_write.exclude_tmpdir_env_var=true",
         "-c", "sandbox_workspace_write.exclude_slash_tmp=true",
         "-c", `sandbox_workspace_write.network_access=${!request.externalForeman && request.foremanResearch ? "true" : "false"}`,
       ]
       : unattended || request.foremanMode === "plan" && foremanContainer ? ["--dangerously-bypass-approvals-and-sandbox"] : [];
-    return [executable, "exec", ...(request.resumeId ? ["resume"] : []), "--json", "--skip-git-repo-check", ...(request.nativeToolPassthrough && !request.externalForeman ? ["--search"] : []), ...access, ...provider, ...reasoning, "--model", request.model, ...(request.resumeId ? [request.resumeId] : []), prompt];
+    return [executable, "exec", ...(request.resumeId ? ["resume"] : []), "--json", "--skip-git-repo-check", ...(request.nativeToolPassthrough && !request.externalForeman ? ["--search"] : []), ...access, ...provider, ...reasoning, ...agents, "--model", request.model, ...(request.resumeId ? [request.resumeId] : []), prompt];
   }
   if (definition.id === "claude-code") {
     const effort = request.thinkingEffort && ["low", "medium", "high", "xhigh", "max"].includes(request.thinkingEffort)

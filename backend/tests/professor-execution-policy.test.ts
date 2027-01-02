@@ -32,6 +32,16 @@ test("ordinary delegation uses explicit Harness no-subagent metadata", () => {
   expect(policy).toMatchObject({ effort: "high", subagentsEnabled: false, effortSelection: "highest_without_subagent_tier" });
 });
 
+test("durable board facts outweigh delegation defaults; disabled and direct runs use compatible tiers", () => {
+  const harnessTarget = { runtime: "codex", model: "gpt-6.2-astra", base_url: "https://api.openai.com", execution_mode: "native_host" };
+  expect(resolveProfessorExecutionPolicy({ source: "professor", workItemType: "epic", harnessTarget }))
+    .toMatchObject({ intent: "complex_work", effort: "ultra", subagentsEnabled: true });
+  expect(resolveProfessorExecutionPolicy({ source: "foreman", workItemId: "task:2", professorSubagentsEnabled: false, harnessTarget }))
+    .toMatchObject({ intent: "complex_work", effort: "max", subagentsEnabled: false, allowAutonomousEscalation: false });
+  expect(resolveProfessorExecutionPolicy({ intent: "simple_work", configuredEffort: "ultra", harnessTarget }))
+    .toMatchObject({ effort: "max", subagentsEnabled: false });
+});
+
 test("task classification recognizes work-item transformation and simple consultation", () => {
   expect(classifyProfessorExecution({ workItemType: "user_story" })).toBe("complex_work");
   expect(classifyProfessorExecution({ task: "convert this Epic into user stories" })).toBe("complex_work");

@@ -45,7 +45,9 @@ test("an async legacy inline script Operator preserves its request identity and 
     expect(spec.network).toBe("none");
     expect(spec.env).not.toHaveProperty("OPENAI_API_KEY");
     expect(spec.env).toHaveProperty("MAO_SCRIPT_INPUT_FILE", "/mao/operator-script/input.json");
-    requestIds.push(spec.env.MAO_SCRIPT_REQUEST_ID!);
+    const requestId = spec.env?.MAO_SCRIPT_REQUEST_ID;
+    if (!requestId) throw new Error("Missing MAO_SCRIPT_REQUEST_ID in Operator sandbox");
+    requestIds.push(requestId);
     const runner = spec.mounts.find(({ target }) => target === "/mao/operator-script")!;
     expect(runner.readonly).toBe(true);
     const source = readFileSync(join(runner.source, "operator.mjs"), "utf8");

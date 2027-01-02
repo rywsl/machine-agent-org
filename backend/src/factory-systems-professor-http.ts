@@ -1,3 +1,4 @@
+import { registerFactorySandbox, finalizeFactoryCandidate, assertFactoryBasisCurrent } from "./factory-systems-professor-delegation";
 import type { ProfessorDevelopmentRepository, PersistedEntity } from "./professor-development-store";
 import {
   approveFactoryProductionCandidate,
@@ -17,7 +18,8 @@ import {
   type FactoryProductionUnit,
   type FactorySandbox,
 } from "./factory-systems-professor";
-import { randomUuid, SystemClock } from "./legacy/foundation";
+import { resolveStoredHumanLock, withReviewTransaction } from "./human-lock-context";
+import { randomUuid, SystemClock, canonicalBytes, digestBytes } from "./legacy/foundation";
 
 type Principal = { role?: string; principalId?: string; professorId?: string; projects?: ReadonlySet<string>; scoped?: boolean; productionApproved?: boolean; boundOperator?: boolean };
 type Respond = (body: unknown, status?: number) => Response;
@@ -61,68 +63,144 @@ export async function handleFactorySystemsProfessorHttp(
   const receiptRoute = new RegExp("^/development/projects/([^/]+)/factory/receipts$").exec(relative);
   const forbidden = () => respond({ code: "FORBIDDEN_ROLE" }, 403);
   const blocked = (projectId: string) => !canProject(principal, projectId) ? forbidden() : undefined;
-  const save = async (name: string, value: PersistedEntity) => {
-    const methodName = ({ factory_sandboxes: "saveFactorySandbox", factory_production_units: "saveFactoryProductionUnit", factory_production_lines: "saveFactoryProductionLine", factory_experiments: "saveFactoryExperiment", factory_production_candidates: "saveFactoryProductionCandidate", factory_receipts: "saveFactoryReceipt", factory_emergency_states: "saveFactoryEmergencyState" } as Record<string, string>)[name];
-    const fn = methodName && (repository as unknown as Record<string, unknown>)[methodName];
-    if (typeof fn === "function") await (fn as (value: PersistedEntity) => Promise<unknown>).call(repository, value);
-    else await repository.save(name, value);
-    return value;
+  const readScoped = async (table: string, projectId: string, key?: string) => {
+    if (!key) return respond(await repository.list(table, "project_id=?", [projectId]));
+    const row = await repository.get(table, decodeURIComponent(key));
+    if (!row || row.payload.projectId !== projectId) return respond({ code: "FACTORY_RECORD_NOT_FOUND" }, 404);
+    return respond(row);
   };
+  const ownsSandbox = async (tx: ProfessorDevelopmentRepository, projectId: string, sandboxId: string) => {
+    const sandbox = (await tx.get("factory_sandboxes", sandboxId))?.payload;
+    return sandbox?.projectId === projectId && sandbox.status !== "closed" && sandbox.status !== "blocked" &&
+      sandbox.responsiblePrincipalId === (principal.role === "professor" ? principal.professorId : actor(principal));
+  };
+  const createBinding = async (table: "factory_production_units" | "factory_production_lines" | "factory_experiments", value: PersistedEntity) =>
+    withReviewTransaction(repository, async tx => {
+      const { projectId, sandboxId, lineId } = value.payload;
+      if (!await ownsSandbox(tx, String(projectId), String(sandboxId))) return forbidden();
+      if (await tx.get(table, value.id)) return respond({ code: "FACTORY_RECORD_EXISTS" }, 409);
+      if (table === "factory_production_units") return respond(await tx.saveFactoryProductionUnit(value), 201);
+      if (table === "factory_production_lines") return respond(await tx.saveFactoryProductionLine(value), 201);
+      const line = await tx.get("factory_production_lines", String(lineId));
+      if (!line || line.payload.projectId !== projectId || line.payload.sandboxId !== sandboxId) return respond({ code: "FACTORY_LINE_STALE" }, 409);
+      return respond(await tx.saveFactoryExperiment(value), 201);
+    });
   const fail = (error: unknown) => respond({ code: error instanceof Error ? error.message : "FACTORY_REQUEST_INVALID" }, 400);
   try {
     if (sandboxRoute) {
       const projectId = decodeURIComponent(sandboxRoute[1]!); const denied = blocked(projectId); if (denied) return denied;
-      if (method === "GET") return respond(sandboxRoute[2] ? await repository.get("factory_sandboxes", decodeURIComponent(sandboxRoute[2])) : await repository.list("factory_sandboxes", "project_id=?", [projectId]));
+      if (method === "GET") return readScoped("factory_sandboxes", projectId, sandboxRoute[2]);
       if (method !== "POST" || !canFactoryWrite(principal)) return forbidden();
       const body = await bodyOf(request); const sandbox = createFactorySandbox({ id: id(body.id, uuid()), projectId, sourceRevision: typeof body.sourceRevision === "string" ? body.sourceRevision : undefined, repositoryRevisions: (body.repositoryRevisions && typeof body.repositoryRevisions === "object" ? body.repositoryRevisions : {}) as Record<string, string>, configDigest: id(body.configDigest, "sha256:empty"), createdBy: actor(principal), createdAt: at(), updatedAt: at() });
-      return respond(await save("factory_sandboxes", entity(sandbox.id, sandbox as unknown as Record<string, unknown>, at())), 201);
+      return await withReviewTransaction(repository, async tx => {
+        if (await tx.get("factory_sandboxes", sandbox.id)) return respond({ code: "FACTORY_SANDBOX_EXISTS" }, 409);
+        const linked = await registerFactorySandbox(tx, principal, sandbox, body);
+        return respond(await tx.saveFactorySandbox(entity(sandbox.id, linked, at())), 201);
+      });
     }
     if (unitsRoute) {
       const projectId = decodeURIComponent(unitsRoute[1]!); const denied = blocked(projectId); if (denied) return denied;
-      if (method === "GET") return respond(unitsRoute[2] ? await repository.get("factory_production_units", decodeURIComponent(unitsRoute[2])) : await repository.list("factory_production_units", "project_id=?", [projectId]));
+      if (method === "GET") return readScoped("factory_production_units", projectId, unitsRoute[2]);
       if (method !== "POST" || !canFactoryWrite(principal)) return forbidden();
       const body = await bodyOf(request); const unit = createFactoryProductionUnit({ id: id(body.id, uuid()), sandboxId: id(body.sandboxId, ""), projectId, name: id(body.name, "Factory Unit"), purpose: id(body.purpose, "MAO production unit"), machineIds: Array.isArray(body.machineIds) ? body.machineIds as string[] : [], operatorIds: Array.isArray(body.operatorIds) ? body.operatorIds as string[] : [], actionIds: Array.isArray(body.actionIds) ? body.actionIds as string[] : [], inputPorts: Array.isArray(body.inputPorts) ? body.inputPorts as string[] : [], outputPorts: Array.isArray(body.outputPorts) ? body.outputPorts as string[] : [] });
-      return respond(await save("factory_production_units", entity(unit.id, unit as unknown as Record<string, unknown>, at())), 201);
+      return await createBinding("factory_production_units", entity(unit.id, unit, at()));
     }
     if (linesRoute) {
       const projectId = decodeURIComponent(linesRoute[1]!); const denied = blocked(projectId); if (denied) return denied;
-      if (method === "GET") return respond(linesRoute[2] ? await repository.get("factory_production_lines", decodeURIComponent(linesRoute[2])) : await repository.list("factory_production_lines", "project_id=?", [projectId]));
+      if (method === "GET") return readScoped("factory_production_lines", projectId, linesRoute[2]);
       if (method !== "POST" || !canFactoryWrite(principal)) return forbidden();
       const body = await bodyOf(request); const unitRows = await repository.list("factory_production_units", "project_id=?", [projectId]); const units = unitRows.map(row => row.payload as unknown as FactoryProductionUnit); const line = createFactoryProductionLine({ id: id(body.id, uuid()), sandboxId: id(body.sandboxId, ""), projectId, unitIds: Array.isArray(body.unitIds) ? body.unitIds as string[] : [], edges: Array.isArray(body.edges) ? body.edges as FactoryProductionLine["edges"] : [] }, units);
-      return respond(await save("factory_production_lines", entity(line.id, line as unknown as Record<string, unknown>, at())), 201);
+      return await createBinding("factory_production_lines", entity(line.id, line, at()));
     }
     if (experimentsRoute) {
       const projectId = decodeURIComponent(experimentsRoute[1]!); const denied = blocked(projectId); if (denied) return denied;
-      if (method === "GET") return respond(experimentsRoute[2] ? await repository.get("factory_experiments", decodeURIComponent(experimentsRoute[2])) : await repository.list("factory_experiments", "project_id=?", [projectId]));
+      if (method === "GET") return readScoped("factory_experiments", projectId, experimentsRoute[2]);
       if (method !== "POST" || !canFactoryWrite(principal)) return forbidden();
       const body = await bodyOf(request); const experiment: FactoryExperiment = { id: id(body.id, uuid()), sandboxId: id(body.sandboxId, ""), projectId, lineId: id(body.lineId, ""), kind: (body.kind === "replay" || body.kind === "stress" ? body.kind : "experiment"), status: "queued", inputDigest: id(body.inputDigest, "sha256:empty"), revision: 1, createdAt: at(), updatedAt: at() };
-      return respond(await save("factory_experiments", entity(experiment.id, experiment as unknown as Record<string, unknown>, at())), 201);
+      return await createBinding("factory_experiments", entity(experiment.id, experiment, at()));
     }
     if (candidatesRoute) {
       const projectId = decodeURIComponent(candidatesRoute[1]!); const denied = blocked(projectId); if (denied) return denied;
-      if (method === "GET") return respond(candidatesRoute[2] ? await repository.get("factory_production_candidates", decodeURIComponent(candidatesRoute[2])) : await repository.list("factory_production_candidates", "project_id=?", [projectId]));
+      if (method === "GET") {
+        if (!candidatesRoute[2]) return respond(await repository.list("factory_production_candidates", "project_id=?", [projectId]));
+        const candidate = await repository.get("factory_production_candidates", decodeURIComponent(candidatesRoute[2]));
+        if (!candidate || candidate.payload.projectId !== projectId) return respond({ code: "FACTORY_CANDIDATE_NOT_FOUND" }, 404);
+        return respond(candidate);
+      }
       if (method !== "POST" || !canFactoryWrite(principal)) return forbidden();
       const body = await bodyOf(request); const units = Array.isArray(body.units) ? body.units as FactoryProductionUnit[] : []; const line = body.line as FactoryProductionLine; const candidate = createFactoryProductionCandidate({ id: id(body.id, uuid()), projectId, sandboxId: id(body.sandboxId, ""), sourceEnvironmentRevision: id(body.sourceEnvironmentRevision, ""), repositoryRevisions: (body.repositoryRevisions && typeof body.repositoryRevisions === "object" ? body.repositoryRevisions : {}) as Record<string, string>, line, units, capabilityProfile: (body.capabilityProfile && typeof body.capabilityProfile === "object" ? body.capabilityProfile : {}) as Record<string, unknown>, configurationDigest: id(body.configurationDigest, "sha256:empty"), permissionScope: (body.permissionScope && typeof body.permissionScope === "object" ? body.permissionScope : {}) as Record<string, unknown>, evidence: Array.isArray(body.evidence) ? body.evidence as FactoryProductionCandidate["evidence"] : [], risks: Array.isArray(body.risks) ? body.risks as string[] : [], rollbackPlan: (body.rollbackPlan && typeof body.rollbackPlan === "object" ? body.rollbackPlan : { reason: "previous approved candidate" }) as FactoryProductionCandidate["rollbackPlan"], createdBy: actor(principal), createdAt: at() });
-      return respond(await save("factory_production_candidates", entity(candidate.id, candidate as unknown as Record<string, unknown>, at())), 201);
+      return await withReviewTransaction(repository, async tx => {
+        if (await tx.get("factory_production_candidates", candidate.id)) return respond({ code: "FACTORY_CANDIDATE_EXISTS" }, 409);
+        const linked = await finalizeFactoryCandidate(tx, principal, candidate);
+        return respond(await tx.saveFactoryProductionCandidate(entity(candidate.id, linked, at())), 201);
+      });
     }
     if (receiptRoute && method === "GET") {
       const projectId = decodeURIComponent(receiptRoute[1]!); const denied = blocked(projectId); if (denied) return denied; return respond(await repository.list("factory_receipts", "project_id=?", [projectId]));
     }
     if (experimentAction && method === "POST") {
-      if (!canFactoryWrite(principal)) return forbidden(); const current = await repository.get("factory_experiments", decodeURIComponent(experimentAction[1])); if (!current) return respond({ code: "FACTORY_EXPERIMENT_NOT_FOUND" }, 404); const projectId = String(current.payload.projectId ?? ""); const denied = blocked(projectId); if (denied) return denied; const body = await bodyOf(request); const experiment = current.payload as unknown as FactoryExperiment; const next = transitionFactoryExperiment(experiment, { type: experimentAction[2] as never, outputDigest: typeof body.outputDigest === "string" ? body.outputDigest : undefined, receiptId: typeof body.receiptId === "string" ? body.receiptId : undefined, error: typeof body.error === "string" ? body.error : undefined, at: at() }); const saved = await save("factory_experiments", entity(next.id, next as unknown as Record<string, unknown>, at())); return respond(saved);
+      if (!canFactoryWrite(principal)) return forbidden();
+      const body = await bodyOf(request);
+      return await withReviewTransaction(repository, async tx => {
+        const current = await tx.get("factory_experiments", decodeURIComponent(experimentAction[1]));
+        if (!current) return respond({ code: "FACTORY_EXPERIMENT_NOT_FOUND" }, 404);
+        const experiment = current.payload as unknown as FactoryExperiment;
+        if (!canProject(principal, experiment.projectId) || !await ownsSandbox(tx, experiment.projectId, experiment.sandboxId)) return forbidden();
+        const next = transitionFactoryExperiment(experiment, {
+          type: experimentAction[2] as Parameters<typeof transitionFactoryExperiment>[1]["type"],
+          outputDigest: id(body.outputDigest, "") || undefined, receiptId: id(body.receiptId, "") || undefined,
+          error: id(body.error, "") || undefined, at: at(),
+        });
+        return respond(await tx.saveFactoryExperiment(entity(next.id, next, at())));
+      });
     }
     if (candidateAction && method === "POST") {
       if (principal.role !== "foreman" && principal.role !== "admin") return forbidden();
       if (candidateAction[2] === "publish") return respond({ code: "FACTORY_CANDIDATE_USE_RELEASE_PIPELINE" }, 409);
-      const current = await repository.get("factory_production_candidates", decodeURIComponent(candidateAction[1]));
-      if (!current) return respond({ code: "FACTORY_CANDIDATE_NOT_FOUND" }, 404);
-      const projectId = String(current.payload.projectId ?? ""); const denied = blocked(projectId); if (denied) return denied;
-      const body = await bodyOf(request); const candidate = current.payload as unknown as FactoryProductionCandidate;
-      const next = approveFactoryProductionCandidate(candidate, { foremanId: actor(principal), candidateDigest: id(body.candidateDigest, ""), at: at() });
-      const saved = await save("factory_production_candidates", entity(next.id, next as unknown as Record<string, unknown>, at())); return respond(saved);
+      const body = await bodyOf(request);
+      return await withReviewTransaction(repository, async tx => {
+        const current = await tx.get("factory_production_candidates", decodeURIComponent(candidateAction[1]));
+        if (!current) return respond({ code: "FACTORY_CANDIDATE_NOT_FOUND" }, 404);
+        const projectId = String(current.payload.projectId ?? "");
+        if (!projectId || !canProject(principal, projectId)) return forbidden();
+        const lock = await resolveStoredHumanLock(tx, { projectId, subjectType: "factory_candidate", subjectId: current.id, subjectRevision: current.revision ?? 1 }, at());
+        if (lock.locked && !lock.approved) return respond({ code: "HUMAN_LOCK_FINAL_DECISION_REQUIRED" }, 403);
+        await assertFactoryBasisCurrent(tx, projectId, current.payload);
+        const candidate = current.payload as unknown as FactoryProductionCandidate;
+        const next = approveFactoryProductionCandidate(candidate, { foremanId: actor(principal), candidateDigest: id(body.candidateDigest, ""), at: at() });
+        return respond(await tx.saveFactoryProductionCandidate(entity(next.id, next as unknown as Record<string, unknown>, at())));
+      });
     }
     if (targetAction && method === "POST") {
-      if (!canFactoryWrite(principal)) return forbidden(); const targetId = decodeURIComponent(targetAction[1]); const current = await repository.get("factory_emergency_states", targetId); if (!current) return respond({ code: "FACTORY_TARGET_NOT_FOUND" }, 404); const projectId = typeof current.payload.projectId === "string" ? current.payload.projectId : undefined; if (projectId) { const denied = blocked(projectId); if (denied) return denied; } const body = await bodyOf(request); const state = current.payload as unknown as FactoryEmergencyState; const result = targetAction[2] === "emergency-stop" ? emergencyStopFactoryTarget(state, { actorId: actor(principal), generation: Number(body.generation ?? state.generation), leaseToken: id(body.leaseToken, ""), at: at() }) : rollbackFactoryTarget(state, { actorId: actor(principal), generation: Number(body.generation ?? state.generation), leaseToken: id(body.leaseToken, ""), approvedCandidateId: id(body.approvedCandidateId, ""), at: at() }); await save("factory_emergency_states", entity(targetId, result.state as unknown as Record<string, unknown>, at())); await save("factory_receipts", entity(result.receipt.id, { ...result.receipt, projectId: projectId ?? null } as unknown as Record<string, unknown>, at())); const audit = (repository as unknown as { saveProfessorAuditEvent?: (value: PersistedEntity) => Promise<unknown> }).saveProfessorAuditEvent; if (typeof audit === "function") await audit.call(repository, entity(`audit:${result.receipt.id}`, { projectId, actorId: actor(principal), action: result.receipt.action, target: `${state.targetKind}:${state.targetId}`, beforeRevision: state.generation, afterRevision: result.state.generation, receiptId: result.receipt.id, digest: result.receipt.payloadDigest }, at())); return respond(result);
+      if (!canFactoryWrite(principal)) return forbidden();
+      const body = await bodyOf(request);
+      const targetId = decodeURIComponent(targetAction[1]);
+      return await withReviewTransaction(repository, async tx => {
+        const current = await tx.get("factory_emergency_states", targetId);
+        if (!current || !["unit", "line"].includes(String(current.payload.targetKind))) return respond({ code: "FACTORY_TARGET_NOT_FOUND" }, 404);
+        const projectId = String(current.payload.projectId ?? "");
+        if (!projectId || !canProject(principal, projectId)) return forbidden();
+        const { leaseTokenDigest, ...publicState } = current.payload;
+        const state = publicState as unknown as FactoryEmergencyState;
+        const leaseToken = id(body.leaseToken, "");
+        if (!leaseToken || leaseTokenDigest !== digestBytes(canonicalBytes(leaseToken)) || body.generation !== state.generation)
+          return respond({ code: "FACTORY_EMERGENCY_FENCE_MISMATCH" }, 409);
+        const input = { actorId: actor(principal), generation: state.generation, leaseToken, at: at() };
+        if (targetAction[2] === "rollback") {
+          const previous = state.previousCandidateId && await tx.get("factory_production_candidates", state.previousCandidateId);
+          if (!previous || previous.id !== body.approvedCandidateId || previous.payload.projectId !== projectId ||
+              !["approved", "published"].includes(String(previous.payload.status)) || !previous.payload.approvedBy)
+            return respond({ code: "FACTORY_ROLLBACK_TARGET_INVALID" }, 409);
+        }
+        const result = targetAction[2] === "emergency-stop" ? emergencyStopFactoryTarget(state, input)
+          : rollbackFactoryTarget(state, { ...input, approvedCandidateId: state.previousCandidateId! });
+        await tx.saveFactoryEmergencyState(entity(targetId, { ...result.state, projectId }, at()));
+        await tx.saveFactoryReceipt(entity(result.receipt.id, { ...result.receipt, projectId }, at()));
+        await tx.saveProfessorAuditEvent(entity(`audit:${result.receipt.id}`, { projectId, actorId: actor(principal), action: result.receipt.action,
+          target: `${state.targetKind}:${state.targetId}`, beforeRevision: state.generation, afterRevision: result.state.generation,
+          receiptId: result.receipt.id, digest: result.receipt.payloadDigest }, at()));
+        return respond(result);
+      });
     }
   } catch (error) { return fail(error); }
   return undefined;

@@ -4108,7 +4108,7 @@ export class SqliteStore {
     }).immediate();
   }
 
-  enqueueForemanTalk(input: Parameters<SqliteStore["addTalkMessage"]>[0], humanChat = false, attachmentDigest?: string): { message: TalkMessage; envelope: ForemanEnvelope; events: Event[] } {
+  enqueueForemanTalk(input: Parameters<SqliteStore["addTalkMessage"]>[0], humanChat = false, attachmentDigest?: string, delegationInboxId?: string): { message: TalkMessage; envelope: ForemanEnvelope; events: Event[] } {
     return this.db.transaction(() => {
       const reviewEvents: Event[] = [];
       const id = conversationId(input.metadata);
@@ -4128,8 +4128,8 @@ export class SqliteStore {
       }
       const message = this.addTalkMessage(input);
       // The legacy mailbox cannot express a private conversation or its claim fence.
-      if (!id) this.bridgeHumanTalk(message.id, message.body, "human");
-      const envelope = this.queueForemanMessage(message.id, message.body, "queued", id);
+      if (!id && !delegationInboxId) this.bridgeHumanTalk(message.id, message.body, "human");
+      const envelope = this.queueForemanMessage(message.id, message.body, "queued", id, delegationInboxId);
       if (attachmentDigest) this.setPlatformRecord(attachmentKey(envelope.id), addAttachment(attachmentDigest));
       message.metadata = { ...message.metadata, inbox_id: envelope.id };
       this.db.query("UPDATE business_talk_messages SET metadata=? WHERE id=?").run(json(message.metadata), message.id);
@@ -4172,7 +4172,7 @@ export class SqliteStore {
       const current = this.db.query<{ id: string; message_id: string; text: string; status: ForemanEnvelope["status"] }>(
         "SELECT id,message_id,text,status FROM foreman_outbox WHERE id=?",
       ).get(id);
-      if (!current || current.status === "cancelled") return undefined;
+      if (!current || current.status === "cancelled" || id.startsWith("professor-delegation-")) return undefined;
       const original = this.db.query<{ metadata: string }>("SELECT metadata FROM business_talk_messages WHERE id=?").get(current.message_id);
       const sourceMetadata = parseJson(original?.metadata);
       const conversation = conversationId(sourceMetadata);
@@ -4196,9 +4196,10 @@ export class SqliteStore {
         .run(message.id, message.role, message.body, json(message.metadata), message.createdAt);
       const text = current.text ? `${current.text}\n\n${body}` : body;
       const events: Event[] = [this.appendEvent("talk.message.created", message)];
-      if (current.status === "claimed" || current.status === "processing") {
-        this.db.query("UPDATE business_talk_messages SET metadata=? WHERE id=?").run(json({ ...sourceMetadata, append_pending: true }), current.message_id);
-      }
+      const pending = current.status === "claimed" || current.status === "processing";
+      this.db.query("UPDATE business_talk_messages SET metadata=? WHERE id=?").run(json({
+        ...sourceMetadata, ...(pending && { append_pending: true }), foreman_last_append_id: message.id,
+      }), current.message_id);
       if ((current.status === "paused" && role === "user") || current.status === "done" || current.status === "failed") {
         this.db.query("UPDATE foreman_outbox SET text=?,status='queued',claim_token=NULL,claimed_at=NULL,completed_at=NULL,last_event_at=?,business_status='not_started',business_reason='appended' WHERE id=?")
           .run(text, message.createdAt, id);
@@ -4375,12 +4376,12 @@ export class SqliteStore {
     return previous.reverse().map(({ id, user }) => ({ user, foreman: byInbox.get(id) }));
   }
 
-  queueForemanMessage(messageId: string, text: string, status: "queued" | "done" = "queued", conversation?: string): ForemanEnvelope {
+  queueForemanMessage(messageId: string, text: string, status: "queued" | "done" = "queued", conversation?: string, delegationInboxId?: string): ForemanEnvelope {
     const queuedAt = this.timestamp();
     const queueSeq = this.nextSequence("foreman_outbox");
     const recorded = status === "done";
     const value: ForemanEnvelope = {
-      id: this.uuid(), messageId, text, status, createdAt: queuedAt, queuedAt,
+      id: delegationInboxId ?? this.uuid(), messageId, text, status, createdAt: queuedAt, queuedAt,
       businessStatus: recorded ? "no_change" : "not_started",
       ...(recorded && { completedAt: queuedAt, lastEventAt: queuedAt, elapsedMs: 0 }),
     };
@@ -4631,6 +4632,7 @@ export class SqliteStore {
 
   finishForemanTurn(id: string, result: {
     promptLocale?: PlatformLocale;
+    settleDelegation?: () => void;
     reply?: Pick<TalkMessage, "body" | "metadata">;
     session?: { profileId: string; sessionId: string };
     businessStatus?: ForemanEnvelope["businessStatus"];
@@ -4642,6 +4644,7 @@ export class SqliteStore {
       const completedAt = this.timestamp();
       const current = this.db.query<{ message_id: string; started_at: string | null; queued_at: string | null; created_at: string }>("SELECT message_id,started_at,queued_at,created_at FROM foreman_outbox WHERE id=? AND status='claimed' AND (? IS NULL OR claim_token=?)").get(id, result.claimToken ?? null, result.claimToken ?? null);
       if (!current) return [];
+      result.settleDelegation?.();
       const sourceMetadata = this.talkMessageMetadata(current.message_id);
       const appended = sourceMetadata.append_pending === true;
       const linkedSignals = this.db.query<PermissionSignalRow>(permissionTurnSignals).all(id);

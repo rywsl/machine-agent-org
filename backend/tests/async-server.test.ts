@@ -37,7 +37,7 @@ test("default async application fails a Professor run closed when no Harness is 
     }
     expect(status).toBe("failed");
     const payload = await store.db.query<{ payload: string }>("SELECT payload FROM professor_runs WHERE id=?").get(queued.id);
-    expect(JSON.parse(payload!.payload)).toMatchObject({ error: "PROFESSOR_EXECUTOR_UNAVAILABLE", receiptId: expect.any(String) });
+    expect(JSON.parse(payload!.payload)).toMatchObject({ error: "PROFESSOR_EXECUTOR_UNAVAILABLE", receiptId: expect.stringMatching(/\S/) });
   } finally {
     await app.shutdown();
     rmSync(root, { recursive: true, force: true });

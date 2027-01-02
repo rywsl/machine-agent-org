@@ -113,6 +113,10 @@ export type ProfessorRunSnapshot = {
   executionPolicyRevision?: string;
   executionPolicyReason?: string;
   codeRevisions: Record<string, string>;
+  workItemId?: string;
+  claimId?: string;
+  humanLockSnapshotDigest?: string;
+  humanLockIds?: string[];
   workItemRevision?: string;
   environmentRevision?: string;
   createdAt: string;
@@ -266,6 +270,10 @@ export function createProfessorRunSnapshot(input: Omit<ProfessorRunSnapshot, "sn
     ...(input.executionPolicyRevision ? { executionPolicyRevision: nonEmpty(input.executionPolicyRevision, "execution_policy_revision", 128) } : {}),
     ...(input.executionPolicyReason ? { executionPolicyReason: nonEmpty(input.executionPolicyReason, "execution_policy_reason", 2000) } : {}),
     codeRevisions,
+    ...(input.workItemId ? { workItemId: input.workItemId } : {}),
+    ...(input.claimId ? { claimId: input.claimId } : {}),
+    ...(input.humanLockSnapshotDigest ? { humanLockSnapshotDigest: input.humanLockSnapshotDigest } : {}),
+    ...(input.humanLockIds ? { humanLockIds: stringList(input.humanLockIds, "human_lock_ids") } : {}),
     ...(input.workItemRevision ? { workItemRevision: input.workItemRevision } : {}),
     ...(input.environmentRevision ? { environmentRevision: input.environmentRevision } : {}),
     createdAt: input.createdAt,

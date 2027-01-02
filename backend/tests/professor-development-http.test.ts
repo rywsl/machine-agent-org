@@ -13,6 +13,8 @@ function repo() {
     async saveProfessorSkillReview(entity: E) { return this.save("professor_skill_reviews", entity); },
     async saveWorkItem(entity: E) { return this.save("development_work_items", entity); },
     async saveRepository(entity: E) { return this.save("project_repositories", entity); },
+    async saveRepositoryAuth(entity: E) { return this.save("project_repository_auth", entity); },
+    async saveGitProviderSession(entity: E) { return this.save("git_provider_sessions", entity); },
     async saveEnvironment(entity: E) { return this.save("project_environments", entity); },
     async saveActionDefinition(entity: E) { return this.save("mao_action_definitions", entity); },
     async saveArchiveRebindTask(entity: E) { return this.save("professor_archive_rebind_tasks", entity); },
@@ -263,6 +265,12 @@ test("skill activation requires an independent durable review receipt", async ()
 
 test("repository OAuth PKCE callback stores only a vault identity", async () => {
   const store = repo();
+  const secrets = new Map<string, string>();
+  const gitCredentialVault = {
+    put: async (id: string, value: string) => { secrets.set(id, value); },
+    get: async (id: string) => secrets.get(id),
+    delete: async (id: string) => { secrets.delete(id); },
+  };
   await store.saveRepository({ id: "repo-1", payload: {
     id: "repo-1", projectId: "project-1", provider: "github", host: "github.com", owner: "acme", name: "video",
     remoteUrl: "https://github.com/acme/video.git", purpose: "main", defaultBranch: "main", private: true, writeAllowed: true, verificationStatus: "unverified",
@@ -273,6 +281,7 @@ test("repository OAuth PKCE callback stores only a vault identity", async () => 
     oauth: { github: { clientId: "client", authorizationUrl: "https://github.com/login/oauth/authorize" }, redirectUri: "https://mao.example/git/oauth/callback" },
     clock: { now: () => new Date("2026-01-01T00:00:00.000Z"), monotonic: () => 0, sleep: async () => {} },
     uuid: () => "flow-1",
+    gitCredentialVault,
   });
   expect(start?.status).toBe(201);
   const flow = await parse(start!);
@@ -283,10 +292,18 @@ test("repository OAuth PKCE callback stores only a vault identity", async () => 
   const callback = await handleProfessorDevelopmentHttp(new Request(callbackUrl, { headers: { cookie: `mao_git_oauth=${cookie}` } }), callbackUrl.pathname, { role: "foreman" }, store, respond, "/api/v1", undefined, {
     clock: { now: () => new Date("2026-01-01T00:00:01.000Z"), monotonic: () => 0, sleep: async () => {} },
     uuid: () => "flow-2",
+    gitCredentialVault,
+    exchangeOAuthCode: async ({ code }) => {
+      expect(code).toBe("code-1");
+      await gitCredentialVault.put("vault://git/oauth/flow-1", "test-bearer");
+      return { identityId: "vault://git/oauth/flow-1" };
+    },
   });
   expect(callback?.status).toBe(200);
   const saved = await store.get("project_repositories", "repo-1");
   expect(saved?.payload.identityId).toBe("vault://git/oauth/flow-1");
+  expect(secrets.get("vault://git/oauth/flow-1")).toBe("test-bearer");
+  expect(secrets.has("vault://git/oauth/flow-1/pkce")).toBe(false);
   expect(JSON.stringify(saved?.payload)).not.toContain("code-1");
 });
 
@@ -302,7 +319,12 @@ test("repository token login never persists the raw token and verify needs a ver
   expect(denied?.status).toBe(403);
   const result = await handleProfessorDevelopmentHttp(new Request("http://localhost/api/v1/development/repositories/repo-2/token", {
     method: "POST", body: JSON.stringify({ token: "glpat-secret", account: "" }),
-  }), "/api/v1/development/repositories/repo-2/token", { role: "foreman" }, store, respond, "/api/v1");
+  }), "/api/v1/development/repositories/repo-2/token", { role: "foreman" }, store, respond, "/api/v1", undefined, {
+    gitCredentialVault: {
+      put: async (_, token) => { expect(token).toBe("glpat-secret"); },
+      get: async () => undefined,
+    },
+  });
   expect(result?.status).toBe(202);
   const saved = await store.get("project_repositories", "repo-2");
   expect(JSON.stringify(saved?.payload)).not.toContain("glpat-secret");

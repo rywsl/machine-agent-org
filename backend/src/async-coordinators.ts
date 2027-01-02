@@ -34,6 +34,7 @@ import { operatorScriptInputPath, runOperatorScript } from "./script-operator-co
 import type { ContainerProvider, Mount } from "../runtime/podman";
 import { foremanOperatorInstructions } from "./foreman-operator-instructions";
 import { configurationFaultTargets, foremanQuestionFromSignal, openForemanMailbox, foremanPermissionSignalQuery, type ForemanMailboxMutation, type ForemanPermissionSignal, type ForemanQuestion, type ForemanResearchGateway } from "./foreman-mailbox";
+import { foremanDelegationTurn, inboundProfessorDelegation } from "./foreman-delegations";
 import { foremanDiagnosticQueries, foremanPermissionMode, foremanTurnDiagnostics, harnessForemanToolReceipt } from "./foreman-tool-diagnostics";
 import { foremanTraceCapture, privateA2ATool } from "./foreman-trace-detail";
 import { isLocalObjectiveProfile, isOfflineObjectiveProfile } from "./objective-discovery";
@@ -120,6 +121,7 @@ export interface AsyncCoordinatorOptions extends RemoteHarnessOptions {
   foremanWorkspaceRoot?: string;
   factoryRoot?: string;
   research?: ForemanResearchGateway;
+  dispatchProfessorDelegation?: (id: string) => Promise<void>;
   researchBrowser?: ResearchBrowserRuntime;
   a2a?: A2AClient;
 }
@@ -475,7 +477,8 @@ export class AsyncForemanCoordinator {
       : selectedProfile;
     if (!profile || this.closed || (pinned && profile.image !== pinned.profile.image)) return;
     if (profile.execution_mode === "trusted_container" && !profile.image && !this.options.spawn && !this.options.acpSpawn) return;
-    const readOnlyResult = await store.isForemanRunResult(id);
+    const professorConsultation = Boolean(inboundProfessorDelegation(id));
+    const readOnlyResult = professorConsultation || await store.isForemanRunResult(id);
     if (readOnlyResult && !this.options.foremanFetch) {
       const token = randomUuid();
       if (await store.claimForemanMessage(id, token)) await store.completeForemanMessage(id, token);
@@ -508,6 +511,7 @@ export class AsyncForemanCoordinator {
     let persistentSession = false;
     let resumeId: string | undefined;
     let officialSessionId: string | undefined;
+    let delegation: Awaited<ReturnType<typeof foremanDelegationTurn>> | undefined;
     try {
       if (this.closed) return;
       const projects = await store.listProjects();
@@ -553,9 +557,15 @@ export class AsyncForemanCoordinator {
       const conversation = conversationId(metadata);
       const arbitration = conversation?.startsWith("arb-") ? arbitrationMailbox({ inboxId: id, claimToken, sessionId: conversation },
         this.options.arbitrationLedger, this.options.projectUploadBlob) : undefined;
+      if (!external && !arbitration) delegation = await foremanDelegationTurn({
+        repo: store.professorDevelopment, envelope: claimed, claimToken, interactionId: interaction.id, metadata, conversationId: conversation,
+        projectId, businessSystemId: systemId, dispatch: this.options.dispatchProfessorDelegation,
+        getPlan: key => store.getForemanPlan(key), getMessage: key => store.getForemanMessage(key),
+        now: () => store.timestamp(),
+      });
       const cursor = conversationProfile(profile.id, conversation);
       const { workspace, home: foremanHome, contract: directory, tmp } = foremanDirectories(this.options.foremanWorkspaceRoot,
-        profile.id, projectId, conversation, Boolean(profile.image), Boolean(this.options.captureProjectSource));
+        profile.id, projectId, professorConsultation ? id : conversation, Boolean(profile.image), Boolean(this.options.captureProjectSource));
       const fault = await foremanFaultEvidence(store.db, id, systemId, projectId, metadata);
       const originalQuestion = typeof metadata.signal_id === "string" && metadata.signal_kind === "question"
         ? await store.getPendingOperatorQuestion(id, metadata.signal_id) : undefined;
@@ -624,7 +634,7 @@ export class AsyncForemanCoordinator {
               canConfigureSharedPort: !systemId && !projectId && metadata.source !== "project-intake" },
             research: this.options.research,
             mutate: this.options.foremanMutation?.bind(undefined, id, claimToken),
-            canWrite: () => plan.canWrite,
+            canWrite: () => !readOnlyResult && plan.canWrite,
             ownsClaim: () => store.ownsForemanClaim(id, claimToken,
               executingPlan ? String(metadata.foreman_plan_source) : plan.isExecuting ? id : undefined),
             onOperation: async record => { await store.appendEvent("foreman.mailbox.op", record); },
@@ -636,7 +646,7 @@ export class AsyncForemanCoordinator {
               const failures = await store.db.query(queries.failures).all(...args);
               if (await store.ownsForemanClaim(id, claimToken)) return foremanTurnDiagnostics([...mode, ...failures], id);
             },
-            readOnly: readOnlyResult,
+            readOnly: readOnlyResult, professorConsultation, delegation: delegation?.command,
             resultRunId: readOnlyResult && typeof message?.metadata.run_id === "string" ? message.metadata.run_id : undefined,
           },
           this.options.foremanFetch,
@@ -649,11 +659,11 @@ export class AsyncForemanCoordinator {
       }
       const providerBase = credential?.baseUrl ?? profile.base_url ?? "";
       const ephemeralKimiSession = definition.id === "kimi-code" && Boolean(credential?.value && providerBase);
-      persistentSession = !ephemeralKimiSession && definition.supportsResume;
+      persistentSession = !professorConsultation && !ephemeralKimiSession && definition.supportsResume;
       resumeId = persistentSession ? execution.resumeId : undefined;
       const platformContractRoot = directory ? writePlatformContract(directory, "foreman", locale) : undefined;
       const recovering = envelope.businessReason === "worker-stale-recovered";
-      const history = resumeId && recovering ? [] : (await store.listForemanTalkHistory({
+      const history = professorConsultation || resumeId && recovering ? [] : (await store.listForemanTalkHistory({
         projectId, systemId, conversationId: conversation, excludeMessageId: claimed.messageId, inboxId: id, followUp: envelope.businessReason === "appended",
       }))
         .map(({ role, body }) => ({ role, body: redactForemanText(body, credential?.value) }));
@@ -681,7 +691,9 @@ export class AsyncForemanCoordinator {
         : promptText(locale, "foreman.currentMessage", { message: redactForemanText(claimed.text, credential?.value) });
       const task = composeForemanTask(locale, {
         history, appended: appendedSession ? redactForemanText(appendedSession.text, credential?.value) : undefined,
-        current: currentMessage, reference: context, summary: external?.systemId, source: sourceTask, decision: arbitration || external ? "" : decisionPrompt, question: originalQuestion,
+        current: currentMessage, reference: delegation?.consultation
+          ? promptText(locale, "foreman.referenceContext", { context: JSON.stringify(delegation.consultation) }) : context,
+        summary: external?.systemId, source: sourceTask, decision: arbitration || external || professorConsultation ? "" : decisionPrompt, question: originalQuestion,
       });
       const contract = foremanContract(locale, {
         mode: readOnlyResult ? "result" : planMode ? "plan" : "execute",
@@ -719,8 +731,8 @@ export class AsyncForemanCoordinator {
           ...(workspace ? { MAO_FOREMAN_WORKSPACE: profile.image ? "/workspace" : workspace } : {}) },
         foremanMailbox: mailbox?.root,
         platformContractRoot,
-        nativeToolPassthrough: !external,
-        externalForeman: Boolean(external),
+        nativeToolPassthrough: !external && !professorConsultation,
+        externalForeman: Boolean(external || professorConsultation),
         resumeId: attemptResumeId,
         requireSessionResume: requireResume || Boolean(recovering && attemptResumeId),
         continueTruncatedText: !planning && !readOnlyResult,
@@ -757,7 +769,7 @@ export class AsyncForemanCoordinator {
             continue;
           }
           if (event.type === "operator.signal") {
-            if (external || arbitration || message?.metadata.execution_fault === true) continue;
+            if (external || arbitration || professorConsultation || message?.metadata.execution_fault === true) continue;
             const metadata = event.metadata ?? {};
             const question = foremanQuestionFromSignal({
               ...metadata,
@@ -812,7 +824,9 @@ export class AsyncForemanCoordinator {
           status: "failed", error: failure, sessionId: session?.id ?? resumeId,
           completedAt: store.clock.now().toISOString(),
         });
-        await this.options.store.failForemanMessage(id, failure, claimToken, Boolean(persistentSession && definition.supportsResume && (officialSessionId ?? resumeId)));
+        if (await store.failForemanMessage(id, failure, claimToken, Boolean(persistentSession && definition.supportsResume && (officialSessionId ?? resumeId)))) {
+          await delegation?.failed(failure);
+        }
         return;
       }
       if (!mailbox?.faultRetryAccepted && !mailbox?.rebuildAccepted) await mailbox?.flush();
@@ -842,7 +856,8 @@ export class AsyncForemanCoordinator {
       const reply = await store.replyForemanMessage(id, plan.reply(text).trim() || foremanNotice("done", locale), {
         harness: definition.id, session_id: officialSessionId, ...(planning && { foreman_mode: "plan" }),
       }, claimToken,
-        applied ? "applied" : sourceWait ? "blocked_input" : "no_change", persistentSession ? officialSessionId : undefined, projectSourceReady, mailbox?.recoveryReason, locale);
+        applied ? "applied" : sourceWait ? "blocked_input" : "no_change", persistentSession ? officialSessionId : undefined, projectSourceReady, mailbox?.recoveryReason, locale,
+        delegation && ((tx, at) => delegation!.settle(tx, text, at)));
       if (reply) await updateInteractionLogAsync(store.db, interaction.id, {
         replyMessageId: reply.message.id, replyText: reply.message.body, status: "completed", sessionId: officialSessionId ?? resumeId,
         completedAt: store.clock.now().toISOString(),
@@ -868,7 +883,9 @@ export class AsyncForemanCoordinator {
           status: "failed", error: reason, sessionId: officialSessionId ?? resumeId,
           completedAt: store.clock.now().toISOString(),
         });
-        await this.options.store.failForemanMessage(id, reason, claimToken, Boolean(persistentSession && (officialSessionId ?? resumeId)));
+        if (await store.failForemanMessage(id, reason, claimToken, Boolean(persistentSession && (officialSessionId ?? resumeId)))) {
+          await delegation?.failed(reason);
+        }
       }
     } finally {
       clearInterval(lease);

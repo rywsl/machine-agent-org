@@ -42,13 +42,17 @@ function externalCommand(request: HarnessSessionRequest, input: unknown): boolea
 }
 
 export function externalForemanPermission(request: HarnessSessionRequest) {
+  return singleUseCommandPermission(input => externalCommand(request, input));
+}
+
+export function singleUseCommandPermission(allowed: (input: unknown) => boolean) {
   const seen = new Set<string>();
   return (params: Record<string, unknown> | undefined, sessionId: string) => {
     if (!sessionId || params?.sessionId !== sessionId || !object(params.toolCall) || !Array.isArray(params.options)) return;
     const call = params.toolCall, id = call.toolCallId;
     if (typeof id !== "string" || !id.trim() || id.length > 256 || seen.has(id)) return;
     seen.add(id);
-    if (call.kind !== "execute" || !externalCommand(request, call.rawInput)) return;
+    if (call.kind !== "execute" || !allowed(call.rawInput)) return;
     const options = params.options.filter(object);
     const once = options.filter(item => item.kind === "allow_once");
     const optionId = once[0]?.optionId;

@@ -186,13 +186,16 @@ export type DevelopmentWorkItemClaim = {
 
 const claimDigest = (value: unknown) => `sha256:${createHash("sha256").update(JSON.stringify(value)).digest("hex")}`;
 
-export function workItemSubscriptionIdempotencyKey(subscriptionId: string, workItemId: string, eventType = "work_item.todo"): string {
-  return `development-claim:${claimDigest([subscriptionId, workItemId, eventType])}`;
+export function workItemSubscriptionIdempotencyKey(subscriptionId: string, workItemId: string, eventType = "work_item.todo", workItemRevision = 1): string {
+  // Preserve the original v1 key. A new approved revision can be claimed
+  // independently without rewriting the terminal receipt of its predecessor.
+  if (!Number.isSafeInteger(workItemRevision) || workItemRevision < 1) throw new Error("DEVELOPMENT_WORK_ITEM_REVISION_INVALID");
+  return `development-claim:${claimDigest([subscriptionId, workItemId, eventType, ...(workItemRevision === 1 ? [] : [workItemRevision])])}`;
 }
 
 export function createDevelopmentWorkItemClaim(input: {
   id: string; workItemId: string; subscription: ProfessorSubscription; leaseToken: string;
-  claimedAt: string; expiresAt: string; eventType?: string;
+  claimedAt: string; expiresAt: string; eventType?: string; workItemRevision?: number;
 }): DevelopmentWorkItemClaim {
   if (!input.leaseToken.trim() || input.expiresAt <= input.claimedAt) throw new Error("DEVELOPMENT_CLAIM_LEASE_INVALID");
   if (!input.subscription.professorId && !input.subscription.groupId) throw new Error("DEVELOPMENT_CLAIM_OWNER_REQUIRED");
@@ -200,7 +203,7 @@ export function createDevelopmentWorkItemClaim(input: {
     id: input.id, workItemId: input.workItemId, subscriptionId: input.subscription.id,
     ...(input.subscription.professorId ? { professorId: input.subscription.professorId } : {}),
     ...(input.subscription.groupId ? { groupId: input.subscription.groupId } : {}), leaseToken: input.leaseToken,
-    idempotencyKey: workItemSubscriptionIdempotencyKey(input.subscription.id, input.workItemId, input.eventType),
+    idempotencyKey: workItemSubscriptionIdempotencyKey(input.subscription.id, input.workItemId, input.eventType, input.workItemRevision),
     claimedAt: input.claimedAt, expiresAt: input.expiresAt,
   };
 }

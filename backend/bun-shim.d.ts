@@ -231,6 +231,7 @@ declare module "bun:test" {
     stringContaining(value: string): unknown;
     stringMatching(value: string | RegExp): unknown;
     objectContaining(value: object): unknown;
+    arrayContaining(value: readonly unknown[]): unknown;
   };
 }
 

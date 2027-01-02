@@ -8,6 +8,9 @@ export type ResearchVerificationStatus = "unverified" | "verified" | "conflicted
 export type ResearchTask = {
   id: string;
   projectId?: string;
+  delegationId?: string;
+  replyId?: string;
+  reportId?: string;
   question: string;
   searchScope: string[];
   requestedBy: string;
@@ -51,6 +54,9 @@ export type ResearchEvidence = {
 };
 
 export type ResearchReport = {
+  projectId?: string;
+  delegationId?: string;
+  replyId?: string;
   id: string;
   taskId: string;
   question: string;
@@ -70,6 +76,9 @@ export type ResearchReport = {
 };
 
 export type ResearchReceipt = {
+  projectId?: string;
+  delegationId?: string;
+  replyId?: string;
   id: string;
   taskId: string;
   researchProfessorId: string;
@@ -87,6 +96,9 @@ export type ResearchReceipt = {
 };
 
 export type ResearchDelegationReceipt = {
+  senderPrincipalId?: string;
+  projectId?: string;
+  replyId?: string;
   id: string;
   delegationId: string;
   taskId: string;
@@ -169,6 +181,8 @@ export function createResearchReport(input: Omit<ResearchReport, "sourceDigest" 
   const sourceIds = list(input.sourceIds);
   const selected = sources.filter(source => sourceIds.includes(source.sourceId));
   if (selected.length !== sourceIds.length) throw new Error("RESEARCH_SOURCE_NOT_FOUND");
+  if (!selected.length || selected.some(source => source.taskId !== input.taskId)) throw new Error("RESEARCH_SOURCE_NOT_FOUND");
+  if (input.evidence.some(item => !sourceIds.includes(item.sourceId))) throw new Error("RESEARCH_EVIDENCE_SOURCE_INVALID");
   const evidenceIds = new Set(input.evidence.map(item => item.sourceId));
   if (selected.some(source => !evidenceIds.has(source.sourceId))) throw new Error("RESEARCH_EVIDENCE_MISSING");
   const sourceDigest = input.sourceDigest ?? digest(selected.map(source => [source.sourceId, source.sourceDigest]));

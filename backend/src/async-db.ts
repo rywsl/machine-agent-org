@@ -3881,6 +3881,7 @@ export class AsyncBusinessStore {
       for (const row of page) {
         const metadata = parseJson(row.metadata);
         if (metadata.foreman_session_id !== scope.conversationId) continue;
+        if (typeof metadata.inbox_id === "string" && metadata.inbox_id.startsWith("professor-delegation-")) continue;
         const matches = scope.projectId ? metadata.project_id === scope.projectId
           : scope.systemId ? metadata.business_system_id === scope.systemId : !metadata.project_id && !metadata.business_system_id;
         if (!matches) continue;
@@ -3893,7 +3894,7 @@ export class AsyncBusinessStore {
     }
   }
 
-  async enqueueForemanTalk(input: { role?: string; body: string; metadata?: Record<string, unknown> }, improvement?: ImprovementDraft, humanChat = false, attachmentDigest?: string): Promise<{ message: TalkMessage; envelope: ForemanEnvelope; events: Event[]; improvement?: ImprovementRequest }> {
+  async enqueueForemanTalk(input: { role?: string; body: string; metadata?: Record<string, unknown> }, improvement?: ImprovementDraft, humanChat = false, attachmentDigest?: string, delegationInboxId?: string): Promise<{ message: TalkMessage; envelope: ForemanEnvelope; events: Event[]; improvement?: ImprovementRequest }> {
     return this.atomic(async (transaction) => {
       const id = conversationId(input.metadata);
       const session = id ? await transaction.query<Conversation>("SELECT * FROM foreman_conversations WHERE id=?" +
@@ -3911,7 +3912,7 @@ export class AsyncBusinessStore {
             businessSystemId: input.metadata?.business_system_id, projectId: input.metadata?.project_id });
         }
       }
-      if (!improvement) return this.insertForemanTalk(transaction, input, attachmentDigest);
+      if (!improvement) return this.insertForemanTalk(transaction, input, attachmentDigest, delegationInboxId);
       const value = await this.insertImprovement(transaction, improvement);
       const metadata = { ...input.metadata, improvement_id: value.id, business_system_id: value.businessSystemId,
         project_id: value.projectId, run_id: value.sourceRunId, artifact_refs: value.artifactRefs, material_refs: value.materialRefs, feedback: value.feedback };
@@ -4074,13 +4075,13 @@ export class AsyncBusinessStore {
     });
   }
 
-  private async insertForemanTalk(transaction: AsyncStateDatabase, input: { role?: string; body: string; metadata?: Record<string, unknown> }, attachmentDigest?: string): Promise<{ message: TalkMessage; envelope: ForemanEnvelope; events: Event[] }> {
+  private async insertForemanTalk(transaction: AsyncStateDatabase, input: { role?: string; body: string; metadata?: Record<string, unknown> }, attachmentDigest?: string, delegationInboxId?: string): Promise<{ message: TalkMessage; envelope: ForemanEnvelope; events: Event[] }> {
     const message: TalkMessage = { id: this.uuid(), role: input.role ?? "user", body: input.body,
       metadata: input.metadata ?? {}, createdAt: this.timestamp() };
     await transaction.query("INSERT INTO business_talk_messages(id,role,body,metadata,created_at) VALUES (?,?,?,?,?)")
       .run(message.id, message.role, message.body, json(message.metadata), message.createdAt);
     const next = await this.nextSequence(transaction, "foreman_outbox");
-    const envelope: ForemanEnvelope = { id: this.uuid(), messageId: message.id, text: message.body, status: "queued",
+    const envelope: ForemanEnvelope = { id: delegationInboxId ?? this.uuid(), messageId: message.id, text: message.body, status: "queued",
       createdAt: message.createdAt, queuedAt: message.createdAt, businessStatus: "not_started" };
     await transaction.query("INSERT INTO foreman_outbox(id,message_id,text,status,created_at,queued_at,business_status,queue_seq,conversation_id) VALUES (?,?,?,?,?,?,?,?,?)")
       .run(envelope.id, envelope.messageId, envelope.text, envelope.status, envelope.createdAt, envelope.queuedAt, envelope.businessStatus, next, conversationId(message.metadata) ?? null);
@@ -4334,7 +4335,7 @@ export class AsyncBusinessStore {
       const current = await db.query<{ id: string; message_id: string; text: string; status: ForemanEnvelope["status"] }>(
         "SELECT id,message_id,text,status FROM foreman_outbox WHERE id=?" + (this.dbDialect === "sqlite" ? "" : " FOR UPDATE"),
       ).get(id);
-      if (!current || current.status === "cancelled") return undefined;
+      if (!current || current.status === "cancelled" || id.startsWith("professor-delegation-")) return undefined;
       const original = await db.query<{ metadata: string }>("SELECT metadata FROM business_talk_messages WHERE id=?").get(current.message_id);
       const sourceMetadata = parseJson(original?.metadata);
       const conversation = conversationId(sourceMetadata);
@@ -4358,10 +4359,9 @@ export class AsyncBusinessStore {
       await db.query("INSERT INTO business_talk_messages(id,role,body,metadata,created_at) VALUES (?,?,?,?,?)")
         .run(message.id, message.role, message.body, json(message.metadata), message.createdAt);
       const text = current.text ? `${current.text}\n\n${body}` : body;
-      if (current.status === "claimed" || current.status === "processing") {
-        await db.query("UPDATE business_talk_messages SET metadata=? WHERE id=?")
-          .run(json({ ...sourceMetadata, append_pending: true }), current.message_id);
-      }
+      const pending = current.status === "claimed" || current.status === "processing";
+      await db.query("UPDATE business_talk_messages SET metadata=? WHERE id=?")
+        .run(json({ ...sourceMetadata, ...(pending && { append_pending: true }), foreman_last_append_id: message.id }), current.message_id);
       const events: Event[] = [await this.appendEventWith(db, "talk.message.created", message)];
       if (["paused", "done", "failed"].includes(current.status)) {
         await db.query("UPDATE foreman_outbox SET text=?,status='queued',claim_token=NULL,claimed_at=NULL,completed_at=NULL,last_event_at=?,business_status='not_started',business_reason='appended' WHERE id=?")
@@ -4663,7 +4663,8 @@ export class AsyncBusinessStore {
     return result;
   }
 
-  async replyForemanMessage(id: string, body: string, metadata: Record<string, unknown> = {}, claimToken?: string, businessStatus: "applied" | "no_change" | "blocked_input" = "applied", nativeSessionId?: string, projectSourceReady = false, recoveryReason?: string, promptLocale?: PlatformLocale): Promise<{ message: TalkMessage; envelope: ForemanEnvelope } | undefined> {
+  async replyForemanMessage(id: string, body: string, metadata: Record<string, unknown> = {}, claimToken?: string, businessStatus: "applied" | "no_change" | "blocked_input" = "applied", nativeSessionId?: string, projectSourceReady = false, recoveryReason?: string, promptLocale?: PlatformLocale,
+    settleDelegation?: (repo: ProfessorDevelopmentRepository, at: string) => Promise<void>): Promise<{ message: TalkMessage; envelope: ForemanEnvelope } | undefined> {
     return this.atomic(async (transaction) => {
       if (this.dbDialect !== "sqlite") await transaction.query(lockResourceRuns).all(id);
       const current = await transaction.query("SELECT * FROM foreman_outbox WHERE id=?" + (this.dbDialect === "sqlite" ? "" : " FOR UPDATE")).get(id) as any;
@@ -4680,6 +4681,7 @@ export class AsyncBusinessStore {
       if (permissionReason) businessStatus = "no_change";
       const at = this.timestamp();
       const settlement = await this.settleResourceTurn(transaction, id, linkedSignals, appended, at);
+      if (settleDelegation) await settleDelegation(professorDevelopmentRepository(transaction, { clock: this.clock, uuid: this.uuid }), at);
       const message: TalkMessage = {
         id: this.uuid(), role: "foreman", body: settlement ? resourceTurnReply(settlement.reply, promptLocale) : body,
         metadata: { ...metadata, business_system_id: scope.business_system_id, project_id: scope.project_id, inbox_id: id, foreman_session_id: scope.foreman_session_id },

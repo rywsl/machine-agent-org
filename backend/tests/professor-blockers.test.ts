@@ -32,7 +32,7 @@ test("Professor blocker projects to a deduplicated resource_required human card"
   const card = professorBlockerToHumanActionCard(blocker);
   expect(card).toMatchObject({ kind: "resource_required", sourceRef: blocker.id, idempotencyKey: `professor-blocker:${blocker.id}` });
   expect(card.payload).toMatchObject({ blockerId: blocker.id, resourceKind: "login", generation: 1 });
-  expect(card.answerSchema.properties.action.enum).toEqual(["provide_resource", "defer", "cancel"]);
+  expect(card.answerSchema).toHaveProperty("properties.action.enum", ["provide_resource", "defer", "cancel"]);
   expect(validateHumanActionAnswer({ kind: card.kind, payload: card.payload }, { action: "provide_resource" })).toEqual({ action: "provide_resource" });
   expect(() => validateHumanActionAnswer({ kind: card.kind, payload: card.payload }, { action: "unexpected" })).toThrow("HUMAN_ACTION_OPTION_INVALID");
 });

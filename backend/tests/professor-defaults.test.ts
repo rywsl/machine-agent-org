@@ -5,15 +5,80 @@ import { AsyncProviderStateDatabase } from "../src/state-database";
 import { BunSqliteStateProvider } from "../src/storage-bun-sql";
 import { canonicalDefaultProfessorId, defaultProfessorCatalog, defaultProfessorIdAliases, seedDefaultProfessorsAsync, seedDefaultProfessorsSync } from "../src/professor-defaults";
 import { defaultProfessorPromptIds, staticProfessorPromptBody, staticProfessorPromptVersion } from "../src/professor-prompt-catalog";
+import { defaultProfessorToolIds, professorDelegationToolIds, validateProfessorToolBinding, type ProfessorToolBinding } from "../src/professor-catalog";
+import { summarizeProfessorTools } from "../src/professor-capability-pack";
+import { FakeClock } from "../src/legacy/foundation";
 
 const at = "2027-01-01T00:00:00.000Z";
-const fixedClock = { now: () => new Date(at) };
+const fixedClock = new FakeClock(new Date(at));
 
 function expectedIds() {
   return defaultProfessorCatalog.map(item => item.id);
 }
 
 describe("default Professor catalog seed", () => {
+  test("mailbox defaults are shared across present and future Professor kinds with fixed permissions", () => {
+    const store = new SqliteStore(":memory:", ":memory:");
+    seedDefaultProfessorsSync(store.db, fixedClock);
+    const ids = ["delegation.inbox", "delegation.outbox", "delegation.search", "delegation.get",
+      "delegation.reply", "delegation.lineage", "delegation.context", "delegation.evidence",
+      "delegation.followup", "delegation.history", "delegation.create", "delegation.receipt"];
+    expect(professorDelegationToolIds).toEqual(ids);
+    for (const kind of ["custom", "future_kind"]) {
+      const tools = defaultProfessorToolIds(kind);
+      for (const id of ids) expect(tools).toContain(id);
+    }
+    for (const professor of defaultProfessorCatalog) {
+      const bindings = store.db.query<{ payload: string }>("SELECT payload FROM professor_tool_bindings WHERE professor_id=?").all(professor.id)
+        .map(row => JSON.parse(row.payload) as ProfessorToolBinding);
+      const entries = summarizeProfessorTools(bindings).entries.filter(entry => entry.toolId.startsWith("delegation."));
+      expect(entries.map(item => item.toolId)).toEqual([...ids].sort());
+      for (const entry of entries) {
+        expect(entry.enabled).toBe(true);
+        expect(entry.effect).toBe(["delegation.followup", "delegation.create"].includes(entry.toolId) ? "execute" : "read");
+        expect(entry.summary).not.toBe("Authorized Professor capability.");
+        expect(entry.receiptContract).toBe("durable-receipt");
+      }
+      const read = bindings.find(binding => binding.toolId === "delegation.reply")!;
+      expect(() => validateProfessorToolBinding({ ...read, permission: "write" })).toThrow("PROFESSOR_TOOL_PERMISSION_INVALID");
+    }
+  });
+
+  for (const provider of ["sync", "async"] as const) {
+    test(`${provider} mailbox upgrade preserves disabled tools, revoked grants and edited expert groups`, async () => {
+      const db = provider === "sync" ? new SqliteStore(":memory:", ":memory:").db
+        : (await AsyncBusinessStore.open(AsyncProviderStateDatabase.from(new BunSqliteStateProvider({ dsn: "sqlite://:memory:" })))).db;
+      const seed = () => provider === "sync"
+        ? seedDefaultProfessorsSync(db as SqliteStore["db"], fixedClock)
+        : seedDefaultProfessorsAsync(db as AsyncBusinessStore["db"], fixedClock);
+      const id = "professor.custom";
+      const custom = { id, kind: "custom", scope: "project", projectId: "proj", effort: "max", status: "active" };
+      await db.query("INSERT INTO professor_agents (id,scope,project_id,status,revision,payload,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?)").run(id, custom.scope, custom.projectId, custom.status, 4, JSON.stringify(custom), at, at);
+      await seed();
+      const expertId = "professor-group.expert_review";
+      const group = async () => JSON.parse((await db.query<{ payload: string }>("SELECT payload FROM professor_groups WHERE id=?").get(expertId))!.payload);
+      expect((await group()).professorIds).toEqual(["professor.chief_architect", "professor.product_documentation", "professor.backend_developer", "professor.qa_verification"]);
+      await db.query("UPDATE professor_groups SET payload=? WHERE id=?").run(JSON.stringify({ professorIds: [id] }), expertId);
+      const grant = await db.query<{ payload: string }>("SELECT payload FROM professor_grants WHERE professor_id=?").get(id);
+      expect(JSON.parse(grant!.payload)).toMatchObject({ projectIds: ["proj"], capabilities: ["professor.message", "project.read"], productionRead: false, productionWrite: false });
+      for (const professorId of [id, "professor.research"]) {
+        await db.query("DELETE FROM professor_grants WHERE professor_id=?").run(professorId);
+        await db.query("DELETE FROM professor_tool_bindings WHERE professor_id=? AND tool_id=?").run(professorId, "delegation.context");
+        await db.query("UPDATE professor_tool_bindings SET revision=5,status='disabled',payload=? WHERE professor_id=? AND tool_id=?").run(JSON.stringify({ professorId, toolId: "delegation.reply", enabled: false, revision: 5 }), professorId, "delegation.reply");
+      }
+      await seed();
+      await seed();
+      for (const professorId of [id, "professor.research"]) {
+        const rows = await db.query<{ tool_id: string; payload: string }>("SELECT tool_id,payload FROM professor_tool_bindings WHERE professor_id=?").all(professorId);
+        expect(rows.filter(row => row.tool_id.startsWith("delegation."))).toHaveLength(professorDelegationToolIds.length);
+        expect(JSON.parse(rows.find(row => row.tool_id === "delegation.reply")!.payload)).toMatchObject({ enabled: false, revision: 5 });
+        expect(await db.query("SELECT id FROM professor_grants WHERE professor_id=?").all(professorId)).toHaveLength(0);
+      }
+      expect((await group()).professorIds).toEqual([id]);
+      expect(await db.query("SELECT revision,payload FROM professor_agents WHERE id=?").get(id)).toMatchObject({ revision: 4, payload: JSON.stringify(custom) });
+    });
+  }
+
   test("loads all default Professor prompt bodies from the static prompt catalog", () => {
     expect(defaultProfessorPromptIds).toHaveLength(defaultProfessorCatalog.length);
     for (const definition of defaultProfessorCatalog) {
@@ -54,14 +119,14 @@ describe("default Professor catalog seed", () => {
       expect(payload.toolPackRevision).toMatch(/^sha256:/);
       if (row.id === "professor.factory_systems") expect(payload.localizedNames).toEqual({ "zh-CN": "工厂系统教授" });
     }
-    expect(store.db.query("SELECT COUNT(*) AS count FROM professor_prompt_revisions").get<{ count: number }>()?.count).toBe(defaultProfessorCatalog.length);
+    expect(store.db.query<{ count: number }>("SELECT COUNT(*) AS count FROM professor_prompt_revisions").get()?.count).toBe(defaultProfessorCatalog.length);
     const prompt = JSON.parse(store.db.query<{ payload: string }>("SELECT payload FROM professor_prompt_revisions WHERE id=?").get("prompt:professor.research:1")!.payload);
     expect(prompt).toMatchObject({ version: "1.0.0", auditReceiptId: "prompt-audit:professor.research:1", revision: 1, enabled: true });
     expect(prompt.digest).toMatch(/^sha256:/);
-    expect(store.db.query("SELECT COUNT(*) AS count FROM professor_audit_events WHERE action=?").get<{ count: number }>("professor.prompt.seed")?.count).toBe(defaultProfessorCatalog.length);
-    expect(store.db.query("SELECT COUNT(*) AS count FROM professor_grants").get<{ count: number }>()?.count).toBe(defaultProfessorCatalog.length);
-    expect(store.db.query("SELECT COUNT(*) AS count FROM professor_skills").get<{ count: number }>()?.count).toBeGreaterThan(30);
-    expect(store.db.query("SELECT COUNT(*) AS count FROM professor_tool_bindings").get<{ count: number }>()?.count).toBeGreaterThan(100);
+    expect(store.db.query<{ count: number }>("SELECT COUNT(*) AS count FROM professor_audit_events WHERE action=?").get("professor.prompt.seed")?.count).toBe(defaultProfessorCatalog.length);
+    expect(store.db.query<{ count: number }>("SELECT COUNT(*) AS count FROM professor_grants").get()?.count).toBe(defaultProfessorCatalog.length);
+    expect(store.db.query<{ count: number }>("SELECT COUNT(*) AS count FROM professor_skills").get()?.count).toBeGreaterThan(30);
+    expect(store.db.query<{ count: number }>("SELECT COUNT(*) AS count FROM professor_tool_bindings").get()?.count).toBeGreaterThan(100);
   });
 
   test("sync seed is idempotent and preserves user edits", () => {
@@ -73,7 +138,7 @@ describe("default Professor catalog seed", () => {
     const first = seedDefaultProfessorsSync(store.db, fixedClock);
     const second = seedDefaultProfessorsSync(store.db, fixedClock);
     expect(first).toEqual(second);
-    expect(store.db.query("SELECT COUNT(*) AS count FROM professor_agents").get<{ count: number }>()?.count).toBe(defaultProfessorCatalog.length);
+    expect(store.db.query<{ count: number }>("SELECT COUNT(*) AS count FROM professor_agents").get()?.count).toBe(defaultProfessorCatalog.length);
     expect(store.db.query<{ revision: number; payload: string }>("SELECT revision,payload FROM professor_agents WHERE id=?").get(id)).toMatchObject({ revision: before + 4, payload: JSON.stringify({ id, kind: "developer", name: "User override", effort: "xhigh" }) });
   });
 
@@ -103,11 +168,13 @@ describe("default Professor catalog seed", () => {
     expect(qa.groupIds).toContain("professor-group.qa_verification");
     const subscriptions = store.db.query<{ group_id: string; payload: string }>("SELECT group_id,payload FROM professor_subscriptions WHERE group_id=? ORDER BY id").all("professor-group.qa_verification");
     expect(subscriptions.length).toBeGreaterThanOrEqual(3);
-    expect(subscriptions.map(row => JSON.parse(row.payload).eventTypes).flat()).toEqual(expect.arrayContaining(["acceptance.requested", "work_item.todo"]));
+    const eventTypes = subscriptions.flatMap(row => JSON.parse(row.payload).eventTypes);
+    for (const event of ["acceptance.requested", "work_item.todo"]) expect(eventTypes).toContain(event);
     const skills = store.db.query<{ skill_id: string }>("SELECT skill_id FROM professor_skill_bindings WHERE professor_id=?").all("professor.qa_verification").map(row => row.skill_id);
-    expect(skills).toEqual(expect.arrayContaining(["mao.skill.qa.acceptance-criteria", "mao.skill.qa.pr-diff-review", "mao.skill.qa.proofs", "mao.skill.qa.acceptance-report"]));
+    for (const skill of ["mao.skill.qa.acceptance-criteria", "mao.skill.qa.pr-diff-review", "mao.skill.qa.proofs", "mao.skill.qa.acceptance-report"]) expect(skills).toContain(skill);
     const tools = store.db.query<{ tool_id: string; payload: string }>("SELECT tool_id,payload FROM professor_tool_bindings WHERE professor_id=?").all("professor.qa_verification");
-    expect(tools.map(row => row.tool_id)).toEqual(expect.arrayContaining(["test.run", "playwright", "git.diff", "production.read"]));
+    const toolIds = tools.map(row => row.tool_id);
+    for (const tool of ["test.run", "playwright", "git.diff", "production.read"]) expect(toolIds).toContain(tool);
     expect(tools.every(row => row.tool_id !== "production.read" || JSON.parse(row.payload).permission === "read")).toBe(true);
   });
   test("async seed has the same stable catalog and idempotency contract", async () => {

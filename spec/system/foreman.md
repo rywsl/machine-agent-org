@@ -40,6 +40,9 @@
 - 实现：`backend/src/db.ts#pauseForForemanQuestion`
 - 实现：`backend/src/async-db.ts#pauseForForemanQuestion`
 - 实现：`backend/src/foreman-mailbox.ts#openForemanMailbox`
+- 实现：`backend/src/foreman-delegations.ts#foremanDelegationTurn`
+- 实现：`backend/src/foreman-delegations.ts#dispatchForemanDelegation`
+- 实现：`backend/src/delegation-service.ts#recordForemanRoot`
 - 实现：`backend/src/foreman-operator-instructions.ts#foremanOperatorInstructions`
 - 实现：`backend/src/prompt-composition.ts#effectiveOperatorRequirements`
 - 实现：`backend/src/foreman-mailbox.ts#foremanMailboxPromptLocale`
@@ -68,6 +71,10 @@
 - 实现：`backend/src/source-fetcher.ts#SourceFetcher`
 
 ## 3. 接口
+
+在厂长命令信箱用 `management.capabilities` 的 `prefix=delegation.` 查询本轮可用操作。向教授委托时，`delegation.create` 接收 `projectId`、`recipientPrincipalId`、`body` 和可选业务 `requestId`。使用已核验的上游结果时，可在 `dependencies` 数组逐项传入 `delegationId`、`replyId`、`relation`。查阅 `delegation.lineage`、`delegation.context` 与 `delegation.reply` 获取关系、当时的业务背景和原始回传。委托受理后以对应回传和回执确认执行结果。
+
+宿主依据已认证的任务发布者、项目、厂长收件箱、会话与计划版本保存委托来源。追加消息使用明确的前一消息 ID，原始请求正文保持不变。计划模式允许查阅项目委托，禁止提交新委托。教授向厂长发起咨询时，宿主按委托 ID 创建独立的只读轮次，仅允许查询该项目的委托。咨询不复用其他轮次的 Harness 会话，不能行使生产写入或人类审批权限。委托命令跟踪只记录操作和结果状态，正文保存在受项目权限保护的委托记录中。
 
 `business.unit.declare` 的 `automation` 提供可选的 `agentOnlyReason`。工位需要结合当前线索做判断时，厂长可声明 `preferredMode=agent` 并说明原因。用户明确的决策标准、范围、停止条件与验收随业务契约和工位操作要求保存。
 
@@ -151,6 +158,12 @@ Bun 流式校验 ZIP，下载和展开大小默认各限 512 MiB，最多 10 万
 超出范围、审批未完成或领取失效时不得据此写入。邮箱拒绝和工具执行失败应分别诊断。未收到接收方回执时不能声称已通知或交付。
 
 ## 7. 验收测试
+
+- 验收：`backend/tests/foreman-delegations.test.ts#Foreman delegation discovery follows claim, plan and consultation fences and never traces a raw result`
+- 验收：`backend/tests/foreman-delegations.test.ts#all mounted Foreman mailbox guides explain dependency references without embedding historical replies`
+- 验收：`backend/tests/foreman-delegations.test.ts#sync Foreman Harness mailbox links the authenticated request to the Professor run and exact reply`
+- 验收：`backend/tests/foreman-delegations.test.ts#async Foreman Harness mailbox links the authenticated request to the Professor run and exact reply`
+- 验收：`backend/tests/foreman-delegations.test.ts#Foreman append and plan execution keep explicit message parents and roll back failed reply settlement`
 
 - 验收：`backend/tests/foreman-research.test.ts#Foreman recovery selects a successful direct retry while probing the browser in parallel`
 - 验收：`backend/tests/foreman-research.test.ts#Foreman recovery retains both strategy failures after the probe window`

@@ -25,7 +25,7 @@ const exceptionCoverage = (agent = "operator-agent") => {
   return { ...value, proof: scriptExceptionCoverageProof(value) };
 };
 
-async function promotionProof(skills: OperatorSkills, store: SqliteStore, scope: { businessSystemId: string; unitId: string }, versionId: string, entry: string): Promise<ScriptPromotionCandidate> {
+async function promotionProof(skills: OperatorSkills, store: SqliteStore | import("../src/async-db").AsyncBusinessStore, scope: { businessSystemId: string; unitId: string }, versionId: string, entry: string): Promise<ScriptPromotionCandidate> {
   const listing = await skills.list(scope);
   const selected = listing.versions.find(version => version.id === versionId);
   if (!selected) throw new Error("test version unavailable");

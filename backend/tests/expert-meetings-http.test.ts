@@ -1,4 +1,6 @@
 import { describe, expect, test } from "bun:test";
+import { SqliteStore } from "../src/db";
+import { createHumanLock } from "../src/human-lock";
 import { handleProfessorDevelopmentHttp } from "../src/professor-development-http";
 
 type Entity = any;
@@ -69,4 +71,58 @@ describe("expert meeting HTTP lifecycle", () => {
     const forged = await call(store, "/api/async/expert-meetings/meeting-2/forks", "POST", { professorId: "other" }, { role: "professor", professorId: "professor-a" });
     expect(forged?.status).toBe(409);
   });
+});
+
+test("locked expert votes are advisory review records with durable comments and cannot promote a task", async () => {
+  for (const vote of ["approve", "reject"]) {
+    const db = new SqliteStore(":memory:", ":memory:");
+    const store = db.professorDevelopment;
+    await store.saveProfessorAgent(professor("professor-a"));
+    await store.saveWorkItem({ ...workItem, payload: { ...workItem.payload, status: "suspend", revision: 1 } });
+    const lock = createHumanLock({ projectId: "project-1", selectorType: "item_type", selector: { itemType: "task" },
+      reason: "human review", createdBy: { principalId: "human-1", principalKind: "human" } });
+    await store.saveHumanLock({ id: lock.lockId, payload: lock, status: "active" });
+    const actor = { role: "professor", professorId: "professor-a", scoped: true, projects: new Set(["project-1"]) };
+    const base = "/api/v1/expert-meetings";
+    expect((await call(store, base, "POST", { id: "meeting", workItemId: workItem.id, topic: "review" }, actor))?.status).toBe(201);
+    for (const action of ["start", "deliberate", "request-decision"]) {
+      expect((await call(store, base + "/meeting/" + action, "POST", {}, actor))?.status).toBe(200);
+    }
+    const path = base + "/meeting/" + vote;
+    const body = { rationale: "advisory evidence", humanApproved: true, evidenceRefs: ["report"] };
+    const [pending] = await store.list("delegations");
+    expect(pending?.payload).toMatchObject({ workItemId: "work-1", status: "in_progress", recipientPrincipalId: "meeting" });
+    const foreign = { ...actor, projects: new Set(["other"]) };
+    expect((await call(store, base + "/meeting", "GET", undefined, foreign))?.status).toBe(403);
+    expect((await call(store, base, "POST", { id: "meeting", topic: "replace" }, foreign))?.status).toBe(403);
+    expect(await json((await call(store, base, "GET", undefined, foreign))!)).toEqual([]);
+    const invalid = await call(store, path, "POST", { ...body, actionRequestId: "forged" }, actor);
+    expect(invalid?.status).toBe(409);
+    expect(await store.list("delegation_replies")).toHaveLength(0);
+    expect((await store.get("expert_meetings", "meeting"))?.status).toBe("decision_pending");
+    const first = await json((await call(store, path, "POST", body, actor))!);
+    expect(first).toMatchObject({ advisory: true, receipt: { payload: { advisory: true, workItemRevision: 1, outcome: vote } } });
+    expect(first.review.advisoryDecision).toBe(vote === "approve" ? "accepted" : "rejected");
+    expect(first.review.decision).toBe(vote === "approve" ? "human_approval_pending" : "rejected");
+    expect(first.review.recommendationCommentIds).toEqual([first.comment.commentId]);
+    expect((await json((await call(store, path, "POST", body, actor))!)).receipt.id).toBe(first.receipt.id);
+    const [reply] = await store.list("delegation_replies");
+    expect(first.receipt.payload).toMatchObject({ delegationId: pending!.id, delegationReplyId: reply!.id });
+    expect((await store.get("delegation_bodies", String(reply!.payload.originalBodyRef)))?.payload.body).toBe(body.rationale);
+    expect(await store.list("delegation_replies")).toHaveLength(1);
+    expect(await store.list("delegation_evidence_refs")).toHaveLength(1);
+    expect((await store.get("development_work_items", workItem.id))?.status).toBe("suspend");
+    for (const table of ["review_records", "review_comments", "review_comment_revisions", "review_receipts", "expert_meeting_decision_receipts"]) {
+      expect(await store.list(table)).toHaveLength(1);
+    }
+    expect(await store.list("review_rework_tasks")).toHaveLength(vote === "approve" ? 0 : 1);
+    if (vote === "reject") {
+      const [rework] = await store.list("review_rework_tasks");
+      const relations = await store.list("delegation_relations", "delegation_id=?", [rework!.payload.delegationId]);
+      expect(relations.some(row => row.payload.upstreamDelegationId === pending!.id && row.payload.replyId === reply!.id)).toBe(true);
+    }
+    expect(await store.list("development_work_item_claims")).toHaveLength(0);
+    expect(await store.list("human_lock_receipts")).toHaveLength(0);
+    db.db.close();
+  }
 });

@@ -75,13 +75,16 @@ import { professorProductionWriteForbidden } from "./professor-auth";
 import { handleProfessorDevelopmentHttp } from "./professor-development-http";
 import { handleUnifiedReviewHttp } from "./unified-review-http";
 import { handleHumanLockHttp } from "./human-lock-http";
-import { handleSshMachineHttp } from "./ssh-machine-http";
+import { createSshMachineService, type SshMachineServiceOptions } from "./ssh-machine-service";
+import { handleSshMachineHttp, type SshMachineService } from "./ssh-machine-http";
 import { handleResearchProfessorHttp } from "./research-professor-http";
 import { handleFactorySystemsProfessorHttp } from "./factory-systems-professor-http";
 import { handleFactoryReleasePipelineHttp } from "./factory-release-pipeline-http";
 import type { FactoryReleasePipeline } from "./factory-release-pipeline";
-import { professorSubscriptionDispatcher } from "./development-subscription-dispatcher";
+import { dispatchApprovedTodo, recoverProfessorWork } from "./development-subscription-dispatcher";
 import { ProfessorRuntime, ProfessorRuntimeWorker, unavailableProfessorExecutor, type ProfessorExecutor, type ProfessorExecutorResolver } from "./professor-runtime";
+import { registerForemanDispatcher } from "./foreman-delegations";
+import { dispatchDelegation as dispatchProfessorDelegation } from "./delegation-service";
 import { ProfessorClaimWorker } from "./professor-claim-worker";
 import { professorHarnessExecutor, type ProfessorHarnessExecutorOptions } from "./professor-harness";
 import { MaoActionRuntime } from "./mao-action-runtime";
@@ -365,6 +368,8 @@ export interface AsyncDispatchers {
 }
 
 export type AsyncBusinessAppOptions = AsyncStorageFactoryOptions & Pick<ArchiveReviewContext, "archiveHarnessProfiles" | "archiveHarnessSecretRef"> & {
+  sshMachineService?: SshMachineService;
+  sshMachine?: SshMachineServiceOptions;
   releasePipeline?: FactoryReleasePipeline;
   /** Host-owned Professor Harness execution. The control plane never calls an LLM directly. */
   professor?: { executor?: ProfessorExecutor; resolveExecutor?: ProfessorExecutorResolver; harness?: ProfessorHarnessExecutorOptions; maxConcurrent?: number };
@@ -385,6 +390,7 @@ export type AsyncBusinessAppOptions = AsyncStorageFactoryOptions & Pick<ArchiveR
   clusterCapabilityTargetDirectory?: ClusterCapabilityTargetDirectory;
   /** Explicit TypeScript Git credential and SSH transport wiring. Undefined is fail-closed. */
   gitConnectionsOptions?: GitConnectionsOptions;
+  gitRepositories?: import("./professor-development-http").GitRepositoryHttpOptions;
   desktopPeers?: RemoteDesktopRegistration[];
   /** Optional cluster scope for bootstrapping protected CrossDesk desktop projections. */
   desktopProjectionClusterId?: string;
@@ -598,6 +604,7 @@ export function createAsyncApp(options: AsyncBusinessAppOptions = {}): AsyncBusi
     runtimeClock = store.clock;
     return store;
   })();
+  const sshServicePromise = storePromise.then(store => options.sshMachineService ?? (options.sshMachine ? createSshMachineService(store.professorDevelopment, options.sshMachine) : undefined));
   const professorRuntimePromise = storePromise.then(store => new ProfessorRuntime(store.db, { now: () => store.timestamp() }));
   const professorRuntimeWorkerPromise = professorRuntimePromise.then(runtime => {
     const configured = options.professor ?? options.dispatchers?.professor;
@@ -809,6 +816,7 @@ export function createAsyncApp(options: AsyncBusinessAppOptions = {}): AsyncBusi
       return fetch(request);
     },
     research: foremanResearch,
+    dispatchProfessorDelegation: async id => { await dispatchProfessorDelegation(store.professorDevelopment, id, await professorRuntimePromise, await professorRuntimeWorkerPromise); },
     researchBrowser,
     registerRepository: (input) => registerRepository(store, input),
     captureProjectSource: (workspace, directory, container, repoUrl) => captureAuthoredProjectSource(storage.blob, workspace, directory, container, repoUrl),
@@ -859,6 +867,16 @@ export function createAsyncApp(options: AsyncBusinessAppOptions = {}): AsyncBusi
   const activeDispatches = new Map<string, Promise<void>>();
   const activeFactoryContinuations = new Map<string, Promise<void>>();
   const eventStreams = new AbortController();
+  const unsubscribeDelegation = storePromise.then(store => registerForemanDispatcher(store.professorDevelopment, async (inboxId, projectId, body) => {
+    const project = await store.getProject(projectId);
+    if (!project) throw new Error("FORBIDDEN_SCOPE");
+    if (!await store.getForemanMessage(inboxId)) {
+      await store.enqueueForemanTalk({ role: "professor", body, metadata: {
+        business_system_id: project.businessSystemId, project_id: projectId,
+      } }, undefined, false, undefined, inboxId);
+    }
+    dispatch("foreman", inboxId, store, await dispatchersPromise);
+  }));
   const unsubscribeRegistry = storePromise.then((store) => store.onEvent(async (event) => {
     if (event.type === "operator.signal.created" || event.type === "operator.signal.recovered") {
       const signal = event.data as { source?: string; foremanInboxId?: string };
@@ -992,15 +1010,11 @@ export function createAsyncApp(options: AsyncBusinessAppOptions = {}): AsyncBusi
   const recoverQueuedWork = () => recovery ??= (async () => {
     if (stopped) return;
     const [business, dispatchers] = await Promise.all([storePromise, dispatchersPromise]);
-    const professorWorker = await professorRuntimeWorkerPromise;
-    if (professorWorker) await professorWorker.recover().catch(() => undefined);
-    const professorClaimWorker = await professorClaimWorkerPromise;
-    if (professorClaimWorker) await professorClaimWorker.recover().catch(() => undefined);
-    await (await maoActionRuntimePromise).recoverPendingFromStore().catch(() => undefined);
     if(!(await authority.status()).writer)return;
-    await professorSubscriptionDispatcher(business.professorDevelopment, { clock: business.clock, uuid: business.uuid }).recover().catch(() => {
-      // Expired Professor claims remain persisted and will be retried on the next recovery pass.
-    });
+    await recoverProfessorWork(business.professorDevelopment, {
+      clock: business.clock, uuid: business.uuid, claimWorker: await professorClaimWorkerPromise, runtimeWorker: await professorRuntimeWorkerPromise,
+    }).catch(() => { if (!stopped) console.error("Professor work recovery pending"); });
+    await (await maoActionRuntimePromise).recoverPendingFromStore().catch(() => undefined);
     await (await interactiveInterfaceSupervisor).reconcile();
     await recoverRecycleStops(business, cancelRun);
     void recoverArchiveStops().catch(() => {
@@ -1176,9 +1190,14 @@ export function createAsyncApp(options: AsyncBusinessAppOptions = {}): AsyncBusi
           if (releaseRoute) return releaseRoute;
           const unifiedReviewRoute = await handleUnifiedReviewHttp(request, url.pathname, principal, business.professorDevelopment, response, "/api/async", { clock: business.clock, uuid: business.uuid });
       if (unifiedReviewRoute) return unifiedReviewRoute;
-      const humanLockRoute = await handleHumanLockHttp(request, url.pathname, principal, business.professorDevelopment, response, "/api/async", { clock: business.clock, uuid: business.uuid });
+      const humanLockRoute = await handleHumanLockHttp(request, url.pathname, principal, business.professorDevelopment, response, "/api/async", {
+        clock: business.clock, uuid: business.uuid,
+        onApprovedTodo: async eventId => dispatchApprovedTodo(business.professorDevelopment, eventId, {
+          clock: business.clock, uuid: business.uuid, claimWorker: await professorClaimWorkerPromise,
+        }),
+      });
       if (humanLockRoute) return humanLockRoute;
-      const sshRoute = await handleSshMachineHttp(request, url.pathname, principal, business.professorDevelopment, response, "/api/async", { clock: business.clock, uuid: business.uuid, service: (options as any).sshMachineService });
+      const sshRoute = await handleSshMachineHttp(request, url.pathname, principal, business.professorDevelopment, response, "/api/async", { clock: business.clock, uuid: business.uuid, service: await sshServicePromise });
       if (sshRoute) return sshRoute;
       const professorRoute = await handleProfessorDevelopmentHttp(request, url.pathname, principal, business.professorDevelopment, response, "/api/async", await professorRuntimePromise, {
             clock: business.clock,
@@ -1186,7 +1205,8 @@ export function createAsyncApp(options: AsyncBusinessAppOptions = {}): AsyncBusi
             runtimeWorker: await professorRuntimeWorkerPromise,
             claimWorker: await professorClaimWorkerPromise,
             perception: options.perception,
-            gitCredentialVault: {
+            ...options.gitRepositories,
+            gitCredentialVault: options.gitRepositories?.gitCredentialVault ?? {
               put: async (ref, value) => { await storage.secret.put(ref, value); },
               get: (ref) => storage.secret.get(ref),
               delete: async ref => { await storage.secret.delete(ref); },
@@ -2185,6 +2205,7 @@ export function createAsyncApp(options: AsyncBusinessAppOptions = {}): AsyncBusi
             .slice(0, 16)
           : undefined;
         const metadata = {
+          ...(principal && { foreman_principal_id: principal.principalId ?? principal.role, foreman_principal_kind: principal.principalKind }),
           ...(input.foreman_session_id !== undefined ? { foreman_session_id: input.foreman_session_id } : {}),
           ...(businessSystemId ? { business_system_id: businessSystemId } : {}),
           ...(projectId ? { project_id: projectId } : {}),
@@ -3287,6 +3308,15 @@ export function createAsyncApp(options: AsyncBusinessAppOptions = {}): AsyncBusi
         const input = await body();
         if (typeof input.body !== "string" || !input.body.trim()) return response({ error: "body is required" }, 400);
         const metadata = input.metadata && typeof input.metadata === "object" ? input.metadata as Record<string, unknown> : {};
+        delete metadata.foreman_principal_id;
+        delete metadata.foreman_principal_kind;
+        delete metadata.foreman_last_append_id;
+        delete metadata.foreman_plan_source;
+        delete metadata.foreman_plan_version;
+        if (principal) {
+          metadata.foreman_principal_id = principal.principalId ?? principal.role;
+          metadata.foreman_principal_kind = principal.principalKind;
+        }
         const metadataSystemId = typeof metadata.business_system_id === "string" ? metadata.business_system_id : undefined;
         const metadataProjectId = typeof metadata.project_id === "string" ? metadata.project_id : undefined;
         if (input.foreman_session_id !== undefined && metadata.foreman_session_id !== undefined
@@ -4631,6 +4661,7 @@ export function createAsyncApp(options: AsyncBusinessAppOptions = {}): AsyncBusi
     await unsubscribeRegistry.then((unsubscribe) => unsubscribe());
     registryWaiters.clear();
     await Promise.allSettled([objectiveWorkers?.close(), objectiveCloseout?.close(), closingObjectiveCycle]);
+    (await unsubscribeDelegation)();
     (await professorRuntimeWorkerPromise)?.stop();
     await Promise.all([maoActionRuntimePromise.then((value) => value.close()), dispatchersPromise.then((value) => value.close?.()), kernelPromise.then((value) => value.close())]);
     await Promise.allSettled([...activeDispatches.values(), ...activeFactoryContinuations.values()]);

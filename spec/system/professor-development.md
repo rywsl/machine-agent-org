@@ -8,6 +8,18 @@ Professor 负责持续研究、开发、验证、文档和技能维护。Operato
 
 ## 2. 依赖
 
+- 实现：`backend/src/delegation-service.ts#delegationCommand`
+- 实现：`backend/src/delegation-service.ts#recordRunProgress`
+- 实现：`backend/src/delegation-query.ts#readDelegation`
+- 实现：`backend/src/delegation-http.ts#handleDelegationHttp`
+- 实现：`backend/src/professor-delegation-mailbox.ts#openProfessorDelegationMailbox`
+- 实现：`backend/src/foreman-delegations.ts#foremanDelegationTurn`
+- 实现：`backend/src/human-lock-context.ts#resolveStoredHumanLock`
+- 实现：`backend/src/human-lock-actions.ts#handleHumanLockActions`
+- 实现：`backend/src/research-delegation.ts#completeResearchReport`
+- 实现：`backend/src/factory-release-pipeline-adapter.ts#createHttpReleaseAdapter`
+- 实现：`backend/src/ssh-machine-service.ts#createSshMachineService`
+
 - 实现：`backend/src/professor-domain.ts#validateProfessorAgent`
 - 实现：`backend/src/professor-domain.ts#resolveProfessorPrompt`
 - 实现：`backend/src/professor-domain.ts#createProfessorRunSnapshot`
@@ -46,6 +58,24 @@ Professor 负责持续研究、开发、验证、文档和技能维护。Operato
 同步和异步数据库、HTTP 路由、Professor 常驻运行时、订阅分发、Git 凭据保管、Action 执行器和前端页面必须复用这些领域合同。尚未接入的部分不能被视为生产闭环。
 
 ## 3. 接口
+
+### 共享委托信箱
+
+同步与异步入口均挂载 `/delegations/{operation}`。每次访问都按认证主体重新校验项目范围，教授还需有效实例、项目 grant 和对应工具绑定。运行中的调用另验 run、generation 与租约。服务端生成身份与调用边，查询历史不会取得原作者的授权。
+
+| 操作 | 输入和返回 |
+| --- | --- |
+| POST create | projectId、requestId、recipientPrincipalId、body，可带 workItemId 和 dependencies。每条依赖由 delegationId、relation、可选 replyId 与 artifactId 组成。返回 delegation 和 receiptId |
+| POST followup | projectId、requestId、delegationId、replyId、question。发给原答复人，另建委托和回传。HTTP 默认排队，dispatch=true 交给 worker。Harness 直接调度 |
+| POST dispatch、cancel | projectId、requestId、delegationId、generation。只操作当前代，旧代拒绝 |
+| GET inbox、outbox、search | 按项目、参与者、任务、状态、时间及关键词分页。响应只含元数据 |
+| GET get、reply | 指定 delegationId，reply 可指定 replyId。正文按 cursor 续读，固定原文 digest 和版本 |
+| GET lineage、history、stale | 以稳定 ID 查上下游、追问、历史版本和依赖失效。方向为 upstream 或 downstream，depth 为 1 到 8 |
+| GET context、evidence、receipt | 读取任务当时的上下文、来源与回执。指定 replyId 时仅返回该版本及适用的请求快照 |
+
+列表按创建时间和稳定 ID 续读，每页默认 25 项、最多 100 项。正文默认 8192 个 UTF-16 单元，避免切开代理对。归档保留请求与回传的独立正文、结构化输出、证据、快照和回执，项目改名不替换正文中的同名文本。历史消息无可靠关联时标为 `legacy_unlinked`，无项目记录不进入项目共享搜索。
+
+调用关系只来自当前运行和已知工作流。新节点可引用多个现存节点，父级与研究、设计、实现、验证、实验、返工等结果依赖分别保存。旧回传保持不可变。修订令受影响的下游标记 `dependencyStale`，QA 和发布前必须重新验证，普通查询不会重新运行模型。回复中的业务正文在结构化解析之外单独保存，敏感信息先脱敏。正常启动只携带当前任务、委托身份、紧凑目录与运行约束，历史内容和摘要均需主动查询。
 
 Professor 身份包含稳定 ID、kind、scope、状态和治理 grant。默认 grant 提供平台数据、项目代码、文档、skills、开发环境和直接 Professor 通信能力。生产配置和生产数据始终只读，生产写入只能经 Foreman 治理并由 Operator 执行。Professor principal 不得被粗暴映射为 admin。
 
@@ -121,6 +151,18 @@ Epic、Feature、User Story、Task、Sub-task、PR、Research report、Factory c
 同步 `/api/v1` 与异步 `/api/async` 必须提供等价的评论创建、回复、编辑 revision、subject 评论分页、review cycle 创建、评审提交、修改建议、history、rework task、resubmit、attempt、human blocker、Foreman takeover、专家组修改和 review receipt 查询接口。Human Lock 的 `rework_requested`、`qa_review_requested`、`expert_review_requested` 和 `expert_modify_requested` 还必须创建唯一、可归档、可领取的 `human_lock_action_requests` durable command，绑定锁、subject revision、review cycle、请求 Principal、目标 Professor 或专家组和 decision receipt。重复动作返回已有 action request，不能重复派发。所有写入都需要 Principal scope、project scope、expected revision、reviewer fork、criteria digest、generation 或 lease、requestId 幂等键、durable receipt 和 audit event。前端对象详情页和 DevelopmentPage 必须展示评论时间线、回复关系、作者 Principal、review cycle、attempt、每轮决策、建议、rework task、当前 Agent、subject revision、fork/criteria digest、review receipt、标准状态标签和三次失败后的人工接管面板。Human Lock 还必须显示锁来源、锁定 Principal、原因、advisory review 与最终 human decision 的区别，且最终批准、拒绝和解除按钮只由 host 投影为 human 的 Principal 显示。
 
 ## 7. 验收测试
+
+- 验收：`backend/tests/delegation-failures.test.ts#disk restart preserves three explicit upstream replies and paginated Markdown bytes`
+- 验收：`backend/tests/delegation-failures.test.ts#async delegation writes roll back every child row and converge on one concurrent request`
+
+- 验收：`backend/tests/professor-delegation-mailbox.test.ts#Professor CLI Harness reads Research lineage, unabridged reply, context and evidence, then asks a direct followup`
+- 验收：`backend/tests/professor-delegation-mailbox.test.ts#A thousand unrelated DAG entries do not grow Professor CLI prompts or launch history readers`
+- 验收：`backend/tests/delegation-query.test.ts#delegation keyset pages traverse 1,005 equal timestamps exactly once and keep bodies out of indexes`
+- 验收：`backend/tests/delegation-archive.test.ts#sync delegation archive preserves exact replies, lineage and scoped rebinds without replay`
+- 验收：`backend/tests/delegation-archive.test.ts#async delegation archive preserves exact replies, lineage and scoped rebinds without replay`
+- 验收：`backend/tests/foreman-delegations.test.ts#Foreman delegation discovery follows claim, plan and consultation fences and never traces a raw result`
+- 验收：`backend/tests/qa-professor-http.test.ts#an explicit upstream reply supersession invalidates QA before publication without affecting an unrelated run`
+- 验收：`backend/tests/git-provider-adapter.test.ts#Git provider POST with a truncated response or upstream error has unknown effect`
 
 - 验收：`backend/tests/professor-domain.test.ts#creates immutable run snapshots and detects drift`
 - 验收：`backend/tests/professor-domain.test.ts#keeps Professor production writes structurally forbidden`

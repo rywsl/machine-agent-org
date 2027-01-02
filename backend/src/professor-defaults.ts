@@ -1,7 +1,7 @@
 import { digestBytes, canonicalBytes, type Clock, SystemClock } from "./legacy/foundation";
 import type { AsyncStateDatabase, StateDatabase } from "./state-database";
 import { professorCapabilities, type ProfessorAgentKind } from "./professor-domain";
-import { builtinProfessorSkills, bindBuiltinProfessorSkills, professorSkillPackRevision, createProfessorToolPack, defaultProfessorToolBindings, type ProfessorToolBinding } from "./professor-catalog";
+import { builtinProfessorSkills, bindBuiltinProfessorSkills, professorSkillPackRevision, createProfessorToolPack, defaultProfessorToolBindings, professorDelegationGrant, professorDelegationToolBindings, professorDelegationToolIds, type ProfessorToolBinding } from "./professor-catalog";
 import type { ProfessorSkill } from "./professor-skills";
 import { staticProfessorPromptBody, staticProfessorPromptVersion } from "./professor-prompt-catalog";
 
@@ -88,6 +88,37 @@ function promptAuditEvent(professorId: string, prompt: ReturnType<typeof promptR
 }
 
 const qaGroupId = "professor-group.qa_verification";
+const expertReviewGroup = {
+  id: "professor-group.expert_review", name: "Expert Review", scope: "platform", status: "active", builtin: true,
+  professorIds: ["professor.chief_architect", "professor.product_documentation", "professor.backend_developer", "professor.qa_verification"],
+};
+
+type ExistingProfessor = { id: string; scope: string; project_id: string | null; mailbox_count: number; grant_count: number };
+const existingProfessorQuery = `SELECT a.id, a.scope, a.project_id,
+  (SELECT COUNT(*) FROM professor_tool_bindings t WHERE t.professor_id=a.id AND t.tool_id IN (${professorDelegationToolIds.map(() => "?").join(",")})) AS mailbox_count,
+  (SELECT COUNT(*) FROM professor_grants g WHERE g.professor_id=a.id) AS grant_count FROM professor_agents a`;
+
+// Once a mailbox has been provisioned, a missing grant may be a revocation.
+// Never re-grant it or extend an existing restricted permission template.
+function needsInitialGrant(row?: ExistingProfessor) {
+  return !row || (Number(row.mailbox_count) === 0 && Number(row.grant_count) === 0);
+}
+
+function* customMailboxDefaults(existing: ExistingProfessor[], now: string, actor: string) {
+  const builtins = new Set<string>(defaultProfessorCatalog.map(item => item.id));
+  for (const row of existing) {
+    if (builtins.has(row.id) || Number(row.mailbox_count) === professorDelegationToolIds.length) continue;
+    if (needsInitialGrant(row)) {
+      const projects = row.project_id ? [row.project_id] : row.scope === "platform" ? "*" : [];
+      const grant = professorDelegationGrant(row.id, projects, actor);
+      yield { table: "professor_grants", values: [grant.id, row.id, 1, json(grant), now, now] };
+    }
+    for (const binding of professorDelegationToolBindings(row.id, now, actor)) {
+      yield { table: "professor_tool_bindings", values: [row.id, binding.toolId, "active", 1, json(binding), now, now] };
+    }
+  }
+}
+
 const qaSubscriptionDefinitions = [
   { id: "subscription:qa:work-item", eventTypes: ["work_item.todo", "work_item.created"], types: ["task", "sub_task", "user_story", "feature", "epic"], labels: ["qa"], statuses: ["todo"] },
   { id: "subscription:qa:pr-review", eventTypes: ["work_item.updated", "work_item.todo"], labels: ["pr-review"], statuses: ["todo"] },
@@ -150,6 +181,9 @@ async function seedSkillAsync(db: AsyncStateDatabase, skill: ProfessorSkill) {
 
 export function seedDefaultProfessorsSync(db: StateDatabase, clock?: Clock, actor = "mao.platform.catalog"): string[] {
   const now = at(clock);
+  const existing = db.query<ExistingProfessor>(existingProfessorQuery).all(...professorDelegationToolIds);
+  for (const { table, values } of customMailboxDefaults(existing, now, actor)) insertIfMissingSync(db, table, [], values, []);
+  insertIfMissingSync(db, "professor_groups", [], [expertReviewGroup.id, "platform", null, "active", 1, json(expertReviewGroup), now, now], []);
   const skills = builtinProfessorSkills(now, actor);
   for (const skill of skills) seedSkillSync(db, skill);
   const seeded: string[] = [];
@@ -169,7 +203,7 @@ export function seedDefaultProfessorsSync(db: StateDatabase, clock?: Clock, acto
     const audit = promptAuditEvent(definition.id, prompt, now, actor);
     insertIfMissingSync(db, "professor_audit_events", ["id", "project_id", "actor_id", "action", "target", "before_revision", "after_revision", "receipt_id", "digest", "payload", "created_at"], [audit.id, null, audit.actorId, audit.action, audit.target, null, audit.afterRevision, audit.receiptId, audit.digest, json(audit.payload), audit.createdAt], ["id"]);
     const grant = { id: `grant:${definition.id}:1`, professorId: definition.id, businessSystemIds: "*", projectIds: "*", capabilities: [...professorCapabilities], productionRead: true, productionWrite: false, externalGit: "bound-only", revision: "1", grantedBy: actor };
-    insertIfMissingSync(db, "professor_grants", ["id", "professor_id", "revision", "payload", "created_at", "updated_at"], [grant.id, definition.id, 1, json(grant), now, now], ["id"]);
+    if (needsInitialGrant(existing.find(row => row.id === definition.id))) insertIfMissingSync(db, "professor_grants", ["id", "professor_id", "revision", "payload", "created_at", "updated_at"], [grant.id, definition.id, 1, json(grant), now, now], ["id"]);
     seeded.push(definition.id);
   }
   return seeded;
@@ -177,6 +211,9 @@ export function seedDefaultProfessorsSync(db: StateDatabase, clock?: Clock, acto
 
 export async function seedDefaultProfessorsAsync(db: AsyncStateDatabase, clock?: Clock, actor = "mao.platform.catalog"): Promise<string[]> {
   const now = at(clock);
+  const existing = await db.query<ExistingProfessor>(existingProfessorQuery).all(...professorDelegationToolIds);
+  for (const { table, values } of customMailboxDefaults(existing, now, actor)) await insertIfMissingAsync(db, table, [], values, []);
+  await insertIfMissingAsync(db, "professor_groups", [], [expertReviewGroup.id, "platform", null, "active", 1, json(expertReviewGroup), now, now], []);
   const skills = builtinProfessorSkills(now, actor);
   for (const skill of skills) await seedSkillAsync(db, skill);
   const seeded: string[] = [];
@@ -196,7 +233,7 @@ export async function seedDefaultProfessorsAsync(db: AsyncStateDatabase, clock?:
     const audit = promptAuditEvent(definition.id, prompt, now, actor);
     await insertIfMissingAsync(db, "professor_audit_events", ["id", "project_id", "actor_id", "action", "target", "before_revision", "after_revision", "receipt_id", "digest", "payload", "created_at"], [audit.id, null, audit.actorId, audit.action, audit.target, null, audit.afterRevision, audit.receiptId, audit.digest, json(audit.payload), audit.createdAt], ["id"]);
     const grant = { id: `grant:${definition.id}:1`, professorId: definition.id, businessSystemIds: "*", projectIds: "*", capabilities: [...professorCapabilities], productionRead: true, productionWrite: false, externalGit: "bound-only", revision: "1", grantedBy: actor };
-    await insertIfMissingAsync(db, "professor_grants", ["id", "professor_id", "revision", "payload", "created_at", "updated_at"], [grant.id, definition.id, 1, json(grant), now, now], ["id"]);
+    if (needsInitialGrant(existing.find(row => row.id === definition.id))) await insertIfMissingAsync(db, "professor_grants", ["id", "professor_id", "revision", "payload", "created_at", "updated_at"], [grant.id, definition.id, 1, json(grant), now, now], ["id"]);
     seeded.push(definition.id);
   }
   return seeded;

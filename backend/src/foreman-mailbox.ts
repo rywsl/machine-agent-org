@@ -2,6 +2,7 @@ import { productionArgumentError, productionId } from "./production-arguments";
 import type { arbitrationMailbox } from "./foreman-arbitration";
 import type { A2AClient } from "./a2a-client";
 import { a2aMailboxError, externalOperations } from "./a2a-mailbox";
+import { professorDelegationToolIds } from "./professor-catalog";
 import { resourceArgumentError, resourceResponseError } from "./resource-arguments";
 import { getActivePlatformSettings, type PlatformLocale } from "./platform-settings";
 import { renderPrompt } from "./prompt-library";
@@ -179,6 +180,8 @@ type Scope = {
   machineDevelopment?: { service: MachineDevelopment; subjectId: string; active: () => boolean | Promise<boolean>; workspace?: MachineWorkspace };
   machineGateway?: { service: Pick<MachineWebPlatform, "settings" | "configure">; canConfigureSharedPort: boolean };
   research?: ForemanResearchGateway;
+  delegation?: import("./foreman-delegations").ForemanDelegationCommand;
+  professorConsultation?: boolean;
 };
 type Operation = { method: "GET" | "POST" | "PATCH" | "PUT"; path: string; body?: Record<string, unknown>; preview?: boolean };
 
@@ -1041,12 +1044,23 @@ export function openForemanMailbox(scope: Scope, fetchBusiness: FetchBusiness, r
     let originalRepair: typeof repair;
     let recoveryReason: string | undefined;
     let recoveryHandled = false;
+    function delegationAvailable(op: string) {
+      const entry = managementCapabilities.get(op);
+      return Boolean(entry && professorDelegationToolIds.some(id => id === op) && scope.delegation && scope.ownsClaim && !external && !scope.arbitration
+        && !scope.handlingExecutionFault && !scope.configurationTargetIds && !scope.handlingRunFault
+        && !scope.handlingResourceRequest && scope.permissionSignal === undefined
+        && (!scope.readOnly || scope.professorConsultation)
+        && (entry.effect === "read" || !scope.readOnly && scope.canWrite?.()));
+    }
     const execute = async (command: CtlRequest, recordEffect: (effect: string) => void): Promise<CtlResponse> => {
         const { id, op, args } = command;
         if (!active) return denied(id, "FOREMAN_MAILBOX_CLOSED", "厂长邮箱已关闭");
         if (faultRetryAccepted) return denied(id, "FOREMAN_RETRY_ACCEPTED", renderPrompt("foreman.feedback-retry-accepted", locale));
         if (rebuildAccepted) return denied(id, "FOREMAN_REBUILD_ACCEPTED", renderPrompt("foreman.feedback-rebuild-accepted", locale));
         if (scope.ownsClaim && !await scope.ownsClaim()) return denied(id, "FOREMAN_CLAIM_LOST", "厂长轮次已结束");
+        if (scope.professorConsultation && !op.startsWith("delegation.") && !op.startsWith("management.")) {
+          return denied(id, "FOREMAN_MAILBOX_READ_ONLY", renderPrompt("foreman.feedback-result-scope", locale));
+        }
         // The dedicated review mailbox has no fallback to the general management API.
         if (scope.arbitration && op !== "management.capabilities" && op !== "management.help") {
           if (op !== "conflict.inspect" && op !== "conflict.recommend" && op !== "conflict.resolve") return denied(id, "FOREMAN_ARBITRATION_SCOPE", "裁决会话只能处理当前案件");
@@ -1108,6 +1122,8 @@ export function openForemanMailbox(scope: Scope, fetchBusiness: FetchBusiness, r
             if (!entry.execution.identities.includes("foreman")) return false;
             if (scope.arbitration) return entry.scope === "arbitration" || entry.op.startsWith("management.");
             if (entry.scope === "arbitration") return false;
+            if (entry.op.startsWith("delegation.")) return delegationAvailable(entry.op);
+            if (scope.professorConsultation) return entry.op.startsWith("management.");
             if (scope.handlingExecutionFault && executionCardOperations.has(entry.op)) return false;
             if (entry.op === "business.question.answer") return Boolean(!scope.readOnly && scope.onQuestionAnswer && scope.canWrite?.());
             if (entry.op.startsWith("a2a.") && (!scope.a2a || !scope.foremanProfileId || !scope.ownsClaim || scope.readOnly
@@ -1149,6 +1165,29 @@ export function openForemanMailbox(scope: Scope, fetchBusiness: FetchBusiness, r
             return { id, ok: true, result: { schema: result.schema, items }, error: null };
           }
           return { id, ok: true, result, error: null };
+        }
+        if (op.startsWith("delegation.")) {
+          const projectId = args.projectId ?? scope.projectId;
+          const entry = managementCapabilities.get(op);
+          if (!entry || !scope.delegation || !delegationAvailable(op) || !projectInScope(projectId, operations)) {
+            return denied(id, "FORBIDDEN_SCOPE", renderPrompt("foreman.feedback-result-scope", locale));
+          }
+          const parameters: Record<string, unknown> = { ...args, projectId };
+          const allowed = new Set([...entry.parameters.required, ...entry.parameters.optional]);
+          if (Object.keys(parameters).some(key => !allowed.has(key)) || entry.parameters.required.some(key => parameters[key] == null)
+            || args.requestId !== undefined && !identifier(args.requestId)) {
+            return denied(id, "FOREMAN_OPERATION_INVALID", renderPrompt("foreman.feedback-capability-name", locale));
+          }
+          try {
+            const result = await scope.delegation(op, parameters, typeof args.requestId === "string" ? args.requestId : id);
+            if (!active || !await scope.ownsClaim!()) return denied(id, "FOREMAN_CLAIM_LOST", "厂长轮次已结束");
+            recordEffect(entry.effect === "write" ? "written" : "read");
+            if (entry.effect === "write") operationCount++;
+            return { id, ok: true, result, error: null };
+          } catch (error) {
+            const code = error instanceof Error && /^[A-Z][A-Z0-9_]{1,80}$/.test(error.message) ? error.message : "DELEGATION_UNAVAILABLE";
+            return denied(id, code, code);
+          }
         }
         if (op === "foreman.diagnostics.get") {
           if (!scope.diagnostics || Object.keys(args).length) return denied(id, "FOREMAN_OPERATION_INVALID", renderPrompt("foreman.feedback-diagnostics", locale));
@@ -1588,7 +1627,7 @@ export function openForemanMailbox(scope: Scope, fetchBusiness: FetchBusiness, r
           await scope.onOperation?.({
             inboxId: scope.inboxId, ...foremanMailboxReceipt({ op: command.op, ok: reply.ok, code: reply.error?.code, effect }),
             startedAt, completedAt: scope.traceNow?.(),
-            detail: external ? undefined : foremanMailboxTraceDetail(command.op, command.args, reply.ok ? reply.result : reply.error, scope.traceRedact),
+            detail: external || command.op.startsWith("delegation.") ? undefined : foremanMailboxTraceDetail(command.op, command.args, reply.ok ? reply.result : reply.error, scope.traceRedact),
           });
         }
         // Enrich only the scoped single-unit reply, after recording the ordinary mailbox trace.

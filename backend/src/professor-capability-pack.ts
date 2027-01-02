@@ -67,6 +67,18 @@ export type ProfessorToolCatalog = {
 };
 
 const toolSummaries: Partial<Record<ProfessorToolId, string>> = {
+  "delegation.inbox": "List incoming delegations.",
+  "delegation.outbox": "List sent delegations.",
+  "delegation.search": "Search authorized project delegations.",
+  "delegation.get": "Read the original request by delegation ID.",
+  "delegation.reply": "Read an original reply and its structured result.",
+  "delegation.lineage": "Trace upstream and downstream IDs and pinned dependencies.",
+  "delegation.context": "Read the business context for a delegation.",
+  "delegation.evidence": "Inspect source, artifact and receipt references.",
+  "delegation.followup": "Ask a Professor a question linked to a previous reply.",
+  "delegation.history": "Inspect revisions, follow-ups and dependency changes.",
+  "delegation.create": "Delegate work with explicit references to upstream results.",
+  "delegation.receipt": "Read a delegation receipt.",
   "code.read": "Read project source and generated artifacts.",
   "code.edit": "Edit project source in the authorized workspace.",
   "git.status": "Inspect repository status and branch state.",

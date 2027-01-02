@@ -5,6 +5,17 @@ import type { PromptLayer } from "../src/professor-domain";
 import { createApp } from "../src/server";
 import { seedDefaultProfessorsSync } from "../src/professor-defaults";
 import { professorDevelopmentRepository } from "../src/professor-development-store";
+import { AsyncBusinessStore } from "../src/async-db";
+import { AsyncProviderStateDatabase } from "../src/state-database";
+import { BunSqliteStateProvider } from "../src/storage-bun-sql";
+import { handleProfessorDevelopmentHttp } from "../src/professor-development-http";
+import { FakeClock } from "../src/legacy/foundation";
+
+function signal() {
+  let resolve!: () => void;
+  const promise = new Promise<void>(ready => { resolve = ready; });
+  return { resolve, promise };
+}
 
 const layer = (body = "Develop safely"): PromptLayer => ({ id: "global", scope: "global", body, digest: `digest-${body}`, revision: 1, enabled: true, updatedBy: "foreman", updatedAt: "2026-01-01T00:00:00Z" });
 const input = { professorId: "prof:one", task: "task", projectId: "project:one", promptLayers: [layer()], skillDigests: ["skill:v1"], permissionDigest: "perm:v1", effort: "high", executionIntent: "complex_work" as const, executionSource: "work-item" as const, codeRevisions: { repo: "abc" }, input: { issue: "one" } };
@@ -46,7 +57,7 @@ test("Professor runtime persists host-owned tool binding lineage in the snapshot
 
 test("Professor runtime resolves durable default and scoped prompt layers instead of caller layers", async () => {
   const store = new SqliteStore(":memory:", ":memory:");
-  seedDefaultProfessorsSync(store.db, { now: () => new Date("2027-01-01T00:00:00Z") });
+  seedDefaultProfessorsSync(store.db, new FakeClock(new Date("2027-01-01T00:00:00Z")));
   const repo = store.db;
   const projectLayer = {
     id: "prompt:professor.research:project:project-1:1",
@@ -109,6 +120,8 @@ test("ordinary delegation starts without subagents and escalates through a new i
   await expect(runtime.spawnSubagent(parent.id!, { task: "unexpected child" })).rejects.toThrow("PROFESSOR_SUBAGENTS_DISABLED");
   const child = await runtime.escalateToSubagents(parent.id!, "the design requires a multi-step implementation");
   expect(child.parentRunId).toBe(parent.id);
+  expect(child.generation).toBe(parent.generation + 1);
+  await expect(runtime.cancel(child.id!, parent.generation)).rejects.toThrow("DELEGATION_GENERATION_CONFLICT");
   expect(child.snapshot.subagentsEnabled).toBe(true);
   expect(child.snapshot.executionIntent).toBe("complex_work");
   expect(child.input.escalationReceiptId).toMatch(/^professor-escalation:/);
@@ -129,6 +142,66 @@ test("subagent escalation respects a disabled Professor binding", async () => {
   const parent = await runtime.start({ ...input, professorId: "professor.disabled-subagents", executionIntent: "ordinary_delegation", executionSource: "foreman", task: "advise on the design" });
   await expect(runtime.escalateToSubagents(parent.id!, "complexity discovered")).rejects.toThrow("PROFESSOR_SUBAGENTS_DISABLED");
   store.db.close();
+});
+
+test("Professor run routes enforce owner, project and generation and resume one frozen child on both stores", async () => {
+  for (const prefix of ["/api/v1", "/api/async"] as const) {
+    const db = prefix === "/api/v1" ? new SqliteStore(":memory:", ":memory:").db
+      : AsyncProviderStateDatabase.from(new BunSqliteStateProvider({ dsn: "sqlite://:memory:" }));
+    if (prefix === "/api/async") await AsyncBusinessStore.open(db as AsyncProviderStateDatabase);
+    try {
+      const repo = professorDevelopmentRepository(db);
+      const runtime = new ProfessorRuntime(db);
+      const parent = await runtime.start({ ...input, executionSource: "professor", taskId: "consultation-issue" });
+      const principal = { role: "professor", professorId: input.professorId, scoped: true, projects: new Set([input.projectId]) };
+      const seen: string[] = [];
+      const runtimeWorker = new ProfessorRuntimeWorker(runtime, { executor: async ctx => {
+        seen.push(ctx.runId);
+        return { output: { ok: true } };
+      } });
+      const post = async (path: string, body: Record<string, unknown>, actor = principal) => {
+        const url = prefix + path;
+        return (await handleProfessorDevelopmentHttp(new Request("http://localhost" + url, { method: "POST", body: JSON.stringify(body) }),
+          url, actor, repo, (data, status = 200) => Response.json(data, { status }), prefix, runtime, { runtimeWorker }))!;
+      };
+      const canonical = `/professors/${parent.professorId}/runs/${parent.id}/escalate`;
+      const alias = `/professor-runs/${parent.id}/escalate`;
+      const command = { reason: "Several implementations are needed", generation: 1 };
+      expect((await post(canonical.replace(input.professorId, "intruder"), command, { ...principal, professorId: "intruder" })).status).toBe(403);
+      expect((await post(alias, command, { ...principal, projects: new Set(["elsewhere"]) })).status).toBe(403);
+      expect((await post(canonical, { ...command, projectId: "other" })).status).toBe(400);
+      expect((await post(alias, { ...command, generation: 9 })).status).toBe(409);
+      const first = await post(canonical, command);
+      expect(first.status).toBe(201);
+      const child = await first.json() as { id: string; snapshot: { promptDigest: string } };
+      expect(child.snapshot.promptDigest).toBe(parent.snapshot.promptDigest);
+      const done = await runtimeWorker.dispatch(parent.id!);
+      expect(done.status).toBe("completed");
+      expect(done.id).toBe(child.id);
+      expect(done.delegationId).toBe(parent.delegationId);
+      const second = await post(alias, command);
+      expect(await second.json()).toMatchObject({ id: child.id, receiptId: done.receiptId });
+      expect(seen).toEqual([child.id]);
+      expect(await runtime.list()).toHaveLength(2);
+      runtimeWorker.stop();
+    } finally { await db.close(); }
+  }
+});
+
+test("Escalation rejects malformed, stale and recursive requests without executing another turn", async () => {
+  const store = new SqliteStore(":memory:", ":memory:");
+  try {
+    const runtime = new ProfessorRuntime(store.db);
+    for (const patch of [{ generation: 0 }, { reason: "" }, { projectId: "other" }, { runId: "wrong" }, {}]) {
+      const run = await runtime.start({ ...input, executionSource: Object.keys(patch).length ? "foreman" : "work-item" });
+      const done = await runtime.execute(run.id!, async ctx => ({
+        output: { kind: "professor.escalate", reason: "complex", runId: ctx.runId, generation: ctx.generation, ...patch },
+      }));
+      expect(done.status).toBe("failed");
+      expect(done.receiptId).toBeTruthy();
+    }
+    expect(await runtime.list()).toHaveLength(5);
+  } finally { store.db.close(); }
 });
 
 test("Professor runtime ignores caller-provided execution policy lineage", async () => {
@@ -225,6 +298,66 @@ test("Professor runtime worker deduplicates concurrent dispatch for one run", as
   store.db.close();
 });
 
+test("a resume dispatched before the paused turn returns follows the new generation", async () => {
+  const store = new SqliteStore(":memory:", ":memory:");
+  const runtime = new ProfessorRuntime(store.db);
+  const run = await runtime.start(input);
+  const started = signal();
+  const finish = signal();
+  const generations: number[] = [];
+  const worker = new ProfessorRuntimeWorker(runtime, { executor: async ctx => {
+    generations.push(ctx.generation);
+    started.resolve();
+    await finish.promise;
+    return { output: ctx.generation };
+  } });
+  try {
+    const first = worker.dispatch(run.id!);
+    await started.promise;
+    await runtime.pause(run.id!);
+    await runtime.resume(run.id!);
+    const second = worker.dispatch(run.id!);
+    finish.resolve();
+    expect((await first).receiptId).toBe((await second).receiptId);
+    expect(generations).toEqual([1, 3]);
+    expect((await runtime.get(run.id!))?.output).toBe(3);
+  } finally { worker.stop(); store.db.close(); }
+});
+
+test("live leases fence recovery, stale cancellation and competing escalation transitions", async () => {
+  const store = new SqliteStore(":memory:", ":memory:");
+  try {
+    const runtime = new ProfessorRuntime(store.db);
+    const other = new ProfessorRuntime(store.db);
+    const run = await runtime.start({ ...input, executionSource: "foreman" });
+    const started = signal();
+    const finish = signal();
+    const worker = new ProfessorRuntimeWorker(runtime, { executor: async context => {
+      started.resolve();
+      await finish.promise;
+      context.signal.throwIfAborted();
+      return { output: "late" };
+    } });
+    const competing = new ProfessorRuntimeWorker(other, { executor: async () => ({ output: "unexpected replay" }) });
+    const running = worker.dispatch(run.id!);
+    await started.promise;
+    expect(await competing.recover()).toEqual([]);
+    await expect(other.cancel(run.id!, 2)).rejects.toThrow("DELEGATION_GENERATION_CONFLICT");
+    const [first, second] = await Promise.all([
+      runtime.escalateToSubagents(run.id!, "complex", { generation: 1 }),
+      other.escalateToSubagents(run.id!, "complex", { generation: 1 }),
+    ]);
+    expect(first.id).toBe(second.id);
+    finish.resolve();
+    await worker.drain();
+    expect((await running).id).toBe(first.id);
+    expect((await runtime.get(run.id!))?.status).toBe("escalated");
+    expect(await runtime.list()).toHaveLength(2);
+    worker.stop();
+    competing.stop();
+  } finally { store.db.close(); }
+});
+
 test("default sync application fails a Professor run closed when no Harness is configured", async () => {
   const app = createApp({ dbPath: ":memory:", legacyPath: ":memory:", dispatchWork: false });
   try {
@@ -244,7 +377,7 @@ test("default sync application fails a Professor run closed when no Harness is c
     }
     expect(status).toBe("failed");
     const payload = app.store.db.query<{ payload: string }>("SELECT payload FROM professor_runs WHERE id=?").get(queued.id);
-    expect(JSON.parse(payload!.payload)).toMatchObject({ error: "PROFESSOR_EXECUTOR_UNAVAILABLE", receiptId: expect.any(String) });
+    expect(JSON.parse(payload!.payload)).toMatchObject({ error: "PROFESSOR_EXECUTOR_UNAVAILABLE", receiptId: expect.stringMatching(/^receipt-.+/) });
   } finally {
     await app.shutdown();
   }

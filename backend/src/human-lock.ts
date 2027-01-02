@@ -2,7 +2,7 @@ import { canonicalBytes, digestBytes, randomUuid, SystemClock } from "./legacy/f
 
 export const humanLockSelectorTypes = ["subject", "project", "item_type", "project_item_type", "label", "repository", "parent", "subscription", "platform"] as const;
 export type HumanLockSelectorType = typeof humanLockSelectorTypes[number];
-export type HumanLockSubjectType = "epic" | "feature" | "user_story" | "task" | "sub_task" | "other";
+export type HumanLockSubjectType = "epic" | "feature" | "user_story" | "task" | "sub_task" | "pr" | "factory_candidate" | "release_candidate" | "qa_acceptance" | "design_document" | "research_report" | "skill" | "other";
 
 export type HumanPrincipal = { principalId: string; principalKind: string };
 export type HumanLockSelector = {
@@ -40,6 +40,8 @@ export type HumanLockSubjectContext = HumanLockSelector & {
   projectId: string;
   subjectType: HumanLockSubjectType;
   subjectId: string;
+  repositoryIds?: readonly string[];
+  subscriptionIds?: readonly string[];
   ancestorIds?: readonly string[];
   ancestorContexts?: readonly HumanLockSubjectContext[];
 };
@@ -53,7 +55,7 @@ export type HumanLockResolution = {
   snapshotDigest: string;
 };
 
-export type HumanLockDecision = "human_approved" | "human_rejected" | "rework_requested" | "qa_review_requested" | "expert_review_requested" | "expert_modify_requested" | "unlocked";
+export type HumanLockDecision = "human_approved" | "human_rejected" | "rework_requested" | "qa_review_requested" | "expert_review_requested" | "expert_modify_requested" | "override" | "unlocked";
 export type HumanLockDecisionReceipt = {
   receiptId: string;
   lockId: string;
@@ -78,7 +80,7 @@ const text = (value: unknown, code: string, max = 1024): string => {
   if (typeof value !== "string" || !value.trim() || value.length > max) throw new Error(code);
   return value.trim();
 };
-const digest = (value: unknown) => `sha256:${digestBytes(canonicalBytes(value))}`;
+const digest = (value: unknown) => digestBytes(canonicalBytes(value));
 const nowDefault = () => new SystemClock().now().toISOString();
 const omitUndefined = <T extends Record<string, unknown>>(value: T): T => Object.fromEntries(Object.entries(value).filter(([, item]) => item !== undefined)) as T;
 
@@ -117,6 +119,7 @@ export function createHumanLock(input: {
   expiresAt?: string;
   auditReceiptId?: string;
 }): HumanLock {
+  assertHumanPrincipal(input.createdBy);
   validateSelector(input.selectorType, input.selector);
   const reason = text(input.reason, "HUMAN_LOCK_REASON_REQUIRED", 4_000);
   const createdByPrincipalId = text(input.createdBy.principalId, "HUMAN_LOCK_PRINCIPAL_REQUIRED");
@@ -135,6 +138,9 @@ function active(lock: HumanLock, at: string): boolean {
 
 function matches(lock: HumanLock, context: HumanLockSubjectContext): boolean {
   const selector = lock.selector;
+  if (selector.projectId && selector.projectId !== context.projectId) return false;
+  if (selector.subjectType && selector.subjectType !== context.subjectType) return false;
+  if (selector.itemType && selector.itemType !== context.itemType && selector.itemType !== context.subjectType) return false;
   if (lock.projectId && lock.projectId !== context.projectId) return false;
   if (lock.subjectType && lock.subjectType !== context.subjectType) return false;
   if (lock.subjectId && lock.subjectId !== context.subjectId) return false;
@@ -144,16 +150,17 @@ function matches(lock: HumanLock, context: HumanLockSubjectContext): boolean {
     case "item_type": return selector.itemType === context.itemType || selector.itemType === context.subjectType;
     case "project_item_type": return (selector.projectId ?? lock.projectId) === context.projectId && (selector.itemType === context.itemType || selector.itemType === context.subjectType);
     case "label": return !!selector.label && (context.label === selector.label || !!context.label && context.label.split(",").map(v => v.trim()).includes(selector.label));
-    case "repository": return selector.repositoryId === context.repositoryId;
+    case "repository": return selector.repositoryId === context.repositoryId || !!context.repositoryIds?.includes(String(selector.repositoryId));
     case "parent": return selector.parentId === context.parentId || !!context.ancestorIds?.includes(String(selector.parentId));
-    case "subscription": return selector.subscriptionId === context.subscriptionId;
+    case "subscription": return selector.subscriptionId === context.subscriptionId || !!context.subscriptionIds?.includes(String(selector.subscriptionId));
     case "platform": return !selector.platform || selector.platform === context.platform;
   }
 }
 
 function specificity(lock: HumanLock): number {
   if (lock.selectorType === "subject" || lock.subjectId) return 100;
-  if (lock.selectorType === "project_item_type") return 80;
+  if (lock.projectId && ["parent","subscription"].includes(lock.selectorType)) return 90;
+  if (lock.selectorType === "project_item_type" || lock.projectId && lock.selectorType === "item_type") return 80;
   if (lock.projectId && ["item_type", "label", "repository", "parent", "subscription"].includes(lock.selectorType)) return 70;
   if (["label", "repository", "parent", "subscription"].includes(lock.selectorType)) return 60;
   if (lock.selectorType === "platform") return 10;
@@ -181,7 +188,7 @@ export function assertHumanLockAllowsDecision(resolution: HumanLockResolution, d
   if (decision === "human_approved" || decision === "human_rejected") assertHumanPrincipal(principal);
 }
 
-export function createHumanLockDecisionReceipt(input: Omit<HumanLockDecisionReceipt, "receiptId" | "principalKind" | "createdAt" | "digest"> & { principal: HumanPrincipal; createdAt?: string; receiptId?: string }): HumanLockDecisionReceipt {
+export function createHumanLockDecisionReceipt(input: Omit<HumanLockDecisionReceipt, "receiptId" | "principalId" | "principalKind" | "createdAt" | "digest"> & { principal: HumanPrincipal; createdAt?: string; receiptId?: string }): HumanLockDecisionReceipt {
   assertHumanPrincipal(input.principal);
   const reason = text(input.reason, "HUMAN_LOCK_REASON_REQUIRED", 4_000);
   if (!Number.isSafeInteger(input.subjectRevision) || input.subjectRevision < 1) throw new Error("HUMAN_LOCK_SUBJECT_REVISION_INVALID");

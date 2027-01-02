@@ -1,6 +1,7 @@
 import { canonicalBytes, digestBytes, randomUuid, SystemClock } from "./legacy/foundation";
+import { createHash } from "node:crypto";
 
-export const reviewSubjectTypes = ["epic", "feature", "user_story", "task", "sub_task", "pr", "research_report", "factory_candidate", "skill", "design_document", "release_candidate", "qa_acceptance", "other"] as const;
+export const reviewSubjectTypes = ["epic", "feature", "user_story", "task", "sub_task", "pr", "research_report", "factory_candidate", "skill", "design_document", "release_candidate", "qa_acceptance", "review_record", "expert_meeting", "other"] as const;
 export type ReviewSubjectType = typeof reviewSubjectTypes[number];
 export const reviewDecisions = ["submitted", "in_review", "accepted", "changes_requested", "rejected", "needs_clarification", "blocked", "human_review_required", "stale", "needs_reconcile", "human_locked", "human_approval_pending", "human_approved", "human_rejected", "qa_review_requested", "qa_review_completed", "expert_review_requested", "expert_review_completed", "expert_modify_requested", "expert_modify_completed", "rework_requested", "rework_assigned", "revised"] as const;
 export type ReviewDecision = typeof reviewDecisions[number];
@@ -45,6 +46,15 @@ export type ReviewCycle = {
   createdAt: string;
   updatedAt: string;
   previousCycleId?: string;
+  reviewerPrincipalId?: string;
+  humanLockSnapshotDigest?: string;
+  revision?: number;
+  criteria?: unknown;
+  artifactDigest?: string;
+  historyDigest?: string;
+  assignedReviewerId?: string;
+  delegationId?: string;
+  delegationReplyId?: string;
 };
 
 export type ReviewRecord = {
@@ -60,15 +70,19 @@ export type ReviewRecord = {
   criteriaDigest: string;
   workItemRevision?: number;
   previousReviewId?: string;
+  historyDigest?: string;
   attempt: number;
   decision: ReviewDecision;
   recommendationCommentIds: string[];
   advisory?: boolean;
   advisoryKind?: string;
+  advisoryDecision?: ReviewDecision;
   humanLockSnapshotDigest?: string;
   reviewReceiptId: string;
   reviewReceiptDigest: string;
   validFailure: boolean;
+  delegationId?: string;
+  delegationReplyId?: string;
   createdAt: string;
   updatedAt: string;
 };
@@ -88,6 +102,8 @@ export type ReworkTask = {
   runSnapshotDigest?: string;
   status: ReworkStatus;
   assignedPrincipalId: string;
+  delegationId?: string;
+  delegationReplyId?: string;
   attempt: number;
   createdAt: string;
   updatedAt: string;
@@ -105,12 +121,21 @@ export type HumanReviewBlocker = {
   state: "pending" | "resolved" | "cancelled";
   foremanPrincipalId?: string;
   userPrincipalId?: string;
+  delegationId?: string;
+  delegationReplyId?: string;
   createdAt: string;
   updatedAt: string;
 };
 
 const subjectSet = new Set<string>(reviewSubjectTypes);
-const decisionSet = new Set<string>(reviewDecisions);
+export const hostReviewCriteriaDigest = (input: { subjectType: string; subjectId: string; projectId: string; subjectRevision: number; criteria?: unknown }) => {
+  const contract = { schema: "mao.review-criteria/1", subjectType: input.subjectType, subjectId: input.subjectId, projectId: input.projectId,
+    subjectRevision: input.subjectRevision, criteria: input.criteria ?? { kind: "default-review-contract" } };
+  return "sha256:" + createHash("sha256").update(JSON.stringify(contract)).digest("hex");
+};
+// Workflow transitions and final human decisions have their own authenticated commands.
+const decisionSet = new Set<string>(["submitted", "in_review", "accepted", "changes_requested", "rejected", "needs_clarification", "blocked", "stale", "needs_reconcile"]);
+export const isReviewSubmission = (decision: ReviewDecision) => decisionSet.has(decision);
 const text = (value: unknown, code: string, max = 512): string => {
   if (typeof value !== "string" || !value.trim() || value.length > max) throw new Error(code);
   return value.trim();
@@ -198,17 +223,26 @@ export function createReviewRecord(input: {
   const comments = [...new Set(input.recommendationCommentIds ?? [])].map(id => text(id, "REVIEW_RECOMMENDATION_COMMENT_INVALID"));
   if ((input.decision === "changes_requested" || input.decision === "rejected") && !comments.length) throw new Error("REVIEW_RECOMMENDATION_REQUIRED");
   const createdAt = input.createdAt ?? nowDefault();
-  const validFailure = isValidReviewFailure(input.decision, input.operationalFailure);
+  if (input.operationalFailure && input.decision === "accepted") throw new Error("REVIEW_OPERATIONAL_FAILURE_CANNOT_ACCEPT");
+  const decision = input.advisory && input.decision === "accepted" ? "human_approval_pending" : input.decision;
+  const validFailure = isValidReviewFailure(decision, input.operationalFailure);
   const attempt = validFailure ? input.cycle.validFailureCount + 1 : input.cycle.attempt;
-  return { reviewId: input.reviewId ?? `review:${randomUuid()}`, reviewCycleId: input.cycle.reviewCycleId, subjectType: input.cycle.subjectType, subjectId: input.cycle.subjectId, projectId: input.cycle.projectId, subjectRevision: input.cycle.subjectRevision, reviewerPrincipalId: text(input.reviewer.principalId, "REVIEWER_PRINCIPAL_REQUIRED"), reviewerKind: text(input.reviewer.principalKind, "REVIEWER_KIND_REQUIRED"), reviewerForkDigest, criteriaDigest: input.criteriaDigest, ...(input.workItemRevision === undefined ? {} : { workItemRevision: positive(input.workItemRevision, "REVIEW_WORK_ITEM_REVISION_INVALID") }), ...(input.previousReviewId ? { previousReviewId: text(input.previousReviewId, "REVIEW_PREVIOUS_ID_INVALID") } : {}), attempt, decision: input.decision, recommendationCommentIds: comments, ...(input.advisory ? { advisory: true, advisoryKind: input.advisoryKind ?? input.reviewer.principalKind } : {}), ...(input.humanLockSnapshotDigest ? { humanLockSnapshotDigest: input.humanLockSnapshotDigest } : {}), reviewReceiptId: text(input.reviewReceiptId ?? `review-receipt:${randomUuid()}`, "REVIEW_RECEIPT_REQUIRED"), reviewReceiptDigest: text(input.reviewReceiptDigest ?? digest(omitUndefined({ reviewCycleId: input.cycle.reviewCycleId, subjectRevision: input.cycle.subjectRevision, decision: input.decision, comments, humanLockSnapshotDigest: input.humanLockSnapshotDigest })), "REVIEW_RECEIPT_DIGEST_REQUIRED"), validFailure, createdAt, updatedAt: createdAt };
+  return { reviewId: input.reviewId ?? `review:${randomUuid()}`, reviewCycleId: input.cycle.reviewCycleId, subjectType: input.cycle.subjectType, subjectId: input.cycle.subjectId, projectId: input.cycle.projectId, subjectRevision: input.cycle.subjectRevision, reviewerPrincipalId: text(input.reviewer.principalId, "REVIEWER_PRINCIPAL_REQUIRED"), reviewerKind: text(input.reviewer.principalKind, "REVIEWER_KIND_REQUIRED"), reviewerForkDigest, criteriaDigest: input.criteriaDigest, ...(input.workItemRevision === undefined ? {} : { workItemRevision: positive(input.workItemRevision, "REVIEW_WORK_ITEM_REVISION_INVALID") }), ...(input.previousReviewId ? { previousReviewId: text(input.previousReviewId, "REVIEW_PREVIOUS_ID_INVALID") } : {}), attempt, decision, recommendationCommentIds: comments, ...(input.advisory ? { advisory: true, advisoryDecision: input.decision, advisoryKind: input.advisoryKind ?? "recommendation" } : {}), ...(input.humanLockSnapshotDigest ? { humanLockSnapshotDigest: input.humanLockSnapshotDigest } : {}), reviewReceiptId: text(input.reviewReceiptId ?? `review-receipt:${randomUuid()}`, "REVIEW_RECEIPT_REQUIRED"), reviewReceiptDigest: text(input.reviewReceiptDigest ?? digest(omitUndefined({ reviewCycleId: input.cycle.reviewCycleId, subjectRevision: input.cycle.subjectRevision, decision: input.decision, comments, humanLockSnapshotDigest: input.humanLockSnapshotDigest })), "REVIEW_RECEIPT_DIGEST_REQUIRED"), validFailure, createdAt, updatedAt: createdAt };
 }
 
 export function applyReviewRecord(cycle: ReviewCycle, review: ReviewRecord): ReviewCycle {
   if (review.reviewCycleId !== cycle.reviewCycleId || review.subjectRevision !== cycle.subjectRevision) throw new Error("REVIEW_CYCLE_REVISION_MISMATCH");
+  if (review.subjectType !== cycle.subjectType || review.subjectId !== cycle.subjectId || review.projectId !== cycle.projectId)
+    throw new Error("REVIEW_CYCLE_SCOPE_MISMATCH");
+  if (review.criteriaDigest !== cycle.criteriaDigest) throw new Error("REVIEW_CRITERIA_MISMATCH");
+  if (cycle.humanLockSnapshotDigest && review.humanLockSnapshotDigest !== cycle.humanLockSnapshotDigest)
+    throw new Error("HUMAN_LOCK_SNAPSHOT_STALE");
   const nextFailure = cycle.validFailureCount + (review.validFailure ? 1 : 0);
   const nextAttempt = review.validFailure ? cycle.attempt + 1 : cycle.attempt;
-  const status = nextFailure >= 3 && review.validFailure ? "human_review_required" : review.decision;
-  return { ...cycle, status, attempt: nextAttempt, validFailureCount: nextFailure, updatedAt: review.updatedAt };
+  if (!decisionSet.has(review.decision) && !(review.decision === "human_approval_pending" && review.advisory)) throw new Error("REVIEW_DECISION_INVALID");
+  const status = nextFailure >= 3 && review.validFailure ? "human_review_required"
+    : review.advisory && review.decision === "accepted" ? "human_approval_pending" : review.decision;
+  return { ...cycle, status, attempt: nextAttempt, validFailureCount: nextFailure, revision: (cycle.revision ?? 1) + 1, updatedAt: review.updatedAt };
 }
 
 export function createReworkTask(input: { reworkTaskId?: string; review: ReviewRecord; cycle: ReviewCycle; assignedPrincipal?: ReviewPrincipal; status?: ReworkStatus; createdAt?: string }): ReworkTask {
@@ -264,6 +298,7 @@ export function applyReviewOutcome(
     const ids = new Set(review.recommendationCommentIds);
     const matching = comments.filter(comment => ids.has(comment.commentId));
     if (matching.length !== ids.size || matching.some(comment =>
+      comment.status !== "active" ||
       comment.projectId !== cycle.projectId ||
       comment.subjectType !== cycle.subjectType ||
       comment.subjectId !== cycle.subjectId ||

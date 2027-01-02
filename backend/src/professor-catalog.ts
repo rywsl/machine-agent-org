@@ -1,9 +1,17 @@
 import { canonicalBytes, digestBytes } from "./legacy/foundation";
+import { validateProfessorGrant, type ProfessorGrant } from "./professor-domain";
 import { bindProfessorSkill, createProfessorSkill, professorSkillContentDigest, type ProfessorSkill, type ProfessorSkillBinding } from "./professor-skills";
+
+export const professorDelegationToolIds = [
+  "delegation.inbox", "delegation.outbox", "delegation.search", "delegation.get",
+  "delegation.reply", "delegation.lineage", "delegation.context", "delegation.evidence",
+  "delegation.followup", "delegation.history", "delegation.create", "delegation.receipt",
+] as const;
 
 /** Stable platform tool identifiers. They describe control-plane capabilities,
  * while the grant and host still decide whether a call is permitted. */
 export const professorToolIds = [
+  ...professorDelegationToolIds,
   "code.read", "code.edit", "git.status", "git.diff", "git.commit", "git.branch",
   "test.run", "build.run", "playwright", "docs.read", "docs.write", "board.read", "board.write",
   "skill.manage", "professor.message", "expert.meeting", "research.read", "research.search", "research.fetch", "mao.action.read",
@@ -45,6 +53,7 @@ export function validateProfessorToolBinding(binding: ProfessorToolBinding): Pro
   nonEmpty(binding.updatedBy, "updated_by");
   nonEmpty(binding.updatedAt, "updated_at", 64);
   if (binding.toolId === "production.read" && binding.permission !== "read") throw new Error("PROFESSOR_TOOL_PRODUCTION_WRITE_FORBIDDEN");
+  if (binding.toolId.startsWith("delegation.") && binding.permission !== commonToolPermissions[binding.toolId]) throw new Error("PROFESSOR_TOOL_PERMISSION_INVALID");
   return binding;
 }
 
@@ -54,6 +63,9 @@ export function professorToolBindingDigest(bindings: readonly ProfessorToolBindi
 }
 
 const commonToolPermissions: Record<ProfessorToolId, ProfessorToolBinding["permission"]> = {
+  "delegation.inbox": "read", "delegation.outbox": "read", "delegation.search": "read", "delegation.get": "read",
+  "delegation.reply": "read", "delegation.lineage": "read", "delegation.context": "read", "delegation.evidence": "read",
+  "delegation.followup": "execute", "delegation.history": "read", "delegation.create": "execute", "delegation.receipt": "read",
   "code.read": "read", "code.edit": "write", "git.status": "read", "git.diff": "read", "git.commit": "write", "git.branch": "write",
   "test.run": "execute", "build.run": "execute", playwright: "execute", "docs.read": "read", "docs.write": "write", "board.read": "read", "board.write": "write",
   "skill.manage": "write", "professor.message": "execute", "expert.meeting": "execute", "research.read": "read", "research.search": "execute", "research.fetch": "execute", "research.browser.open": "read", "research.browser.observe": "read", "research.browser.step": "execute", "research.browser.close": "execute", "mao.action.read": "read",
@@ -73,12 +85,32 @@ const roleToolExtras: Record<string, readonly ProfessorToolId[]> = {
 };
 
 export function defaultProfessorToolIds(kind: string): ProfessorToolId[] {
-  const role = kind === "architect" || kind === "researcher" || kind === "backend" || kind === "qa" || kind === "devops" || kind === "product" || kind === "specialist" ? kind : "developer";
-  return [...new Set<ProfessorToolId>(["code.read", "docs.read", "board.read", "skill.manage", "professor.message", "expert.meeting", "production.read", ...roleToolExtras[role]])];
+  if (kind === "custom") return [...professorDelegationToolIds];
+  const role = Object.hasOwn(roleToolExtras, kind) ? kind : "developer";
+  return [...new Set<ProfessorToolId>(["code.read", "docs.read", "board.read", "skill.manage", "professor.message", "expert.meeting", "production.read", ...professorDelegationToolIds, ...roleToolExtras[role]])];
+}
+
+function toolBindings(professorId: string, ids: readonly ProfessorToolId[], now: string, actor: string): ProfessorToolBinding[] {
+  return ids.map(toolId => validateProfessorToolBinding({ professorId, toolId, enabled: true, permission: commonToolPermissions[toolId], revision: 1, updatedBy: actor, updatedAt: now }));
+}
+
+export function professorDelegationToolBindings(professorId: string, now: string, actor = "mao.platform.catalog"): ProfessorToolBinding[] {
+  return toolBindings(professorId, professorDelegationToolIds, now, actor);
+}
+
+export function professorDelegationGrant(professorId: string, projectIds: ProfessorGrant["projectIds"], actor: string) {
+  return {
+    id: `grant:${professorId}:mailbox`,
+    ...validateProfessorGrant({
+      professorId, businessSystemIds: "*", projectIds,
+      capabilities: ["project.read", "professor.message"], productionRead: false, productionWrite: false,
+      externalGit: "bound-only", revision: "1", grantedBy: actor,
+    }),
+  };
 }
 
 export function defaultProfessorToolBindings(professorId: string, kind: string, now: string, actor = "mao.platform.catalog"): ProfessorToolBinding[] {
-  return defaultProfessorToolIds(kind).map(toolId => validateProfessorToolBinding({ professorId, toolId, enabled: true, permission: commonToolPermissions[toolId], revision: 1, updatedBy: actor, updatedAt: now }));
+  return toolBindings(professorId, defaultProfessorToolIds(kind), now, actor);
 }
 
 export function createProfessorToolPack(bindings: readonly ProfessorToolBinding[]): ProfessorToolPack {
@@ -200,8 +232,8 @@ export function builtinProfessorSkills(now: string, createdBy = "mao.platform.ca
 }
 
 export function builtinSkillIdsForProfessorKind(kind: string): string[] {
-  const role = kind === "architect" ? "architect" : kind === "researcher" ? "researcher" : kind === "qa" ? "qa" : kind === "devops" ? "devops" : kind === "product" ? "product" : kind === "backend" ? "backend" : kind === "specialist" ? "specialist" : kind === "developer" ? "developer" : undefined;
-  return [...commonSkills.map(skill => skill[0]), ...(role ? (roleSkills[role] ?? []).map(skill => skill[0]) : [])];
+  const skills = Object.hasOwn(roleSkills, kind) ? roleSkills[kind] : [];
+  return [...commonSkills.map(skill => skill[0]), ...skills.map(skill => skill[0])];
 }
 
 export function bindBuiltinProfessorSkills(professorId: string, kind: string, now: string, actor = "mao.platform.catalog"): ProfessorSkillBinding[] {

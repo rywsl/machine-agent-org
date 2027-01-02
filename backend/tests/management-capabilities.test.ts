@@ -18,6 +18,7 @@ import { createForemanResearchGateway, ForemanResearchError } from "../src/forem
 import { request } from "../src/legacy/factoryctl";
 import { machineDevelopmentOperations, isMachineDevelopmentRead } from "../src/machine-development";
 import { managementCapabilities, managementCapabilityDocument } from "../src/management-capabilities";
+import { professorDelegationToolIds } from "../src/professor-catalog";
 import { setActivePlatformSettingsOverride } from "../src/platform-settings";
 import { productionArgumentError } from "../src/production-arguments";
 import { resourceArgumentError, resourceResponseError } from "../src/resource-arguments";
@@ -34,7 +35,7 @@ test("the management catalog covers Foreman, Machine development and maintenance
   const registered = new Set([...`${router}\n${direct}`.matchAll(/(?:\bop === |\bcase )"([a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)+)"/g)].map((match) => match[1]));
   const maintenance = await Bun.file(join(import.meta.dir, "../src/factory-maintenance.ts")).text();
   const maintained = [...maintenance.matchAll(/\bop (?:===|!==) "(maintenance(?:\.[a-z]+)+)"/g)].map((match) => match[1]);
-  const actual = [...new Set([...registered, ...machineDevelopmentOperations, ...maintained])].sort();
+  const actual = [...new Set([...registered, ...machineDevelopmentOperations, ...professorDelegationToolIds, ...maintained])].sort();
   expect([...managementCapabilities.keys()].sort()).toEqual(actual);
   expect(managementCapabilityDocument({}).items).toHaveLength(actual.length);
   for (const entry of managementCapabilities.values()) {

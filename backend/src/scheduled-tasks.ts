@@ -21,7 +21,7 @@ export function scheduledPatrolId(input: Record<string, unknown>): string | unde
 }
 
 type Principal = {
-  role: "admin" | "foreman" | "operator" | "viewer";
+  role: import("./principal").PrincipalRole;
   scoped: boolean;
   businessSystems?: ReadonlySet<string>;
   projects?: ReadonlySet<string>;

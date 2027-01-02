@@ -18,6 +18,7 @@ import { operatorResourceTurn } from "./operator-resource-proof";
 import { readFaultRepair } from "./operator-run-rebuild";
 import { foremanOperatorInstructions } from "./foreman-operator-instructions";
 import { configurationFaultTargets, foremanPermissionSignalQuery, foremanQuestionFromSignal, openForemanMailbox, type ForemanPermissionSignal, type ForemanQuestion, type ForemanResearchGateway } from "./foreman-mailbox";
+import { foremanDelegationTurn, inboundProfessorDelegation } from "./foreman-delegations";
 import { foremanDiagnosticQueries, foremanPermissionMode, foremanTurnDiagnostics, harnessForemanToolReceipt } from "./foreman-tool-diagnostics";
 import { foremanTraceCapture, privateA2ATool } from "./foreman-trace-detail";
 import type { MachineDevelopment } from "./machine-development";
@@ -76,6 +77,7 @@ export interface ForemanCoordinatorOptions extends RemoteHarnessOptions {
   /** Releases a legacy/script Operator waiting for this Foreman action. */
   resumeOperator?: (runId: string, unitRunId: string) => void | Promise<void>;
   research?: ForemanResearchGateway;
+  dispatchProfessorDelegation?: (id: string) => Promise<void>;
   a2a?: A2AClient;
 }
 
@@ -242,6 +244,8 @@ export class ForemanCoordinator {
       stopped:()=>this.closed,register:(turn,claimToken)=>this.turns.set(id,{turn,claimToken}),unregister:()=>this.turns.delete(id),
     })) return;
     const resultNotification = foremanResultRun(message);
+    const professorConsultation = Boolean(inboundProfessorDelegation(id));
+    const readOnly = Boolean(resultNotification || professorConsultation);
     const projectId = typeof message.project_id === "string" ? message.project_id : undefined;
     const project = projectId ? this.options.store.getProject(projectId) : undefined;
     const sourceWait = message.signal_kind === "resource_request" && message.required_resource === "project-source";
@@ -348,11 +352,13 @@ export class ForemanCoordinator {
       acceptReview: (version) => this.options.store.acceptForemanPlanReview(id, claimToken, version),
       ownsClaim: () => this.options.store.ownsForemanClaim(id, claimToken),
     }, (value) => redactForemanText(value, credential?.value), planning, executingPlan);
-    const fail = (reason: string, recoverableSessionId = officialId) => {
+    let delegation: Awaited<ReturnType<typeof foremanDelegationTurn>> | undefined;
+    const fail = async (reason: string, recoverableSessionId = officialId) => {
       const recoverable = Boolean(persistentProfile && definition.supportsResume && recoverableSessionId);
       const event = this.options.store.failForemanMessage(id, { sessionId: recoverableSessionId ?? sessionId, harness: definition.id, reason, recoverable }, claimToken);
       if (event && recoverable) this.options.store.saveForemanSession(cursor, recoverableSessionId!, id);
       if (event) this.options.events.notifyCommitted(event);
+      if (event) await delegation?.failed(reason);
     };
     // Cover quiet tools and model calls even at the shortest supported claim timeout (30 s).
     const lease = setInterval(() => {
@@ -369,13 +375,20 @@ export class ForemanCoordinator {
       this.options.events.publish("foreman.message.claim", { ...claimed, cancellable: true });
       if (stopped()) return;
       await plan.recover();
+      if (!external && !arbitration) delegation = await foremanDelegationTurn({
+        repo: this.options.store.professorDevelopment, envelope: claimed, claimToken, interactionId: interaction.id,
+        metadata: message, conversationId: conversation,
+        projectId, businessSystemId: project?.businessSystemId, dispatch: this.options.dispatchProfessorDelegation,
+        getPlan: key => this.options.store.getForemanPlan(key), getMessage: key => this.options.store.getForemanMessage(key),
+        now: () => this.options.store.timestamp(),
+      });
       // A plan can be approved and then paused before the original Harness
       // turn finishes. That turn must resume in ordinary execution mode; the
       // persisted plan state remains useful for reply shaping and progress.
       const planMode = planning && !plan.isExecuting;
       this.options.events.publish("foreman.session.started", { inboxId: id, sessionId, harness: definition.id, transport: useAcp ? "acp" : "official-cli" });
       if (stopped()) return;
-      const persistent = definition.supportsResume && !(definition.id === "kimi-code" && Boolean(credential?.value && profile.baseUrl));
+      const persistent = !professorConsultation && definition.supportsResume && !(definition.id === "kimi-code" && Boolean(credential?.value && profile.baseUrl));
       const historical = this.options.store.isPreviousForemanSession(id);
       const followUp = envelope.businessReason === "appended";
       const resumeId = persistent && !historical && !this.activeProfiles.has(cursor)
@@ -385,19 +398,19 @@ export class ForemanCoordinator {
         this.activeProfiles.add(cursor);
       }
       const intake = message.source === "project-intake";
-      const prior = historical || followUp ? this.options.store.previousInboxReplies(id) : this.options.store.previousForemanTurns(id);
+      const prior = professorConsultation ? [] : historical || followUp ? this.options.store.previousInboxReplies(id) : this.options.store.previousForemanTurns(id);
       const history = prior.map(({ user, foreman }) => ({
         user: redactForemanText(user, credential?.value),
         foreman: foreman === undefined ? undefined : redactForemanText(foreman, credential?.value),
       }));
       const locale = getActivePlatformSettings().promptLocale;
       const referencedSystemId = typeof message.business_system_id === "string" ? message.business_system_id : project?.businessSystemId;
-      const sourceTask = await turn.wait(sources.prepare(resultNotification ? undefined : project, message.business_system_id,
+      const sourceTask = await turn.wait(sources.prepare(readOnly ? undefined : project, message.business_system_id,
         Boolean(profile.image), planMode, this.options.prepareSources, locale, credential?.value))
-        + (resultNotification ? "" : await turn.wait(sources.prepareUploads(this.options.store.db, this.options.projectUploadBlob,
+        + (readOnly ? "" : await turn.wait(sources.prepareUploads(this.options.store.db, this.options.projectUploadBlob,
           { inboxId: id, systemId: referencedSystemId, projectId }, Boolean(profile.image), locale)));
       const { workspace, home: foremanHome, contract: directory, tmp } = foremanDirectories(this.options.foremanWorkspaceRoot,
-        profile.id, project?.id, conversation, Boolean(profile.image), Boolean(this.options.captureProjectSource));
+        profile.id, project?.id, professorConsultation ? id : conversation, Boolean(profile.image), Boolean(this.options.captureProjectSource));
       // Keep the platform role contract outside the project source tree. The
       // container sees it as a read-only mount while project files remain
       // ordinary business input under /workspace or /factory/in.
@@ -443,7 +456,7 @@ export class ForemanCoordinator {
           configurationTargetIds: configurationFaultTargets(message),
           operatorInstructions: foremanOperatorInstructions(this.options.store, message),
           faultOperatorId: fault?.unitId,
-          readOnly: Boolean(resultNotification),
+          readOnly, professorConsultation, delegation: delegation?.command,
           resultRunId: resultNotification?.id,
           resultDiagnosisSystemId: resultNotification && scopedSystem?.id,
           handlingResourceRequest,
@@ -468,7 +481,7 @@ export class ForemanCoordinator {
           redactText: (text) => redactForemanText(text, credential?.value),
           traceRedact: (text) => credential?.value ? text.replaceAll(credential.value, "[REDACTED]") : text,
           traceNow: () => this.options.store.timestamp(),
-          canWrite: () => !resultNotification && plan.canWrite,
+          canWrite: () => !readOnly && plan.canWrite,
           ownsClaim: () => !stopped() && this.options.store.ownsForemanClaim(id, claimToken,
             executingPlan ? String(message.foreman_plan_source) : plan.isExecuting ? id : undefined),
           diagnostics: () => {
@@ -526,7 +539,9 @@ export class ForemanCoordinator {
         confirmedDecisions: JSON.stringify(decisionState.confirmedDecisions), pendingDecisions: JSON.stringify(decisionState.pendingDecisions),
         architectureWarnings: JSON.stringify([...architectureValidation.warnings, ...(architecture ? [] : ["PRODUCTION_ARCHITECTURE_UNDECLARED"]) ]), executionState,
       });
-      const referenceContext = referencedRecords.length || runContext || runtimeContext || explicitRefs.length || waits.length
+      const referenceContext = delegation?.consultation
+        ? promptText(locale, "foreman.referenceContext", { context: JSON.stringify(delegation.consultation) })
+        : referencedRecords.length || runContext || runtimeContext || explicitRefs.length || waits.length
         ? promptText(locale, "foreman.referenceContext", { context: JSON.stringify({ businessSystemId: referencedSystemId, artifacts: referencedRecords, run: runContext, runtime: runtimeContext, references: explicitRefs, waits, fault }) }) : "";
       const projectContext = project
         ? promptText(locale, "foreman.projectContext", { projectId: project.id, systemId: project.businessSystemId ?? "" })
@@ -540,10 +555,10 @@ export class ForemanCoordinator {
       const task = composeForemanTask(locale, {
         history, appended: appendedSession ? redactForemanText(appendedSession.text, credential?.value) : undefined,
         current: currentMessage, project: projectContext, reference: referenceContext, summary: arbitration ? undefined : summary,
-        source: sourceTask, decision: arbitration || external ? "" : decisionPrompt, question: originalQuestion,
+        source: sourceTask, decision: arbitration || external || professorConsultation ? "" : decisionPrompt, question: originalQuestion,
       });
       const contract = foremanContract(locale, {
-        mode: resultNotification ? "result" : planMode ? "plan" : "execute",
+        mode: readOnly ? "result" : planMode ? "plan" : "execute",
         mailbox: !!mailbox, mounted: !!platformContractRoot, container: !!profile.image, intake: intake,
         authored: !!(workspace && this.options.captureProjectSource), development: !!this.options.machineDevelopment,
       });
@@ -556,7 +571,7 @@ export class ForemanCoordinator {
         thinkingEffort: profile.thinkingEffort,
         contextTokens: profile.contextTokens,
         env: {
-          ...(!profile.image && !planMode && !arbitration && !external ? this.options.factoryEnv : undefined), ...harnessEndpointEnv(definition, credential?.baseUrl ?? profile.baseUrl),
+          ...(!profile.image && !planMode && !arbitration && !external && !professorConsultation ? this.options.factoryEnv : undefined), ...harnessEndpointEnv(definition, credential?.baseUrl ?? profile.baseUrl),
           ...(credential ? { [credential.variable]: credential.value } : undefined),
           MAO_FOREMAN_TURN_ID: id,
           ...(tmp ? { TMPDIR: tmp, TEMP: tmp, TMP: tmp } : {}),
@@ -564,18 +579,18 @@ export class ForemanCoordinator {
         },
         cwd: !profile.image && workspace ? workspace : this.cwd,
         resumeId: attemptResumeId,
-        continueTruncatedText: !planning && !resultNotification,
-        nativeToolPassthrough: !external,
-        externalForeman: Boolean(external),
+        continueTruncatedText: !planning && !readOnly,
+        nativeToolPassthrough: !external && !professorConsultation,
+        externalForeman: Boolean(external || professorConsultation),
         containerImage: profile.image,
         network: foremanContainerNetwork(profile.image, profile.network),
         egressBaseUrl: credential?.baseUrl ?? profile.baseUrl,
         foremanMailbox: mailbox?.root,
         trustedForeman: Boolean(profile.image),
-        foremanManagement: Boolean(mailbox && !planMode && !resultNotification && !arbitration && !external),
+        foremanManagement: Boolean(mailbox && !planMode && !readOnly && !arbitration && !external),
         foremanResearch: planMode && Boolean(profile.image),
         ...(planMode ? { foremanMode: "plan" } : {}),
-        foremanWorkspace: !resultNotification && profile.image ? workspace : undefined,
+        foremanWorkspace: !readOnly && profile.image ? workspace : undefined,
         foremanHome,
         projectSources: sources.mounts,
         platformContractRoot,
@@ -660,7 +675,7 @@ export class ForemanCoordinator {
             continue;
           }
           if (event.type === "operator.signal") {
-            if (external || arbitration || message.execution_fault === true) continue;
+            if (external || arbitration || professorConsultation || message.execution_fault === true) continue;
             const metadata = event.metadata ?? {};
             const question = foremanQuestionFromSignal({
               ...metadata,
@@ -748,7 +763,7 @@ export class ForemanCoordinator {
         updateInteractionLogSync(this.options.store.db, interaction.id, {
           status: "failed", error: result.failure, sessionId: result.officialId ?? resumeId, completedAt: this.options.store.clock.now().toISOString(),
         });
-        fail(result.failure);
+        await fail(result.failure);
         return;
       }
       if (mailbox && !recoveryAccepted()) await turn.wait(mailbox.flush()).catch(error => {
@@ -761,14 +776,16 @@ export class ForemanCoordinator {
       await plan.complete(result.reply);
       const latestProject = project && this.options.store.getProject(project.id);
       const factoryRoot = this.options.factoryEnv?.FACTORY_ROOT;
-      const adopted = !resultNotification && plan.canWrite && latestProject && workspace && factoryRoot ? adoptForemanCheckouts(latestProject, workspace, factoryRoot) : [];
+      const adopted = !readOnly && plan.canWrite && latestProject && workspace && factoryRoot ? adoptForemanCheckouts(latestProject, workspace, factoryRoot) : [];
       for (const source of adopted) this.options.events.publish("foreman.source.adopted", source);
       const projectSourceReady = Boolean(plan.canWrite && sourceWait && latestProject && this.options.prepareSources
         && await verifyForemanProjectSources(latestProject, this.options.prepareSources));
       if (stopped()) return;
-      const applied = !resultNotification && plan.canWrite && (sourceWait ? projectSourceReady : Boolean(mailbox?.operationCount || result.sideEffect || adopted.length));
+      const applied = !readOnly && plan.canWrite && (sourceWait ? projectSourceReady : Boolean(mailbox?.operationCount || result.sideEffect || adopted.length));
       const replyBody = plan.reply(result.reply).trim();
+      const settleDelegation = await delegation?.prepareSync(result.reply);
       const committed = this.options.store.finishForemanTurn(id, {
+        settleDelegation,
         promptLocale: locale,
         reply: replyBody ? { body: replyBody, metadata: { turn_id: officialId ?? id, harness: definition.id, ...(planning && { foreman_mode: "plan" }) } } : undefined,
         session: persistent && officialId ? { profileId: cursor, sessionId: officialId } : undefined,
@@ -807,7 +824,7 @@ export class ForemanCoordinator {
       }
     } catch (error) {
       if (stopped()) return;
-      fail(error instanceof Error ? redactForemanText(error.message, credential?.value) : "official-harness-failed");
+      await fail(error instanceof Error ? redactForemanText(error.message, credential?.value) : "official-harness-failed");
     } finally {
       clearInterval(lease);
       this.replies.delete(id);

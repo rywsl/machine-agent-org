@@ -3,6 +3,7 @@ import { prompts } from "./prompt-library";
 import { rememberThinkingOptions } from "./thinking-capabilities";
 import { operatorAcpPermission } from "./operator-acp-permission";
 import { externalForemanPermission } from "./a2a-mailbox";
+import { professorMailboxPermission } from "./professor-mailbox-permission";
 import { foremanMailboxTarget } from "./foreman-mailbox";
 import { delimiter, dirname, join } from "node:path";
 import { ensureHarnessAdapter, managedAcpCommand } from "./harness-adapters";
@@ -80,7 +81,7 @@ function codexThreadFailed(event: HarnessEvent): boolean {
   return update?.sessionUpdate === "session_info_update" && object(codex?.threadStatus)?.type === "systemError";
 }
 
-function mergeCodexProviderConfig(raw: string | undefined, baseUrl: string | undefined, model?: string, effort?: string): string {
+function mergeCodexProviderConfig(raw: string | undefined, baseUrl: string | undefined, model?: string, effort?: string, subagents?: boolean): string {
   let config: Record<string, unknown> = {};
   if (raw !== undefined) {
     try {
@@ -91,6 +92,9 @@ function mergeCodexProviderConfig(raw: string | undefined, baseUrl: string | und
     } catch {
       throw new Error("CODEX_CONFIG must be a JSON object");
     }
+  }
+  if (subagents !== undefined) {
+    config.features = { ...object(config.features), multi_agent: subagents, ...(subagents ? {} : { multi_agent_v2: false }) };
   }
   if (model) {
     config.model = model;
@@ -119,9 +123,9 @@ function mergeCodexProviderConfig(raw: string | undefined, baseUrl: string | und
 // Seed the official process *before* session creation, then check the ACP state.
 function configureAcpModel(definition: HarnessDefinition, request: HarnessSessionRequest, env: Record<string, string>) {
   const model = request.model && request.model !== "default" ? request.model : undefined;
-  if (definition.id === "codex" && (env.OPENAI_BASE_URL || model)) {
+  if (definition.id === "codex" && (env.OPENAI_BASE_URL || model || request.subagentsEnabled !== undefined)) {
     if (env.OPENAI_BASE_URL) env.MODEL_PROVIDER = "mao_openai";
-    env.CODEX_CONFIG = mergeCodexProviderConfig(env.CODEX_CONFIG, env.OPENAI_BASE_URL, model, request.thinkingEffort);
+    env.CODEX_CONFIG = mergeCodexProviderConfig(env.CODEX_CONFIG, env.OPENAI_BASE_URL, model, request.thinkingEffort, request.subagentsEnabled);
   }
   if (!model) return;
   switch (definition.id) {
@@ -543,6 +547,7 @@ class AcpSession implements HarnessSession {
   async initialize(request: HarnessSessionRequest, nativeModel: boolean, definition: HarnessDefinition): Promise<void> {
     this.nativeToolPassthrough = !request.externalForeman && request.nativeToolPassthrough === true;
     if (request.externalForeman) this.externalPermission = externalForemanPermission(request);
+    else if (request.professorMailbox && request.operatorMailbox && !request.foremanMode && !this.workerMcp) this.externalPermission = professorMailboxPermission(request);
     else if (request.operatorPermissionActive && !request.foremanMode && !this.workerMcp) this.operatorPermission = operatorAcpPermission(request);
     this.foremanMode = request.foremanMode;
     const clientCapabilities: HarnessClientCapabilities = {
@@ -617,9 +622,19 @@ class AcpSession implements HarnessSession {
     }
     const current = option?.currentValue ?? option?.current_value;
     const upstream = hasUpstreamModel(request);
-    const selectedModel = inherit ? (typeof current === "string" ? current : undefined)
-      : option ? resolveRequestedModel(option, request.model, request.thinkingEffort, upstream) : undefined;
-    if (!inherit && option && (current !== selectedModel || selectedModel === undefined)) {
+    const requestedModel = inherit && typeof current === "string" ? current : request.model;
+    // Some adapters encode effort only as a model suffix. An inherited
+    // selection may change tier, never provider or model version.
+    const stem = (value: string) => value.replace(/\[[a-z]+\]$/, "");
+    const variants = optionValues(option?.options).filter(id => request.selectAcpEffort
+      ? stem(id) === stem(requestedModel) : modelKey(id) === modelKey(requestedModel));
+    const variantLevels = variants.flatMap(id => id.match(/\[([a-z]+)\]$/)?.[1] ?? []);
+    const tier = request.selectAcpEffort && variantLevels.length && !optionFor(sessionState, "thinkingEffort")
+      ? request.selectAcpEffort(variantLevels) : undefined;
+    const variant = tier && variants.find(id => id.endsWith(`[${tier}]`));
+    const selectedModel = variant || (inherit ? (typeof current === "string" ? current : undefined)
+      : option ? resolveRequestedModel(option, request.model, request.thinkingEffort, upstream) : undefined);
+    if ((!inherit || variant) && option && (current !== selectedModel || selectedModel === undefined)) {
       if (!selectedModel || (configuredModel && typeof option.id !== "string")) {
         const available = optionValues(option.options).slice(0, 12).join(",");
         throw new Error(`此官方 Harness 未提供配置的模型${available ? `（可选: ${available}）` : ""}`);
@@ -642,8 +657,6 @@ class AcpSession implements HarnessSession {
     }
     const effortOption = optionFor(sessionState, "thinkingEffort");
     const effectiveModel = inherit && selectedModel ? selectedModel : request.model;
-    const variants = optionValues(option?.options).filter(id => modelKey(id) === modelKey(effectiveModel));
-    const variantLevels = variants.flatMap(id => id.match(/\[([a-z]+)\]$/)?.[1] ?? []);
     if (selectedModel || nativeModel) {
       rememberThinkingOptions({ runtime: definition.id, model: effectiveModel, base_url: request.egressBaseUrl,
         execution_mode: request.containerImage ? "trusted_container" : "native_host", image: request.containerImage },
@@ -651,7 +664,10 @@ class AcpSession implements HarnessSession {
     }
     const unsupported: string[] = [];
     let state = sessionState;
-    for (const [parameter, requested] of requestedExecutionParameters(request)) {
+    const parameters = request.selectAcpEffort
+      ? { ...request, thinkingEffort: request.selectAcpEffort(effortOption ? optionValues(effortOption.options) : variantLevels) }
+      : request;
+    for (const [parameter, requested] of requestedExecutionParameters(parameters)) {
       const executionOption = optionFor(state, parameter);
       if (!executionOption) {
         if (parameter === "thinkingEffort") {

@@ -76,13 +76,16 @@ import { professorProductionWriteForbidden } from "./professor-auth";
 import { handleProfessorDevelopmentHttp } from "./professor-development-http";
 import { handleUnifiedReviewHttp } from "./unified-review-http";
 import { handleHumanLockHttp } from "./human-lock-http";
-import { handleSshMachineHttp } from "./ssh-machine-http";
+import { createSshMachineService, type SshMachineServiceOptions } from "./ssh-machine-service";
+import { handleSshMachineHttp, type SshMachineService } from "./ssh-machine-http";
 import { handleResearchProfessorHttp } from "./research-professor-http";
 import { handleFactorySystemsProfessorHttp } from "./factory-systems-professor-http";
 import { handleFactoryReleasePipelineHttp } from "./factory-release-pipeline-http";
 import type { FactoryReleasePipeline } from "./factory-release-pipeline";
-import { professorSubscriptionDispatcher } from "./development-subscription-dispatcher";
+import { dispatchApprovedTodo, recoverProfessorWork } from "./development-subscription-dispatcher";
 import { ProfessorRuntime, ProfessorRuntimeWorker, unavailableProfessorExecutor, type ProfessorExecutor, type ProfessorExecutorResolver } from "./professor-runtime";
+import { registerForemanDispatcher } from "./foreman-delegations";
+import { dispatchDelegation as dispatchProfessorDelegation } from "./delegation-service";
 import { ProfessorClaimWorker } from "./professor-claim-worker";
 import { professorHarnessExecutor, type ProfessorHarnessExecutorOptions } from "./professor-harness";
 import { MaoActionRuntime } from "./mao-action-runtime";
@@ -437,6 +440,7 @@ function talkScopeMetadata(body: Record<string, unknown>, principal: AuthPrincip
       .map((item) => portableValue(item))
     : undefined;
   return { metadata: {
+    ...(principal && { foreman_principal_id: principal.principalId ?? principal.role, foreman_principal_kind: principal.principalKind }),
     ...(body.foreman_session_id !== undefined ? { foreman_session_id: body.foreman_session_id } : {}),
     ...(systemId ? { business_system_id: systemId } : {}), ...(requestedProject ? { project_id: requestedProject } : {}),
     ...(runId ? { run_id: runId } : {}), ...(artifactRefs?.length ? { artifact_refs: artifactRefs } : {}),
@@ -534,6 +538,7 @@ interface BackendAppOptions {
   clusterCapabilityTargetDirectory?: ClusterCapabilityTargetDirectory;
   /** Explicit TypeScript Git credential and SSH transport wiring. Undefined is fail-closed. */
   gitConnectionsOptions?: GitConnectionsOptions;
+  gitRepositories?: import("./professor-development-http").GitRepositoryHttpOptions;
   desktopPeers?: RemoteDesktopRegistration[];
   /** Optional cluster scope for bootstrapping protected CrossDesk desktop projections. */
   desktopProjectionClusterId?: string;
@@ -559,6 +564,8 @@ interface BackendAppOptions {
   operator?: Pick<OperatorCoordinatorOptions, "cwd" | "spawn" | "acpSpawn" | "materialStage" | "prepareSources" | "platformContractRoot" | "operatorMailbox">;
   /** Host-owned Professor Harness execution. The control plane never calls an LLM directly. */
   professor?: { executor?: ProfessorExecutor; resolveExecutor?: ProfessorExecutorResolver; harness?: ProfessorHarnessExecutorOptions; maxConcurrent?: number };
+  sshMachineService?: SshMachineService;
+  sshMachine?: SshMachineServiceOptions;
   releasePipeline?: FactoryReleasePipeline;
   /** Host-owned MCU perception capture used by the Operator perception registry. */
   perception?: import("./operator-perception-http").OperatorPerceptionHttpOptions;
@@ -723,6 +730,7 @@ export function createApp(options: BackendAppOptions = {}): BackendApp {
   const deliveries = new DeliveryWebhookManager(store, events, storage?.secret ?? new LocalSecretProvider(vault), globalThis.fetch, store.clock, async () => (await management.start()).ledger);
   const runtimeRevisions = new RuntimeRevisionStore(store);
   const operatorSkills = new OperatorSkills(store.db, storage.blob, () => store.clock.now().toISOString());
+  const sshService = options.sshMachineService ?? (options.sshMachine ? createSshMachineService(store.professorDevelopment, options.sshMachine) : undefined);
   const professorRuntime = new ProfessorRuntime(store.db, { now: () => store.timestamp() });
   const professorExecutor = options.professor?.executor
     ?? (options.professor?.harness ? professorHarnessExecutor(options.professor.harness) : undefined);
@@ -1018,6 +1026,7 @@ export function createApp(options: BackendAppOptions = {}): BackendApp {
       return fetch(request);
     },
     research: foremanResearch,
+    dispatchProfessorDelegation: async id => { await dispatchProfessorDelegation(store.professorDevelopment, id, professorRuntime, professorRuntimeWorker); },
     prepareSources: options.foreman?.prepareSources ?? prepareSources,
     foremanWorkspaceRoot: join(storageRoot, "foreman", "workspaces"),
     projectUploadBlob: storage.blob,
@@ -1095,6 +1104,17 @@ export function createApp(options: BackendAppOptions = {}): BackendApp {
   const dispatchForemanIfConfigured = (id: string) => {
     if (options.dispatchWork !== false && hasForeman()) runInBackground(foreman.dispatch(id));
   };
+  const unsubscribeDelegation = registerForemanDispatcher(store.professorDevelopment, async (inboxId, projectId, body) => {
+    const project = store.getProject(projectId);
+    if (!project) throw new Error("FORBIDDEN_SCOPE");
+    if (!store.getForemanMessage(inboxId)) {
+      const queued = store.enqueueForemanTalk({ role: "professor", body, metadata: {
+        business_system_id: project.businessSystemId, project_id: projectId,
+      } }, false, undefined, inboxId);
+      for (const event of queued.events) events.notifyCommitted(event);
+    }
+    dispatchForemanIfConfigured(inboxId);
+  });
   const unsubscribeForemanQueue = events.subscribe((event) => {
     const failedTurn = event.type === "foreman.session.failed" && (event.data as { status?: string }).status === "failed";
     if (stopped || options.dispatchWork === false || !(failedTurn || event.type === "foreman.message.done" || event.type === "foreman.message.cancelled")) return;
@@ -1513,12 +1533,10 @@ export function createApp(options: BackendAppOptions = {}): BackendApp {
   });
   const recoverQueuedWork = () => {
     if (stopped || !writable()) return;
-    if (professorRuntimeWorker) runInBackground(professorRuntimeWorker.recover().then(() => undefined).catch(() => undefined));
-    if (professorClaimWorker) runInBackground(professorClaimWorker.recover().then(() => undefined).catch(() => undefined));
+    runInBackground(recoverProfessorWork(store.professorDevelopment, {
+      clock: store.clock, uuid: store.uuid, claimWorker: professorClaimWorker, runtimeWorker: professorRuntimeWorker,
+    }).catch(() => { if (!stopped) console.error("Professor work recovery pending"); }));
     runInBackground(maoActionRuntime.recoverPendingFromStore().then(() => undefined).catch(() => undefined));
-    runInBackground(professorSubscriptionDispatcher(store.professorDevelopment, { clock: store.clock, uuid: store.uuid }).recover().then(() => undefined).catch(() => {
-      // Expired Professor claims remain persisted and will be retried on the next recovery pass.
-    }));
     runInBackground(interactiveInterfaceSupervisor.reconcile());
     if (options.dispatchWork === false) return;
     if (archiveRoutesAvailable && store.db.query("SELECT 1 FROM archive_bundle_stops LIMIT 1").get()) {
@@ -1596,9 +1614,14 @@ export function createApp(options: BackendAppOptions = {}): BackendApp {
       if (releaseRoute) return releaseRoute;
       const unifiedReviewRoute = await handleUnifiedReviewHttp(request, url.pathname, principal, store.professorDevelopment, response, "/api/v1", { clock: store.clock, uuid: store.uuid });
       if (unifiedReviewRoute) return unifiedReviewRoute;
-      const humanLockRoute = await handleHumanLockHttp(request, url.pathname, principal, store.professorDevelopment, response, "/api/v1", { clock: store.clock, uuid: store.uuid });
+      const humanLockRoute = await handleHumanLockHttp(request, url.pathname, principal, store.professorDevelopment, response, "/api/v1", {
+        clock: store.clock, uuid: store.uuid,
+        onApprovedTodo: eventId => dispatchApprovedTodo(store.professorDevelopment, eventId, {
+          clock: store.clock, uuid: store.uuid, claimWorker: professorClaimWorker,
+        }),
+      });
       if (humanLockRoute) return humanLockRoute;
-      const sshRoute = await handleSshMachineHttp(request, url.pathname, principal, store.professorDevelopment, response, "/api/v1", { clock: store.clock, uuid: store.uuid, service: (options as any).sshMachineService });
+      const sshRoute = await handleSshMachineHttp(request, url.pathname, principal, store.professorDevelopment, response, "/api/v1", { clock: store.clock, uuid: store.uuid, service: sshService });
       if (sshRoute) return sshRoute;
       const professorRoute = await handleProfessorDevelopmentHttp(request, url.pathname, principal, store.professorDevelopment, response, "/api/v1", professorRuntime, {
         clock: store.clock,
@@ -1606,7 +1629,8 @@ export function createApp(options: BackendAppOptions = {}): BackendApp {
         runtimeWorker: professorRuntimeWorker,
         claimWorker: professorClaimWorker,
         perception: options.perception,
-        gitCredentialVault: {
+        ...options.gitRepositories,
+        gitCredentialVault: options.gitRepositories?.gitCredentialVault ?? {
           put: async (ref, value) => { await storage.secret.put(ref, value); },
           get: (ref) => storage.secret.get(ref),
           delete: async ref => { await storage.secret.delete(ref); },
@@ -4690,6 +4714,7 @@ export function createApp(options: BackendAppOptions = {}): BackendApp {
     beginStop();
     await management.close();
     await options.clusterCapabilityTargetDirectory?.close();
+    unsubscribeDelegation();
     professorRuntimeWorker?.stop();
     await Promise.allSettled([maoActionRuntime.close(), machineWeb.close(), interactiveInterfaceSupervisor.close(), browserWorkbench.close(), researchBrowser.closeAll(), foreman.close(), operator.close(), machineExecutor.close(), archiveApp?.then((app) => app.shutdown()), ...activeKernelMachines.values(), ...activeFactoryContinuations.values()]);
     for (const context of activeKernelContexts.values()) context.close();

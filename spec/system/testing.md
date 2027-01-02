@@ -276,6 +276,15 @@
 | `backend/tests/crossdesk-application-recovery.test.ts` | CrossDesk application MCP 在 provider 不可用、调用失败或代次变化后回到 reviewed custom 配置修复，重新连接当前代次并恢复调用，且不复用旧 provider |
 | `backend/tests/operator-program-delivery.test.ts` | 不依赖 MCU 的实际 CLI 派发、 双控制面下技能独立试用、漏交后修复、拒绝重复执行、Machine 交付、暂停恢复及幂等 |
 | `backend/tests/operator-skills.test.ts` | 工位自存技能、独立运行验证、并发试用与授权分享 |
+| `backend/tests/delegation-query.test.ts` | 同时间戳的 1,005 个委托、分页、跨项目拒绝、DAG 去重、修订失效、历史消息 |
+| `backend/tests/delegation-http.test.ts` | 双入口的创建、领取、原文、证据、直接追问、撤权、围栏和取消 |
+| `backend/tests/delegation-failures.test.ts` | 同步与异步事务中断、并发幂等、撤权、多来源回传、磁盘重启和长正文完整性 |
+| `backend/tests/delegation-archive.test.ts` | 同步与异步项目迁移、原文字节、凭据重绑和恢复后零派发 |
+| `backend/tests/professor-delegation-mailbox.test.ts` | CLI 子进程和 ACP 权限握手，研究回传传递、直接咨询、单槽执行和千条历史下的固定上下文 |
+| `backend/tests/foreman-delegations.test.ts` | Foreman 认领、计划权限、原始请求、双向会话及回传 |
+| `backend/tests/human-lock-actions.test.ts` | 人类请求的领取、租约、撤销、独立建议、返工与专家修改 |
+| `backend/tests/factory-release-injection.test.ts` | 真实应用、临时 Vault 和回环发布服务，人工审批、未知效果、对账和批准版本回滚 |
+| `backend/tests/ssh-machine-openssh-external.test.ts` | 外部独立验收，在隔离的本机 OpenSSH 上验证上传、远端完整性、对账、撤销和指纹拒绝 |
 | `backend/tests/professor-domain.test.ts` | Professor 身份、生命周期、提示词层级与最新 revision 选择、prompt lineage、生产写入拒绝和不可变运行快照 |
 | `backend/tests/professor-kind-validation.test.ts` | Professor 创建的显式 kind、legacy role 规范化、非法 kind 和 project scope 校验 |
 | `backend/tests/professor-defaults.test.ts` | 同步/异步平台默认 Professor catalog seed、八个稳定实例、默认 skills/tools/prompt/grant、prompt version/digest/audit receipt、幂等性和用户修改保留 |

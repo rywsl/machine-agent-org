@@ -1,4 +1,4 @@
-import { thinkingCapabilities } from "./thinking-capabilities";
+import { thinkingCapabilities, thinkingOptionsWithoutSubagents } from "./thinking-capabilities";
 
 export const professorExecutionIntents = ["complex_work", "ordinary_delegation", "simple_work"] as const;
 export type ProfessorExecutionIntent = typeof professorExecutionIntents[number];
@@ -40,10 +40,10 @@ export function classifyProfessorExecution(input: {
     return input.intent as ProfessorExecutionIntent;
   }
   const source = typeof input.source === "string" ? input.source.toLowerCase() : "";
-  if (source === "foreman" || source === "professor" || source === "delegation" || source === "consultation") return "ordinary_delegation";
   if (source === "work-item") return "complex_work";
   const type = typeof input.workItemType === "string" ? input.workItemType.toLowerCase().replaceAll("-", "_") : "";
   if (["epic", "feature", "user_story", "task", "sub_task"].includes(type) || typeof input.workItemId === "string") return "complex_work";
+  if (source === "foreman" || source === "professor" || source === "delegation" || source === "consultation") return "ordinary_delegation";
   const task = typeof input.task === "string" ? input.task.toLowerCase() : "";
   // An explicit request for a small/direct answer is allowed to stay in the
   // configured-effort mode even when the surrounding prose contains a broad
@@ -75,15 +75,17 @@ export function resolveProfessorExecutionPolicy(input: {
 }): ProfessorExecutionPolicy {
   const intent = classifyProfessorExecution(input);
   const configuredEffort = typeof input.configuredEffort === "string" && input.configuredEffort.trim() ? input.configuredEffort.trim() : "high";
-  const capabilities = input.harnessTarget ? thinkingCapabilities(input.harnessTarget) : undefined;
+  const capabilities = !input.harnessOptions && input.harnessTarget ? thinkingCapabilities(input.harnessTarget) : undefined;
   const options = input.harnessOptions ?? capabilities?.options ?? [];
-  const noSubagentOptions = input.harnessNoSubagentOptions ?? capabilities?.noSubagentOptions;
-  const selection = intent === "complex_work" ? "highest_available" : intent === "ordinary_delegation" ? "highest_without_subagent_tier" : "configured";
-  const ordinaryOptions = noSubagentOptions ?? options;
-  const effort = selection === "configured"
-    ? configuredEffort
-    : highestProfessorEffort(selection === "highest_without_subagent_tier" ? ordinaryOptions : options, false, configuredEffort);
   const subagentsEnabled = intent === "complex_work" && input.professorSubagentsEnabled !== false;
+  const selection = subagentsEnabled ? "highest_available" : intent === "simple_work" ? "configured" : "highest_without_subagent_tier";
+  const compatible = subagentsEnabled ? options : input.harnessNoSubagentOptions ?? capabilities?.noSubagentOptions
+    ?? thinkingOptionsWithoutSubagents(input.harnessTarget?.runtime, options);
+  if (options.length && !compatible.length) throw new Error("PROFESSOR_NO_COMPATIBLE_EFFORT");
+  const fallback = subagentsEnabled || thinkingOptionsWithoutSubagents(input.harnessTarget?.runtime, [configuredEffort]).length
+    ? configuredEffort : "high";
+  const effort = selection === "configured" && compatible.includes(configuredEffort)
+    ? configuredEffort : highestProfessorEffort(compatible, false, fallback);
   const reason = intent === "complex_work"
     ? "Complex implementation or work-item transformation defaults to the highest available effort with subagents when the Professor binding permits it."
     : intent === "ordinary_delegation"
@@ -93,7 +95,7 @@ export function resolveProfessorExecutionPolicy(input: {
     intent,
     effort,
     subagentsEnabled,
-    allowAutonomousEscalation: true,
+    allowAutonomousEscalation: input.professorSubagentsEnabled !== false,
     effortSelection: selection,
     reason,
     revision: professorExecutionPolicyRevision,

@@ -2,7 +2,7 @@ import { canonicalBytes, digestBytes } from "./legacy/foundation";
 
 export const qaAcceptanceStatuses = [
   "pending", "preparing", "needs_clarification", "testing", "failed", "blocked",
-  "changes_requested", "ready_for_review", "accepted", "rejected", "stale", "needs_reconcile",
+  "changes_requested", "ready_for_review", "accepted", "rejected", "stale", "needs_reconcile", "human_approval_pending",
 ] as const;
 export type QaAcceptanceStatus = typeof qaAcceptanceStatuses[number];
 export const qaQuestionTargetKinds = ["task_publisher", "code_author", "reviewer", "code_owner", "professor", "human_user"] as const;
@@ -110,6 +110,8 @@ export function createQaReviewerSnapshot(input: QaReviewerSnapshot): Readonly<Qa
 
 export type QaQuestion = {
   questionId: string;
+  delegationId?: string;
+  replyId?: string;
   taskId: string;
   projectId: string;
   prId?: string;
@@ -161,6 +163,17 @@ export type QaAcceptanceInput = {
   publication: QaTaskPublication;
   reviewer: QaReviewerSnapshot;
   qaRunSnapshotDigest: string;
+  qaRunId?: string;
+  qaRunReceiptId?: string;
+  delegationId?: string;
+  replyId?: string;
+  actionRequestId?: string;
+  actionGeneration?: number;
+  reviewerSnapshotId?: string;
+  humanLockSnapshotDigest?: string;
+  humanApprovalReceiptId?: string;
+  humanApprovalPending?: boolean;
+  evidenceDigest?: string;
   currentWorkItemRevision: string;
   currentHeadCommit: string;
   currentDiffDigest: string;
@@ -193,8 +206,8 @@ export function evaluateQaAcceptance(input: QaAcceptanceInput): QaAcceptance {
   if (input.status !== undefined && !statusSet.has(input.status)) throw new Error("QA_ACCEPTANCE_STATUS_INVALID");
   ensureStable(input);
   const openBlocking = input.questions.filter(question => question.blocking && question.status === "open");
-  const unresolved = input.questions.some(question => question.blocking && (question.status === "expired" || question.status === "rejected"));
-  const status: QaAcceptanceStatus = openBlocking.length ? "needs_clarification" : unresolved ? "blocked" : !input.testRunReceiptId ? "testing" : !input.reviewReceiptId ? "ready_for_review" : !input.verificationReceiptId ? "testing" : "accepted";
+  const unresolved = input.questions.some(question => question.blocking && (question.status !== "answered" || !question.answerReceiptId || !question.answer?.trim()));
+  const status: QaAcceptanceStatus = openBlocking.length ? "needs_clarification" : unresolved ? "blocked" : !input.testRunReceiptId ? "testing" : !input.reviewReceiptId ? "ready_for_review" : !input.verificationReceiptId ? "testing" : input.humanApprovalPending ? "human_approval_pending" : "accepted";
   const evidence: StringRecord = {
     taskId: input.taskId, projectId: input.projectId, qaProfessorId: input.qaProfessorId,
     publisherForkDigest: input.publication.publisherFork.forkDigest,
@@ -202,6 +215,10 @@ export function evaluateQaAcceptance(input: QaAcceptanceInput): QaAcceptance {
     qaRunSnapshotDigest: text(input.qaRunSnapshotDigest, "qa_run_snapshot_digest", 256),
     headCommit: input.currentHeadCommit, diffDigest: input.currentDiffDigest,
     acceptanceCriteriaDigest: input.currentAcceptanceCriteriaDigest, status,
+    workItemRevision: input.currentWorkItemRevision, questions: input.questions,
+    ...(input.evidenceDigest ? { evidenceDigest: input.evidenceDigest } : {}),
+    ...(input.humanLockSnapshotDigest ? { humanLockSnapshotDigest: input.humanLockSnapshotDigest } : {}),
+    ...(input.humanApprovalReceiptId ? { humanApprovalReceiptId: input.humanApprovalReceiptId } : {}),
     ...(input.currentPublisherForkDigest ? { currentPublisherForkDigest: input.currentPublisherForkDigest } : {}),
     ...(input.currentReviewerForkDigest ? { currentReviewerForkDigest: input.currentReviewerForkDigest } : {}),
     ...(input.testRunReceiptId ? { testRunReceiptId: input.testRunReceiptId } : {}),
@@ -219,7 +236,8 @@ export function transitionQaAcceptance(current: QaAcceptanceStatus, next: QaAcce
     pending: ["preparing", "blocked", "needs_clarification"], preparing: ["testing", "needs_clarification", "blocked", "stale"],
     needs_clarification: ["preparing", "blocked", "stale"], testing: ["failed", "ready_for_review", "blocked", "needs_reconcile", "stale"],
     failed: ["testing", "changes_requested", "blocked", "stale"], blocked: ["preparing", "needs_clarification", "stale"],
-    changes_requested: ["preparing", "rejected", "stale"], ready_for_review: ["accepted", "changes_requested", "blocked", "stale"],
+    changes_requested: ["preparing", "rejected", "stale"], ready_for_review: ["accepted", "changes_requested", "blocked", "stale", "human_approval_pending"],
+    human_approval_pending: ["accepted", "rejected", "blocked", "stale"],
     accepted: ["stale", "needs_reconcile"], rejected: ["preparing"], stale: ["preparing", "needs_reconcile"], needs_reconcile: ["preparing", "blocked"],
   };
   if (!allowed[current].includes(next)) throw new Error("QA_ACCEPTANCE_TRANSITION_INVALID");
@@ -227,7 +245,14 @@ export function transitionQaAcceptance(current: QaAcceptanceStatus, next: QaAcce
 }
 
 export function qaAcceptanceReceipt(input: QaAcceptance): StringRecord {
-  return { id: `qa-verification:${input.id}`, kind: "qa.verification", taskId: input.taskId, projectId: input.projectId, status: input.status,
+  return { id: input.verificationReceiptId ?? `qa-verification:${input.id}`, kind: "qa.verification", taskId: input.taskId, projectId: input.projectId, status: input.status,
+    workItemRevision: input.currentWorkItemRevision,
+    ...(input.qaRunReceiptId ? { qaRunReceiptId: input.qaRunReceiptId } : {}),
+    ...(input.delegationId ? { delegationId: input.delegationId } : {}),
+    ...(input.replyId ? { replyId: input.replyId } : {}),
+    ...(input.actionRequestId ? { actionRequestId: input.actionRequestId, actionGeneration: input.actionGeneration } : {}),
+    ...(input.humanLockSnapshotDigest ? { humanLockSnapshotDigest: input.humanLockSnapshotDigest } : {}),
+    ...(input.humanApprovalReceiptId ? { humanApprovalReceiptId: input.humanApprovalReceiptId } : {}),
     publisherForkDigest: input.publication.publisherFork.forkDigest, reviewerForkDigest: input.reviewer.reviewerFork.forkDigest,
     qaRunSnapshotDigest: input.qaRunSnapshotDigest, headCommit: input.currentHeadCommit, diffDigest: input.currentDiffDigest,
     acceptanceCriteriaDigest: input.currentAcceptanceCriteriaDigest, resultDigest: input.resultDigest,

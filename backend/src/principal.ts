@@ -28,7 +28,7 @@ export function principalRole(value: unknown): PrincipalRole {
     ? value as PrincipalRole : "viewer";
 }
 
-export function normalizePrincipal(value: Partial<Principal> & { role?: unknown; kind?: unknown; id?: unknown }): Principal {
+export function normalizePrincipal(value: { role?: unknown; kind?: unknown; id?: unknown; name?: unknown }): Principal {
   const role = principalRole(value.role);
   const id = typeof value.id === "string" && value.id.trim() ? value.id.trim() : `role:${role}`;
   const name = typeof value.name === "string" && value.name.trim() ? value.name.trim() : undefined;

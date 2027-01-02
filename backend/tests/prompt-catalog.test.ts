@@ -39,7 +39,7 @@ describe("locale settings and prompt catalog", () => {
       expect(raw.split("\n").length).toBeGreaterThan(20);
       expect(raw).toContain("content:");
       expect(raw).toContain("en-US: |-");
-      expect(Bun.YAML.parse(raw).id).toBe(id);
+      expect(Bun.YAML.parse(raw)).toMatchObject({ id });
     }
   });
 
@@ -50,6 +50,17 @@ describe("locale settings and prompt catalog", () => {
     expect(policy.content["en-US"]).toContain("highest effort tier compatible with that mode");
     expect(policy.content["en-US"]).toContain("Ordinary Foreman or Professor delegation");
     expect(policy.content["zh-CN"]).toContain("复杂实现");
+    expect(policy.content["zh-CN"]).toContain("自主决定是否查询、范围和深度");
+    expect(policy.content["en-US"]).toContain("You decide whether");
+    for (const locale of locales) {
+      const text = policy.content[locale];
+      for (const term of ["delegation.lineage", "delegation.reply", "delegation.followup", "escalationRequest", "reason"]) {
+        expect(text).toContain(term);
+      }
+      expect(text).not.toContain("professor.research");
+      expect(text).not.toContain("professor.factory_systems");
+      expect(text.length).toBeLessThan(1400);
+    }
   });
 
   test("defaults both locales to Simplified Chinese", () => {

@@ -6,8 +6,16 @@ const requestIdPattern = /^r-[0-9a-f]{32}$/;
 export const operationPattern = /^[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)+$/;
 const defaultTimeoutMs = 60_000;
 const defaultPollIntervalMs = 50;
+// The host installs this same client in the private, per-turn Professor
+// mailbox. A Professor invocation must never fall back to a Foreman channel.
+const professor = /[/\\]professor-mailbox\.mjs$/u.test(process.argv[1] ?? "");
 
 function mailboxRoot() {
+  if (professor) {
+    const root = process.env.MAO_PROFESSOR_MAILBOX?.trim();
+    if (!root) throw new Error("MAO_PROFESSOR_MAILBOX is not configured");
+    return root;
+  }
   const root = process.env.MAO_FOREMAN_MAILBOX?.trim();
   if (!root) throw new Error("MAO_FOREMAN_MAILBOX is not configured");
   return root;
@@ -66,7 +74,7 @@ export async function request(op, args = {}, options = {}) {
   throw new Error(`Foreman mailbox response timed out for ${op}`);
 }
 
-if (process.argv[1] && /foreman-mailbox(?:-client)?\.mjs$/u.test(process.argv[1].replaceAll("\\\\", "/"))) {
+if (professor || process.argv[1] && /foreman-mailbox(?:-client)?\.mjs$/u.test(process.argv[1].replaceAll("\\\\", "/"))) {
   const [op, encodedArgs = "{}"] = process.argv.slice(2);
   try {
     const result = await request(op, JSON.parse(encodedArgs));

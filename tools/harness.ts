@@ -70,7 +70,7 @@ function workerCount(): number {
   // independently. This value primarily controls the fast and bounded lanes.
   const defaultWorkers = 4;
   const configured = Number.parseInt(process.env.MAO_VERIFY_WORKERS ?? String(defaultWorkers), 10);
-  return Number.isFinite(configured) ? Math.max(1, Math.min(15, configured)) : 12;
+  return Number.isFinite(configured) ? Math.max(1, Math.min(15, configured)) : defaultWorkers;
 }
 
 function laneCapacity(lane: TestExecutionLane, workers: number): number {

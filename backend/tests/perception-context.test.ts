@@ -326,6 +326,29 @@ test("current structure projects unchanged rows while hiding private fields and 
   expect(JSON.stringify(perceptionRows(page, 7, 3, 500))).not.toContain(a);
 });
 
+test("container hints survive a truncated child without leaking references across frames or revisions", () => {
+  const base = { source: "vision", can_act: false, role: "unknown", shape: "model", box: [1, 2, 9, 10] };
+  const ref = "r_6_7_2_0_1", child = "r_6_7_2_0_2";
+  const make = (overrides = {}) => ({ frame: 7, revision: 2, width: 16, height: 16, active: [],
+    objects: [{ ...base, ref }, { ...base, ref: child, parent: ref, ...overrides }] });
+  const rows = perceptionRows(make(), 7, 2, 98)!;
+  expect(rows.objects).toEqual([{ ref, box: base.box, shape: "model", hasChildren: true }]);
+  expect(rows.objectsOmitted).toBe(1);
+  expect(JSON.stringify(rows)).not.toContain(child);
+  for (const overrides of [{ ref: "r_6_6_2_0_2" }, { ref: "r_6_7_1_0_2" }, { parent: "private" },
+      { source: "dom" }, { can_act: true }, { parent: child }]) {
+    const projection = JSON.stringify(perceptionRows(make(overrides), 7, 2, 500));
+    expect(projection).not.toContain("hasChildren");
+    expect(projection).not.toContain("private");
+  }
+  const dense = { ...make(), objects: Array.from({ length: 212 }, (_, index) =>
+    ({ ...base, box: [101, 200, 400, 410], ref: "r_6_7_2_0_" + (4000 + index), group: 1 })) };
+  const complete = perceptionRows({ ...dense, width: 500, height: 500 }, 7, 2, 16_384)!;
+  expect(complete.objects).toHaveLength(212);
+  expect(complete.objectsOmitted).toBe(0);
+  expect(estimatePerceptionTokens(complete.objects)).toBeLessThanOrEqual(16_384);
+});
+
 test("event tails sort and deduplicate details while reporting every omitted event", () => {
   const event = (sequence: number) => ({ eventId: "event-" + sequence, sequence, type: "FAILED",
     priority: "P1" as const, requiresAck: true });

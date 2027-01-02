@@ -6,7 +6,7 @@ import type { ExecutionCapabilities } from "./execution-capabilities";
 import { FactoryError } from "./legacy/errors";
 import { canonicalBytes, canonicalJson, digestBytes, randomUuid } from "./legacy/foundation";
 import { PerceptionBudgetLedger } from "./perception-budget";
-import { buildPerceptionContext, deliveredPerceptionRefs, estimatePerceptionTokens, perceptionRows, type PerceptionChange,
+import { buildPerceptionContext, deliveredPerceptionRefs, estimatePerceptionTokens, perceptionRows, perceptionTopology, type PerceptionChange,
   type PerceptionSummary } from "./perception-context";
 import { harnessContextTail, type HarnessContextImage } from "./harness";
 import type { NewPerceptionEvent, PerceptionEventService, PerceptionPriority } from "./perception-events";
@@ -195,6 +195,7 @@ type Binding = {
     revision: number;
     decisionRevision: number;
     refs: Set<string>;
+    parents: ReadonlySet<string>;
     prior: Set<number>;
   };
   written: Set<number>;
@@ -232,6 +233,7 @@ type Binding = {
     sceneChanged?: boolean;
     summary: PerceptionSummary;
     rows: ReturnType<typeof perceptionRows>;
+    topology: ReturnType<typeof perceptionTopology>;
     confirmCorrection?: (refs: readonly string[]) => void;
     prior: Set<number>;
     imageHost?: PerceptionImageHost<unknown>;
@@ -1061,6 +1063,10 @@ export class PerceptionRuntime {
     const fresh = () => !entry.needsFresh && entry.correction === shown && entry.frame === frame &&
       entry.structure === structureRevision && shown.decisionRevision === execution.decisionRevision;
     requireValue(fresh(), stale);
+    // MCU only suppresses leaves. Reject known containers before consuming
+    // the native write permit or invalidating the delivered frame.
+    requireValue(change.op !== "hallucination" || !shown.parents.has(String(change.target)),
+      "PERCEPTION_CORRECTION_NOT_LEAF");
     this.unpin(entry);
     entry.correcting = true;
     try {
@@ -1275,6 +1281,7 @@ export class PerceptionRuntime {
           // lazy so discarded samples never pay prompt serialization costs.
           let summary: PerceptionSummary | undefined;
           let rows: ReturnType<typeof perceptionRows>;
+          let topology: ReturnType<typeof perceptionTopology> | undefined;
           let imageHost: PerceptionImageHost<unknown> | undefined;
           const media = !reset && !snapshot.pendingChanges && !snapshot.continuityGap && !value.continuityGap
             ? () => this.backgroundImageHost(entry, snapshot) : undefined;
@@ -1289,9 +1296,10 @@ export class PerceptionRuntime {
               }),
             }),
             get summary() { return summary ??= buildPerceptionContext(summaryInput); },
+            get topology() { return topology ??= perceptionTopology(page, frame, structureRevision); },
             get rows() {
               return rows ??= perceptionRows(page, frame, structureRevision,
-                Math.min(16_384, Math.floor(lease.budget.maxNewTokensPerDecision * 0.55)));
+                Math.min(16_384, Math.floor(lease.budget.maxNewTokensPerDecision * 0.55)), this.topology);
             },
             get imageHost() { return imageHost ??= media?.(); },
             confirmCorrection, prior: new Set(Array.isArray(visible) ? visible.filter(n => entry.written.has(n)) : []),
@@ -1306,8 +1314,13 @@ export class PerceptionRuntime {
       }
       const events = await this.options.events!.read(entry.subscription, entry.harness.cursor, 32);
       requireValue(await active(), "PERCEPTION_REVOKED");
+      const { refs: available, parents } = perceptionTopology(page, frame, structureRevision);
+      const rows = (page as Args).objects;
+      const expanded = args.includePage && parents.size && Array.isArray(rows)
+        ? { ...page as Args, objects: rows.map(row => parents.has(row?.ref) ? { ...row, hasChildren: true } : row) }
+        : page;
       const context = {
-        page: args.includePage ? page : undefined, frame, previous: entry.delivered, changes: value.changes, ageMs: Number((freshness as Args).structureAgeMs ?? 0),
+        page: args.includePage ? expanded : undefined, frame, previous: entry.delivered, changes: value.changes, ageMs: Number((freshness as Args).structureAgeMs ?? 0),
         structure: page, revision: structureRevision, previousRevision: entry.deliveredRevision,
         baseline: value.baseline, unchangedObjects: value.unchangedObjects, revisionChanged: value.revisionChanged,
         continuityGap: reset || snapshot.continuityGap || value.continuityGap,
@@ -1329,7 +1342,7 @@ export class PerceptionRuntime {
       const pendingEventsOmitted = included < events.events.length || events.highWatermark > events.lastSequence || !!events.gap;
       requireValue(!summary.overBudget, "PERCEPTION_BUDGET");
       const response: Args = {
-        leaseId: entry.id, status: result.status, ...(args.includePage === true && { page }), decision, scope, freshness,
+        leaseId: entry.id, status: result.status, ...(args.includePage === true && { page: expanded }), decision, scope, freshness,
         ...(args.perception !== undefined && { capabilities: entry.execution.capabilities }),
         summary: { ...summary, frame, ...(pendingEventsOmitted && { pendingEventsOmitted: true }),
           objectCount: Array.isArray((page as Args).objects) ? (page as { objects: unknown[] }).objects.length : 0 }, frameId: snapshot.frameId,
@@ -1380,13 +1393,7 @@ export class PerceptionRuntime {
         if (!publish || entry.failure || entry.blockingWrites || acknowledged !== entry.harness.cursor) delete response.relations;
         if (publish || reset) {
           const previous = entry.correction;
-          const { objects, active, suspended } = page as Args;
-          const available = new Set<string>();
-          if (Array.isArray(objects)) for (const row of objects) {
-            if (row?.source === "vision" && row.can_act === false && id(row.ref) &&
-              row.ref.startsWith(`r_6_${frame}_${structureRevision}_`) &&
-              /^r_6_[1-9]\d*_\d+_(?:0_[1-9]\d*|1_[1-9]\d*_(?:[0-9]|1[0-5]))$/.test(row.ref)) available.add(row.ref);
-          }
+          const { active, suspended } = page as Args;
           const refs = new Set(args.includePage ? available : deliveredPerceptionRefs(summary).filter(ref => available.has(ref)));
           if (previous?.frame === frame && previous.revision === structureRevision && previous.decisionRevision === revision) {
             for (const ref of previous.refs) if (available.has(ref)) refs.add(ref);
@@ -1410,7 +1417,7 @@ export class PerceptionRuntime {
               for (const revisions of [active, suspended]) if (Array.isArray(revisions)) {
                 for (const n of revisions) if (entry.written.has(n)) prior.add(n);
               }
-              entry.correction = { frame, revision: structureRevision, decisionRevision: revision, refs, prior };
+              entry.correction = { frame, revision: structureRevision, decisionRevision: revision, refs, parents, prior };
             }
           }
         }
@@ -1486,7 +1493,7 @@ export class PerceptionRuntime {
     const refs = deliveredPerceptionRefs({ ...cached.summary, tail: JSON.stringify(observation) });
     cached.confirmCorrection?.(refs);
     entry.correction = { frame: cached.frame, revision: cached.structureRevision,
-      decisionRevision: cached.decisionRevision, refs: new Set(refs), prior: new Set(cached.prior) };
+      decisionRevision: cached.decisionRevision, refs: new Set(refs), parents: cached.topology.parents, prior: new Set(cached.prior) };
   }
 
   private async observeBackground(entry: Binding, args: Args, decisionId: string,

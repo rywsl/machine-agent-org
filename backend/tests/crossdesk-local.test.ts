@@ -689,7 +689,7 @@ test("a desktop-only workbench streams a real frame format, gates input on sourc
   } finally {viewer.close();await desktop.disable();}
 });
 
-import {startCrossDesk} from "../src/crossdesk-local";
+import {openCrossDeskWindowCapture,startCrossDesk} from "../src/crossdesk-local";
 
 if (process.platform === "win32" && process.env.MAO_CROSSDESK_TEST_HOST && process.env.MAO_CROSSDESK_TEST_WINDOW) {
   // @optional-acceptance requires the real Windows CrossDesk fixture pair.
@@ -840,6 +840,133 @@ import { pathToFileURL } from "node:url";
 import { ManagedDatabase } from "../src/sqlite";
 import { PerceptionEventService,SyncPerceptionEventStore } from "../src/perception-events";
 import { crossDeskMcu,mergeDesktopControls } from "../src/crossdesk-mcu";
+
+const windowFixture=process.env.MAO_CROSSDESK_WINDOW_FIXTURE;
+const windowHost=process.env.MAO_CROSSDESK_WINDOW_HOST;
+const windowLibrary=process.env.MAO_CROSSDESK_WINDOW_LIBRARY;
+test("private window capture requires a current grant and an exact window identity before launch",async()=>{
+  const events:string[]=[];
+  const options={
+    release:{enable:async()=>{events.push("enable");return "unreachable";},kind:()=>"host" as const,disable(){}},
+    window:{hwnd:1,pid:1,created:"100000000000000000"},
+    current:async()=>false,lifecycle:async(type:string)=>{events.push(type);},
+  };
+  await expect(openCrossDeskWindowCapture(options)).rejects.toMatchObject({code:"CROSSDESK_UNAVAILABLE"});
+  for(const invalid of [{hwnd:-1},{pid:0},{created:"1.0"},{created:""}]) {
+    await expect(openCrossDeskWindowCapture({...options,current:async()=>true,window:{...options.window,...invalid}}))
+      .rejects.toMatchObject({code:"CROSSDESK_UNAVAILABLE"});
+  }
+  expect(events).toEqual([]);
+});
+
+async function withWindow(run:(window:{hwnd:number;pid:number;created:string},stop:()=>Promise<void>)=>Promise<void>) {
+  const child=Bun.spawn([windowFixture!],{stdin:"ignore",stdout:"pipe",stderr:"inherit",windowsHide:true});
+  const stop=async()=>{
+    if(child.exitCode===null)child.kill();
+    await child.exited;
+  };
+  try {
+    const [hwnd,pid,created]=new TextDecoder().decode((await child.stdout.getReader().read()).value).trim().split(" ");
+    expect(Number(pid)).toBe(child.pid);
+    await run({hwnd:Number(hwnd),pid:Number(pid),created},stop);
+  } finally {await stop();}
+}
+
+if (process.platform==="win32" && windowFixture && windowHost && windowLibrary) {
+  for(const kind of ["host","library"] as const) {
+    const path=kind==="host"?windowHost:windowLibrary;
+    const release={enable:async()=>path,kind:()=>kind,disable(){}};
+    // @optional-acceptance requires the Windows release artifacts and disposable Win32 target.
+    test("read-only HWND/PID capture fences the selected window on "+kind,{timeout:30000},async()=>{
+      await withWindow(async (window,stop)=>{
+        let authorized=true;
+        const lifecycle:string[]=[];
+        const options={release,window,current:async()=>authorized,lifecycle:async(type:string)=>{lifecycle.push(type);}};
+        for(const wrong of [{pid:process.pid},{created:String(BigInt(window.created)+1n)}]) {
+          await expect(openCrossDeskWindowCapture({...options,window:{...window,...wrong}})).rejects.toThrow();
+        }
+        const raw=kind==="host"?startCrossDesk(path):startCrossDeskLibrary(path);
+        try {
+          const bind={protocol:crossDeskProtocol,targetScope:"window",readonly:true,window,structure:true};
+          await raw.send("bind",bind);
+          await expect(raw.send("bind",bind)).rejects.toThrow();
+          for (const op of ["grant","input","list_displays","application.catalog"]) {
+            await expect(raw.send(op,{epoch:1,writer:"human"})).rejects.toThrow();
+          }
+          await expect(raw.send("capture",{epoch:2})).rejects.toThrow();
+          await expect(raw.send("capture",{epoch:1,window})).rejects.toThrow();
+          expect(await raw.send("revoke",{epoch:1})).toMatchObject({epoch:2,writer:""});
+        } finally {await raw.close();}
+        const desktop=await openCrossDeskWindowCapture(options);
+        const source=desktop.source()!;
+        const {sourceGeneration:g,authorityEpoch:e}=source;
+        const live=async()=>true;
+        try {
+          expect(desktop.readOnly).toBe(true);
+          expect(JSON.stringify(source)).not.toMatch(/hwnd|pid|created/i);
+          await expect(openCrossDeskWindowCapture(options)).rejects.toThrow();
+          await expect(desktop.open(g,e,live,()=>{})).rejects.toThrow();
+          await expect(desktop.observe("old",e,live)).rejects.toThrow();
+          await expect(desktop.observe(g,e+1,live)).rejects.toThrow();
+          await expect(desktop.observe(g,e,async()=>false)).rejects.toThrow();
+          const [first,second]=await Promise.all([desktop.observe(g,e,live),desktop.observe(g,e,live)]);
+          expect(second.sourceSequence).toBeGreaterThan(first.sourceSequence);
+          expect([first.input.width,first.input.height,...first.input.rgb.slice(0,3)]).toEqual([320,160,18,99,201]);
+          expect(first.elements).toEqual([{role:"button",box:[20,50,100,78],enabled:true}]);
+          authorized=false;
+          await expect(desktop.observe(g,e,live)).rejects.toThrow();
+          expect(desktop.source()).toBeUndefined();
+        } finally {await desktop.close();}
+        expect(lifecycle.slice(-2)).toEqual(["stop","stopped"]);
+        authorized=true;
+        const next=await openCrossDeskWindowCapture(options);
+        try {
+          const target=next.source()!;
+          expect(target.sourceGeneration).not.toEqual(g);
+          await stop();
+          await expect(next.observe(target.sourceGeneration,target.authorityEpoch,live)).rejects.toThrow();
+          expect(next.source()).toBeUndefined();
+        } finally {await next.close();}
+      });
+    });
+  }
+  if (process.env.MCU_HOST_ROOT && process.env.MCU_HOST_DLL && process.env.MCU_HOST_RUNTIME) {
+    // @optional-acceptance requires a configured native MCU host.
+    test("native MCU observes the read-only Windows release binding",{timeout:50000},async()=>{
+      const {createMaoV62Host}=await import(pathToFileURL(join(process.env.MCU_HOST_ROOT!,"integration/mao-v62-host.ts")).href);
+      await withWindow(async window=>{
+        const desktop=await openCrossDeskWindowCapture({
+          release:{enable:async()=>windowLibrary,kind:()=>"library",disable(){}},window,current:async()=>true,lifecycle:async()=>{}});
+        const db=new ManagedDatabase(":memory:");
+        const runtime=crossDeskMcu({
+          events:new PerceptionEventService(new SyncPerceptionEventStore(db)),
+          createHost:connect=>createMaoV62Host({library:process.env.MCU_HOST_DLL,runtime:process.env.MCU_HOST_RUNTIME,
+            model:process.env.MCU_HOST_MODEL,modelSha256:process.env.MCU_HOST_MODEL_SHA256,
+            threads:2,v6:{authorized:()=>true}},connect),
+          authorize:async scope=>scope.unitId!=="reader"?undefined:{
+            taskRevision:1,isolationDomain:"window-test",budget:{maxLeaseDurationMs:30000,maxNewTokensPerDecision:180000,
+              maxVisualTokensPerMinute:0,maxImagesPerDecision:0,maxImagesPerMinute:0,maxCaptureRate:20,maxInferenceRate:20,
+              maxGpuMemoryBytes:0,maxRetainedEvidenceBytes:2048,maxTaskCost:20}},
+        })(desktop);
+        try {
+          const caller={businessSystemId:"app",projectId:"test",unitRunId:"test",runId:"test",unitId:"reader",attempt:1};
+          const surfaceId=desktop.source()!.surfaceId;
+          const request={op:"observe",surfaceId,consistency:"fresh",includePage:true,timeoutMs:8000,
+            perception:{mode:"on_demand",purpose:"test"}};
+          await expect(runtime.invoke({...caller,unitId:"unrelated"},request,()=>true)).rejects.toThrow();
+          const response=await runtime.invoke(caller,request,()=>true);
+          expect(response.status).toBe("ok");
+          expect(response.sourceSequence).toBeGreaterThan(0);
+          expect(response.page).toMatchObject({width:320,height:160});
+          const {objects}=response.page as {objects:Record<string,unknown>[]};
+          expect(objects.some(o=>o.role==="button" && o.can_act===false)).toBe(true);
+          expect(JSON.stringify(response)).not.toMatch(/private label|"(hwnd|pid|created)":/i);
+          await runtime.invoke(caller,{op:"stop",surfaceId,leaseId:response.leaseId},()=>true);
+        } finally {await runtime.close();await desktop.close();db.close();}
+      });
+    });
+  }
+}
 
 test("window semantics preserve model indices and conflicts without granting input",()=>{
   const page={objects:[{box:[10,10,50,40],role:"unknown",ref:"r1"},{box:[60,20,80,40],role:"button"}]};

@@ -325,7 +325,9 @@ async function validate(name: string, root: string, native: any, pixels: Uint8Ar
           paired.frame === observed.frame &&
           paired.captureSequence === observed.captureSequence && paired.structureRevision === observed.structureRevision &&
           observed.objects?.length, "missing direct ACP picture and structure");
-        result = { sampled, distinctFrames, idleRequests: 0, injectedFrame: paired.frame, captureSequence: paired.captureSequence };
+        check(observed.objectsOmitted === 0 && observed.objects.length === observed.objectCount, "incomplete current-page projection");
+        result = { sampled, distinctFrames, idleRequests: 0, injectedFrame: paired.frame, captureSequence: paired.captureSequence,
+          projected: observed.objectCount, omitted: observed.objectsOmitted };
       } else {
         await run("Open an on_demand lease and observe the current desktop once with consistency=fresh, includePage and image={relevant:true,level:5}. " + work);
         leaseId = calls.find(c => c.tool === "perception_start" && c.args.mode === "on_demand")?.result?.leaseId;

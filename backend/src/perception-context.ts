@@ -183,9 +183,27 @@ function annotation(change: PerceptionChange, input: PerceptionContextInput) {
     }) };
 }
 
+/** Compute topology before truncation. A child outside the prompt budget still
+ * prevents suppression of its parent, but grants no correction reference. */
+export function perceptionTopology(structure: unknown, frame: number, revision: number) {
+  const page = structure as { frame?: number; revision?: number;
+    objects?: Array<{ source?: string; can_act?: boolean; ref?: string; parent?: string }> };
+  const refs = new Set<string>(), parents = new Set<string>();
+  if (page?.frame === frame && page.revision === revision && Array.isArray(page.objects)) {
+    for (const row of page.objects) {
+      if (row?.source !== "vision" || row.can_act !== false || !currentRef(row.ref, frame, revision)) continue;
+      refs.add(row.ref);
+      if (row.parent !== row.ref && currentRef(row.parent, frame, revision)) parents.add(row.parent);
+    }
+    for (const parent of parents) if (!refs.has(parent)) parents.delete(parent);
+  }
+  return { refs, parents };
+}
+
 /** Current visual rows remain useful even when the delta is empty. Project
  * only geometry, scoped references and verified workspace annotations. */
-export function perceptionRows(structure: unknown, frame: number, revision: number, budget: number) {
+export function perceptionRows(structure: unknown, frame: number, revision: number, budget: number,
+  topology = perceptionTopology(structure, frame, revision)) {
   const page = structure as { width?: number; height?: number;
     objects?: Array<Partial<PerceptionChange> & { shape?: string; layer?: string }> };
   if (!Array.isArray(page?.objects) || !Number.isSafeInteger(page.width) || !Number.isSafeInteger(page.height)) return;
@@ -195,8 +213,11 @@ export function perceptionRows(structure: unknown, frame: number, revision: numb
     const change: PerceptionChange = { ...row, index, type: "added", priority: "unknown" };
     const shape = geometry(change);
     if (!shape.box || shape.box[2] > page.width! || shape.box[3] > page.height!) continue;
-    const { inferred, interacted, ...review } = annotation(change, { structure, frame, revision, ageMs: 0 }) ?? {};
-    const safe = { ...shape, ...review,
+    const details = annotation(change, { structure, frame, revision, ageMs: 0 });
+    const { inferred, interacted, ...review } = details ?? {};
+    // An unknown role adds no information and crowds out dense visual pages.
+    const safe = { box: shape.box, ...(shape.role && shape.role !== "unknown" && { role: shape.role }), ...review,
+      ...(details && topology.parents.has(details.ref) && { hasChildren: true }),
       ...(row.shape && ["model", "outline", "strip", "anchor", "conditional"].includes(row.shape) && { shape: row.shape }),
       ...(row.layer && ["ui", "content", "overlay"].includes(row.layer) && { layer: row.layer }),
       ...(inferred && { inferred }), ...(interacted && { interacted }) };

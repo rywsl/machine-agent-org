@@ -13,6 +13,9 @@ export * from "./foreman";
 export * from "./operator";
 export * from "./storage";
 export * from "./crossdesk-dev-release";
+export { CrossDeskRelease } from "./crossdesk-release";
+export { openCrossDeskWindowCapture } from "./crossdesk-local";
+export { crossDeskMcu } from "./crossdesk-mcu";
 // The Bun control plane exposes the MRL boundary so business projections and
 // Foreman adapters can validate predicates without importing the Python tree.
 export * from "../mrl";

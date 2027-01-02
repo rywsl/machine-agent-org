@@ -239,7 +239,7 @@ test("a delivered continuous frame and its paired image authorize correction aga
       authorized: () => true, read: box => new Uint8Array((box[2] - box[0]) * (box[3] - box[1]) * 3).fill(180),
       estimate: () => 21, charge: () => true, attach: png => Buffer.from(png).toString("base64"),
     };
-  } });
+  } }, true);
   f.grant({ ...f.grants, permissions: { ...f.grants.permissions, pixels: true } });
   try {
     const { leaseId } = await f.call({ ...start, mode: "continuous" });
@@ -252,12 +252,16 @@ test("a delivered continuous frame and its paired image authorize correction aga
       const context = await f.runtime.contextTail(scope, pages);
       const observation = JSON.parse(context.contextTail!).observation;
       expect(observation).toMatchObject({ frame: 3, structureRevision: 0, readOnly: true });
+      expect(observation.objects[0]).toMatchObject({ ref: f.visible(), hasChildren: true });
       const correction = f.correct(leaseId, { op: "update", target: f.visible(), name: "corrected" });
       await expect(f.call(correction)).rejects.toMatchObject({ code: "PERCEPTION_CORRECTION_STALE" });
       const images = await context.contextImages!();
       expect(images).toHaveLength(1);
       expect(images![0]).toMatchObject({ frame: 3, structureRevision: 0 });
       context.confirmDelivery?.();
+      await expect(f.call(f.correct(leaseId, { op: "hallucination", target: f.visible() })))
+        .rejects.toMatchObject({ code: "PERCEPTION_CORRECTION_NOT_LEAF" });
+      expect(f.edits).toHaveLength(0);
       expect(await f.call(correction)).toEqual({ status: "ok", structureRevision: 1 });
       const verified = await f.call({ op: "observe", leaseId });
       expect(verified).toMatchObject({ status: "ok", structureRevision: 1, blocked: false });
@@ -1419,7 +1423,7 @@ test("perception runtime releases a wake reservation after storage failure or ca
   } finally { resume.release(); f.close(); db.close(); }
 });
 
-function correctionFixture(options: PerceptionRuntimeOptions = {}) {
+function correctionFixture(options: PerceptionRuntimeOptions = {}, container = false) {
   const f = fixture(options);
   const edits: Args[] = [];
   const grants = { ...approved, permissions: { ...approved.permissions, annotate: true } };
@@ -1434,7 +1438,7 @@ function correctionFixture(options: PerceptionRuntimeOptions = {}) {
     const original = (await observe(args, control)).snapshot!;
     const target = { ref: visible(), box: [1, 1, 6, 6], role: "button", source: "vision", can_act: false };
     const page = { frame, revision, width: 24, height: 16, active: [...active], suspended: [],
-      objects: [target, { ...target, ref: hidden(), box: [8, 1, 12, 6] }] };
+      objects: [target, { ...target, ref: hidden(), box: [8, 1, 12, 6], ...(container && { parent: visible() }) }] };
     const changes = [{ index: 0, type: "added" as const, priority: "focus" as const, ...target }];
     control.deferIssuance?.(refs => { issued.push([...(refs ?? [])]); });
     return { status: "ok", snapshot: { ...original, structureRevision: revision,
@@ -1454,6 +1458,24 @@ function correctionFixture(options: PerceptionRuntimeOptions = {}) {
   return { ...f, grants, edits, issued, visible, hidden, correct, advance() { frame++; } };
 }
 const addRegion = { op: "add", box: [1, 1, 5, 5], kind: "button", name: "确认", layer: "ui" };
+
+test("on-demand container suppression preserves the same frame for a valid leaf edit", async () => {
+  const f = correctionFixture({}, true);
+  try {
+    const { leaseId } = await f.call(start);
+    const observed = await f.call({ op: "observe", leaseId, includePage: true });
+    expect(observed.page).toMatchObject({ objects: [
+      { ref: f.visible(), hasChildren: true }, { ref: f.hidden(), parent: f.visible() },
+    ] });
+    const suppress = (target: string) => f.call(f.correct(leaseId, { op: "hallucination", target }));
+    await expect(suppress(f.visible())).rejects.toMatchObject({ code: "PERCEPTION_CORRECTION_NOT_LEAF" });
+    expect(f.edits).toHaveLength(0);
+    const leaf = f.hidden();
+    expect(await suppress(leaf)).toEqual({ status: "ok", structureRevision: 1 });
+    expect(f.edits).toEqual([{ op: "hallucination", target: leaf }]);
+    expect(f.counts.observed).toBe(1);
+  } finally { f.close(); }
+});
 
 test("native topology selection changes the revision and rejects invalid part geometry and stale edits", async () => {
   const f = correctionFixture();

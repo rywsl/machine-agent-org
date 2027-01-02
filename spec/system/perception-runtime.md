@@ -44,6 +44,7 @@ Operator 可以在当前任务内申请观察、调整关注范围和结束监�
 - 实现：`backend/src/perception-runtime.ts#backgroundContext`
 - 实现：`backend/src/perception-runtime.ts#stepContext`
 - 实现：`backend/src/perception-context.ts#perceptionRows`
+- 实现：`backend/src/perception-context.ts#perceptionTopology`
 - 实现：`backend/src/perception-images.ts#capturePng`
 - 实现：`backend/src/dsh-perception.ts#openDshPerception`
 - 实现：`backend/src/perception-runtime.ts#checkCanvas`
@@ -295,7 +296,7 @@ V6.2.1 的 `mcu.correct({surfaceId, kind: "desktop", leaseId, frame, structureRe
 | --- | --- |
 | `add` | 用 `box: [left, top, right, bottom]` 补充遗漏区域，可附类别、名称、用途、层级和父区域 |
 | `update` | `target` 指定当前区域，至少修改 `box`、`kind`、`name`、`purpose`、`layer`、`parent` 中的一项 |
-| `hallucination` | `target` 指定当前可核实的误检区域 |
+| `hallucination` | `target` 指定框内完全缺少视觉依据的误检叶节点，跳过容器和有歧义的重叠区域 |
 | `revoke` | `revision` 指定要撤销的历史纠正修订 |
 | `relate` | 原图中的参照框 `anchor`、目标框 `box`、角色名 `name`，可选水平和垂直对齐 |
 | `unrelate` | 使用关系回执或当前命中的 `id` 撤销同作用域的关系 |
@@ -309,6 +310,8 @@ V6.2.1 的 `mcu.correct({surfaceId, kind: "desktop", leaseId, frame, structureRe
 摘要里的 `ref` 和 `box` 必须对应当前帧、当前修订的桌面视觉行，且 `source` 为 `vision`、`can_act` 为 `false`。`sources` 指向工作区的有效纠正修订。只在来源列表与当前行一致、全部修订仍有效时展示匹配的 `name` 和 `purpose`。这些字段记录标注内容，不能证明屏幕原文或跨帧身份。`group`、`inferred` 与 `interacted` 仅在当前行支持时回填。
 
 预算不足时优先保留当前引用和几何信息，整项省略不适合展示的可选字段。完整名称和来源列表不截断。`deliveredPerceptionRefs` 只从成功生成的摘要中提取实际展示的引用，被删行、超预算或未交付的引用不可使用。
+
+宿主按同帧同修订的只读视觉行建立父子关系，再裁剪上下文。连续观察的 `objects` 省略 `role: "unknown"`，连续观察和按需展开页均对父节点标注 `hasChildren: true`。即使子节点未进入预算，父节点仍受保护，子节点引用也不因此获得授权。对已交付父节点执行 `hallucination` 时，运行时在申请写许可前返回 `PERCEPTION_CORRECTION_NOT_LEAF`，同一有效帧仍可用于纠正已展示的叶节点。原生层继续独立核验实际编辑。
 
 运行时在交给宿主前预扣回执额度，并使已交付的旧决策依据和图片编号失效。成功返回 `{status: "ok", structureRevision}`。保存本次修订号供后续替换或撤销。即使原生结果不明，下一次也应使用 `fresh` 重新观察。写入与读回沿用当前决策预算。标注是否出现在新观察中、能否继续匹配、能否派发输入和业务是否完成分别核验。
 
@@ -402,6 +405,8 @@ V6.2.1 的 `mcu.correct({surfaceId, kind: "desktop", leaseId, frame, structureRe
 - 验收：`backend/tests/perception-runtime.test.ts#continuous sampling proceeds through model reasoning without starting decisions or draining events`
 - 验收：`backend/tests/perception-runtime.test.ts#continuous frame reads return the exact appended structure and authorized PNG within the active turn`
 - 验收：`backend/tests/perception-context.test.ts#current structure projects unchanged rows while hiding private fields and over-budget targets`
+- 验收：`backend/tests/perception-context.test.ts#container hints survive a truncated child without leaking references across frames or revisions`
+- 验收：`backend/tests/perception-runtime.test.ts#on-demand container suppression preserves the same frame for a valid leaf edit`
 - 验收：`backend/tests/perception-runtime.test.ts#continuous context appends an authorized read-only observation without a wake or a foreground receipt`
 - 验收：`backend/tests/perception-runtime.test.ts#a delivered continuous frame and its paired image authorize correction against that exact structure revision`
 - 验收：`backend/tests/perception-runtime.test.ts#continuous structure without its paired image cannot authorize a desktop correction`

@@ -165,7 +165,7 @@ export function crossDeskMcu(model:DesktopModel):DesktopRuntimeFactory {
       const access=await model.authorize(scope,source);
       if (!access || desktop.source()?.authorityEpoch!==source.authorityEpoch ||
           desktop.source()?.sourceGeneration!==source.sourceGeneration) return;
-      const text=!!model.approval && !!access.text && isAbsolute(access.text.journalPath);
+      const text=!desktop.readOnly && !!model.approval && !!access.text && isAbsolute(access.text.journalPath);
       return {sourceGeneration:source.sourceGeneration,controlDomain:source.controlDomain,authorityEpoch:source.authorityEpoch,
         taskRevision:access.taskRevision,isolationDomain:access.isolationDomain,budget:access.budget,sharingPolicy:"private",
         permissions:{observe:true,pixels:false,input:text,execute:text,persist:text,continuous:false,experience:false,annotate:false}};

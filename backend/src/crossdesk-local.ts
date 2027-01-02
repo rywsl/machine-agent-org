@@ -116,6 +116,8 @@ type Agent = { id: string; generation: string; epoch: number; live: () => Promis
 export type DesktopObservation={input:{width:number;height:number;rgb:Uint8Array};sourceSequence:number;sourceGeneration:string;
   independent:true;elements:ControlGeometry[]};
 export type DesktopBinding = {
+  /** Native read-only sources cannot gain writers via a task policy. */
+  readonly readOnly?: boolean;
   observe(generation:string,epoch:number,live:()=>Promise<boolean>):Promise<DesktopObservation>;
   source: () => {surfaceId:string; sourceGeneration:string; controlDomain:string; authorityEpoch:number} | undefined;
   open: (generation:string, authorityEpoch:number, live:()=>Promise<boolean>, revoke:()=>void) => Promise<{
@@ -239,6 +241,111 @@ export function startCrossDesk(executable:string, sessionKey = randomUuid()): Pi
       return result;
     } finally { clearTimeout(timer); }
   }};
+}
+
+function decodeDesktopFrame(reply:Reply, generation:string, structure:boolean):DesktopFrame {
+  const {width,height,pixels,frame,format,elements,sourceSequence} = reply;
+  if (format!=="bgrx32" || !frame || !width || !height || !pixels || ![width,height,frame].every(Number.isSafeInteger)
+      || frame<1 || width<1 || height<1 || width*height>16777216) throw unavailable();
+  const bytes = typeof pixels === "string" ? Buffer.from(pixels,"base64") : pixels;
+  if (!(bytes instanceof Uint8Array) || bytes.length !== width*height*4) throw unavailable();
+  let controls:ControlGeometry[]|undefined;
+  if (structure) {
+    try { controls = normalizeControlGeometry(elements, width, height); }
+    catch { throw unavailable(); }
+  }
+  return { width,height,frame,...(Number.isSafeInteger(sourceSequence) && {sourceSequence}),pixels:bytes,generation,...(structure && {elements:controls}) };
+}
+
+function desktopObservation(frame:DesktopFrame, sourceSequence:number):DesktopObservation {
+  const {width,height,pixels,generation}=frame;
+  const rgb = new Uint8Array(width*height*3);
+  for (let i=0,j=0;i<pixels.length;i+=4) {
+    rgb[j++]=pixels[i+2]; rgb[j++]=pixels[i+1]; rgb[j++]=pixels[i];
+  }
+  return {input:{width,height,rgb},sourceSequence,sourceGeneration:generation,
+    independent:true,elements:frame.elements??[]};
+}
+
+/** Trusted, local Windows embedding only. The supervisor owns the selected
+ * process identity and the grant. Neither is accepted from an Agent or Web
+ * request. A window binding never joins the display inventory or relay. */
+export async function openCrossDeskWindowCapture(options:{
+  release:Pick<CrossDeskRelease,"enable"|"disable"|"kind">;
+  window:{hwnd:number;pid:number;created:string};
+  current:()=>Promise<boolean>;
+  lifecycle:RuntimeLifecycleHook;
+}):Promise<DesktopBinding & {close():Promise<void>}> {
+  const {release,current,lifecycle}=options;
+  const {hwnd,pid,created}=options.window;
+  if (process.platform!=="win32" || !Number.isSafeInteger(hwnd) || hwnd<1 ||
+      !Number.isSafeInteger(pid) || pid<1 || pid>0xffffffff || typeof created!=="string" || !/^[1-9][0-9]{0,19}$/.test(created) ||
+      !await current()) throw unavailable();
+  const sourceGeneration=randomUuid(), surfaceId="desktop.window."+randomUuid();
+  const source={sourceGeneration,surfaceId,authorityEpoch:1,controlDomain:surfaceId};
+  await lifecycle("start");
+  let pipe:NativeDesktopPipe|Pipe|undefined;
+  let closing:Promise<void>|undefined, previous=0;
+  const close=()=>closing??=(async()=>{
+    try { await pipe?.close(); }
+    finally {
+      release.disable();
+      await lifecycle("stop");
+      await lifecycle("stopped");
+    }
+  })();
+  // The library worker may be waiting for a non-responsive window. Fence
+  // late replies and let the existing bounded pipe/worker teardown drain it.
+  const request=async(op:"bind"|"capture",args:Record<string,unknown>)=>{
+    if (closing || !pipe) throw unavailable();
+    const timer=setTimeout(()=>{void close().catch(()=>undefined);},4000);
+    try {
+      const reply=await pipe.send(op,args);
+      if (closing || !reply.ok || reply.writer!=="") throw unavailable();
+      return reply;
+    } finally { clearTimeout(timer); }
+  };
+  try {
+    const path=await release.enable();
+    if (!await current()) throw unavailable();
+    pipe=release.kind()==="library" ? startCrossDeskLibrary(path) : startCrossDesk(path);
+    const bound=await request("bind",{protocol:crossDeskProtocol,targetScope:"window",window:{hwnd,pid,created},readonly:true,structure:true});
+    if (bound.epoch!==1 || bound.mode!=="watch" || bound.targetScope!=="window" ||
+        !("readonly" in bound) || bound.readonly!==true || !await current()) throw unavailable();
+    await lifecycle("ready");
+  } catch (error) {
+    try { await lifecycle("degrade",{reason:"window_binding_failed"}); } finally { await close(); }
+    throw error;
+  }
+  void pipe.exited.then(close,close).catch(()=>undefined);
+  let pending=Promise.resolve();
+  return {
+    readOnly:true,
+    source:()=>closing ? undefined : {...source},
+    async open(){throw unavailable();},
+    observe(generation,epoch,live) {
+      const read=pending.then(async()=>{
+        if (closing || generation!==sourceGeneration || epoch!==source.authorityEpoch || !await live()) throw unavailable();
+        try {
+          if (!await current() || closing) throw unavailable();
+          const reply=await request("capture",{epoch,structure:true});
+          if (reply.epoch!==epoch || !await current() || closing) throw unavailable();
+          const frame=decodeDesktopFrame(reply as Reply,sourceGeneration,true);
+          if (!frame.elements || frame.frame<=previous) throw unavailable();
+          previous=frame.frame;
+          const observation=desktopObservation(frame,frame.frame);
+          if (!await live() || !await current() || closing) throw unavailable();
+          return observation;
+        } catch (error) {
+          await close();
+          throw error;
+        }
+      });
+      pending=read.then(()=>undefined,()=>undefined);
+      return read;
+    },
+    close,
+  };
 }
 
 type BitmapScaleMap = { source:number; target:number; map:Uint32Array };
@@ -448,13 +555,7 @@ export class LocalDesktop {
   }
 
   private observation(frame:DesktopFrame):DesktopObservation {
-    const {width,height,pixels,generation}=frame;
-    const rgb = new Uint8Array(width*height*3);
-    for (let i=0,j=0;i<pixels.length;i+=4) {
-      rgb[j++]=pixels[i+2]; rgb[j++]=pixels[i+1]; rgb[j++]=pixels[i];
-    }
-    return {input:{width,height,rgb},sourceSequence:++this.sourceSequence,sourceGeneration:generation,
-      independent:true,elements:frame.elements??[]};
+    return desktopObservation(frame,++this.sourceSequence);
   }
 
   applicationBinding():DesktopApplicationBinding {
@@ -813,17 +914,7 @@ export class LocalDesktop {
       const scale = Math.min(1, size.width / display.width, size.height / display.height);
       capture = {width:Math.max(1, Math.floor(display.width * scale)),height:Math.max(1, Math.floor(display.height * scale))};
     }
-    const {width,height,pixels,frame,format,elements,sourceSequence} = await this.send("capture",capture);
-    if (format!=="bgrx32" || !frame || !width || !height || !pixels || ![width,height,frame].every(Number.isSafeInteger)
-        || width<1 || height<1 || width*height>16777216) throw unavailable();
-    const bytes = typeof pixels === "string" ? Buffer.from(pixels,"base64") : pixels;
-    if (!(bytes instanceof Uint8Array) || bytes.length !== width*height*4) throw unavailable();
-    let controls:ControlGeometry[]|undefined;
-    if (structure) {
-      try { controls = normalizeControlGeometry(elements, width, height); }
-      catch { throw unavailable(); }
-    }
-    return this.last = { width,height,frame,...(Number.isSafeInteger(sourceSequence) && {sourceSequence}),pixels:bytes,generation:this.generation,...(structure && {elements:controls}) };
+    return this.last = decodeDesktopFrame(await this.send("capture",capture),this.generation,structure);
   }
 
   frame(size?:DesktopFrameSize) {

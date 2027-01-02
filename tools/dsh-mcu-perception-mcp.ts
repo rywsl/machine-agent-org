@@ -31,7 +31,7 @@ const definitions = [
   },
   {
     name: "correct",
-    description: "Edit visible structure with its own exact frame, structureRevision and ref. Use change={op:'hallucination',target:ref} to suppress an unsupported detection, {op:'update',target:ref,name} to label a target, or {op:'add',box:[left,top,right,bottom],name,kind:'button',layer:'ui'} to add a missing control. Verify with a new fresh observation. Does not send input.",
+    description: "Edit visible structure with its own exact frame, structureRevision and ref. Use change={op:'hallucination',target:ref} only for a leaf with no visual support anywhere in its box. Never suppress containers (hasChildren=true) or ambiguous overlaps. Use {op:'update',target:ref,name} to label a target, or {op:'add',box:[left,top,right,bottom],name,kind:'button',layer:'ui'} to add a missing control. Verify with a new fresh observation. Does not send input.",
     inputSchema: { type: "object", properties: {
       leaseId: { type: "string" }, frame: { type: "integer", minimum: 1 },
       structureRevision: { type: "integer", minimum: 0 }, change: { type: "object" },

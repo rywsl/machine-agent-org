@@ -75,6 +75,7 @@ import { configurationTaskRef } from "./machine-lifecycle-contract";
 import { professorProductionWriteForbidden } from "./professor-auth";
 import { handleProfessorDevelopmentHttp } from "./professor-development-http";
 import { handleUnifiedReviewHttp } from "./unified-review-http";
+import { handleAdversarialReviewHttp } from "./adversarial-review-http";
 import { handleHumanLockHttp } from "./human-lock-http";
 import { createSshMachineService, type SshMachineServiceOptions } from "./ssh-machine-service";
 import { handleSshMachineHttp, type SshMachineService } from "./ssh-machine-http";
@@ -1628,6 +1629,8 @@ export function createApp(options: BackendAppOptions = {}): BackendApp {
       if (releaseRoute) return releaseRoute;
       const unifiedReviewRoute = await handleUnifiedReviewHttp(request, url.pathname, principal, store.professorDevelopment, response, "/api/v1", { clock: store.clock, uuid: store.uuid });
       if (unifiedReviewRoute) return unifiedReviewRoute;
+      const adversarialReviewRoute = await handleAdversarialReviewHttp(request, url.pathname.slice("/api/v1".length), principal, store.professorDevelopment, response, "/api/v1");
+      if (adversarialReviewRoute) return adversarialReviewRoute;
       const humanLockRoute = await handleHumanLockHttp(request, url.pathname, principal, store.professorDevelopment, response, "/api/v1", {
         clock: store.clock, uuid: store.uuid,
         onApprovedTodo: eventId => dispatchApprovedTodo(store.professorDevelopment, eventId, {

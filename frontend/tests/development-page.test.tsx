@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import { DevelopmentPage, type DevelopmentPageData } from "../src/components/DevelopmentPage";
+import { DevelopmentPage, SkillEvolutionPanel, type DevelopmentPageData } from "../src/components/DevelopmentPage";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { createRequire } from "node:module";
@@ -121,6 +121,31 @@ test("Professor configuration UI exposes prompt, skill and tool binding actions"
   const api = readFileSync(resolve(import.meta.dir, "../src/api.ts"), "utf8");
   for (const text of ["保存 prompt revision", "Tool bindings", "Skill bindings", "隐藏", "恢复显示", "onProfessorToolUpdate", "onProfessorSkillUpdate"]) expect(source).toContain(text);
   for (const text of ["updateProfessorPrompt", "updateProfessorSkillBinding", "updateProfessorToolBinding", "/tools/"]) expect(api).toContain(text);
+});
+
+test("Professor self-evolution view keeps skill bodies collapsed and exposes evolution evidence on expansion", () => {
+  const data = {
+    projectName: "Self-evolving project",
+    professors: [{ id: "professor.perf", name: "Performance Optimization Professor", kind: "perf", status: "active" }],
+    skills: [{
+      id: "skill.perf", name: "Histogram optimization", scope: "personal", status: "active", professorId: "professor.perf", version: "2.1.0", digest: "sha256:skill",
+      versions: [{ id: "version:2.1", version: "2.1.0", status: "active", contentDigest: "sha256:version", content: "private skill body" }],
+      usage: [{ id: "use:1", kind: "run", status: "completed", createdAt: "2027-01-01T00:00:00Z" }],
+      knowledge: [{ id: "knowledge:1", kind: "knowledge", status: "active", summary: "Histogram workload findings" }],
+      reflections: [{ id: "reflect:1", kind: "reflect", status: "completed", summary: "Reflect summary" }, { id: "ruminate:1", kind: "ruminate", status: "completed", summary: "Ruminate summary" }, { id: "meditate:1", kind: "meditate", status: "completed", summary: "Meditate summary" }],
+      evaluations: [{ id: "eval:1", status: "passed", score: 0.94 }],
+      schedules: [{ id: "schedule:1", status: "scheduled", cadence: "weekly", nextRunAt: "2027-01-08T00:00:00Z" }],
+      trash: [{ id: "trash:1", status: "draft", reason: "superseded" }],
+      reviews: [{ id: "review:1", status: "completed", decision: "approved", reviewerId: "professor.qa_verification", receiptId: "receipt:1" }],
+    }],
+  } as DevelopmentPageData;
+  const html = renderToStaticMarkup(<SkillEvolutionPanel skill={data.skills![0]} />);
+  expect(html).toContain("development-skill-evolution-card");
+  expect(html).toContain("展开详情");
+  expect(html).toContain("version 2.1.0");
+  expect(html).not.toContain("private skill body");
+  const source = readFileSync(resolve(import.meta.dir, "../src/components/DevelopmentPage.tsx"), "utf8");
+  for (const text of ["绑定 Professor", "使用记录", "知识", "Reflect", "Ruminate", "Meditate", "评测", "调度", "回收站", "对抗评审", "收起详情"]) expect(source).toContain(text);
 });
 
 test("Professor prompt configuration exposes inherited scope metadata and host-owned save contract", () => {

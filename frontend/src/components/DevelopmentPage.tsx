@@ -156,7 +156,9 @@ export type DevelopmentAuditEvent = {
   at?: string;
   tone?: "neutral" | "success" | "warning" | "danger";
 };
-export type DevelopmentSkillSummary = { id: string; name: string; scope: string; status: string; source?: string; sourceKind?: string; version?: string; professorId?: string; hiddenByProfessor?: boolean; digest?: string };
+export type DevelopmentSkillVersionSummary = { id?: string; version?: string; status?: string; digest?: string; contentDigest?: string; createdAt?: string; updatedAt?: string; content?: string; body?: string; text?: string; summary?: string };
+export type DevelopmentSkillRecordSummary = { id?: string; kind?: string; status?: string; digest?: string; revision?: number | string; createdAt?: string; updatedAt?: string; title?: string; name?: string; summary?: string; body?: string; content?: string; text?: string; reason?: string; decision?: string; reviewerId?: string; receiptId?: string; score?: number | string; outcome?: string; cadence?: string; nextRunAt?: string; [key: string]: unknown };
+export type DevelopmentSkillSummary = { id: string; name: string; scope: string; status: string; source?: string; sourceKind?: string; version?: string; professorId?: string; hiddenByProfessor?: boolean; digest?: string; contentDigest?: string; summary?: string; versions?: DevelopmentSkillVersionSummary[]; usage?: DevelopmentSkillRecordSummary[]; knowledge?: DevelopmentSkillRecordSummary[]; reflections?: DevelopmentSkillRecordSummary[]; evaluations?: DevelopmentSkillRecordSummary[]; schedules?: DevelopmentSkillRecordSummary[]; trash?: DevelopmentSkillRecordSummary[]; reviews?: DevelopmentSkillRecordSummary[] };
 export type DevelopmentToolBindingSummary = { id: string; professorId?: string; toolId: string; name?: string; enabled?: boolean; permission?: string; revision?: number | string; digest?: string };
 export type DevelopmentSubscriptionSummary = { id: string; professorId?: string; groupId?: string; status: string; labels?: string[]; event?: string };
 
@@ -354,6 +356,57 @@ function promptScopeLabel(scope: string): string {
   return ({ global: "总提示词", group: "Professor 组", professor: "Professor 实例", project: "项目覆盖", repository: "仓库覆盖", "work-item": "任务覆盖" } as Record<string, string>)[scope] || scope;
 }
 
+function skillRecordLabel(record: DevelopmentSkillRecordSummary): string {
+  return String(record.title ?? record.name ?? record.kind ?? record.id ?? "record");
+}
+
+export function SkillEvolutionPanel({ skill }: { skill: DevelopmentSkillSummary }) {
+  const [expanded, setExpanded] = useState(false);
+  const versions = skill.versions ?? [];
+  const usage = skill.usage ?? [];
+  const knowledge = skill.knowledge ?? [];
+  const reflections = skill.reflections ?? [];
+  const evaluations = skill.evaluations ?? [];
+  const schedules = skill.schedules ?? [];
+  const trash = skill.trash ?? [];
+  const reviews = skill.reviews ?? [];
+  const count = versions.length + usage.length + knowledge.length + reflections.length + evaluations.length + schedules.length + trash.length + reviews.length;
+  const metadata = [
+    skill.version ? `version ${skill.version}` : "version —",
+    skill.status,
+    skill.scope,
+    count ? `${count} records` : "no records",
+  ].join(" · ");
+  const renderRecords = (title: string, records: DevelopmentSkillRecordSummary[]) => records.length ? <section className="development-skill-evolution-section">
+    <strong>{title}</strong>
+    <div className="development-skill-evolution-list">{records.map((record, index) => <article key={record.id ?? `${title}-${index}`} className="development-skill-evolution-row">
+      <span><strong>{skillRecordLabel(record)}</strong><small>{[record.status ?? record.decision ?? record.outcome, record.revision !== undefined ? `revision ${record.revision}` : undefined, record.updatedAt ?? record.createdAt].filter(Boolean).join(" · ")}</small></span>
+      <CardMeta id={record.id ?? `${title}-${index}`} digest={record.digest} receiptId={record.receiptId}/>
+      {(record.summary || record.reason) && <p>{record.summary ?? record.reason}</p>}
+      {record.score !== undefined && <small>score {record.score}</small>}
+    </article>)}</div>
+  </section> : null;
+  return <article className="development-skill-evolution-card" data-skill-evolution={skill.id}>
+    <button type="button" className="development-skill-evolution-toggle" aria-expanded={expanded} onClick={() => setExpanded(value => !value)}>
+      <span><strong>{skill.name}</strong><small>{metadata}</small></span><span>{expanded ? local("收起详情") : local("展开详情")}</span>
+    </button>
+    {expanded && <div className="development-skill-evolution-details">
+      <div className="development-skill-evolution-meta"><CardMeta id={skill.id} digest={skill.digest ?? skill.contentDigest}/>{skill.sourceKind && <small>{local("来源")} · {skill.sourceKind}</small>}{skill.professorId && <small>{local("绑定 Professor")} · {skill.professorId}</small>}</div>
+       {versions.length > 0 && <section className="development-skill-evolution-section"><strong>{local("版本")}</strong><div className="development-skill-evolution-list">{versions.map((version, index) => <article key={version.id ?? `${skill.id}-version-${index}`} className="development-skill-evolution-row"><span><strong>{version.version ?? version.id ?? `v${index + 1}`}</strong><small>{[version.status, version.createdAt ?? version.updatedAt].filter(Boolean).join(" · ")}</small></span><CardMeta id={version.id ?? `${skill.id}-version-${index}`} digest={version.digest ?? version.contentDigest}/>{(version.summary || version.content || version.body || version.text) && <p>{version.summary ?? version.content ?? version.body ?? version.text}</p>}</article>)}</div></section>}
+      {renderRecords(local("使用记录"), usage)}
+      {renderRecords(local("知识"), knowledge)}
+      {renderRecords("Reflect", reflections.filter(record => String(record.kind ?? "").toLowerCase() === "reflect"))}
+      {renderRecords("Ruminate", reflections.filter(record => String(record.kind ?? "").toLowerCase() === "ruminate"))}
+      {renderRecords("Meditate", reflections.filter(record => String(record.kind ?? "").toLowerCase() === "meditate"))}
+      {renderRecords(local("评测"), evaluations)}
+      {renderRecords(local("调度"), schedules)}
+      {renderRecords(local("回收站"), trash)}
+      {renderRecords(local("对抗评审"), reviews)}
+      {!count && <EmptyBlock>{local("暂无自我进化记录")}</EmptyBlock>}
+    </div>}
+  </article>;
+}
+
 function ProfessorConfigPanel({
   professor,
   prompts,
@@ -450,6 +503,7 @@ function ProfessorConfigPanel({
     <label className="development-professor-prompt">{local("Professor prompt")}<textarea rows={5} value={promptText} onChange={event => setPromptText(event.target.value)} placeholder={local("输入当前层级提示词覆盖")}/><span>{promptScopeLabel(selectedScope)} · {selectedPrompt ? `revision ${selectedPrompt.revision ?? 0} · ${selectedPrompt.version || "v?"} · ${selectedPrompt.digest || "digest pending"}` : local("尚未建立该层级 prompt revision")}</span>{selectedPrompt && <small>{selectedPrompt.updatedBy ? `updated by ${selectedPrompt.updatedBy}` : ""}{selectedPrompt.updatedAt ? ` · ${selectedPrompt.updatedAt}` : ""}{selectedPrompt.auditReceiptId ? ` · receipt ${selectedPrompt.auditReceiptId}` : ""}</small>}<button type="button" disabled={savingPrompt || !onProfessorPromptSave} onClick={() => void savePrompt()}>{savingPrompt ? local("保存中…") : local("保存 prompt revision")}</button>{promptMessage && <small role="status">{promptMessage}</small>}</label>
     {!!tools.length && <div className="development-binding-list"><strong>{local("Tool bindings")}</strong>{tools.map(tool => <label className="development-binding-row" key={tool.id}><span>{tool.name || tool.toolId}<small>{tool.permission || "standard"} · revision {tool.revision ?? 0}</small></span><input type="checkbox" checked={tool.enabled !== false} onChange={event => void onProfessorToolUpdate?.(professor, tool, { enabled: event.target.checked, expectedRevision: tool.revision })}/></label>)}</div>}
     {!!professorSkills.length && <div className="development-binding-list"><strong>{local("Skill bindings")}</strong>{professorSkills.map(skill => <label className="development-binding-row" key={skill.id}><span>{skill.name}<small>{skill.version || ""} · {skill.status}</small></span><button type="button" onClick={() => void onProfessorSkillUpdate?.(professor, skill, { hiddenByProfessor: !skill.hiddenByProfessor })}>{skill.hiddenByProfessor ? local("恢复显示") : local("隐藏")}</button></label>)}</div>}
+    {!!professorSkills.length && <section className="development-skill-evolution" aria-label={local("Professor 自我进化")}><strong>{local("自我进化")}</strong><small>{local("技能正文和评测证据在展开后读取")}</small>{professorSkills.map(skill => <SkillEvolutionPanel key={`evolution:${skill.id}`} skill={skill}/>)}</section>}
     <div className="development-professor-actions"><button type="button" onClick={() => void onProfessorAction?.(professor, active ? "disable" : "enable")}>{active ? local("暂停 Professor") : local("启用 Professor")}</button><button type="button" onClick={() => void onProfessorSubscribe?.(professor)}>{local("订阅到项目")}</button></div>
     <div className="development-professor-actions"><button type="button" onClick={() => onProfessorRuns?.(professor)}>{local("查看运行状态")}</button><button type="button" onClick={() => onProfessorAudit?.(professor)}>{local("查看审计")}</button></div>
     {professor.promptDigest && <small>{local("Prompt digest")}: {professor.promptDigest}</small>}

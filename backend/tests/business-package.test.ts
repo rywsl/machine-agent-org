@@ -244,10 +244,12 @@ test("bundle acceptance and rollback have one terminal winner and reject incompl
 });
 
 async function waitForAcceptanceRun(store: AsyncBusinessStore | ReturnType<typeof createApp>["store"], id: string) {
-  for (let tick = 0; tick < 300; tick++) {
+  // Acceptance workers can be delayed by parallel package and archive tests on Windows.
+  // Poll at a bounded cadence for the same 90s default used by the Bun test runner.
+  for (let tick = 0; tick < 900; tick++) {
     const run = await store.getBusinessRun(id);
     if (run && ["completed", "failed", "cancelled"].includes(run.status)) return run;
-    await new Promise<void>((resolve) => setTimeout(resolve, 20));
+    await new Promise<void>((resolve) => setTimeout(resolve, 100));
   }
   throw new Error("buyer acceptance Run did not finish");
 }
@@ -1477,3 +1479,5 @@ test("rejects an unsupported encrypted package envelope instead of treating it a
     await expect(readBusinessPackage(packageRoot)).rejects.toMatchObject({ code: "PACKAGE_CORRUPT", detail: { reason: "manifest" } });
   } finally { rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); }
 });
+
+

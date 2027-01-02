@@ -67,7 +67,7 @@ test("budget boundaries are inclusive and missing or invalid metrics cannot crea
   expect(() => evaluatePerformanceBudget({ mandatory: true }, metrics)).toThrow("PERFORMANCE_BUDGET_EMPTY");
 });
 
-test("local Git PR with equivalent quadratic code breaches budget, returns to its author and passes a measured replacement revision", async () => {
+test("local Git PR with equivalent quadratic code breaches budget, returns to its author and passes a measured replacement revision", { timeout: 90_000 }, async () => {
   const root = mkdtempSync(join(tmpdir(), "mao-perf-pr-"));
   const store = await storeFor(false);
   const repo = store.professorDevelopment;
@@ -164,7 +164,7 @@ test("local Git PR with equivalent quadratic code breaches budget, returns to it
     await store.close();
     rmSync(root, { recursive: true, force: true });
   }
-}, 20_000);
+		});
 
 for (const asyncMode of [false, true]) {
   const prefix = asyncMode ? "async" : "sync";

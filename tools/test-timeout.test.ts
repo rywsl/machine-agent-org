@@ -11,6 +11,12 @@ test("test timeout policy accepts an explicit bounded override", () => {
   expect(testTimeoutArg({ MAO_TEST_TIMEOUT_MS: "120000" })).toBe("--timeout=120000");
 });
 
+test("full verification gives Web regression the shared timeout policy", async () => {
+  const source = await Bun.file(new URL("./harness.ts", import.meta.url)).text();
+  const webRegression = source.split("\n").find((line) => line.includes('run("Web 回归"'));
+  expect(webRegression).toContain("testTimeoutArg()");
+});
+
 test("test timeout policy ignores invalid or unsafe overrides", () => {
   expect(testTimeoutMs({ MAO_TEST_TIMEOUT_MS: "invalid" })).toBe(90_000);
   expect(testTimeoutMs({ MAO_TEST_TIMEOUT_MS: "999" })).toBe(90_000);

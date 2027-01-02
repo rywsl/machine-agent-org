@@ -213,7 +213,7 @@ async function main(): Promise<number> {
     const count = Object.values(mrl.passed).reduce((sum, value) => sum + value, 0);
     console.error(`✔ MRL 一致性（${count} 项，${spec.diagnosticRules.length} 条内核诊断规则有触发证据）`);
     checkBackendTypes(json);
-    run("Web 回归", [process.execPath, "test", "--preload", join(root, "tools/test-windows.ts"), "./frontend/tests/"]);
+    run("Web 回归", [process.execPath, "test", "--preload", join(root, "tools/test-windows.ts"), testTimeoutArg(), "./frontend/tests/"]);
     run("Web TypeScript", [process.execPath, "--bun", "run", "--cwd", "frontend", "check"]);
     run("Web 发布构建", [process.execPath, "--bun", "run", "--cwd", "frontend", "build"], json);
     run("Interactive interface TypeScript", [process.execPath, "--bun", "run", "--cwd", "apps/interactive-interface", "check"]);

@@ -22,11 +22,11 @@ const delegationTables = [
   "delegation_context_snapshots", "delegation_evidence_refs", "delegation_receipts",
 ] as const;
 const delegationTableNames = new Set<string>(delegationTables);
-const projectIndexedTables = new Set<string>([...delegationTables, "performance_records", "learning_records", "diagnostic_envelopes"]);
+const projectIndexedTables = new Set<string>([...delegationTables, "performance_records", "learning_records", "diagnostic_envelopes", "adversarial_reviews"]);
 const tables = [
   "professor_agents", "professor_groups", "professor_grants", "professor_prompt_revisions", "professor_runs", "professor_run_events", "professor_messages",
   ...delegationTables,
-  "performance_records", "learning_records", "diagnostic_envelopes",
+  "performance_records", "learning_records", "diagnostic_envelopes", "adversarial_reviews",
   "professor_skills", "professor_skill_versions", "professor_skill_trash", "professor_skill_reviews", "professor_skill_dependencies", "professor_skill_bindings", "professor_tool_bindings", "development_work_items", "development_work_item_events", "professor_subscriptions",
   "development_work_item_claims", "project_repositories", "project_repository_auth", "project_environments", "mao_action_definitions", "mao_action_runs", "mao_action_events", "expert_meetings", "expert_meeting_forks", "expert_meeting_messages", "expert_meeting_decision_receipts",
   "operator_skill_versions", "operator_skill_heads", "operator_skill_attempts", "operator_skill_publications", "operator_skill_promotion_proofs",
@@ -43,6 +43,7 @@ const secretKey = /(secret|token|password|private[_-]?key|authorization|cookie|c
 
 function sanitize(value: unknown, rebinds: Set<string>, path = ""): unknown {
   const performance = path.startsWith("performance_records.");
+  const learning = path.startsWith("learning_records.");
   if (Array.isArray(value)) return value.map((item, index) => sanitize(item, rebinds, `${path}[${index}]`));
   if (!value || typeof value !== "object") {
     if (typeof value === "string" && (value.startsWith("vault://") || value.startsWith("secret://"))) {
@@ -51,9 +52,9 @@ function sanitize(value: unknown, rebinds: Set<string>, path = ""): unknown {
     }
     // An older import or the run's source copy may predate write-time
     // screening. Use the same rules so already-safe bodies retain their hash.
-    if (typeof value === "string" && (performance || delegationTableNames.has(path.split(".", 1)[0]!) ||
+    if (typeof value === "string" && (performance || learning || delegationTableNames.has(path.split(".", 1)[0]!) ||
         /^professor_runs\.[^.]+\.payload\.(?:task|output|input|artifacts|error)\b/.test(path))) {
-      const sanitized = sanitizeDelegationBody(performance ?
+      const sanitized = sanitizeDelegationBody(performance || learning ?
         value.replace(/\b(?:secret:\/\/|Basic\s+(?=[A-Za-z0-9+/]{12}))[^\s"']+/gi, "[redacted]") : value);
       if (value !== sanitized || value.includes("[redacted]")) rebinds.add(path);
       return sanitized;

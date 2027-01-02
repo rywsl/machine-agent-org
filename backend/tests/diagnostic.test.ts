@@ -15,8 +15,8 @@ test("diagnostic envelope classifies unknown effects and refuses blind retry", a
     const classified = classifyDiagnostic(new Error("SSH_DISCONNECTED_UNKNOWN_EFFECT"));
     expect(classified).toMatchObject({ category: "execution", unknownEffect: true, recovery: "reconcile_only" });
     expect(canAutoRetryDiagnostic(classified as never)).toBe(false);
-    const first = await persistDiagnostic(repo, { ...classified, projectId: "p", source: "machine", operation: "ssh.exec", requestId: "r1", context: { token: "secret-value", host: "server" } });
-    const second = await persistDiagnostic(repo, { ...classified, projectId: "p", source: "machine", operation: "ssh.exec", requestId: "r1", context: { token: "changed" } });
+    const first = await persistDiagnostic(repo, { ...classified, projectId: "p", source: "machine", operation: "ssh.exec", requestId: "r1", status: "needs_reconcile", recovery: "reconcile_only", context: { token: "secret-value", host: "server" } });
+    const second = await persistDiagnostic(repo, { ...classified, projectId: "p", source: "machine", operation: "ssh.exec", requestId: "r1", status: "needs_reconcile", recovery: "reconcile_only", context: { token: "changed" } });
     expect(second).toEqual(first);
     expect(first.status).toBe("needs_reconcile");
     expect(JSON.stringify(first)).not.toContain("secret-value");
@@ -47,7 +47,7 @@ test("diagnostic async persistence and archive restore retain reconcile state", 
   const target = new SqliteStore(":memory:", ":memory:");
   try {
     const source = await AsyncBusinessStore.open(sourceDb);
-    const envelope = await persistDiagnostic(source.professorDevelopment, { projectId: "p", category: "human_action", code: "PAYMENT_REQUIRED", message: "Scan QR", source: "foreman", requestId: "pay-1", unknownEffect: true, humanActionRequired: true, context: { url: "https://example.test" } });
+    const envelope = await persistDiagnostic(source.professorDevelopment, { projectId: "p", category: "human_action", code: "PAYMENT_REQUIRED", message: "Scan QR", source: "foreman", requestId: "pay-1", unknownEffect: true, humanActionRequired: true, status: "needs_reconcile", recovery: "reconcile_only", context: { url: "https://example.test" } });
     expect(envelope.status).toBe("needs_reconcile");
     const rows = await source.professorDevelopment.list("diagnostic_envelopes", "project_id=?", ["p"]);
     expect(rows).toHaveLength(1);

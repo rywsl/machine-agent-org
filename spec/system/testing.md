@@ -591,3 +591,4 @@ Creative Vision Professor 已有默认 seed、静态 prompt、domainType routing
 
 | `backend/tests/machine-local-lifecycle.test.ts` | 本机 Machine 的 Docker-like 生命周期、start/started/stop/stopped/restart/remove、generation fencing、脚本作者责任、Foreman 交接和故障证据，纯 Bun 单元验收，不依赖外部软件 |
 
+

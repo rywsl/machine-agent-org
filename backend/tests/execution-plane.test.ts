@@ -494,7 +494,8 @@ async function setup(dropResult=false,uploads?:string[],breakAfterStart:boolean|
     return await res.json() as any;
   };
   const addNode=async (name:string)=>{
-    const node=new ExecutionNode({root:join(root,name),address:server.url.origin,name});
+    const node=new ExecutionNode({root:join(root,name),address:server.url.origin,name,
+      ...(breakAfterStart === "silent" && {controlTimeoutMs: 500})});
     nodes.push(node);
     const {invitation}=await admin("hosts/invitations",{});
     const {hostId}=await node.pair(invitation);

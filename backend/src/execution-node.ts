@@ -18,6 +18,8 @@ import { ExecutionWorker, resultLimit } from "./execution-worker";
 type Identity={hostId:string;address:string;publicKey:string;privateKey:string};
 type NodeOptions={
   services?:HostHandlers;root:string;address:string;name?:string;capability?:Capacity;cacheBytes?:number;files?:SnapshotFiles;
+  /** Timeout for an outstanding WebSocket control frame. Production defaults to twenty seconds. */
+  controlTimeoutMs?: number;
   /** Local measurement only. Never sourced from the paired control plane or a task payload. */
   availableMiB?: (required: number) => Promise<number>;
 };
@@ -217,7 +219,7 @@ export class ExecutionNode {
       if(ws.readyState!==WebSocket.OPEN||ws.bufferedAmount>2*frameLimit){
         loseTransport();reject(closed());return;
       }
-      const timer=setTimeout(()=>{pending.delete(messageId);loseTransport();reject(closed());},20_000);
+      const timer=setTimeout(()=>{pending.delete(messageId);loseTransport();reject(closed());},this.options.controlTimeoutMs ?? 20_000);
       pending.set(messageId,{resolve,reject,timer});
       try {ws.send(frame);}
       catch {clearTimeout(timer);pending.delete(messageId);loseTransport();reject(closed());}

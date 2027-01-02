@@ -18,7 +18,7 @@ for (const prefix of ["/api/v1", "/api/async"] as const) {
     const call = async (path: string, method: string, body?: unknown) => handleProfessorDevelopmentHttp(new Request("http://localhost" + prefix + path, { method, body: body === undefined ? undefined : JSON.stringify(body) }), prefix + path.split("?", 1)[0], principal, repo, response, prefix);
     try {
       const created = await call("/learning/ideas", "POST", { id: "idea-1", projectId: "p", requestId: "i1", subjectType: "epic", subjectId: "e1", kind: "hypothesis", title: "Video pipeline", body: "Original proposal", sourceType: "research", sourcePrincipalId: "spoofed", sourcePrincipalKind: "human", source: ["paper"], evidence: [{ url: "https://example.test" }], evidenceRefs: ["evidence-1"], counterEvidenceRefs: ["counter-1"], relatedIdeaIds: ["idea-0"], assumptions: ["GPU available"], confidence: 0.7, generatedByProfessor: "spoofed", sourceRunId: "run-1" });
-      expect(created?.status).toBe(201); const first = await created!.json(); expect(first.idea.originalBody).toBe("Original proposal"); expect(first.idea.digest).toMatch(/^sha256:/); expect(first.receipt.receiptId).toBeTruthy(); expect(first.idea.sourcePrincipalId).toBe("professor.research"); expect(first.idea.generatedByProfessor).toBe("professor.research"); expect(first.idea.evidenceRefs).toEqual(["evidence-1"]);
+      expect(created?.status).toBe(201); const first = await created!.json(); expect(first.idea.originalBody).toBe("Original proposal"); expect(first.idea.domainType).toBe("unknown"); expect(first.idea.digest).toMatch(/^sha256:/); expect(first.receipt.receiptId).toBeTruthy(); expect(first.idea.sourcePrincipalId).toBe("professor.research"); expect(first.idea.generatedByProfessor).toBe("professor.research"); expect(first.idea.evidenceRefs).toEqual(["evidence-1"]);
       const replay = await call("/learning/ideas", "POST", { id: "idea-1", projectId: "p", requestId: "i1", title: "Video pipeline", body: "Original proposal" }); expect(replay?.status).toBe(200);
       const requestReplay = await call("/learning/ideas", "POST", { projectId: "p", requestId: "i1", title: "Different", body: "Different" }); expect(requestReplay?.status).toBe(200); expect((await requestReplay!.json()).idea.id).toBe("idea-1");
       const update = await call("/learning/ideas/idea-1", "PUT", { projectId: "p", requestId: "i2", expectedRevision: 1, title: "Video pipeline v2", body: "Revised proposal" }); expect(update?.status).toBe(200); const second = await update!.json(); expect(second.idea.revision).toBe(2); expect(second.idea.originalBody).toBe("Original proposal");
@@ -26,6 +26,22 @@ for (const prefix of ["/api/v1", "/api/async"] as const) {
       const derived = await call("/learning/ideas/idea-1/derive", "POST", { projectId: "p", requestId: "i3", title: "Derived", body: "Derived body", sourceRevision: 2 }); expect(derived?.status).toBe(201); const child = await derived!.json(); expect(child.idea.derivedFromIdeaId).toBe("idea-1"); expect(child.idea.derivedFromRevision).toBe(2);
       const forbidden = await call("/learning/ideas", "POST", { projectId: "other", requestId: "x", title: "x", body: "x" }); expect(forbidden?.status).toBe(403);
       const listed = await call("/learning/ideas?projectId=p&limit=1", "GET"); const page = await listed!.json(); expect(page.ideas).toHaveLength(1); expect(page.nextCursor).toBeTruthy();
+    } finally { await db.close(); }
+  });
+}
+
+for (const prefix of ["/api/v1", "/api/async"] as const) {
+  test(`ideas persist host-classified domainType ${prefix}`, async () => {
+    const db = prefix === "/api/v1" ? new SqliteStore(":memory:", ":memory:") : await AsyncBusinessStore.open(AsyncProviderStateDatabase.from(new BunSqliteStateProvider({ dsn: "sqlite://:memory:" })));
+    const repo = db.professorDevelopment;
+    const call = async (id: string, domainType: string) => handleProfessorDevelopmentHttp(new Request(`http://localhost${prefix}/learning/ideas`, { method: "POST", body: JSON.stringify({ id, projectId: "p", requestId: id, subjectType: "epic", subjectId: id, title: id, body: "body", domainType }) }), prefix + "/learning/ideas", principal, repo, response, prefix);
+    try {
+      for (const domainType of ["technical", "mixed", "unknown"] as const) {
+        const created = await call(`idea-${domainType}`, domainType); expect(created?.status).toBe(201);
+        expect((await created!.json()).idea.domainType).toBe(domainType);
+      }
+      const revised = await handleProfessorDevelopmentHttp(new Request(`http://localhost${prefix}/learning/ideas/idea-technical`, { method: "PUT", body: JSON.stringify({ projectId: "p", requestId: "rev-technical", expectedRevision: 1, body: "body 2", title: "idea-technical v2" }) }), prefix + "/learning/ideas/idea-technical", principal, repo, response, prefix);
+      expect((await revised!.json()).idea.domainType).toBe("technical");
     } finally { await db.close(); }
   });
 }

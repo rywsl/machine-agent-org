@@ -1,5 +1,6 @@
 import { canonicalBytes, digestBytes, randomUuid, SystemClock } from "./legacy/foundation";
 import type { PersistedEntity, ProfessorDevelopmentRepository } from "./professor-development-store";
+import { developmentDomainTypes, type DevelopmentDomainType } from "./development-work-items";
 
 export const ideaStatuses = ["captured", "classified", "linked", "developing", "draft", "proposed", "needs_clarification", "needs_principal_review", "active", "accepted", "rejected", "misconception", "materialized", "archived"] as const;
 export type IdeaStatus = typeof ideaStatuses[number];
@@ -9,6 +10,8 @@ export type IdeaRecord = {
   subjectType: string;
   subjectId: string;
   kind?: string;
+  /** Host-classified business domain. New records always persist this field. */
+  domainType?: DevelopmentDomainType;
   requestId: string;
   status: IdeaStatus | string;
   revision: number;
@@ -63,6 +66,7 @@ export function validateIdeaRecord(record: IdeaRecord): void {
   assertText(record.requestId, "IDEA_REQUEST_ID_REQUIRED", 512); assertText(record.status, "IDEA_STATUS_REQUIRED", 128);
   assertText(record.title, "IDEA_TITLE_REQUIRED", 4_000); assertText(record.body, "IDEA_BODY_REQUIRED"); assertText(record.originalBody, "IDEA_ORIGINAL_BODY_REQUIRED");
   if (record.kind !== undefined) assertText(record.kind, "IDEA_KIND_INVALID", 256);
+  if (record.domainType !== undefined && !developmentDomainTypes.includes(record.domainType)) throw new Error("IDEA_DOMAIN_TYPE_INVALID");
   if (record.sourceType !== undefined) assertText(record.sourceType, "IDEA_SOURCE_TYPE_INVALID", 256);
   if (record.sourcePrincipalId !== undefined) assertText(record.sourcePrincipalId, "IDEA_SOURCE_PRINCIPAL_INVALID", 512);
   if (record.sourcePrincipalKind !== undefined) assertText(record.sourcePrincipalKind, "IDEA_SOURCE_PRINCIPAL_KIND_INVALID", 128);
@@ -138,7 +142,7 @@ export async function listIdeaRevisions(repo: ProfessorDevelopmentRepository, id
 export function newIdea(input: Partial<IdeaRecord> & { id?: string; projectId: string; requestId: string; title: string; body: string; now?: string }): IdeaRecord {
   const at = input.now ?? new SystemClock().now().toISOString(); const body = assertText(input.body, "IDEA_BODY_REQUIRED");
   return { id: input.id ?? `idea:${randomUuid()}`, projectId: input.projectId, subjectType: input.subjectType ?? "project", subjectId: input.subjectId ?? input.projectId,
-    ...(input.kind ? { kind: input.kind } : {}), requestId: input.requestId, status: input.status ?? "draft", revision: 1, generation: input.generation ?? 0, title: assertText(input.title, "IDEA_TITLE_REQUIRED", 4_000), originalBody: body, body,
+    ...(input.kind ? { kind: input.kind } : {}), domainType: input.domainType ?? "unknown", requestId: input.requestId, status: input.status ?? "draft", revision: 1, generation: input.generation ?? 0, title: assertText(input.title, "IDEA_TITLE_REQUIRED", 4_000), originalBody: body, body,
     ...(input.sourceType ? { sourceType: input.sourceType } : {}), ...(input.sourcePrincipalId ? { sourcePrincipalId: input.sourcePrincipalId } : {}), ...(input.sourcePrincipalKind ? { sourcePrincipalKind: input.sourcePrincipalKind } : {}),
     ...(input.source !== undefined ? { source: input.source } : {}), ...(input.evidence !== undefined ? { evidence: input.evidence } : {}), ...(input.assumptions !== undefined ? { assumptions: input.assumptions } : {}),
     ...(input.assumption !== undefined ? { assumption: input.assumption } : {}),

@@ -1,5 +1,5 @@
 import { resolveStoredHumanLock, withReviewTransaction } from "./human-lock-context";
-import { assertDevelopmentWorkItemGraph, createDevelopmentWorkItem, type DevelopmentWorkItemType, type DevelopmentDomainType } from "./development-work-items";
+import { assertDevelopmentWorkItemGraph, createDevelopmentWorkItem, developmentDomainTypes, type DevelopmentWorkItemType, type DevelopmentDomainType } from "./development-work-items";
 import { ideaReceiptId, listIdeaRevisions, listIdeas, newIdea, saveIdea, type IdeaRecord } from "./idea-store";
 import type { PersistedEntity, ProfessorDevelopmentRepository } from "./professor-development-store";
 import { canonicalBytes, digestBytes, randomUuid, SystemClock, type Clock } from "./legacy/foundation";
@@ -14,6 +14,14 @@ const bodyOf = async (request: Request) => { const value = await request.json().
 const text = (value: unknown, field: string) => { if (typeof value !== "string" || !value.trim() || value.trim() !== value) throw new Error("IDEA_" + field.toUpperCase() + "_REQUIRED"); return value; };
 const digest = (value: unknown) => digestBytes(canonicalBytes(value));
 const idOf = (value: string | undefined) => value ? decodeURIComponent(value) : "";
+const parseDomainType = (value: unknown, fallback: DevelopmentDomainType = "unknown"): DevelopmentDomainType => {
+  const candidate = typeof value === "string" ? value.trim().toLowerCase() : "";
+  return (developmentDomainTypes as readonly string[]).includes(candidate) ? candidate as DevelopmentDomainType : fallback;
+};
+const sourceDomainType = (source: unknown): DevelopmentDomainType => {
+  if (!source || typeof source !== "object" || Array.isArray(source)) return "unknown";
+  return parseDomainType((source as Record<string, unknown>).domainType);
+};
 
 export async function handleIdeaHttp(request: Request, pathname: string, principal: Principal, repository: ProfessorDevelopmentRepository,
   respond: Respond, prefix: Prefix, options: { clock?: Clock; uuid?: () => string } = {}): Promise<Response | undefined> {
@@ -52,7 +60,7 @@ export async function handleIdeaHttp(request: Request, pathname: string, princip
       const requestId = text(body.requestId ?? uuid(), "requestId");
       const prior = (await repository.list("idea_receipts", "project_id=? AND request_id=?", [projectId, requestId]))[0];
       if (prior) return respond(prior.payload, 200);
-      const domain = String(body.domainType ?? (idea.source && typeof idea.source === "object" && !Array.isArray(idea.source) ? (idea.source as Record<string, unknown>).domainType : undefined) ?? "business").toLowerCase() as DevelopmentDomainType;
+      const domain = idea.domainType ?? parseDomainType(body.domainType, sourceDomainType(idea.source));
       if (domain === "technical") return respond({ code: "IDEA_MATERIALIZE_TECHNICAL_FORBIDDEN" }, 409);
       if (domain === "unknown") return respond({ code: "IDEA_MATERIALIZE_NEEDS_CLARIFICATION" }, 409);
       const lock = await resolveStoredHumanLock(repository, { projectId, subjectType: idea.subjectType, subjectId: idea.subjectId, subjectRevision: idea.revision }, now());
@@ -102,6 +110,7 @@ export async function handleIdeaHttp(request: Request, pathname: string, princip
       const id = typeof body.id === "string" && body.id ? body.id : `idea:${uuid()}`;
       const derived = newIdea({ id, projectId, requestId, title: text(body.title ?? sourceIdea.title, "title"), body: text(body.body ?? sourceIdea.body, "body"),
         subjectType: text(body.subjectType ?? sourceIdea.subjectType, "subjectType"), subjectId: text(body.subjectId ?? sourceIdea.subjectId, "subjectId"), kind: typeof body.kind === "string" ? body.kind : sourceIdea.kind, status: String(body.status ?? "draft"),
+        domainType: parseDomainType(body.domainType, sourceIdea.domainType ?? sourceDomainType(sourceIdea.source)),
         sourceType: typeof body.sourceType === "string" ? body.sourceType : sourceIdea.sourceType, sourcePrincipalId: actorId(principal), sourcePrincipalKind: principal.principalKind ?? principal.role,
         source: body.source ?? sourceIdea.source, evidence: body.evidence ?? sourceIdea.evidence, assumptions: body.assumptions ?? sourceIdea.assumptions, assumption: body.assumption ?? sourceIdea.assumption, confidence: body.confidence !== undefined ? Number(body.confidence) : sourceIdea.confidence,
         evidenceRefs: Array.isArray(body.evidenceRefs) ? body.evidenceRefs as string[] : sourceIdea.evidenceRefs, counterEvidenceRefs: Array.isArray(body.counterEvidenceRefs) ? body.counterEvidenceRefs as string[] : sourceIdea.counterEvidenceRefs,
@@ -127,7 +136,7 @@ export async function handleIdeaHttp(request: Request, pathname: string, princip
     if (existing && Number(expected) !== Number(existing.revision ?? existing.payload.revision)) return respond({ code: "IDEA_REVISION_CONFLICT" }, 409);
     const prior = existing?.payload as IdeaRecord | undefined;
     const title = text(body.title ?? prior?.title ?? "", "title"); const content = text(body.body ?? prior?.body ?? "", "body");
-    const record: IdeaRecord = { id, projectId, subjectType: text(body.subjectType ?? prior?.subjectType ?? "project", "subjectType"), subjectId: text(body.subjectId ?? prior?.subjectId ?? projectId, "subjectId"), ...(typeof body.kind === "string" ? { kind: body.kind } : prior?.kind ? { kind: prior.kind } : {}), requestId,
+    const record: IdeaRecord = { id, projectId, subjectType: text(body.subjectType ?? prior?.subjectType ?? "project", "subjectType"), subjectId: text(body.subjectId ?? prior?.subjectId ?? projectId, "subjectId"), ...(typeof body.kind === "string" ? { kind: body.kind } : prior?.kind ? { kind: prior.kind } : {}), domainType: parseDomainType(body.domainType, prior?.domainType ?? sourceDomainType(body.source ?? prior?.source)), requestId,
       status: String(body.status ?? prior?.status ?? "draft"), revision: prior ? prior.revision + 1 : 1, generation: Number(body.generation ?? prior?.generation ?? 0), title,
       originalBody: prior?.originalBody ?? content, body: content, ...(body.source !== undefined ? { source: body.source } : prior?.source !== undefined ? { source: prior.source } : {}),
       ...(typeof body.sourceType === "string" ? { sourceType: body.sourceType } : prior?.sourceType ? { sourceType: prior.sourceType } : {}), ...(prior?.sourcePrincipalId ? { sourcePrincipalId: prior.sourcePrincipalId } : { sourcePrincipalId: actorId(principal) }),

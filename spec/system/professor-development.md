@@ -216,6 +216,9 @@ Creative Vision 的默认 Professor seed、静态 prompt、domainType routing、
 - 验收：`backend/tests/development-work-items.test.ts#subscriptions match project, type, status, all labels, repositories, and event`
 - 验收：`backend/tests/development-domain-routing.test.ts#domain routing allows business, product and creative only through matching creative vision subscription`
 - 验收：`backend/tests/development-domain-routing.test.ts#technical work never auto claims and mixed work is business-only`
+- 验收：`backend/tests/idea-http.test.ts#idea archive remaps project and redacts source secrets while retaining revisions`
+- 验收：`backend/tests/creative-vision-idea.acceptance.test.ts#creative domain routing distinguishes technical, mixed and unknown work`
+- 验收：`backend/tests/creative-vision-idea.acceptance.test.ts#Human Lock is a human Principal boundary for a Creative Vision story`
 - 验收：`backend/tests/prompt-catalog.test.ts#Creative Vision prompt keeps identity and write boundaries`
 - 验收：`backend/tests/professor-defaults.test.ts#loads all default Professor prompt bodies from the static prompt catalog`
 - 验收：`backend/tests/development-environments-actions.test.ts#project environments use default tags and allow an optional test environment`

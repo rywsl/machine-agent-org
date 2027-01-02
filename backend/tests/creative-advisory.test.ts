@@ -23,8 +23,8 @@ for (const prefix of ["/api/v1", "/api/async"] as const) {
       `${prefix}${path.split("?", 1)[0]}`, principal, repo, response, prefix,
     );
     try {
-      if (prefix === "/api/v1") await seedDefaultProfessorsSync(db.db);
-      else await seedDefaultProfessorsAsync(db.db);
+      if (prefix === "/api/v1") await seedDefaultProfessorsSync((db as SqliteStore).db);
+      else await seedDefaultProfessorsAsync((db as AsyncBusinessStore).db);
       const created = await call("/learning/ideas", "POST", { id: "idea-advisory", projectId: "p", requestId: "idea-1", subjectType: "epic", subjectId: "epic-1", domainType: "business", title: "Video pipeline", body: "Build a video pipeline" });
       expect(created?.status).toBe(201);
       const advisory = await call("/learning/ideas/idea-advisory/advisory", "POST", { requestId: "advisory-1", question: "What should users notice first?", context: { audience: "editor" }, source: [{ title: "User interview", digest: "sha256:source" }], assumptions: ["Editors value fast feedback"], uncertainties: ["Team size is unknown"], counterEvidence: ["Existing workflow may already be sufficient"] });
@@ -60,8 +60,8 @@ for (const prefix of ["/api/v1", "/api/async"] as const) {
     const repo = db.professorDevelopment;
     const principal = { role: "professor", professorId: "professor.qa_verification", principalId: "professor.qa_verification", scoped: true, projects: new Set(["p"]) };
     try {
-      if (prefix === "/api/v1") await seedDefaultProfessorsSync(db.db);
-      else await seedDefaultProfessorsAsync(db.db);
+      if (prefix === "/api/v1") await seedDefaultProfessorsSync((db as SqliteStore).db);
+      else await seedDefaultProfessorsAsync((db as AsyncBusinessStore).db);
       await repo.save("ideas", { id: "idea-review", status: "proposed", revision: 1, payload: { id: "idea-review", projectId: "p", subjectType: "epic", subjectId: "epic-1", domainType: "business", requestId: "idea", status: "proposed", revision: 1, generation: 0, title: "Review me", originalBody: "Body", body: "Body", createdAt: "2027-01-01T00:00:00.000Z", updatedAt: "2027-01-01T00:00:00.000Z", digest: "sha256:idea" }, createdAt: "2027-01-01T00:00:00.000Z", updatedAt: "2027-01-01T00:00:00.000Z" }, { project_id: "p", subject_type: "epic", subject_id: "epic-1", request_id: "idea", generation: 0, digest: "sha256:idea" });
       const result = await handleUnifiedReviewHttp(new Request(`http://localhost${prefix}/review/cycles`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ projectId: "p", subjectType: "idea", subjectId: "idea-review", subjectRevision: 1, requestId: "cycle-1", criteria: { kind: "creative-advisory" } }) }), `${prefix}/review/cycles`, principal, repo, response, prefix);
       expect(result?.status).toBe(201);
@@ -79,8 +79,8 @@ for (const prefix of ["/api/v1", "/api/async"] as const) {
     const human = { role: "user", principalId: "human-1", principalKind: "human", scoped: true, projects: new Set(["p"]) };
     const callDev = (principal: typeof research, path: string, method: string, body?: unknown) => handleProfessorDevelopmentHttp(new Request(`http://localhost${prefix}${path}`, { method, headers: { "content-type": "application/json" }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) }), `${prefix}${path.split("?", 1)[0]}`, principal, repo, response, prefix);
     try {
-      if (prefix === "/api/v1") await seedDefaultProfessorsSync(db.db);
-      else await seedDefaultProfessorsAsync(db.db);
+      if (prefix === "/api/v1") await seedDefaultProfessorsSync((db as SqliteStore).db);
+      else await seedDefaultProfessorsAsync((db as AsyncBusinessStore).db);
       await callDev(research, "/learning/ideas", "POST", { id: "idea-locked", projectId: "p", requestId: "idea-lock", subjectType: "epic", subjectId: "epic-lock", domainType: "business", title: "Locked idea", body: "Locked body" });
       const lock = await handleHumanLockHttp(new Request(`http://localhost${prefix}/human-locks`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ projectId: "p", selectorType: "subject", subjectType: "idea", subjectId: "idea-locked", selector: { subjectType: "idea", subjectId: "idea-locked" }, reason: "human review" }) }), `${prefix}/human-locks`, human, repo, response, prefix);
       expect(lock?.status).toBe(201);

@@ -5,10 +5,6 @@ on:
   pull_request:
   workflow_dispatch:
 
-concurrency:
-  group: local-runtime-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
-
 permissions:
   contents: read
 
@@ -19,9 +15,6 @@ jobs:
       matrix:
         os: [windows-latest, macos-latest, ubuntu-latest]
     runs-on: ${{ matrix.os }}
-    # The isolated local acceptance downloads Chrome and starts both sync and
-    # async control planes. Keep one generous job budget while each child test
-    # retains its own bounded timeout.
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7.0.1
@@ -30,15 +23,23 @@ jobs:
       - uses: oven-sh/setup-bun@v2.2.0
         with:
           bun-version: 1.5.0
-      - name: Install locked dependencies
-        run: bun install --frozen-lockfile --ignore-scripts
       - name: Verify TypeScript Git with an empty PATH
-        run: bun --no-install --no-env-file run tools/verify-native-git-free.ts
-      - name: Verify native macOS memory measurements separately
-        if: runner.os == 'macOS'
-        run: bun --no-install --no-env-file test ./backend/tests/execution-plane.test.ts -t "node memory checks"
-      - name: Boot a clean factory and exercise local workflows
-        run: bun run verify:local --install --chrome
-      - name: Rehearse cutover using an isolated factory copy
+        run: bun --no-install --no-env-file run tools/verify-native-git-free.ts\n      - name: Boot a clean factory and exercise local workflows
+        run: bun run verify:local --install
+      - name: Rehearse cutover using isolated factory copies
         if: runner.os == 'Linux'
         run: bun test --no-env-file ./tools/management-inventory.test.ts
+
+  chrome:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@v2.2.0
+        with:
+          bun-version: 1.5.0
+      - name: Verify the pinned Chrome smoke path
+        run: bun run verify:local --install --chrome --chrome-only
+

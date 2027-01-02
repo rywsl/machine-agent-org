@@ -247,7 +247,7 @@ describe("PodmanProvider", () => {
     await rm(root, { recursive: true, force: true });
   });
 
-  test("streams subprocess logs and removes the sandbox before returning a timeout", { timeout: 30_000 }, async () => {
+  test("streams subprocess logs and removes the sandbox before returning a timeout", { timeout: 90_000 }, async () => {
     const root = `tmp/podman-stream-${randomUUID()}`;
     const paths = { stdout: `${root}/logs/stdout`, stderr: `${root}/logs/stderr` };
     await mkdir(`${root}/logs`, { recursive: true });

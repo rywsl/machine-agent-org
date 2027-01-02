@@ -11,6 +11,7 @@ import { professorMailboxHelper, professorMailboxPermission } from "../src/profe
 import { ProfessorRuntime } from "../src/professor-runtime";
 import { replayCodexInbox } from "./professor-mailbox-codex.fixture";
 import { professorSupportToolIds } from "../src/professor-support-tools";
+import { professorSupportCommand } from "../src/professor-support-tools";
 import { saveLearningRecord } from "../src/learning-store";
 
 const projectId = "perf-session";
@@ -154,7 +155,7 @@ test("Professor Harness discovers and calls learning, knowledge, scheduling and 
     await repo.saveProfessorPromptRevision({ id: "support-prompt", revision: 1, payload: { body: "support" }, createdAt: now, updatedAt: now });
     for (const toolId of professorSupportToolIds) {
       await repo.saveProfessorToolBinding({ id: "professor.research:" + toolId, status: "active", revision: 1,
-        payload: { professorId: "professor.research", toolId, enabled: true, permission: toolId.startsWith("learning.") && toolId !== "learning.list" ? "execute" : "read", revision: 1, updatedBy: "test", updatedAt: now },
+        payload: { professorId: "professor.research", toolId, enabled: true, permission: toolId.startsWith("learning.") && toolId !== "learning.list" || toolId === "creative_advisory" ? "execute" : "read", revision: 1, updatedBy: "test", updatedAt: now },
         createdAt: now, updatedAt: now });
     }
     await saveLearningRecord(repo, {
@@ -182,8 +183,78 @@ test("Professor Harness discovers and calls learning, knowledge, scheduling and 
     });
     const completed = await runtime.execute(run.id!, executor);
     expect(completed.error).toBeUndefined();
-    expect(completed.output).toMatchObject({ reflect: 1, ruminate: 1, meditate: 1, learning: 2, knowledge: 1, schedules: 0, adversarial: 0 });
-    expect((completed.output as any).operations).toEqual(["learning.reflect", "learning.ruminate", "learning.meditate", "learning.list", "knowledge.query", "skill.schedule.get", "adversarial.query"]);
+    expect(completed.output).toMatchObject({ reflect: 1, ruminate: 1, meditate: 1, learning: 2, knowledge: 1, schedules: 0, adversarial: 0,
+      creative: { advisoryOnly: true, creativePerspective: true, executionAllowed: false, verificationRequired: true, epistemicStatus: "unverified_hypothesis" } });
+    expect((completed.output as any).operations).toEqual(["learning.reflect", "learning.ruminate", "learning.meditate", "learning.list", "knowledge.query", "skill.schedule.get", "adversarial.query", "creative_advisory"]);
+    const advisory = (await repo.list("creative_advisories", "project_id=?", [projectId]))[0];
+    expect(advisory?.payload.originalBody).toContain("Creative advisory request");
+    expect(advisory?.payload.result).toMatchObject({ advisoryOnly: true, executionAllowed: false, epistemicStatus: "unverified_hypothesis" });
+    expect((await repo.list("professor_audit_events", "action=?", ["creative.advisory"]))).toHaveLength(1);
+    const creativeDelegation = (await repo.list("delegations", "project_id=? AND recipient_id=?", [projectId, "professor.creative_vision"]))[0];
+    expect(creativeDelegation).toBeTruthy();
+    expect((await repo.list("delegation_replies", "project_id=? AND delegation_id=?", [projectId, creativeDelegation!.id]))).toHaveLength(1);
+  } finally { store.db.close(); }
+});
+
+test("Creative advisory runs through a real subprocess mailbox without execution tools", { timeout: 45_000 }, async () => {
+  const store = new SqliteStore(":memory:", ":memory:");
+  const repo = store.professorDevelopment;
+  const runtime = new ProfessorRuntime(store.db);
+  try {
+    const now = new Date().toISOString();
+    const bindings = await repo.list("professor_tool_bindings", "professor_id=?", ["professor.research"]);
+    for (const binding of bindings) {
+      await repo.saveProfessorToolBinding({ ...binding, status: binding.payload.toolId === "creative_advisory" ? "active" : "disabled", revision: Number(binding.revision ?? 1) + 1,
+        payload: { ...binding.payload, enabled: binding.payload.toolId === "creative_advisory", revision: Number(binding.payload.revision ?? 1) + 1 }, updatedAt: now });
+    }
+    const creative = (await repo.list("professor_tool_bindings", "professor_id=? AND tool_id=?", ["professor.research", "creative_advisory"]))[0];
+    if (!creative) await repo.saveProfessorToolBinding({ id: "professor.research:creative_advisory", status: "active", revision: 1,
+      payload: { professorId: "professor.research", toolId: "creative_advisory", enabled: true, permission: "execute", revision: 1, updatedBy: "test", updatedAt: now }, createdAt: now, updatedAt: now });
+    const run = await runtime.start({ professorId: "professor.research", projectId, task: "creative-advisory", taskId: "creative-advisory", permissionDigest: "creative", effort: "high", executionSource: "foreman" });
+    let prompt = "";
+    const executor = professorHarnessExecutor({
+      profile: { runtime: "codex", interfaceType: "official-cli", model: "fixture" },
+      spawn(argv, options) {
+        prompt = argv.at(-1)!;
+        const child = Bun.spawn([process.execPath, "--no-env-file", join(import.meta.dir, "professor-delegation-mailbox.fixture.ts")], {
+          env: { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, ...options.env }, windowsHide: true,
+          stdin: new TextEncoder().encode(prompt), stdout: "pipe", stderr: "inherit",
+        });
+        return { stdout: child.stdout, exited: child.exited, kill: () => child.kill() };
+      },
+    });
+    const completed = await runtime.execute(run.id!, executor);
+    expect(completed.error).toBeUndefined();
+    expect(prompt).toContain("creative_advisory(");
+    expect(prompt).not.toContain("code.edit(");
+    expect(prompt).not.toContain("git.push(");
+    expect(prompt).not.toContain("production.read(");
+    expect(completed.output).toMatchObject({ creative: { advisoryOnly: true, executionAllowed: false, verificationRequired: true, epistemicStatus: "unverified_hypothesis" }, rejected: true });
+    expect((await repo.list("creative_advisories", "project_id=?", [projectId]))).toHaveLength(1);
+  } finally { store.db.close(); }
+});
+
+test("Foreman can directly request the advisory-only creative perspective", async () => {
+  const store = new SqliteStore(":memory:");
+  try {
+    const result = await professorSupportCommand(store.professorDevelopment,
+      { role: "foreman", principalId: "foreman", principalKind: "agent", projectId },
+      "creative_advisory", { projectId, requestId: "foreman-creative-1", question: "What should be explored before implementation?" });
+    expect(result).toMatchObject({ advisoryOnly: true, creativePerspective: true, executionAllowed: false,
+      verificationRequired: true, epistemicStatus: "unverified_hypothesis", replay: false });
+    expect(result.originalBody).toContain("Creative advisory request");
+    const replay = await professorSupportCommand(store.professorDevelopment,
+      { role: "foreman", principalId: "foreman", principalKind: "agent", projectId },
+      "creative_advisory", { projectId, requestId: "foreman-creative-1", question: "What should be explored before implementation?" });
+    expect(replay.replay).toBe(true);
+    let conflict = false;
+    try {
+      await professorSupportCommand(store.professorDevelopment,
+        { role: "foreman", principalId: "foreman", principalKind: "agent", projectId },
+        "creative_advisory", { projectId, requestId: "foreman-creative-1", question: "Changed question" });
+    } catch (error) { conflict = error instanceof Error && error.message === "CREATIVE_ADVISORY_REQUEST_CONFLICT"; }
+    expect(conflict).toBe(true);
+    expect((await store.professorDevelopment.list("professor_audit_events", "action=?", ["creative.advisory"]))).toHaveLength(1);
   } finally { store.db.close(); }
 });
 

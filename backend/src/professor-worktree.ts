@@ -1,6 +1,6 @@
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { join, resolve, relative, sep } from "node:path";
-import { randomUuid } from "./legacy/foundation";
+import { randomUuid, SystemClock, type Clock } from "./legacy/foundation";
 
 export type ProfessorWorktreeLease = {
   leaseId: string;
@@ -24,7 +24,7 @@ const contained = (parent: string, child: string) => {
 /** Allocates one private directory per Professor run. A run can never reuse
  * another Professor's workspace, even when projects execute in parallel. */
 export async function createProfessorWorktreeLease(input: {
-  root: string; projectId: string; professorId: string; runId: string; now?: string;
+  root: string; projectId: string; professorId: string; runId: string; now?: string; clock?: Clock;
 }): Promise<ProfessorWorktreeLease> {
   const root = resolve(input.root);
   const projectId = safe(input.projectId, "project");
@@ -36,7 +36,7 @@ export async function createProfessorWorktreeLease(input: {
   if (!contained(root, directory)) throw new Error("PROFESSOR_WORKTREE_SCOPE_INVALID");
   const ownerToken = randomUuid();
   await writeFile(join(directory, ".mao-worktree-lease"), JSON.stringify({ leaseId, projectId, professorId, runId, ownerToken }), { encoding: "utf8", mode: 0o600, flag: "wx" });
-  return { leaseId, root: directory, projectId, professorId, runId, ownerToken, createdAt: input.now ?? new Date().toISOString() };
+  return { leaseId, root: directory, projectId, professorId, runId, ownerToken, createdAt: input.now ?? (input.clock ?? new SystemClock()).now().toISOString() };
 }
 
 export async function assertProfessorWorktreeLease(lease: ProfessorWorktreeLease): Promise<void> {

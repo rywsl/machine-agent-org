@@ -7,6 +7,7 @@ import {
   type ReviewComment, type ReviewCycle, type ReviewPrincipal, type ReviewRecord,
 } from "./unified-review";
 import { createProfessorSkill, transitionProfessorSkillStatus, type ProfessorSkill, type ProfessorSkillReview } from "./professor-skills";
+import { SystemClock, type Clock } from "./legacy/foundation";
 
 export const skillEvaluationStatuses = ["draft", "trial", "benchmark", "review", "accepted", "rejected", "blocked", "stale", "active"] as const;
 export type SkillEvaluationStatus = typeof skillEvaluationStatuses[number];
@@ -97,7 +98,7 @@ const text = (value: unknown, code: string, max = 512): string => {
 };
 const statusSet = new Set<string>(skillEvaluationStatuses);
 const kindSet = new Set<string>(skillEvaluationVariantKinds);
-const now = () => new Date().toISOString();
+const now = (clock?: Clock) => (clock ?? new SystemClock()).now().toISOString();
 
 function validateMetric(metric: SkillEvaluationMetric): SkillEvaluationMetric {
   if (!metric || typeof metric.name !== "string" || !metric.name.trim() ||
@@ -135,9 +136,9 @@ export function skillEvaluationDigest(evaluation: SkillEvaluation): string {
 export function createSkillEvaluation(input: {
   id?: string; projectId: string; skillId: string; oldVersionId?: string; newVersionId?: string; requestId: string;
   subjectRevision?: number; workloadDigest: string; inputDigest: string; environmentDigest: string; isolationDigest: string;
-  variants?: Array<Omit<SkillEvaluationVariant, "blindLabel"> & { blindLabel?: string }>; generation?: number; createdAt?: string;
+  variants?: Array<Omit<SkillEvaluationVariant, "blindLabel"> & { blindLabel?: string }>; generation?: number; createdAt?: string; clock?: Clock;
 }): SkillEvaluation {
-  const createdAt = input.createdAt ?? now();
+  const createdAt = input.createdAt ?? now(input.clock);
   const id = input.id ?? "skill-evaluation:" + digest([input.projectId, input.skillId, input.requestId]).slice(7);
   const variants: SkillEvaluationVariant[] = input.variants?.map(variant => validateVariant({ ...variant, blindLabel: variant.blindLabel ?? "" })) ?? [];
   if (!variants.length) {
@@ -164,7 +165,7 @@ export function createSkillEvaluation(input: {
 }
 
 export function transitionSkillEvaluation(evaluation: SkillEvaluation, next: SkillEvaluationStatus, input: {
-  comparison?: SkillEvaluationComparison; reviewApproved?: boolean; humanApproved?: boolean; humanLockSnapshotDigest?: string; updatedAt?: string;
+  comparison?: SkillEvaluationComparison; reviewApproved?: boolean; humanApproved?: boolean; humanLockSnapshotDigest?: string; updatedAt?: string; clock?: Clock;
 } = {}): SkillEvaluation {
   assertStatus(next);
   const current = evaluation.status;
@@ -179,7 +180,7 @@ export function transitionSkillEvaluation(evaluation: SkillEvaluation, next: Ski
   if (next === "accepted" && !input.reviewApproved) throw new Error("SKILL_EVALUATION_REVIEW_REQUIRED");
   if (next === "active" && (!input.reviewApproved || input.humanApproved === false)) throw new Error("SKILL_EVALUATION_HUMAN_APPROVAL_REQUIRED");
   const comparison = input.comparison ?? evaluation.comparison;
-  return { ...evaluation, status: next, ...(comparison ? { comparison } : {}), ...(input.humanLockSnapshotDigest ? { humanLockSnapshotDigest: input.humanLockSnapshotDigest } : {}), revision: evaluation.revision + (current === next ? 0 : 1), updatedAt: input.updatedAt ?? now() };
+  return { ...evaluation, status: next, ...(comparison ? { comparison } : {}), ...(input.humanLockSnapshotDigest ? { humanLockSnapshotDigest: input.humanLockSnapshotDigest } : {}), revision: evaluation.revision + (current === next ? 0 : 1), updatedAt: input.updatedAt ?? now(input.clock) };
 }
 
 export function recordSkillEvaluationRun(evaluation: SkillEvaluation, run: Omit<SkillEvaluationRun, "evaluationId">): SkillEvaluation {
@@ -194,7 +195,7 @@ export function recordSkillEvaluationRun(evaluation: SkillEvaluation, run: Omit<
     return evaluation;
   }
   const next = { ...run, evaluationId: evaluation.id, metrics: run.metrics.map(validateMetric) };
-  return { ...evaluation, runs: [...evaluation.runs, next], revision: evaluation.revision + 1, updatedAt: now() };
+  return { ...evaluation, runs: [...evaluation.runs, next], revision: evaluation.revision + 1, updatedAt: run.createdAt };
 }
 
 function metricImprovement(metric: SkillEvaluationMetric): number {
@@ -259,7 +260,7 @@ export async function beginSkillEvaluation(repository: Repository, input: Parame
 export async function submitSkillEvaluationReview(repository: Repository, evaluation: SkillEvaluation, reviewer: ReviewPrincipal, input: {
   criteria?: unknown; requestId: string; decision?: "accepted" | "changes_requested" | "rejected"; reason?: string; advisory?: boolean;
 }): Promise<{ evaluation: SkillEvaluation; cycle: ReviewCycle; review: ReviewRecord; comment: ReviewComment }> {
-  const at = new Date().toISOString();
+  const at = repository.now().toISOString();
   const lock = await resolveStoredHumanLock(repository, { projectId: evaluation.projectId, subjectType: "skill", subjectId: evaluation.skillId, subjectRevision: evaluation.subjectRevision }, at);
   const criteria = input.criteria ?? { kind: "skill-evaluation", skillId: evaluation.skillId, newVersionId: evaluation.newVersionId, comparison: evaluation.comparison };
   const reviewerForkDigest = digest(["mao.skill-evaluation/reviewer-fork/1", blindEvaluatorContext(evaluation), reviewer.principalId, reviewer.principalKind]);

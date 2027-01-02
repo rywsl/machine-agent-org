@@ -3,6 +3,7 @@ import { handleDelegationHttp, handleProfessorMessageHttp } from "./delegation-h
 import { handlePerformanceHttp } from "./performance-http";
 import { handleDiagnosticHttp } from "./diagnostic-http";
 import { handleLearningHttp } from "./learning-http";
+import { handleIdeaHttp } from "./idea-http";
 import { handleAdversarialReviewHttp } from "./adversarial-review-http";
 import { provisionPerfProfessor } from "./professor-defaults";
 import { resolveProfessorPromptLayers, type ProfessorRuntime, type ProfessorRunInput } from "./professor-runtime";
@@ -175,6 +176,8 @@ export async function handleProfessorDevelopmentHttp(
   if (diagnosticRoute) return diagnosticRoute;
   const learningRoute = await handleLearningHttp(request, pathname, principal, repository, respond, prefix, options);
   if (learningRoute) return learningRoute;
+  const ideaRoute = await handleIdeaHttp(request, pathname, principal, repository, respond, prefix, options);
+  if (ideaRoute) return ideaRoute;
   const adversarialRoute = await handleAdversarialReviewHttp(request, relative, principal, repository, respond, prefix);
   if (adversarialRoute) return adversarialRoute;
   const delegationRoute = await handleDelegationHttp(request, relative, principal, repository, respond, runtime, options.runtimeWorker);

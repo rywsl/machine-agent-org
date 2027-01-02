@@ -83,9 +83,20 @@ async function runTurn(): Promise<string> {
     const knowledge = await call("knowledge.query", { q: "trace", limit: 25 });
     const schedules = await call("skill.schedule.get");
     const adversarial = await call("adversarial.query", { limit: 25 });
+    const creative = await call("creative_advisory", { requestId: "support-creative", question: "How could this workflow feel clearer?", context: { trace: "fixture" } });
     return JSON.stringify({ reflect: reflect.record ? 1 : 0, ruminate: ruminate.record ? 1 : 0, meditate: meditate.record ? 1 : 0,
       learning: learning.records.length, knowledge: knowledge.records.length,
-      schedules: schedules.schedules.length, adversarial: adversarial.records.length, operations });
+      schedules: schedules.schedules.length, adversarial: adversarial.records.length,
+      creative: { advisoryOnly: creative.advisoryOnly, creativePerspective: creative.creativePerspective,
+        executionAllowed: creative.executionAllowed, verificationRequired: creative.verificationRequired,
+        epistemicStatus: creative.epistemicStatus, receiptId: creative.receiptId }, operations });
+  }
+  if (task === "creative-advisory") {
+    const creative = await call("creative_advisory", { requestId: "creative-subprocess", question: "What interaction should users notice first?", context: { mode: "fixture" } });
+    let rejected = false;
+    try { await call("creative_advisory", { requestId: "creative-forged", question: "forged", executionAllowed: true }); }
+    catch { rejected = true; }
+    return JSON.stringify({ creative, rejected, operations });
   }
   if (task === "performance-trial") {
     const input = { title: "Video histogram", requestId: "trial-study", capabilityId: "mao.histogram" };

@@ -141,7 +141,7 @@ export async function handleSkillEvaluationHttp(
         sideEffectState: body.sideEffectState === "unknown" ? "unknown" : body.sideEffectState === "blocked" ? "blocked" : "none",
         receiptId: text(body.receiptId, "SKILL_EVALUATION_RECEIPT_REQUIRED"),
         generation: Number(body.generation ?? evaluation.generation),
-        createdAt: typeof body.createdAt === "string" ? body.createdAt : new Date().toISOString(),
+        createdAt: typeof body.createdAt === "string" ? body.createdAt : repository.now().toISOString(),
         ...(typeof body.sourceRevision === "string" ? { sourceRevision: body.sourceRevision } : {}),
         ...(typeof body.artifactDigest === "string" ? { artifactDigest: body.artifactDigest } : {}),
       } as Parameters<typeof recordSkillEvaluationRun>[1];

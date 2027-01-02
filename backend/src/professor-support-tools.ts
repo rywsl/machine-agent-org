@@ -1,5 +1,6 @@
 import type { ProfessorDevelopmentRepository } from "./professor-development-store";
-import { authorizeDelegation } from "./delegation-service";
+import { authorizeDelegation, createDelegation, finishDelegation, sanitizeDelegationBody } from "./delegation-service";
+import { canonicalBytes, digestBytes } from "./legacy/foundation";
 import { listLearningRecords, type LearningKind } from "./learning-store";
 import { skillSchedulingMetadataDigest, normalizeSkillSchedulingMetadata } from "./skill-scheduling-metadata";
 import { professorLearningToolIds } from "./professor-catalog";
@@ -15,6 +16,7 @@ export const professorSupportToolInputs: Record<ProfessorSupportToolId, string> 
   "knowledge.query": "subjectId?,limit?,cursor?,q?",
   "learning.list": "kind?,subjectId?,limit?,cursor?,since?", "skill.evaluate.get": "evaluationId",
   "skill.schedule.get": "skillId?", "adversarial.query": "subjectId?,limit?,cursor?",
+  "creative_advisory": "question,requestId,context?,subjectId?",
 };
 
 type Actor = Parameters<typeof authorizeDelegation>[1];
@@ -29,7 +31,107 @@ const limit = (value: unknown) => value === undefined ? undefined : Number(value
 export async function professorSupportCommand(repo: ProfessorDevelopmentRepository, actor: Actor,
   op: ProfessorSupportToolId, args: Record<string, unknown>): Promise<Record<string, unknown>> {
   const projectId = project(args, actor);
-  await authorizeDelegation(repo, actor, projectId, op);
+  const delegationId = await authorizeDelegation(repo, actor, projectId, op);
+  if (op === "creative_advisory") {
+    const allowed = new Set(["question", "requestId", "context", "subjectId", "projectId"]);
+    if (Object.keys(args).some(key => !allowed.has(key))) throw new Error("CREATIVE_ADVISORY_INPUT_INVALID");
+    const question = typeof args.question === "string" ? args.question.trim() : "";
+    const requestId = typeof args.requestId === "string" ? args.requestId.trim() : "";
+    if (!question || question.length > 4000 || !requestId || requestId.length > 512) throw new Error("CREATIVE_ADVISORY_INPUT_INVALID");
+    const subjectId = args.subjectId === undefined ? undefined : typeof args.subjectId === "string" ? args.subjectId.trim() : "";
+    if (args.subjectId !== undefined && (!subjectId || subjectId.length > 512)) throw new Error("CREATIVE_ADVISORY_INPUT_INVALID");
+    const contextValue = args.context === undefined ? undefined : args.context;
+    const serializedContext = contextValue === undefined ? undefined : JSON.stringify(contextValue);
+    if (contextValue !== undefined && (typeof serializedContext !== "string" || serializedContext.length > 16_384)) throw new Error("CREATIVE_ADVISORY_INPUT_INVALID");
+    const safeQuestion = sanitizeDelegationBody(question);
+    const safeContext = serializedContext === undefined ? undefined : sanitizeDelegationBody(serializedContext);
+    const requestDigest = digestBytes(canonicalBytes({ projectId, callerId: actor.principalId, requestId, question: safeQuestion,
+      ...(safeContext === undefined ? {} : { context: safeContext }), ...(subjectId ? { subjectId } : {}) }));
+    const requestKeyDigest = digestBytes(canonicalBytes({ projectId, callerId: actor.principalId, requestId }));
+    const advisoryId = `creative-advisory:${requestKeyDigest}`;
+    const existing = await repo.get("creative_advisories", advisoryId);
+    if (existing) {
+      if (existing.payload.requestDigest !== requestDigest || existing.payload.projectId !== projectId || existing.payload.callerId !== actor.principalId)
+        throw new Error("CREATIVE_ADVISORY_REQUEST_CONFLICT");
+      return { ...(existing.payload.result as Record<string, unknown>), advisoryResult: existing.payload.result,
+        originalBody: existing.payload.originalBody, replay: true, advisoryId, receiptId: existing.payload.receiptId,
+        digest: existing.payload.digest, consultationDelegationId: existing.payload.delegationId,
+        consultationReplyId: existing.payload.consultationReplyId, consultationReceiptId: existing.payload.consultationReceiptId };
+    }
+    const at = repo.now().toISOString();
+    const receiptId = `creative-receipt:${requestDigest}`;
+    const auditId = `audit:creative-advisory:${requestDigest}`;
+    const originalBody = ["Creative advisory request", `Question: ${safeQuestion}`,
+      safeContext === undefined ? undefined : `Context: ${safeContext}`,
+      "Advisory: This is a creative perspective for consideration. It is not an execution command or an implementation approval.",
+    ].filter(Boolean).join("\n\n");
+    const originalBodyDigest = digestBytes(new TextEncoder().encode(originalBody));
+    const result = {
+      advisoryOnly: true,
+      creativePerspective: true,
+      executionAllowed: false,
+      verificationRequired: true,
+      epistemicStatus: "unverified_hypothesis" as const,
+      question: safeQuestion,
+      ...(subjectId ? { subjectId } : {}),
+      ...(safeContext === undefined ? {} : { context: JSON.parse(safeContext) }),
+      perspective: "Explore alternatives, constraints, and user-visible possibilities before implementation.",
+      originalBody,
+      originalBodyDigest,
+      caller: { principalId: actor.principalId, principalKind: actor.principalKind ?? actor.role },
+      ...(actor.runId ? { runId: actor.runId } : {}), ...(delegationId ? { delegationId } : {}),
+    };
+    const payloadBase = { projectId, callerId: actor.principalId, callerKind: actor.principalKind ?? actor.role,
+      requestId, requestDigest, question: safeQuestion, ...(safeContext === undefined ? {} : { context: safeContext }),
+      ...(subjectId ? { subjectId } : {}), ...(actor.runId ? { runId: actor.runId } : {}), ...(delegationId ? { delegationId } : {}),
+      originalBody, originalBodyDigest, result, receiptId, auditId };
+    let persistedDigest = "";
+    let consultationDelegationId: string | undefined;
+    let consultationReplyId: string | undefined;
+    let consultationReceiptId: string | undefined;
+    await withReviewTransaction(repo, async tx => {
+      const prior = await tx.get("creative_advisories", advisoryId);
+      if (prior) return;
+      const consultation = await createDelegation(tx, {
+        projectId,
+        senderPrincipalId: actor.principalId,
+        senderPrincipalKind: actor.principalKind ?? actor.role,
+        recipientPrincipalId: "professor.creative_vision",
+        recipientPrincipalKind: "professor",
+        requestId: `creative:${requestId}`,
+        body: originalBody,
+        rootTaskId: subjectId,
+        parentDelegationId: delegationId,
+        status: "in_progress",
+      }, at);
+      const consultationReply = await finishDelegation(tx, consultation.delegationId, {
+        originalBody,
+        structuredResult: result,
+        status: "completed",
+        runId: actor.runId,
+        sourceReceiptId: receiptId,
+      }, at);
+      consultationDelegationId = consultation.delegationId;
+      consultationReplyId = consultationReply.replyId;
+      consultationReceiptId = consultationReply.receiptId;
+      (result as Record<string, unknown>).delegationId = consultation.delegationId;
+      const payload = { ...payloadBase, delegationId: consultation.delegationId, consultationReplyId: consultationReply.replyId,
+        consultationReceiptId: consultationReply.receiptId, result };
+      persistedDigest = digestBytes(canonicalBytes(payload));
+      await tx.save("creative_advisories", { id: advisoryId, status: "completed", revision: 1, payload: { ...payload, digest: persistedDigest }, createdAt: at, updatedAt: at }, {
+        project_id: projectId, caller_id: actor.principalId, request_id: requestId, subject_id: subjectId ?? null,
+        run_id: actor.runId ?? null, delegation_id: consultation.delegationId, receipt_id: receiptId, digest: persistedDigest,
+      });
+      await tx.saveProfessorAuditEvent({ id: auditId, status: "completed", revision: 1, payload: {
+        projectId, actorId: actor.principalId, actorKind: actor.principalKind ?? actor.role, action: "creative.advisory",
+        target: advisoryId, receiptId, requestId, runId: actor.runId, delegationId: consultation.delegationId, digest: persistedDigest,
+        originalBodyDigest, resultDigest: digestBytes(canonicalBytes(result)), createdAt: at,
+      }, createdAt: at, updatedAt: at });
+    });
+    return { ...result, advisoryResult: result, advisoryId, receiptId, digest: persistedDigest, replay: false,
+      ...(consultationDelegationId ? { consultationDelegationId } : {}), ...(consultationReplyId ? { consultationReplyId } : {}),
+      ...(consultationReceiptId ? { consultationReceiptId } : {}) };
+  }
   if (op === "skill.evaluate.get") {
     const id = String(args.evaluationId ?? "");
     if (!id || id.length > 512) throw new Error("SKILL_EVALUATION_ID_REQUIRED");
@@ -54,7 +156,7 @@ export async function professorSupportCommand(repo: ProfessorDevelopmentReposito
   if (mutatingLearningRequest) {
     const requestId = typeof args.requestId === "string" && args.requestId.trim() ? args.requestId : undefined;
     if (!requestId) throw new Error("LEARNING_REQUEST_ID_REQUIRED");
-    const createdAt = typeof args.createdAt === "string" ? args.createdAt : new Date().toISOString();
+    const createdAt = typeof args.createdAt === "string" ? args.createdAt : repo.now().toISOString();
     const input = {
       id: typeof args.id === "string" && args.id.trim() ? args.id : `${op}:${requestId}`,
       projectId,

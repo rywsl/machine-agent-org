@@ -7,6 +7,7 @@ import type { StateDatabase } from "./state-database";
 import type { ForemanEnvelope } from "./models";
 import type { ForemanPlan } from "./foreman-plans";
 import { digestBytes } from "./legacy/foundation";
+import { professorSupportCommand } from "./professor-support-tools";
 
 type Dispatch = (id: string) => void | Promise<void>;
 type Receive = (inboxId: string, projectId: string, body: string) => Promise<void>;
@@ -138,6 +139,9 @@ export async function foremanDelegationTurn(input: {
       return sanitizeDelegationMetadata(await performanceCommand(repo, actor, op, args, {
         dispatch: id => dispatch?.(id),
       }));
+    }
+    if (op === "creative_advisory") {
+      return professorSupportCommand(repo, actor as Parameters<typeof professorSupportCommand>[1], "creative_advisory", { ...args, requestId });
     }
     if (Object.hasOwn(engineeringOperations, op)) {
       const { engineeringCommand } = await import("./performance-engineering");

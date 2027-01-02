@@ -12,6 +12,33 @@ export const professorDevelopmentSchema = `
   );
   CREATE INDEX IF NOT EXISTS learning_records_scope ON learning_records(project_id,kind,updated_at,id);
   CREATE INDEX IF NOT EXISTS learning_records_subject ON learning_records(project_id,subject_type,subject_id,updated_at,id);
+  CREATE TABLE IF NOT EXISTS creative_advisories (
+    id TEXT PRIMARY KEY, project_id TEXT NOT NULL, caller_id TEXT NOT NULL, request_id TEXT NOT NULL,
+    subject_id TEXT, run_id TEXT, delegation_id TEXT, status TEXT NOT NULL, revision INTEGER NOT NULL,
+    receipt_id TEXT NOT NULL, digest TEXT NOT NULL, payload TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+    UNIQUE(project_id,caller_id,request_id)
+  );
+  CREATE INDEX IF NOT EXISTS creative_advisories_scope ON creative_advisories(project_id,subject_id,created_at,id);
+  CREATE TABLE IF NOT EXISTS ideas (
+    id TEXT PRIMARY KEY, project_id TEXT NOT NULL, subject_type TEXT NOT NULL, subject_id TEXT NOT NULL,
+    request_id TEXT NOT NULL, status TEXT NOT NULL, revision INTEGER NOT NULL, generation INTEGER NOT NULL,
+    digest TEXT NOT NULL, payload TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS ideas_scope ON ideas(project_id,status,updated_at,id);
+  CREATE INDEX IF NOT EXISTS ideas_subject ON ideas(project_id,subject_type,subject_id,updated_at,id);
+  CREATE TABLE IF NOT EXISTS idea_revisions (
+    id TEXT PRIMARY KEY, idea_id TEXT NOT NULL, project_id TEXT NOT NULL, idea_revision INTEGER NOT NULL,
+    subject_type TEXT NOT NULL, subject_id TEXT NOT NULL, digest TEXT NOT NULL, status TEXT NOT NULL,
+    payload TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+    UNIQUE(idea_id,idea_revision)
+  );
+  CREATE INDEX IF NOT EXISTS idea_revisions_scope ON idea_revisions(project_id,idea_id,idea_revision);
+  CREATE TABLE IF NOT EXISTS idea_receipts (
+    id TEXT PRIMARY KEY, project_id TEXT NOT NULL, idea_id TEXT NOT NULL, request_id TEXT NOT NULL,
+    operation TEXT NOT NULL, status TEXT NOT NULL, receipt_digest TEXT NOT NULL, payload TEXT NOT NULL,
+    created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idea_receipts_scope ON idea_receipts(project_id,idea_id,created_at,id);
   CREATE TABLE IF NOT EXISTS performance_records (
     id TEXT PRIMARY KEY, project_id TEXT NOT NULL, kind TEXT NOT NULL, subject_id TEXT NOT NULL,
     request_id TEXT NOT NULL, status TEXT NOT NULL, revision INTEGER NOT NULL, generation INTEGER NOT NULL,
@@ -152,6 +179,10 @@ const defaultClock = new SystemClock();
 
 const tableConfigs = {
   learning_records: { columns: ["id", "project_id", "kind", "subject_type", "subject_id", "request_id", "status", "revision", "generation", "digest", "payload", "created_at", "updated_at"], keys: ["id"], sort: "updated_at" },
+  creative_advisories: { columns: ["id", "project_id", "caller_id", "request_id", "subject_id", "run_id", "delegation_id", "status", "revision", "receipt_id", "digest", "payload", "created_at", "updated_at"], keys: ["id"], sort: "created_at" },
+  ideas: { columns: ["id", "project_id", "subject_type", "subject_id", "request_id", "status", "revision", "generation", "digest", "payload", "created_at", "updated_at"], keys: ["id"], sort: "updated_at" },
+  idea_revisions: { columns: ["id", "idea_id", "project_id", "idea_revision", "subject_type", "subject_id", "digest", "status", "payload", "created_at", "updated_at"], keys: ["id"], sort: "updated_at" },
+  idea_receipts: { columns: ["id", "project_id", "idea_id", "request_id", "operation", "status", "receipt_digest", "payload", "created_at", "updated_at"], keys: ["id"], sort: "created_at" },
   performance_records: { columns: ["id", "project_id", "kind", "subject_id", "request_id", "status", "revision", "generation", "digest", "payload", "created_at", "updated_at"], keys: ["id"], sort: "updated_at" },
   adversarial_reviews: { columns: ["id", "project_id", "subject_type", "subject_id", "subject_revision", "request_id", "status", "revision", "digest", "payload", "created_at", "updated_at"], keys: ["id"], sort: "updated_at" },
   diagnostic_envelopes: { columns: ["id", "project_id", "category", "code", "status", "revision", "payload", "created_at", "updated_at"], keys: ["id"], sort: "created_at" },
@@ -403,6 +434,9 @@ export class ProfessorDevelopmentRepository {
   async saveProfessorDevelopmentOutbox(entity: PersistedEntity) { return this.save("professor_development_outbox", entity, { project_id: entity.payload.projectId ?? null, event_type: String(entity.payload.eventType ?? ""), aggregate_id: String(entity.payload.aggregateId ?? ""), status: String(entity.payload.status ?? "pending") }); }
   async saveForemanSchedulingSnapshot(entity: PersistedEntity) { return this.save("foreman_scheduling_snapshots", entity, { project_id: String(entity.payload.projectId ?? ""), work_item_id: String(entity.payload.workItemId ?? ""), work_item_revision: Number(entity.payload.workItemRevision ?? 1), event_type: String(entity.payload.eventType ?? ""), digest: String(entity.payload.digest ?? "") }); }
   async saveLearningRecord(entity: PersistedEntity) { return this.save("learning_records", entity, { project_id: String(entity.payload.projectId ?? ""), kind: String(entity.payload.kind ?? ""), subject_type: String(entity.payload.subjectType ?? ""), subject_id: String(entity.payload.subjectId ?? ""), request_id: String(entity.payload.requestId ?? ""), generation: Number(entity.payload.generation ?? 0), digest: String(entity.payload.digest ?? "") }); }
+  async saveIdea(entity: PersistedEntity) { return this.save("ideas", entity, { project_id: String(entity.payload.projectId ?? ""), subject_type: String(entity.payload.subjectType ?? "project"), subject_id: String(entity.payload.subjectId ?? ""), request_id: String(entity.payload.requestId ?? ""), generation: Number(entity.payload.generation ?? 0), digest: String(entity.payload.digest ?? "") }); }
+  async saveIdeaRevision(entity: PersistedEntity) { const fallback = String(entity.id).replace(/^idea-revision:/, "").replace(/:\\d+$/, ""); return this.save("idea_revisions", entity, { idea_id: String(entity.payload.ideaId ?? entity.payload.idea_id ?? fallback), project_id: String(entity.payload.projectId ?? ""), idea_revision: Number(entity.payload.revision ?? 1), subject_type: String(entity.payload.subjectType ?? "project"), subject_id: String(entity.payload.subjectId ?? ""), digest: String(entity.payload.digest ?? ""), status: String(entity.payload.status ?? entity.status ?? "active") }); }
+  async saveIdeaReceipt(entity: PersistedEntity) { return this.save("idea_receipts", entity, { project_id: String(entity.payload.projectId ?? ""), idea_id: String(entity.payload.ideaId ?? ""), request_id: String(entity.payload.requestId ?? entity.id), operation: String(entity.payload.operation ?? "idea.write"), status: String(entity.payload.status ?? entity.status ?? "completed"), receipt_digest: String(entity.payload.receiptDigest ?? entity.payload.digest ?? "") }); }
   async saveDiagnosticEnvelope(entity: PersistedEntity) { return this.save("diagnostic_envelopes", entity, { project_id: entity.payload.projectId ?? null, category: String(entity.payload.category ?? "unknown"), code: String(entity.payload.code ?? ""), status: String(entity.payload.status ?? "open") }); }
   async saveProfessorRunClaim(entity: PersistedEntity) { return this.save("professor_run_claims", entity, { run_id: String(entity.payload.runId ?? ""), generation: Number(entity.payload.generation ?? 1), lease_token: String(entity.payload.leaseToken ?? ""), worker_id: String(entity.payload.workerId ?? ""), lease_until: entity.payload.leaseUntil ?? null, terminal_receipt: entity.payload.terminalReceipt ?? null }); }
   async saveSubscriptionDelivery(entity: PersistedEntity) { return this.save("development_subscription_deliveries", entity, { event_id: String(entity.payload.eventId ?? ""), claim_key: String(entity.payload.claimKey ?? ""), attempt: Number(entity.payload.attempt ?? 1), lease_until: entity.payload.leaseUntil ?? null }); }

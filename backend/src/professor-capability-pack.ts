@@ -75,6 +75,7 @@ const toolSummaries: Partial<Record<ProfessorToolId, string>> = {
   "skill.evaluate.get": "Read the latest skill evaluation for a version.",
   "skill.schedule.get": "Read scheduled skill review and maintenance state.",
   "adversarial.query": "Request an adversarial check of a claim or plan.",
+  "creative_advisory": "Request an advisory-only creative perspective. It never executes or approves work.",
   "perf.overview": "Read performance studies, measurements and artifacts.",
   "perf.study": "Record a performance question and scope.",
   "perf.budget": "Configure project performance limits.",

@@ -131,7 +131,8 @@ function verdictComment(finding: AdversarialFinding, fork: AdversarialFork, cycl
     reviewCycleId: cycleId, subjectRevision: input.subjectRevision,
     author: { principalId: input.principalId, principalKind: input.principalKind }, body, createdAt: at });
 }
-export async function reviewAdversarial(repo: Repository, input: AdversarialReviewInput, at = new Date().toISOString()): Promise<AdversarialReviewResult> {
+export async function reviewAdversarial(repo: Repository, input: AdversarialReviewInput, at?: string): Promise<AdversarialReviewResult> {
+  const effectiveAt = at ?? repo.now().toISOString();
   return withReviewTransaction(repo, async tx => {
     await ensureActor(tx, input);
     const existing = (await rows(tx, "adversarial_reviews", "project_id=? AND subject_id=? AND subject_revision=? AND request_id=?",
@@ -142,7 +143,7 @@ export async function reviewAdversarial(repo: Repository, input: AdversarialRevi
     if (!findings.length || new Set(findings.map(item => item.perspective)).size !== findings.length)
       throw new Error("ADVERSARIAL_FINDINGS_REQUIRED");
     const subject = { projectId: input.projectId, subjectType: input.subjectType, subjectId: input.subjectId, subjectRevision: input.subjectRevision };
-    const lock = await resolveStoredHumanLock(tx, subject, at);
+    const lock = await resolveStoredHumanLock(tx, subject, effectiveAt);
     const priorCycles = (await rows(tx, "review_cycles", "project_id=? AND subject_type=? AND subject_id=?",
       [input.projectId, input.subjectType, input.subjectId])).map(item => item.payload as unknown as ReviewCycle)
       .sort((a, b) => b.subjectRevision - a.subjectRevision);
@@ -152,7 +153,7 @@ export async function reviewAdversarial(repo: Repository, input: AdversarialRevi
     const cycle: ReviewCycle = baseCycle ?? {
       ...createReviewCycle({ ...subject, publisher: { principalId: input.publisherPrincipalId ?? input.principalId, principalKind: "professor" },
         criteriaDigest: hostReviewCriteriaDigest({ ...subject, criteria }),
-        reviewerForkDigest: digest({ kind: "adversarial-cycle", subject, criteria }), createdAt: at }),
+        reviewerForkDigest: digest({ kind: "adversarial-cycle", subject, criteria }), createdAt: effectiveAt }),
       criteria, revision: 1, humanLockSnapshotDigest: lock.snapshotDigest, historyDigest: digest(priorCycles),
     };
     if (cycle.humanLockSnapshotDigest && cycle.humanLockSnapshotDigest !== lock.snapshotDigest)
@@ -164,9 +165,9 @@ export async function reviewAdversarial(repo: Repository, input: AdversarialRevi
     let finalReview: ReviewRecord | undefined;
     let finalOutcome: ReturnType<typeof applyReviewOutcome> | undefined;
     for (const finding of findings) {
-      const fork = await buildFork(tx, input, finding.perspective, at, lock.snapshotDigest);
+      const fork = await buildFork(tx, input, finding.perspective, effectiveAt, lock.snapshotDigest);
       forks.push(fork);
-      const comment = verdictComment(finding, fork, current.reviewCycleId, input, at);
+      const comment = verdictComment(finding, fork, current.reviewCycleId, input, effectiveAt);
       const decision = mapDecision(finding.verdict);
       const advisory = lock.locked && !lock.approved;
       const reviewId = "adversarial-review:" + digest([input.requestId, finding.perspective, input.subjectRevision]);
@@ -177,19 +178,19 @@ export async function reviewAdversarial(repo: Repository, input: AdversarialRevi
           previousReviewId: finalReview?.reviewId, decision, advisory, advisoryKind: "adversarial",
           recommendationCommentIds: decision === "changes_requested" ? [comment.commentId] : [],
           reviewReceiptId, reviewReceiptDigest: digest({ finding, fork, lock: lock.snapshotDigest }),
-          humanLockSnapshotDigest: lock.snapshotDigest, createdAt: at }),
+          humanLockSnapshotDigest: lock.snapshotDigest, createdAt: effectiveAt }),
         adversarialPerspective: finding.perspective, adversarialVerdict: finding.verdict,
       } as ReviewRecord & Record<string, unknown>;
       const isFinalFinding = finding === findings.at(-1);
       const outcome = isFinalFinding
-        ? applyReviewOutcome(current, review, finalReview ? [finalReview] : [], [comment], at)
+        ? applyReviewOutcome(current, review, finalReview ? [finalReview] : [], [comment], effectiveAt)
         : { cycle: current, review, reworkTask: undefined, humanReviewBlocker: undefined };
       await tx.saveReviewComment(record(comment.commentId, { ...comment, adversarialPerspective: finding.perspective,
-        adversarialVerdict: finding.verdict, forkDigest: fork.forkDigest }, comment.status, at));
-      await tx.saveReviewCommentRevision(record(comment.commentId + ":r1", { ...comment }, comment.status, at));
-      await tx.saveReviewRecord(record(review.reviewId, review as unknown as Record<string, unknown>, review.decision, at));
+        adversarialVerdict: finding.verdict, forkDigest: fork.forkDigest }, comment.status, effectiveAt));
+      await tx.saveReviewCommentRevision(record(comment.commentId + ":r1", { ...comment }, comment.status, effectiveAt));
+      await tx.saveReviewRecord(record(review.reviewId, review as unknown as Record<string, unknown>, review.decision, effectiveAt));
       await tx.saveReviewReceipt(record(reviewReceiptId, { ...review, finding, fork, receiptDigest: review.reviewReceiptDigest,
-        projectId: input.projectId, subjectType: input.subjectType, subjectId: input.subjectId, reviewCycleId: current.reviewCycleId }, "completed", at));
+        projectId: input.projectId, subjectType: input.subjectType, subjectId: input.subjectId, reviewCycleId: current.reviewCycleId }, "completed", effectiveAt));
       current = outcome.cycle;
       finalReview = review;
       finalOutcome = outcome;
@@ -212,14 +213,14 @@ export async function reviewAdversarial(repo: Repository, input: AdversarialRevi
       receiptDigest: digest({ reviewIds, commentIds, finalVerdict, forks, lock: lock.snapshotDigest }),
     };
     if (finalOutcome && finalOutcome.reworkTask) {
-      await saveReviewHandoff(tx, finalOutcome, findings.map((finding, index) => ({ ...verdictComment(finding, forks[index]!, current.reviewCycleId, input, at), commentId: commentIds[index]! } as ReviewComment)), at, undefined, []);
+      await saveReviewHandoff(tx, finalOutcome, findings.map((finding, index) => ({ ...verdictComment(finding, forks[index]!, current.reviewCycleId, input, effectiveAt), commentId: commentIds[index]! } as ReviewComment)), effectiveAt, undefined, []);
     }
-    await tx.saveReviewCycle(record(current.reviewCycleId, { ...current, status: result.decision, humanLockSnapshotDigest: lock.snapshotDigest }, result.decision, at));
-    await tx.save("adversarial_reviews", record(result.adversarialReviewId, { ...result, requestId: input.requestId, digest: result.receiptDigest }, "completed", at), {
+    await tx.saveReviewCycle(record(current.reviewCycleId, { ...current, status: result.decision, humanLockSnapshotDigest: lock.snapshotDigest }, result.decision, effectiveAt));
+    await tx.save("adversarial_reviews", record(result.adversarialReviewId, { ...result, requestId: input.requestId, digest: result.receiptDigest }, "completed", effectiveAt), {
       project_id: input.projectId, subject_type: input.subjectType, subject_id: input.subjectId,
       subject_revision: input.subjectRevision, request_id: input.requestId, digest: result.receiptDigest,
     });
-    await tx.saveReviewReceipt(record(resultReceiptId, { ...result, requestId: input.requestId, operation: "adversarial.review", receiptDigest: result.receiptDigest }, "completed", at));
+    await tx.saveReviewReceipt(record(resultReceiptId, { ...result, requestId: input.requestId, operation: "adversarial.review", receiptDigest: result.receiptDigest }, "completed", effectiveAt));
     return result;
   });
 }

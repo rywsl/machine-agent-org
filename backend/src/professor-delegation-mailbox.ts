@@ -150,7 +150,7 @@ export async function openProfessorDelegationMailbox(context: ProfessorTurnConte
           if (Buffer.byteLength(JSON.stringify(result)) > 1024 * 1024) return denied("DELEGATION_PAGE_TOO_LARGE");
           return { id, ok: true, result, error: null };
         } catch (error) {
-          return denied(error instanceof Error && /^(?:DELEGATION|PERF|PERFORMANCE|ENGINEERING|SSH|GIT|BENCHMARK|HUMAN_LOCK|REVIEW|COMMAND|LEARNING|SKILL_EVALUATION)_[A-Z_]{1,70}$/.test(error.message)
+          return denied(error instanceof Error && /^(?:DELEGATION|PERF|PERFORMANCE|ENGINEERING|SSH|GIT|BENCHMARK|HUMAN_LOCK|REVIEW|COMMAND|LEARNING|SKILL_EVALUATION|CREATIVE_ADVISORY)_[A-Z_]{1,70}$/.test(error.message)
             ? error.message : "DELEGATION_REQUEST_FAILED");
         }
       },

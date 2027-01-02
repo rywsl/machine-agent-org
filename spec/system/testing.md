@@ -140,7 +140,7 @@
 | `backend/tests/async-db.test.ts` | Promise-only AsyncBusinessStore 的业务系统、项目、业务单元、物料、Run、密钥申请、对话、Foreman 队列和事件事务。覆盖厂长开单的可信来源、终态事件绑定和两个连接恢复同一封结果。Machine 人类阻塞使用统一 Foreman 动作卡承载付款交接、稳定请求编号和幂等恢复 |
 | `backend/tests/secret-validator.test.ts` | 两个入口按领取与失败代次重试厂长消息，项目密钥首次提交的多入口竞争、撤销、回滚、Vault 回读、验证摘要、失败重开与成功后请求可用 |
 | `backend/tests/crossdesk-library.test.ts` | 同进程 Bun Worker 关闭时清理句柄、拒绝排队请求。用内存中的 ABI 替身检查同步调用期间主事件循环仍可运行、BGRX32 帧边界和缓冲区传输、采集失败不重放、旧库 JSON 兼容 |
-| `backend/tests/crossdesk-local.test.ts` | 桌面组件按需获取、签名和缓存、只读预览暂停与专属采集交接、视口尺寸位图复制、工作台交接、旧代次拒绝、显示器 surface 的代次与输入租约、显示器排除后的能力边界、虚拟显示器关闭。Windows 可选 MAO_CROSSDESK_TEST_HOST 和 MAO_CROSSDESK_TEST_WINDOW 运行 fork 实际 IPC 验收。再指定 MAO_MCU_TEST_MODULE、MAO_MCU_TEST_LIBRARY 和 MAO_MCU_TEST_ORT 验证模型、控件和单次获准输入。MAO_CROSSDESK_PREFLIGHT_HOST 指向发行构建，验证离线体检。设置 MAO_CROSSDESK_CANDIDATE_MANIFEST 后用临时测试签名验证本地候选的完整安装 |
+| `backend/tests/crossdesk-local.test.ts` | 桌面组件按需获取、签名和缓存、只读预览暂停与专属采集交接、视口尺寸位图复制、工作台交接、旧代次拒绝、显示器 surface 的代次与输入租约、显示器排除后的能力边界、虚拟显示器关闭。Windows 可选 MAO_CROSSDESK_TEST_HOST 和 MAO_CROSSDESK_TEST_WINDOW 运行 fork 实际 IPC 验收。再指定 MAO_MCU_TEST_MODULE、MAO_MCU_TEST_LIBRARY 和 MAO_MCU_TEST_ORT 验证模型、控件和单次获准输入。MAO_CROSSDESK_PREFLIGHT_HOST 指向发行构建，验证离线体检。设置 MAO_CROSSDESK_CANDIDATE_MANIFEST 后用临时测试签名验证本地候选的完整安装。另有真实 Win32 HWND/PID fixture 探针，但因缺少匹配签名 window-target Host/Library release 保持 external-pending |
 | `backend/tests/browser-socket-rate.test.ts` | Machine浏览桌面投影在观看、Agent 操作和人工接管之间的帧率选择，人工接管目标 60 FPS，交还后回到低采样率 |
 | `backend/tests/server-startup-latency.test.ts` | Machine 网关恢复较慢时，静态页面、Web bootstrap 和浏览器 socket ticket 仍可先响应，不把 MAO 外壳阻塞在网关恢复之后 |
 | `backend/tests/machine-gateway-routing.test.ts` | 同步和异步服务器对 Machine 发布路径、管理路径、readyz 与 Web/浏览器路径采用正确的网关等待边界 |
@@ -282,7 +282,7 @@
 | `backend/tests/professor-delegation-mailbox.test.ts` | CLI 子进程和 ACP 权限握手，研究回传传递、直接咨询、单槽执行和千条历史下的固定上下文 |
 | `backend/tests/foreman-delegations.test.ts` | Foreman 认领、计划权限、原始请求、双向会话及回传 |
 | `backend/tests/human-lock-actions.test.ts` | 人类请求的领取、租约、撤销、独立建议、返工与专家修改 |
-| `backend/tests/factory-release-injection.test.ts` | 真实应用、临时 Vault 和回环发布服务，人工审批、未知效果、对账和批准版本回滚 |
+| `backend/tests/factory-release-injection.test.ts` | 真实应用、临时 Vault 和回环发布服务，人工审批、未知效果、对账和批准版本回滚。另有 WSL Ubuntu-22.04 回环 adapter 与 Vault reference 回放，覆盖 publish、reconcile、emergency stop 和 rollback，但不替代托管 Vault 或生产 endpoint 验收 |
 | `backend/tests/performance-benchmark.test.ts` | 真实基准、等价性、回退和无收益判断 |
 | `backend/tests/performance-selection.test.ts` | 多实现确定性选择、兼容性、滞后、降级和 unknown effect 对账 |
 | `backend/tests/performance-store.test.ts` | 性能记录同步/异步持久化、digest、revision、generation 和项目隔离 |
@@ -536,7 +536,7 @@
 
 工具策略回归和 Web 测试由完整校验分开运行。真实 SQL 兼容性、官方 Harness 会话、浏览器、CrossDesk、容器、Lean 和数据库见证按所选环境单列结果。默认 `bun run verify:bun` 只运行自包含的单元和 Bun 验收。`bun run acceptance:external` 只运行带有 `@external-acceptance-file` 标记的主机集成测试文件，不负责下载或安装依赖。
 
-Creative Vision Professor 已有默认 seed、静态 prompt、domainType routing、Idea store/HTTP、Idea-bound advisory、`idea` unified review、Idea projection 和 archive 基础。当前活动测试仍需补充 source/assumption/unknown schema validation、QA/Foreman/Human Lock advisory-only 专项回放和在线前端交互。真实模型验收必须单独运行，记录 provider、model ID/version、prompt digest、sampling 参数、seed（如可用）、输入/输出 digest、事实性复核、重复性、多语言和失败分类。fixture、离线模型替身或提示词单测不能作为真实创意质量或模型稳定性证据。
+Creative Vision Professor 已有默认 seed、静态 prompt、domainType routing、Idea store/HTTP、Idea-bound advisory、`idea` unified review、Idea projection、strict epistemic item validation 和 archive 基础。当前活动测试仍需补充 QA/Foreman/Human Lock advisory-only 专项回放和在线前端交互。真实模型验收必须单独运行，记录 provider、model ID/version、prompt digest、sampling 参数、seed（如可用）、输入/输出 digest、事实性复核、重复性、多语言和失败分类。fixture、离线模型替身或提示词单测不能作为真实创意质量或模型稳定性证据。
 
 `backend/tests/web-runtime-settings.test.ts` 检查厂长时间线、事项回执、运行、业务包与交付状态的本地化，以及 Git 身份表单的创建、刷新和撤销。设置 `MAO_TEST_CHROME` 后还检查九语往返切换、提示词独立性、浏览器授权弹窗标题、用户名称、实时调用与历史记录的状态，以及暂停和恢复时的说明。`frontend/tests/foreman-draft.test.ts` 核对引用类型与用户原文的显示。`frontend/tests/i18n.test.ts` 验证九语目录、插值和复数、原始内容与诊断标识，并检查 JSX 正文、标题、占位和无障碍属性中直接写入的中文常量，`backend/tests/business-recycle.test.ts` 将 README 语言列表与删除确认契约对照。
 

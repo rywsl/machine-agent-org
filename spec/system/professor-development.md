@@ -182,7 +182,7 @@ Epic、Feature、User Story、Task、Sub-task、PR、Research report、Factory c
 
 ## 7. 验收测试
 
-Creative Vision 的默认 Professor seed、静态 prompt、work-item/subscription domainType routing、Idea store/HTTP、Idea domainType host classification、human-gated materialization、Idea-bound advisory、`idea` unified review subject、sync/async projection 和 archive/restore 已接入。Advisory 结果固定为 advisory-only，并保留 idea revision/digest、原始正文、consultation delegation/reply 和 receipt。仍需补充更严格的 source/assumption/uncertainty schema validation、QA/Human Lock 专项回放以及真实模型质量、事实性、多语言和 provider 稳定性验收。不能把离线模型替身报告为真实 Creative Vision 能力。
+Creative Vision 的默认 Professor seed、静态 prompt、work-item/subscription domainType routing、Idea store/HTTP、Idea domainType host classification、human-gated materialization、Idea-bound advisory、`idea` unified review subject、sync/async projection 和 archive/restore 已接入。Advisory 结果固定为 advisory-only，并保留 idea revision/digest、原始正文、consultation delegation/reply 和 receipt。Host 现在拒绝空字符串、非对象/非文本 epistemic 项、超长项、含 secret 的嵌套值以及没有 digest/url/ref/sourceId 的不可导航 source 对象。仍需 QA/Human Lock 专项回放以及真实模型质量、事实性、多语言和 provider 稳定性验收。不能把离线模型替身报告为真实 Creative Vision 能力。
 
 - 验收：`backend/tests/performance-review.test.ts#budget boundaries are inclusive and missing or invalid metrics cannot create a pass`
 - 验收：`backend/tests/performance-harness.test.ts#ACP grants a literal bound Perf operation once without exposing other commands`

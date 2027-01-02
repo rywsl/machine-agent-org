@@ -64,6 +64,20 @@ export async function professorSupportCommand(repo: ProfessorDevelopmentReposito
       if (!Array.isArray(value) || value.length > 64) throw new Error("CREATIVE_ADVISORY_EPISTEMIC_INVALID");
       const serialized = JSON.stringify(value);
       if (typeof serialized !== "string" || serialized.length > 32_768 || /vault:\/\/|secret:\/\/|Bearer\s+|PRIVATE KEY/i.test(serialized)) throw new Error("CREATIVE_ADVISORY_EPISTEMIC_INVALID");
+      for (const item of value) {
+        if (typeof item === "string") {
+          if (!item.trim() || item.length > 2048) throw new Error("CREATIVE_ADVISORY_EPISTEMIC_INVALID");
+          continue;
+        }
+        if (!item || typeof item !== "object" || Array.isArray(item)) throw new Error("CREATIVE_ADVISORY_EPISTEMIC_INVALID");
+        const record = item as Record<string, unknown>;
+        const text = record.statement ?? record.text ?? record.description ?? (name === "source" ? record.title : undefined);
+        if (typeof text !== "string" || !text.trim() || text.length > 2048) throw new Error("CREATIVE_ADVISORY_EPISTEMIC_INVALID");
+        if (name === "source") {
+          const navigable = [record.digest, record.url, record.ref, record.sourceId].some(value => typeof value === "string" && value.trim());
+          if (!navigable) throw new Error("CREATIVE_ADVISORY_SOURCE_INVALID");
+        }
+      }
       return value;
     };
     const source = evidenceField("source");

@@ -36,6 +36,15 @@ for (const prefix of ["/api/v1", "/api/async"] as const) {
       expect(replay?.status).toBe(200);
       const invalid = await call("/learning/ideas/idea-advisory/advisory", "POST", { requestId: "advisory-invalid", question: "bad", assumptions: ["vault://secret"] });
       expect(invalid?.status).toBe(400);
+      for (const [requestId, field, value] of [
+        ["advisory-empty", "uncertainties", [""]],
+        ["advisory-shape", "assumptions", [{ unsupported: true }]],
+        ["advisory-source", "source", [{ title: "Unpinned source" }]],
+        ["advisory-null", "counterEvidence", [null]],
+      ] as const) {
+        const rejected = await call("/learning/ideas/idea-advisory/advisory", "POST", { requestId, question: "bad", [field]: value });
+        expect(rejected?.status).toBe(400);
+      }
       const list = await call("/learning/ideas/idea-advisory/advisories?projectId=p", "GET");
       expect((await list!.json()).advisories).toHaveLength(1);
       const projection = await call("/development/projects/p", "GET");

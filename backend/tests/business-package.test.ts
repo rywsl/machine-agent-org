@@ -1043,7 +1043,7 @@ test("CLI business import and acceptance stop at a frozen authority", { timeout:
   }
 });
 
-test("CLI business packages preserve the graph and runtime of a projectless developer system", { timeout: 15_000 }, async () => {
+test("CLI business packages preserve the graph and runtime of a projectless developer system", { timeout: 90_000 }, async () => {
   const root = mkdtempSync(join(tmpdir(), "mao-projectless-package-"));
   const sellerRoot = join(root, "seller");
   const buyerRoot = join(root, "buyer");

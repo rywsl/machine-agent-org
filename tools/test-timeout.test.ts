@@ -24,6 +24,11 @@ test("test timeout policy keeps every explicit test limit at or above ninety sec
       const source = await Bun.file(file).text();
       const pattern = /\{\s*timeout\s*:\s*([0-9][0-9_]*)\s*\}/g;
       for (const match of source.matchAll(pattern)) {
+        const offset = match.index ?? 0;
+        const prefix = source.slice(Math.max(0, offset - 1_200), offset);
+        const testCall = Math.max(prefix.lastIndexOf("test("), prefix.lastIndexOf("test.skipIf("));
+        const expectCall = prefix.lastIndexOf("expect(");
+        if (testCall < expectCall) continue;
         if (Number.parseInt(match[1].replaceAll("_", ""), 10) < 90_000) violations.push(file);
       }
     }

@@ -1,6 +1,7 @@
 import { canonicalBytes, digestBytes } from "./legacy/foundation";
 import { professorCapabilities, type ProfessorCapability } from "./professor-domain";
 import type { ProfessorDevelopmentRepository, PersistedEntity } from "./professor-development-store";
+import type { DevelopmentDomainType } from "./development-work-items";
 
 /** Signals used by Foreman to decide whether a task is suitable for delegation. */
 export type ForemanTaskSignals = {
@@ -18,6 +19,7 @@ export type ForemanTaskSignals = {
   requiresIndependentAcceptance?: boolean;
   userRequestedDirect?: boolean;
   emergencyAction?: "stop" | "rollback" | "pause-publication";
+  domainType?: DevelopmentDomainType;
 };
 
 export type ForemanTaskClass = "light" | "heavy" | "emergency";
@@ -29,6 +31,8 @@ export type ForemanExecutionDecision = {
   reason: string;
   delegates: ForemanDelegationTarget[];
   directAllowed: true;
+  automaticClaim?: boolean;
+  needsClarification?: boolean;
 };
 
 export type ForemanDelegationReceipt = {
@@ -78,6 +82,15 @@ function delegationTargets(input: ForemanTaskSignals): ForemanDelegationTarget[]
 export function decideForemanExecution(input: ForemanTaskSignals): ForemanExecutionDecision {
   const classification = classifyForemanTask(input);
   const delegates = delegationTargets(input);
+  if (input.domainType === "unknown") {
+    return { mode: "direct", classification, reason: "domain-type-needs-clarification", delegates, directAllowed: true, automaticClaim: false, needsClarification: true };
+  }
+  if (input.domainType === "technical") {
+    return { mode: "direct", classification, reason: "technical-domain-no-auto-claim", delegates, directAllowed: true, automaticClaim: false };
+  }
+  if (input.domainType === "mixed") {
+    return { mode: "delegate", classification, reason: "mixed-domain-business-portion-only", delegates, directAllowed: true, automaticClaim: true };
+  }
   if (classification === "emergency") {
     return { mode: "direct", classification, reason: `emergency:${input.emergencyAction}`, delegates, directAllowed: true };
   }

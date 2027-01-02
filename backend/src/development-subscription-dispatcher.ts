@@ -14,6 +14,7 @@ export { persistedDevelopmentWorkItem } from "./human-lock-context";
 import type { ProfessorClaimWorker } from "./professor-claim-worker";
 import { createForemanSchedulingSnapshot, saveForemanSchedulingSnapshot } from "./scheduling-snapshot";
 import { subscriptionSkillSchedulingMetadata, skillSchedulingMetadataDigest } from "./skill-scheduling-metadata";
+import { domainRoutingSkipReason } from "./development-domain-routing";
 
 export type SubscriptionDispatchEvent = {
   type: string;
@@ -101,6 +102,11 @@ export class DevelopmentSubscriptionDispatcher {
     const existing: DevelopmentWorkItemClaim[] = [];
     const skipped: Array<{ subscriptionId: string; reason: string }> = [];
     for (const subscription of matching) {
+      const domainReason = domainRoutingSkipReason(item, subscription);
+      if (domainReason) {
+        skipped.push({ subscriptionId: subscription.id, reason: domainReason });
+        continue;
+      }
       const gate = await workItemAutomationGate(this.repository, item, at, subscription.id, !current);
       if (gate.reason) {
         skipped.push({ subscriptionId: subscription.id, reason: gate.reason });

@@ -4,6 +4,8 @@ export const developmentWorkItemTypes = ["epic", "feature", "user_story", "task"
 export type DevelopmentWorkItemType = typeof developmentWorkItemTypes[number];
 export const developmentWorkItemStatuses = ["suspend", "todo", "in_progress", "review", "done", "failed", "cancelled"] as const;
 export type DevelopmentWorkItemStatus = typeof developmentWorkItemStatuses[number];
+export const developmentDomainTypes = ["business", "product", "creative", "technical", "mixed", "unknown"] as const;
+export type DevelopmentDomainType = typeof developmentDomainTypes[number];
 
 const parentType: Record<DevelopmentWorkItemType, DevelopmentWorkItemType | undefined> = {
   epic: undefined,
@@ -30,6 +32,7 @@ export type DevelopmentWorkItem = {
   createdBy: string;
   createdAt: string;
   updatedAt: string;
+  domainType?: DevelopmentDomainType;
 };
 
 export type WorkItemGraphErrorCode =
@@ -94,6 +97,8 @@ export type WorkItemTransitionEvent = {
   actor: WorkItemTransitionActor;
   manualOverride: boolean;
   revision: number;
+  domainTypes?: DevelopmentDomainType[];
+  creativeVision?: boolean;
   at: string;
 };
 
@@ -132,13 +137,13 @@ export function transitionDevelopmentWorkItem(
 
 export function createDevelopmentWorkItem(input: {
   id: string; projectId: string; parentId?: string; type: DevelopmentWorkItemType; title: string; description?: string;
-  labels?: string[]; priority?: number; repositoryIds?: string[]; createdBy: string; at: string;
+  labels?: string[]; priority?: number; repositoryIds?: string[]; domainType?: DevelopmentDomainType; createdBy: string; at: string;
 }): DevelopmentWorkItem {
   return {
     id: input.id, projectId: input.projectId, ...(input.parentId ? { parentId: input.parentId } : {}), type: input.type,
     title: input.title, description: input.description ?? "", status: "suspend", labels: [...new Set(input.labels ?? [])],
     priority: input.priority ?? 0, repositoryIds: [...new Set(input.repositoryIds ?? [])], revision: 1,
-    createdBy: input.createdBy, createdAt: input.at, updatedAt: input.at,
+    createdBy: input.createdBy, createdAt: input.at, updatedAt: input.at, ...(input.domainType ? { domainType: input.domainType } : {}),
   };
 }
 
@@ -155,6 +160,8 @@ export type ProfessorSubscription = {
   enabled: boolean;
   priority: number;
   revision: number;
+  domainTypes?: DevelopmentDomainType[];
+  creativeVision?: boolean;
   scheduling?: {
     skillId: string;
     skillVersion?: string;

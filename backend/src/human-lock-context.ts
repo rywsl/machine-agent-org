@@ -88,6 +88,7 @@ export function persistedDevelopmentWorkItem(entity: PersistedEntity): Developme
     priority: Number.isFinite(Number(value.priority)) ? Number(value.priority) : 0,
     repositoryIds: Array.isArray(value.repositoryIds) ? value.repositoryIds.map(String)
       : value.repositoryId || value.repository_id ? [String(value.repositoryId ?? value.repository_id)] : [],
+    domainType: (typeof value.domainType === "string" ? value.domainType : "business") as DevelopmentWorkItem["domainType"],
     ...(value.assigneeProfessorId ? { assigneeProfessorId: String(value.assigneeProfessorId) } : {}),
     ...(value.assigneeGroupId ? { assigneeGroupId: String(value.assigneeGroupId) } : {}),
     revision: Number(entity.revision ?? value.revision ?? 1),

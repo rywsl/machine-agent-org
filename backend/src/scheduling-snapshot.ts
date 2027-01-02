@@ -43,7 +43,7 @@ export function createForemanSchedulingSnapshot(input: {
 export async function saveForemanSchedulingSnapshot(repository: ProfessorDevelopmentRepository, snapshot: ForemanSchedulingSnapshot) {
   const entity: PersistedEntity = { id: snapshot.id, status: "active", revision: 1, payload: snapshot,
     createdAt: snapshot.generatedAt, updatedAt: snapshot.generatedAt };
-  await repository.save("foreman_scheduling_snapshots", entity);
+  await repository.saveForemanSchedulingSnapshot(entity);
   return snapshot;
 }
 

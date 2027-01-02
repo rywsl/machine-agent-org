@@ -143,7 +143,11 @@ export function createDevelopmentWorkItem(input: {
     id: input.id, projectId: input.projectId, ...(input.parentId ? { parentId: input.parentId } : {}), type: input.type,
     title: input.title, description: input.description ?? "", status: "suspend", labels: [...new Set(input.labels ?? [])],
     priority: input.priority ?? 0, repositoryIds: [...new Set(input.repositoryIds ?? [])], revision: 1,
-    createdBy: input.createdBy, createdAt: input.at, updatedAt: input.at, ...(input.domainType ? { domainType: input.domainType } : {}),
+    createdBy: input.createdBy, createdAt: input.at, updatedAt: input.at,
+    // Ordinary authored work is business work unless the host explicitly
+    // classifies it as another domain. Unknown remains available for imported
+    // records that carry that explicit classification.
+    domainType: input.domainType ?? "business",
   };
 }
 

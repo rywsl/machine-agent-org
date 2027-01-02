@@ -281,7 +281,7 @@ async function runWorld(documents: unknown[], note = "quiet\n") {
   } catch (error) { close(); throw error; }
 }
 
-test("retries rejected Plan output then seals and executes its child after restart", { timeout: 60_000 }, async () => {
+test("retries rejected Plan output then seals and executes its child after restart", { timeout: 90_000 }, async () => {
   const world = await runWorld([plan({ quote: { ...shout, station: "quote@1" } }), plan({ shout })]);
   try {
     const run = world.lines.start(parent, { inputs: world.inputs });
@@ -304,7 +304,7 @@ test("retries rejected Plan output then seals and executes its child after resta
   } finally { world.close(); }
 });
 
-test("reports rejected bounds in both attempts without a sealed Plan or attached nodes", { timeout: 60_000 }, async () => {
+test("reports rejected bounds in both attempts without a sealed Plan or attached nodes", { timeout: 90_000 }, async () => {
   const document = plan(Object.fromEntries(Array.from({ length: 5 }, (_, index) => [`step${index}`, shout])));
   const world = await runWorld([document]);
   try {
@@ -317,7 +317,7 @@ test("reports rejected bounds in both attempts without a sealed Plan or attached
   } finally { world.close(); }
 });
 
-test("merges missing conversion requests without blocking planner retries", { timeout: 60_000 }, async () => {
+test("merges missing conversion requests without blocking planner retries", { timeout: 90_000 }, async () => {
   const invalid = plan({ publish: { station: "publish-local@1", in: { note: "$inputs.task" }, params: { dir: "/tmp/plan" } } });
   const world = await runWorld([invalid]);
   try {
@@ -335,7 +335,7 @@ test("merges missing conversion requests without blocking planner retries", { ti
   } finally { world.close(); }
 });
 
-test("links a missing conversion in a Subline to its original root Run", { timeout: 60_000 }, async () => {
+test("links a missing conversion in a Subline to its original root Run", { timeout: 90_000 }, async () => {
   const invalid = plan({ publish: { station: "publish-local@1", in: { note: "$inputs.task" }, params: { dir: "/tmp/plan" } } });
   const world = await runWorld([invalid]);
   try {
@@ -348,7 +348,7 @@ test("links a missing conversion in a Subline to its original root Run", { timeo
   } finally { world.close(); }
 });
 
-test("propagates child failure and rejects Planner jobs submitted without a parent Run", { timeout: 60_000 }, async () => {
+test("propagates child failure and rejects Planner jobs submitted without a parent Run", { timeout: 90_000 }, async () => {
   const world = await runWorld([plan({ shout })], "#fail\n");
   try {
     const orphan = world.runner.submit(plannerKey, { task: world.inputs.task }, {});

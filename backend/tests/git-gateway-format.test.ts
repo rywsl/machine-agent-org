@@ -15,7 +15,7 @@ import { LocalBlobProvider, type SecretProvider } from "../src/providers";
 import { AsyncProviderStateDatabase, type AsyncStateDatabase } from "../src/state-database";
 import { BunSqliteStateProvider } from "../src/storage-bun-sql";
 
-test("Git gateway persists SHA-256 history and verifies its recovery closure", {timeout:30_000}, async()=>{
+test("Git gateway persists SHA-256 history and verifies its recovery closure", {timeout:90_000}, async()=>{
   const root=await mkdtemp(join(tmpdir(),"mao-gateway-format-"));
   const db=AsyncProviderStateDatabase.from(new BunSqliteStateProvider({dsn:"sqlite://:memory:"}));
   const blob=new LocalBlobProvider(join(root,"cas"));

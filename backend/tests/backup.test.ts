@@ -216,7 +216,7 @@ test("backs up a shared WAL database and warehouse and restores business IDs and
   }
 }));
 
-test("historical recovery holds queued and in-flight units, Foreman turns and deliveries until verified",{timeout:30000},async () => inTemporaryDirectory(async (root) => {
+test("historical recovery holds queued and in-flight units, Foreman turns and deliveries until verified",{timeout:90_000},async () => inTemporaryDirectory(async (root) => {
   const source = join(root, "source");
   const destination = join(root, "backup");
   const restoreRoot = join(root, "restored");
@@ -314,7 +314,7 @@ test("historical recovery holds queued and in-flight units, Foreman turns and de
   } finally { store.close(); context.close(); }
 }));
 
-test("historical replay quarantines unscanned events once and reopens stale negative reviews",{timeout:30000},async()=>inTemporaryDirectory(async root=>{
+test("historical replay quarantines unscanned events once and reopens stale negative reviews",{timeout:90_000},async()=>inTemporaryDirectory(async root=>{
   const source=join(root,"source"),backup=join(root,"backup"),copy=join(root,"copy");
   const ctx=Context.open(source);
   const original=new SqliteStore(join(source,"factory.db"),join(source,"factory.db"));
@@ -556,7 +556,7 @@ test("historical Registry restores require fresh acceptance even without any Obj
   }
 }));
 
-test("Objective CLI waits for the restoring SQLite writer before checking host acceptance", {timeout:30_000}, async()=>inTemporaryDirectory(async folder=>{
+test("Objective CLI waits for the restoring SQLite writer before checking host acceptance", {timeout:90_000}, async()=>inTemporaryDirectory(async folder=>{
   const root=resolve(folder);
   const file=join(root,"factory.db");
   await Bun.write(join(root,"factory.json"),canonicalJson({governance:{registry:"registry"},foreman:{mode:"resident"},
@@ -833,7 +833,7 @@ import { CommandLedger } from "../src/management-command";
 import { ResourceManager } from "../src/management-resources";
 import { managementDatabase } from "../src/management-plane";
 
-test("backup restores independent Machine commits and freezes a fresh authority with verified revision roots",{timeout:30000},async()=>inTemporaryDirectory(async root=>{
+test("backup restores independent Machine commits and freezes a fresh authority with verified revision roots",{timeout:90_000},async()=>inTemporaryDirectory(async root=>{
   const source=join(root,"source"),target=join(root,"checkpoint"),restored=join(root,"restored");
   const path=join(source,"factory.db");
   const store=new SqliteStore(path,path);

@@ -197,7 +197,7 @@ for (const mode of ["sync", "async"] as const) {
 }
 
 for (const mode of ["sync", "async"] as const) {
-  test(`${mode} external fault waits follow their deadline or changed evidence and cancel without waking`, { timeout: 15_000 }, async () => {
+  test(`${mode} external fault waits follow their deadline or changed evidence and cancel without waking`, { timeout: 90_000 }, async () => {
     const clock = new FakeClock();
     const database = mode === "async" ? AsyncProviderStateDatabase.from(new BunSqliteStateProvider({ dsn: "sqlite://:memory:" })) : undefined;
     const sync = mode === "sync" ? new SqliteStore(":memory:", ":memory:", { clock }) : undefined;

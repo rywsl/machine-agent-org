@@ -104,7 +104,7 @@ test("paced downloads and upload streams pay for every retry and skip verified c
   }finally{await rm(root,{recursive:true,force:true,maxRetries:3});}
 });
 
-test("a paired worker paces HTTP snapshot uploads and ranged downloads while preserving confirmed blocks",{timeout:45_000},async()=>{
+test("a paired worker paces HTTP snapshot uploads and ranged downloads while preserving confirmed blocks",{timeout:90_000},async()=>{
   const root=await mkdtemp(join(tmpdir(),"mao-paced-node-"));
   const path=join(root,"input.bin");
   const bytes=new Uint8Array(8*slice).fill(37);

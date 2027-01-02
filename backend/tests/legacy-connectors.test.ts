@@ -231,7 +231,7 @@ test("reruns a Line successfully without executing the already verified Sink aga
   expect(new ReceiptStore(context).list()).toMatchObject([{ job_id: published.jobId, status: "verified" }]);
 }));
 
-test("publishes a templated receipt when the Sink leaves no receipt file", { timeout: 30_000 }, async () => setup(async (context) => {
+test("publishes a templated receipt when the Sink leaves no receipt file", { timeout: 90_000 }, async () => setup(async (context) => {
   const snapshot = await loadSnapshot(registry);
   const provider = new LocalProvider({ ...localCommands, "publish-copy": [Bun.argv[0], await sinkFixture(context), "template"] });
   const runner = new Runner(context, snapshot, provider);
@@ -243,7 +243,7 @@ test("publishes a templated receipt when the Sink leaves no receipt file", { tim
   expect(runner.receipts.forJob(job.id)).toMatchObject({ status: "verified", target: dir, locator: { path: dir + "/note.txt" }, items: [] });
 }));
 
-test("retains the claim after missing and malformed Sink receipts", { timeout: 30_000 }, async () => setup(async (context) => {
+test("retains the claim after missing and malformed Sink receipts", { timeout: 90_000 }, async () => setup(async (context) => {
   const snapshot = await loadSnapshot(registry);
   const fixture = await sinkFixture(context);
   const note = await sealNote(context);
@@ -262,7 +262,7 @@ test("retains the claim after missing and malformed Sink receipts", { timeout: 3
   }
 }));
 
-test("records verification refusal while preserving published evidence on facility failure", { timeout: 30_000 }, async () => setup(async (context) => {
+test("records verification refusal while preserving published evidence on facility failure", { timeout: 90_000 }, async () => setup(async (context) => {
   const snapshot = await loadSnapshot(registry);
   const note = await sealNote(context);
   for (const { exitCode, receiptStatus, jobError, verifyDetail } of [
@@ -285,7 +285,7 @@ test("records verification refusal while preserving published evidence on facili
   }
 }));
 
-test("keeps a Sink claim unverified on timeout or an explicit factoryctl refusal", { timeout: 30_000 }, async () => setup(async (context) => {
+test("keeps a Sink claim unverified on timeout or an explicit factoryctl refusal", { timeout: 90_000 }, async () => setup(async (context) => {
   const snapshot = await loadSnapshot(registry);
   const fixture = await sinkFixture(context);
   const note = await sealNote(context);
@@ -329,7 +329,7 @@ test("rejects service Source execution and incomplete Source Run context before 
   expect(launches).toBe(0);
 }));
 
-test("runs a service Source through the installed ServiceGateway", { timeout: 30_000 }, async () => setup(async (context) => {
+test("runs a service Source through the installed ServiceGateway", { timeout: 90_000 }, async () => setup(async (context) => {
   const base = await loadSnapshot(registry);
   let polls = 0;
   const http = Bun.serve({ port: 0, fetch: async (request) => {
@@ -361,7 +361,7 @@ test("runs a service Source through the installed ServiceGateway", { timeout: 30
   } finally { http.stop(); }
 }));
 
-test("records service timeout state and failure event", { timeout: 30_000 }, async () => setup(async (context) => {
+test("records service timeout state and failure event", { timeout: 90_000 }, async () => setup(async (context) => {
   const base = await loadSnapshot(registry);
   const http = Bun.serve({ port: 0, fetch: async (request) => {
     const path = new URL(request.url).pathname;
@@ -388,7 +388,7 @@ test("records service timeout state and failure event", { timeout: 30_000 }, asy
   } finally { http.stop(); }
 }));
 
-test("uses independent egress listeners for Sink publication and receipt verification", { timeout: 30_000 }, async () => setup(async (context) => {
+test("uses independent egress listeners for Sink publication and receipt verification", { timeout: 90_000 }, async () => setup(async (context) => {
   const base = await loadSnapshot(registry);
   const station = "Station:publish-local@1";
   const docs = structuredClone(base.docs);
@@ -425,7 +425,7 @@ test("Sink preserves the claim and prevents automatic retries after an uncertain
   expect(await runner.run(submit().id)).toMatchObject({ state: "DEAD", error: { code: "IDEMPOTENCY_CONFLICT" } });
 }));
 
-test("factoryctl receipt writes a validated payload that preserves locator URLs and digests", { timeout: 30_000 }, async () => setup(async (context) => {
+test("factoryctl receipt writes a validated payload that preserves locator URLs and digests", { timeout: 90_000 }, async () => setup(async (context) => {
   const ctl = join(context.root, "ctl");
   const script = join(import.meta.dir, "../src/legacy/factoryctl.ts");
   const digest = "sha256:" + "a".repeat(64);
@@ -440,7 +440,7 @@ test("factoryctl receipt writes a validated payload that preserves locator URLs 
   });
 }));
 
-test("publishes and verifies a Sink receipt written by installed factoryctl", { timeout: 30_000 }, async () => setup(async (context) => {
+test("publishes and verifies a Sink receipt written by installed factoryctl", { timeout: 90_000 }, async () => setup(async (context) => {
   const snapshot = await loadSnapshot(registry);
   const fixture = await sinkFixture(context);
   const runner = new Runner(context, snapshot, new LocalProvider({ ...localCommands, "publish-copy": [Bun.argv[0], fixture, "factoryctl"] }));

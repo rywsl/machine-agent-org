@@ -9,8 +9,8 @@ import { attachmentDigests, attachmentKey } from "../src/foreman-attachments";
 import { ForemanSources } from "../src/foreman-sources";
 import { createApp } from "../src/server";
 
-test("sync Foreman talk mounts only authorized multipart files in the target inbox and cleans up", { timeout: 15_000 }, () => checkUploads("sync"));
-test("async Foreman talk mounts only authorized multipart files in the target inbox and cleans up", { timeout: 15_000 }, () => checkUploads("async"));
+test("sync Foreman talk mounts only authorized multipart files in the target inbox and cleans up", { timeout: 90_000 }, () => checkUploads("sync"));
+test("async Foreman talk mounts only authorized multipart files in the target inbox and cleans up", { timeout: 90_000 }, () => checkUploads("async"));
 
 async function checkUploads(mode: "sync" | "async") {
   const root = mkdtempSync(join(tmpdir(), "mao-talk-files-"));

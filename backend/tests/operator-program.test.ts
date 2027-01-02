@@ -123,7 +123,7 @@ async function promotionProof(skills: OperatorSkills, store: SqliteStore | Async
   };
 }
 
-test("managed programs release one Agent, checkpoint large chunks and resume after a rate limit on both stores", {timeout:30000},async()=>{
+test("managed programs release one Agent, checkpoint large chunks and resume after a rate limit on both stores", {timeout:90_000},async()=>{
   for (const mode of ["sync","async"] as const) {
     const f = await setup(mode,[`
       import {format} from "./lib/format.ts";
@@ -151,7 +151,7 @@ test("managed programs release one Agent, checkpoint large chunks and resume aft
   }
 });
 
-test("an unexpected fault wakes the Operator once and the repaired draft inherits the confirmed checkpoint", {timeout:30000},async()=>{
+test("an unexpected fault wakes the Operator once and the repaired draft inherits the confirmed checkpoint", {timeout:90_000},async()=>{
   for (const mode of ["sync","async"] as const) {
     const f=await setup(mode,[
       'await script.checkpoint({n:input.seed}); script.finish({status:"needs_agent",reason:"unexpected_state",diagnostics:{step:2}});',
@@ -172,7 +172,7 @@ test("an unexpected fault wakes the Operator once and the repaired draft inherit
   }
 });
 
-test("a lost worker is fenced and a new supervisor resumes its persisted program without another Agent", {timeout:30000},async()=>{
+test("a lost worker is fenced and a new supervisor resumes its persisted program without another Agent", {timeout:90_000},async()=>{
   for (const mode of ["sync","async"] as const) {
     const f = await setup(mode,[`
       if (!checkpoint) {
@@ -251,7 +251,7 @@ test("program controls enforce ownership, idempotent starts, scoped bytes and bo
   } finally {await f.close();}
 });
 
-test("an unresolved Agent repair goes to the Foreman even if the Harness ends silently", {timeout:15000},async()=>{
+test("an unresolved Agent repair goes to the Foreman even if the Harness ends silently", {timeout:90_000},async()=>{
   for (const mode of ["sync","async"] as const) {
     const f=await setup(mode,['script.finish({status:"needs_agent",reason:"rate_limit",checkpoint:{n:2}});',""]);
     try {
@@ -285,7 +285,7 @@ test("script-first routing respects frozen intent, judgment work and prior execu
   expect(operatorExecution(base, { status: "needs_agent", reason: "script_failed" }, true).nextAction).toBe("finish");
 });
 
-test("repeated execution faults stop the repair loop and reach the Foreman without a user card", { timeout: 30_000 }, async () => {
+test("repeated execution faults stop the repair loop and reach the Foreman without a user card", { timeout: 90_000 }, async () => {
   for (const mode of ["sync","async"] as const) {
     const f = await setup(mode, [1,2,3].map(n =>
       'script.finish({status:"needs_agent",reason:"script_failed",checkpoint:{round:' + n + '}});'));
@@ -329,7 +329,7 @@ test("managed script decisions cover every frame and reject missing, overlapping
   expect(() => decideScriptExit(ctx,origin,"transient",-1,0)).toThrow("SCRIPT_BOUNDARY_INVALID_COUNTER");
 });
 
-test("script supervision persists the author and evidence atomically and escalates once per deadline", {timeout:30000}, async () => {
+test("script supervision persists the author and evidence atomically and escalates once per deadline", {timeout:90_000}, async () => {
   const { recoverLocalRepairs } = await import("../src/machine-supervision");
   for (const mode of ["sync","async"] as const) {
     const f=await setup(mode,[
@@ -398,7 +398,7 @@ test("a managed program cannot replay an unresolved Machine effect or acknowledg
   } finally { await f.close(); }
 });
 
-test("an independent promoted trial discharges only the matching script repair on both stores", {timeout:30000}, async () => {
+test("an independent promoted trial discharges only the matching script repair on both stores", {timeout:90_000}, async () => {
   const { recoverLocalRepairs } = await import("../src/machine-supervision");
   for (const mode of ["sync","async"] as const) {
     const f=await setup(mode,[
@@ -558,16 +558,16 @@ async function reuseProgram(mode:"sync"|"async", outcome:"submit"|"decline"|"exp
   } finally {await worker?.close();await f.close();}
 }
 
-test("reused scripts rebuild the exact author context without consumer powers on both stores",{timeout:40000},async()=>{
+test("reused scripts rebuild the exact author context without consumer powers on both stores",{timeout:90_000},async()=>{
   for(const mode of ["sync","async"] as const) await reuseProgram(mode,"submit");
 });
-test("a declined, expired or unprovable author escalates once and cannot publish a late repair",{timeout:80000},async()=>{
+test("a declined, expired or unprovable author escalates once and cannot publish a late repair",{timeout:90_000},async()=>{
   for(const mode of ["sync","async"] as const) for(const outcome of ["decline","expired","revoked"] as const) {
     const events=await reuseProgram(mode,outcome);
     if (outcome==="decline") expect(JSON.parse(events.at(-1)!.evidence).reason).toBe("author_declined");
   }
 });
 
-test("an adopting Operator returns to its own attempt after the actual author repairs and republishes",{timeout:40000},async()=>{
+test("an adopting Operator returns to its own attempt after the actual author repairs and republishes",{timeout:90_000},async()=>{
   for(const mode of ["sync","async"] as const) await reuseProgram(mode,"submit",true);
 });

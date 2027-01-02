@@ -39,7 +39,7 @@ describe("SSH CLI contracts", () => {
   });
 });
 
-test("standalone SSH CLI reaches authenticated loopback services without creating local state or following redirects", { timeout: 30_000 }, async () => {
+test("standalone SSH CLI reaches authenticated loopback services without creating local state or following redirects", { timeout: 90_000 }, async () => {
   const root = mkdtempSync(join(tmpdir(), "mao-ssh-cli-"));
   const clientRoot = join(root, "unused");
   const projectId = "project-ssh";

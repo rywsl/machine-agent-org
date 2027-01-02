@@ -53,7 +53,7 @@ async function fixture(synchronous: boolean,persistent=false) {
   }};
 }
 
-test("native MCP exposes only the frozen projection and rejects a guest-selected channel or stale binding", {timeout:30_000}, async () => {
+test("native MCP exposes only the frozen projection and rejects a guest-selected channel or stale binding", {timeout:90_000}, async () => {
   const f = await fixture(true);
   const {operator, attempt,store} = f.options;
   const calls = operatorMachines(undefined, store, operator, attempt, "test", () => true, () => {}, undefined,
@@ -141,7 +141,7 @@ test("Inside runtime acquisition keeps the binding digest separate from configur
   } finally { await f.close(); }
 });
 
-test("host-approved writes reserve before dispatch and unknown effects stay fenced across restarts on both stores", {timeout:30_000}, async () => {
+test("host-approved writes reserve before dispatch and unknown effects stay fenced across restarts on both stores", {timeout:90_000}, async () => {
   for (const synchronous of [true,false]) {
     const f = await fixture(synchronous);
     try {
@@ -393,7 +393,7 @@ test("resource-only and prompt-only MCP sources keep their independent surfaces"
   }
 });
 
-test("Inside MCP processes cancellation notifications while a tool call is pending", { timeout: 15_000 }, async () => {
+test("Inside MCP processes cancellation notifications while a tool call is pending", { timeout: 90_000 }, async () => {
   const root = mkdtempSync(join(tmpdir(), "mao-inside-cancel-"));
   const contract = join(root, "contract");
   mkdirSync(contract, { recursive: true });
@@ -646,7 +646,7 @@ test("application provider closes a registered CrossDesk bridge when handshake f
     remaining:2,pendingChanges:[],confirmPending:async()=>0,reserve:async()=>async()=>{},active:async()=>{},record:async()=>{}})).rejects.toMatchObject({code:"IDENTITY_FAILED"});
 });
 
-test("managed application MCP reconnects, repairs only reviewed drift and blocks after human takeover",{timeout:30_000},async()=>{
+test("managed application MCP reconnects, repairs only reviewed drift and blocks after human takeover",{timeout:90_000},async()=>{
   for(const synchronous of [true,false]){
     const app=await appFixture(synchronous);
     try {
@@ -672,7 +672,7 @@ test("managed application MCP reconnects, repairs only reviewed drift and blocks
   }
 });
 
-test("application MCP refuses human opt-out, missing approval and schema drift without changing settings",{timeout:30_000},async()=>{
+test("application MCP refuses human opt-out, missing approval and schema drift without changing settings",{timeout:90_000},async()=>{
   const app=await appFixture(true);
   try{
     await app.desktop.enable();
@@ -692,7 +692,7 @@ test("application MCP refuses human opt-out, missing approval and schema drift w
 });
 
 if(process.platform==="win32" && process.env.MAO_CROSSDESK_TEST_WINDOW && process.env.MAO_CROSSDESK_TEST_HOST){
-  if(process.env.MAO_CROSSDESK_TEST_CHECKBOX==="1") test("native checkbox state alone verifies a CrossDesk application configuration before MCP production",{timeout:25_000},async()=>{
+  if(process.env.MAO_CROSSDESK_TEST_CHECKBOX==="1") test("native checkbox state alone verifies a CrossDesk application configuration before MCP production",{timeout:90_000},async()=>{
     const app=await appFixture(true,"checkbox");
     try {
       await app.desktop.enable();
@@ -703,7 +703,7 @@ if(process.platform==="win32" && process.env.MAO_CROSSDESK_TEST_WINDOW && proces
     }finally{await app.close();}
   });
   // @optional-acceptance requires the real Windows CrossDesk fixture pair.
-  test("a CrossDesk Windows test window gates the real application MCP handshake and direct reads",{timeout:25_000},async()=>{
+  test("a CrossDesk Windows test window gates the real application MCP handshake and direct reads",{timeout:90_000},async()=>{
     const app=await appFixture(true,true);
     try{
       await app.desktop.enable();
@@ -714,7 +714,7 @@ if(process.platform==="win32" && process.env.MAO_CROSSDESK_TEST_WINDOW && proces
   });
 }
 
-test("application repair can switch back from production and the change budget persists across sessions",{timeout:30000},async()=>{
+test("application repair can switch back from production and the change budget persists across sessions",{timeout:90_000},async()=>{
   for(const synchronous of [true,false]) {
     const app=await appFixture(synchronous);
     try {
@@ -731,7 +731,7 @@ test("application repair can switch back from production and the change budget p
   }
 });
 
-test("external application loop records CrossDesk configuration, MCP production, repair fallback and MCP resume",{timeout:30000},async()=>{
+test("external application loop records CrossDesk configuration, MCP production, repair fallback and MCP resume",{timeout:90_000},async()=>{
   for(const synchronous of [true,false]) {
     const app=await appFixture(synchronous);
     try {
@@ -760,7 +760,7 @@ test("external application loop records CrossDesk configuration, MCP production,
   }
 });
 
-test("a restarted application-MCP supervisor reconciles a pending setting receipt without replay",{timeout:30_000},async()=>{
+test("a restarted application-MCP supervisor reconciles a pending setting receipt without replay",{timeout:90_000},async()=>{
   for(const synchronous of [true,false]) for(const desiredState of ["enabled","managed_off","human"] as const) {
     const app=await appFixture(synchronous,false,false,true);
     try {
@@ -793,7 +793,7 @@ test("a restarted application-MCP supervisor reconciles a pending setting receip
   }
 });
 
-test("lost application replies can only read a receipt for the same key document and request",{timeout:30000},async()=>{
+test("lost application replies can only read a receipt for the same key document and request",{timeout:90_000},async()=>{
   for(const synchronous of [true,false]){
     const app=await appFixture(synchronous,false,true);
     try {

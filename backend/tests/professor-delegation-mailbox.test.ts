@@ -43,7 +43,7 @@ function fixture() {
   return { store, runtime, repository, sessions, worker, call, start };
 }
 
-test("Professor CLI Harness reads Research lineage, unabridged reply, context and evidence, then asks a direct followup", { timeout: 45_000 }, async () => {
+test("Professor CLI Harness reads Research lineage, unabridged reply, context and evidence, then asks a direct followup", { timeout: 90_000 }, async () => {
   const { store, sessions, call, repository, runtime, worker } = fixture();
   try {
     const research = (await call("delegation.create", { requestId: "r1", recipientPrincipalId: "professor.research", body: "research" })).delegation;
@@ -82,7 +82,7 @@ test("Professor CLI Harness reads Research lineage, unabridged reply, context an
   } finally { store.db.close(); }
 });
 
-test("Built-in and custom Professor Harnesses discover a run-local CLI while simple turns can skip it", { timeout: 45_000 }, async () => {
+test("Built-in and custom Professor Harnesses discover a run-local CLI while simple turns can skip it", { timeout: 90_000 }, async () => {
   const { store, sessions, repository, worker, start } = fixture();
   try {
     const custom = "professor.fixture";
@@ -141,7 +141,7 @@ test("A thousand unrelated DAG entries do not grow Professor CLI prompts or laun
   } finally { store.db.close(); }
 });
 
-test("Live Professor mailbox rejects actor forgery, project escape, disabled tools and stale leases", { timeout: 30_000 }, async () => {
+test("Live Professor mailbox rejects actor forgery, project escape, disabled tools and stale leases", { timeout: 90_000 }, async () => {
   const { store, repository, runtime, start } = fixture();
   try {
     const professorId = "professor.research";
@@ -221,7 +221,7 @@ test("ACP gives single-use permission only to the Professor helper with literal 
   }
 });
 
-test("Professor ACP session performs the discovered CLI call through an allow-once handshake without MCP schemas", { timeout: 15_000 }, async () => {
+test("Professor ACP session performs the discovered CLI call through an allow-once handshake without MCP schemas", { timeout: 90_000 }, async () => {
   const { store, runtime, start } = fixture();
   try {
     const run = await start("professor.research", "inspect");

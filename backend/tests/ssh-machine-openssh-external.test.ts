@@ -14,7 +14,7 @@ import { runSshCommand } from "../src/cli";
 
 // The oracle is disposable and listens only on loopback. No system SSH client
 // is used. Drop precisely one acknowledgement after OpenSSH completes rename.
-test.skipIf(!process.env.MAO_TEST_SSHD)("SSH Machine publishes and reconciles immutable project bundles on a disposable OpenSSH server", { timeout: 60_000 }, async () => {
+test.skipIf(!process.env.MAO_TEST_SSHD)("SSH Machine publishes and reconciles immutable project bundles on a disposable OpenSSH server", { timeout: 90_000 }, async () => {
   const sshd = process.env.MAO_TEST_SSHD;
   if (!sshd?.startsWith("/") || process.platform === "win32" || !process.getuid?.()) throw new Error("Set MAO_TEST_SSHD to an absolute sshd path as a non-root Unix user");
   const root = mkdtempSync(join(homedir(), ".mao-ssh-"));

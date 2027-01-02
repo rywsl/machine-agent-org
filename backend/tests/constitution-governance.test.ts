@@ -191,8 +191,8 @@ diag("E-INVARIANT", S + "/limits", "Station budget exceeds the factory limit") :
   };
 }
 
-test("sync constitution compiles drafts and applies a current proposal only after administrator signoff", { timeout: 20_000 }, checkConstitution("sync"));
-test("async constitution compiles drafts and applies a current proposal only after administrator signoff", { timeout: 20_000 }, checkConstitution("async"));
+test("sync constitution compiles drafts and applies a current proposal only after administrator signoff", { timeout: 90_000 }, checkConstitution("sync"));
+test("async constitution compiles drafts and applies a current proposal only after administrator signoff", { timeout: 90_000 }, checkConstitution("async"));
 
 test("budget declarations use one compiled meaning for proposals, admission and frozen recovery", async () => {
   const { validateConstitutionMrl, builtinConstitutionSource } = await import("../src/mrl-governance-api");

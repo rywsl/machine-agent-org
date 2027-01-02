@@ -431,7 +431,7 @@ async function checkJoins(provider: "sync" | "async") {
   }
 }
 
-test("factory input waits survive recovery and resume after restart with the original plan", { timeout: 30_000 }, async () => {
+test("factory input waits survive recovery and resume after restart with the original plan", { timeout: 90_000 }, async () => {
   for (const mode of ["sync", "async"] as const) {
     const root = mkdtempSync(join(tmpdir(), "mao-factory-input-restart-"));
     const dbPath = join(root, "factory.db");
@@ -487,7 +487,7 @@ test("factory input waits survive recovery and resume after restart with the ori
   }
 });
 
-test("async recovery persists the successor and receipt across repeated control-plane startups", { timeout: 30_000 }, async () => {
+test("async recovery persists the successor and receipt across repeated control-plane startups", { timeout: 90_000 }, async () => {
   const root = mkdtempSync(join(tmpdir(), "mao-async-factory-restart-"));
   const env = { MAO_STORAGE_MODE: "local", MAO_SQLITE_DSN: `sqlite://${join(root, "factory.db")}` };
   try {

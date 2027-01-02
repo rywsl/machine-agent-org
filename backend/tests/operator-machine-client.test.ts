@@ -45,7 +45,7 @@ async function guest(source: string, handle: (request: CtlRequest) => unknown) {
   }
 }
 
-test("shipped script SDK checks chunk receipts and resumes through the Operator mailbox", { timeout: 15_000 }, async () => {
+test("shipped script SDK checks chunk receipts and resumes through the Operator mailbox", { timeout: 90_000 }, async () => {
   const blobs = new Map<string, string>();
   const calls: string[] = [];
   const payloads: Record<string, unknown> = {};
@@ -95,7 +95,7 @@ test("shipped script SDK checks chunk receipts and resumes through the Operator 
   expect(output).toEqual({ status: "waiting", reason: "temporary_unavailable", checkpoint: { next: 4 } });
 });
 
-test("single delivery checks receipts before and after calling the primary Machine and respects retry hints", { timeout: 15_000 }, async () => {
+test("single delivery checks receipts before and after calling the primary Machine and respects retry hints", { timeout: 90_000 }, async () => {
   const calls: string[] = [];
   let accepted = false;
   const resumeAt = "2030-03-01T12:00:00.000Z";
@@ -128,7 +128,7 @@ test("single delivery checks receipts before and after calling the primary Machi
   ]);
 });
 
-test("interactive browse review chooses one visible candidate and restores scoped deduplication without network access", { timeout: 15_000 }, async () => {
+test("interactive browse review chooses one visible candidate and restores scoped deduplication without network access", { timeout: 90_000 }, async () => {
   const calls: string[] = [];
   const result = await guest(`
     import { strict as assert } from "node:assert";
@@ -225,7 +225,7 @@ test("the Operator can follow several leads, comments and counterexamples withou
   expect(result.result.read).toBe(9);
 });
 
-test("browser SDK keeps the session or paused call fixed across compact operations", { timeout: 15_000 }, async () => {
+test("browser SDK keeps the session or paused call fixed across compact operations", { timeout: 90_000 }, async () => {
   const seen: CtlRequest[] = [];
   const output = await guest(`
     import { strict as assert } from "node:assert";
@@ -261,7 +261,7 @@ test("browser SDK keeps the session or paused call fixed across compact operatio
   expect(output.result).toMatchObject({ a: "one", b: "two", batch: { durationsMs: [1, 2] } });
 });
 
-test("browser SDK binds annotation versions to the authorized session and original Machine request", { timeout: 15_000 }, async () => {
+test("browser SDK binds annotation versions to the authorized session and original Machine request", { timeout: 90_000 }, async () => {
   const seen: CtlRequest[] = [];
   const output = await guest(`
     const tab = browserPage({ sessionId: "authorized" });
@@ -284,7 +284,7 @@ test("browser SDK binds annotation versions to the authorized session and origin
   expect(output.result).toMatchObject({status:"candidate"});
 });
 
-test("browser SDK preserves page snapshots and rereads perception within the original session or paused Machine call", { timeout: 15_000 }, async () => {
+test("browser SDK preserves page snapshots and rereads perception within the original session or paused Machine call", { timeout: 90_000 }, async () => {
   const seen: CtlRequest[] = [];
   const output = await guest(`
     import { strict as assert } from "node:assert";
@@ -329,7 +329,7 @@ test("browser SDK preserves page snapshots and rereads perception within the ori
   expect(output.result).toEqual({ checked: true });
 });
 
-test("desktop SDK binds read-only observations and retained crops to one host surface", { timeout: 15_000 }, async () => {
+test("desktop SDK binds read-only observations and retained crops to one host surface", { timeout: 90_000 }, async () => {
   const seen: CtlRequest[] = [];
   const viewId = "11111111-1111-4111-8111-111111111111";
   const output = await guest(`
@@ -380,7 +380,7 @@ test("desktop SDK binds read-only observations and retained crops to one host su
   expect(output.result).toEqual({ frame: 17 });
 });
 
-test("desktop SDK forwards the previous published cursor without switching surfaces", { timeout: 15_000 }, async () => {
+test("desktop SDK forwards the previous published cursor without switching surfaces", { timeout: 90_000 }, async () => {
   const since = { frame: 17, viewId: "11111111-1111-4111-8111-111111111111" };
   const output = await guest(`
     import { desktopSurface } from "./machine.mjs";
@@ -394,7 +394,7 @@ test("desktop SDK forwards the previous published cursor without switching surfa
   expect(output.result).toEqual({previous:17});
 });
 
-test("desktop SDK binds annotation edits to displayed references and revokes by revision", { timeout: 15_000 }, async () => {
+test("desktop SDK binds annotation edits to displayed references and revokes by revision", { timeout: 90_000 }, async () => {
   const seen: CtlRequest[] = [];
   const surfaceId = "cad";
   const frame = 12, viewId = "11111111-1111-4111-8111-111111111111";

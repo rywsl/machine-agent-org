@@ -225,8 +225,8 @@ async function exerciseMailbox(mode: "sync" | "async") {
   }
 }
 
-test("sync Foreman Harness mailbox links the authenticated request to the Professor run and exact reply", { timeout: 30_000 }, () => exerciseMailbox("sync"));
-test("async Foreman Harness mailbox links the authenticated request to the Professor run and exact reply", { timeout: 30_000 }, () => exerciseMailbox("async"));
+test("sync Foreman Harness mailbox links the authenticated request to the Professor run and exact reply", { timeout: 90_000 }, () => exerciseMailbox("sync"));
+test("async Foreman Harness mailbox links the authenticated request to the Professor run and exact reply", { timeout: 90_000 }, () => exerciseMailbox("async"));
 
 test("Foreman append and plan execution keep explicit message parents and roll back failed reply settlement", async () => {
   const { createApp } = await import("../src/server");

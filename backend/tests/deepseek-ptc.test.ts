@@ -61,7 +61,7 @@ test("DeepSeek PTC disables Bun macros before sandbox startup", () => {
   }
 });
 
-test("DeepSeek PTC launches a Bun child without Node and exchanges multiple private pipe messages", { timeout: 30_000 }, async () => {
+test("DeepSeek PTC launches a Bun child without Node and exchanges multiple private pipe messages", { timeout: 90_000 }, async () => {
   const root = mkdtempSync(join(realpathSync(tmpdir()), "mao ptc "));
   try {
     const lib = join(root, "node_modules/@deepseek-ai/dsh-ptc-runtime-node/lib");

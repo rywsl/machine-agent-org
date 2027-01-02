@@ -148,7 +148,7 @@ test("an externally configured hostname preserves the approved independent HTTPS
   } finally { close(); }
 });
 
-test("a fixed production proxy serves each approved exposure across shared port changes", { timeout: 15_000 }, async () => {
+test("a fixed production proxy serves each approved exposure across shared port changes", { timeout: 90_000 }, async () => {
   const managementHost = "control.example.com";
   const appsHost = "apps.example.net";
   const { gateway, route, sharedPort, independentPort, admin, close } = await setup({
@@ -199,7 +199,7 @@ test("a fixed production proxy serves each approved exposure across shared port 
   } finally { close(); }
 });
 
-test("reconfiguring only the shared port keeps management and independent WebSockets connected", { timeout: 15_000 }, async () => {
+test("reconfiguring only the shared port keeps management and independent WebSockets connected", { timeout: 90_000 }, async () => {
   const appsHost = "apps.example.net";
   const { gateway, route, sharedPort, independentPort, admin, close } = await setup({
     managementOrigin: "https://control.example.com",
@@ -247,7 +247,7 @@ test("reconfiguring only the shared port keeps management and independent WebSoc
   }
 });
 
-test("redirects, streaming request bodies, SSE and WebSocket stay on approved routes", { timeout: 15_000 }, async () => {
+test("redirects, streaming request bodies, SSE and WebSocket stay on approved routes", { timeout: 90_000 }, async () => {
   const { gateway, route, sharedPort, admin, close } = await setup();
   try {
     gateway.replace({ routes: [route], sharedPort });

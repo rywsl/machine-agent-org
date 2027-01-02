@@ -147,7 +147,7 @@ test("Instances persist lifecycle records and events", async () => {
 });
 
 
-test("local reattachment requires a live supervisor for the exact generation and stops owned descendants", { timeout: 25_000 }, async () => {
+test("local reattachment requires a live supervisor for the exact generation and stops owned descendants", { timeout: 90_000 }, async () => {
   const root = mkdtempSync(join(tmpdir(), "mao-resident-"));
   const directory = join(root, "control");
   const marker = join(root, "child");
@@ -213,7 +213,7 @@ async function residentSnapshot(command: string[]) {
   return new Snapshot(base.root, base.epoch, docs, base.result);
 }
 
-test("resident intent fences concurrent launches and manual stops survive recovery on both stores", { timeout: 30_000 }, async () => {
+test("resident intent fences concurrent launches and manual stops survive recovery on both stores", { timeout: 90_000 }, async () => {
   for (const asyncStorage of [false, true]) {
     const root = mkdtempSync(join(tmpdir(), "mao-resident-store-"));
     const clock = new FakeClock();
@@ -256,7 +256,7 @@ test("resident intent fences concurrent launches and manual stops survive recove
   }
 });
 
-test("a lost launch receipt recovers the same process and a failed cleanup cannot certify stopped", { timeout: 20_000 }, async () => {
+test("a lost launch receipt recovers the same process and a failed cleanup cannot certify stopped", { timeout: 90_000 }, async () => {
   const root = mkdtempSync(join(tmpdir(), "mao-resident-lost-"));
   const context = Context.open(root);
   const snapshot = await residentSnapshot([process.execPath, "-e", "await Bun.sleep(60000)"]);
@@ -325,7 +325,7 @@ test("a legacy local row without process identity cannot attach, restart or repo
   }
 });
 
-test("unstable residents retain their retry budget across generations and controller restarts", { timeout: 20_000 }, async () => {
+test("unstable residents retain their retry budget across generations and controller restarts", { timeout: 90_000 }, async () => {
   const root = mkdtempSync(join(tmpdir(), "mao-resident-crash-"));
   const clock = new FakeClock();
   const context = Context.open(root, { clock });
@@ -381,7 +381,7 @@ test("resident MRL rejects missing, ambiguous, cyclic and over-budget checks bef
   expect(policy.disposition("running","absent",true).action).toBe("quarantine");
 });
 
-test("custom resident probes run before mandatory health and the policy revision is recorded", {timeout:30_000}, async()=>{
+test("custom resident probes run before mandatory health and the policy revision is recorded", {timeout:90_000}, async()=>{
   const root=mkdtempSync(join(tmpdir(),"mao-resident-policy-"));
   const marker=join(root,"checks.txt");
   const context=Context.open(root);

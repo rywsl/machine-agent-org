@@ -101,7 +101,7 @@ test("image waiting keeps probing and emits only on a new wait or changed reason
   } finally { await app.shutdown(); }
 });
 
-test("retries a missing local Foreman pin and runs the original turn once after exact recovery", { timeout: 12_000 }, async () => {
+test("retries a missing local Foreman pin and runs the original turn once after exact recovery", { timeout: 90_000 }, async () => {
   const repository = "localhost/mao-managed/foreman-codex";
   const image = `${repository}@sha256:${"a".repeat(64)}`;
   const otherImage = `${repository}@sha256:${"b".repeat(64)}`;
@@ -189,7 +189,7 @@ test("resolving a managed Foreman image cannot overwrite a concurrently selected
   }
 });
 
-test("dispatches a business run queued by the separate factory CLI", { timeout: 15_000 }, async () => {
+test("dispatches a business run queued by the separate factory CLI", { timeout: 90_000 }, async () => {
   const root = mkdtempSync(join(tmpdir(), "mao-cli-dispatch-"));
   const dbPath = join(root, "factory.db");
   const calls: string[] = [];

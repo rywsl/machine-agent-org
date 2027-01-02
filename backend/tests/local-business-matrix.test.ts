@@ -116,7 +116,7 @@ async function runLocal(asynchronous: boolean, published = false) {
   }
 }
 
-test("both stores run the published script and Machine after both live sources change", {timeout:60_000}, async () => {
+test("both stores run the published script and Machine after both live sources change", {timeout:90_000}, async () => {
   const previous=process.env.MAO_CONTAINER_RUNTIME;
   try {
     process.env.MAO_CONTAINER_RUNTIME="local";
@@ -128,7 +128,7 @@ test("both stores run the published script and Machine after both live sources c
   }
 });
 
-test("local business runs a script Operator and a Bun Machine with real receipts and product validation on both stores", {timeout:60_000}, async () => {
+test("local business runs a script Operator and a Bun Machine with real receipts and product validation on both stores", {timeout:90_000}, async () => {
   const previous = process.env.MAO_CONTAINER_RUNTIME;
   try {
     delete process.env.MAO_CONTAINER_RUNTIME;

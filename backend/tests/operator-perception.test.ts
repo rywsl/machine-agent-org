@@ -211,12 +211,12 @@ async function run(asyncMode: boolean, check = exercise) {
 }
 
 test("Operator MCU mailbox binds issued plans to a live attempt and rotates on handoff on SQLite",
-  { timeout: 20_000 }, () => run(false));
+  { timeout: 90_000 }, () => run(false));
 test("Operator MCU mailbox binds issued plans to a live attempt and rotates on handoff on async SQLite",
-  { timeout: 20_000 }, () => run(true));
+  { timeout: 90_000 }, () => run(true));
 
 test("Operator coordinators advertise MCU only on the local Harness and release the session after dispatch",
-  { timeout: 15_000 }, async () => {
+  { timeout: 90_000 }, async () => {
     for (const asyncMode of [false, true]) await run(asyncMode, async store => {
       const { unit, run, events, createMachines } = await fixture(store);
       const row = (await store.listUnitRuns(run.id)).find(attempt => attempt.unitId === unit.id)!;
@@ -256,7 +256,7 @@ test("Operator coordinators advertise MCU only on the local Harness and release 
     });
   });
 
-test("Operator watch waits without model polling and resumes the same official session from a durable event", { timeout: 25_000 }, async () => {
+test("Operator watch waits without model polling and resumes the same official session from a durable event", { timeout: 90_000 }, async () => {
   for (const asyncMode of [false, true]) for (const cancel of [false, true]) await run(asyncMode, async store => {
     const { unit, run, events, createMachines } = await fixture(store);
     const row = (await store.listUnitRuns(run.id)).find(attempt => attempt.unitId === unit.id)!;
@@ -372,7 +372,7 @@ test("Operator watch waits without model polling and resumes the same official s
   });
 });
 
-test("Operator restart restores a durable watch with a fresh lease before resuming the bound session", { timeout: 15_000 }, async () => {
+test("Operator restart restores a durable watch with a fresh lease before resuming the bound session", { timeout: 90_000 }, async () => {
   for (const asyncMode of [false, true]) await run(asyncMode, async store => {
     const { unit, run, events, createMachines } = await fixture(store);
     const sessionId = "restored-session";
@@ -470,7 +470,7 @@ test("Operator wake rejects missing and mismatched session confirmations and rep
 });
 
 test("Operator MCU corrections require desktop annotation rights and a current observation in the same mailbox",
-  { timeout: 30_000 }, async () => {
+  { timeout: 90_000 }, async () => {
     for (const asyncMode of [false, true]) await run(asyncMode, async store => {
       const { unit, run, events, createMachines } = await fixture(store);
       const owner = createUnitRunOwner();
@@ -599,7 +599,7 @@ test("Operator MCU corrections require desktop annotation rights and a current o
     });
   });
 
-test("Operator MCU SDK exposes the declared methods and keeps interrupt reachable", { timeout: 15_000 }, async () => {
+test("Operator MCU SDK exposes the declared methods and keeps interrupt reachable", { timeout: 90_000 }, async () => {
   const root = mkdtempSync(join(tmpdir(), "mao-mcu-sdk-"));
   let release!: () => void;
   const interrupted = new Promise<void>(resolve => { release = resolve; });

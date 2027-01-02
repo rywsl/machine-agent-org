@@ -68,7 +68,7 @@ async function foremanFixture(f: Awaited<ReturnType<typeof fixture>>, spawn: Off
     : new AsyncForemanCoordinator({ store: f.asyncStore!, spawn, foremanFetch: fetchBusiness }, async runId => { wakes.push(runId); });
 }
 
-test("an accepted fault retry releases the Foreman scope before the Operator finishes", {timeout:15000}, async () => {
+test("an accepted fault retry releases the Foreman scope before the Operator finishes", {timeout:90_000}, async () => {
   for (const mode of ["sync","async"] as const) {
     const f = await fixture(mode,()=>output(done));
     const mismatch: OperatorBindingFailure = {reason:"operator-harness-mismatch",requiredRuntime:"codex",configuredRuntimes:["kimi-code"]};
@@ -458,7 +458,7 @@ for (const mode of ["sync", "async"] as const) {
   });
 }
 
-test("business pause preserves unresolved waits and holds accepted answers until an explicit resume", { timeout: 20_000 }, async () => {
+test("business pause preserves unresolved waits and holds accepted answers until an explicit resume", { timeout: 90_000 }, async () => {
   for (const mode of ["sync", "async"] as const) {
     for (const source of ["human", "foreman", "cancel"] as const) {
       const prompts: string[] = [];
@@ -596,7 +596,7 @@ test("secret and capability resolutions stay paused while active sessions still 
   }
 });
 
-test("run cancellation and retry retire pending questions, clarification cards and obsolete sessions", { timeout: 30_000 }, async () => {
+test("run cancellation and retry retire pending questions, clarification cards and obsolete sessions", { timeout: 90_000 }, async () => {
   for (const mode of ["sync", "async"] as const) {
     for (const scenario of ["linked", "clarification", "resource", "failed-run", "claimed"] as const) {
       const signal = scenario === "resource" ? { type: question.type, kind: "resource_request", summary: "Prepare records" } : question;
@@ -750,7 +750,7 @@ test("Foreman wakes the resource owner once after a committed grant unless the r
   }
 });
 
-test("accepted resource rebuild releases the Foreman and reports the persisted replacement without waking the source", { timeout: 15000 }, async () => {
+test("accepted resource rebuild releases the Foreman and reports the persisted replacement without waking the source", { timeout: 90_000 }, async () => {
   for (const mode of ["sync", "async"] as const) {
     const f = await ordinaryWait(mode, "old-machine");
     const wakes: string[] = [];

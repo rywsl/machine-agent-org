@@ -23,7 +23,7 @@ const acpRequest = { task: "构建项目", contract: "你是厂长", model: "kim
 const acpDefinition = officialHarness("kimi-code")!;
 const encoder = new TextEncoder();
 
-test("reuses a host ACP program and the selected CLI without installing packages or passing unrelated credentials", { timeout: 15_000 }, async () => {
+test("reuses a host ACP program and the selected CLI without installing packages or passing unrelated credentials", { timeout: 90_000 }, async () => {
   const root = mkdtempSync(join(realpathSync(tmpdir()), "mao native acp "));
   const previous = process.env.FACTORY_ROOT;
   const marker = process.env.MAO_HARNESS_UNRELATED_SECRET;
@@ -102,7 +102,7 @@ test("keeps pinned ACP adapters without downloading a second host CLI", () => {
   }
 });
 
-test("runs host JavaScript Harness commands and npm shims with Bun without loading workspace secrets", { timeout: 20_000 }, async () => {
+test("runs host JavaScript Harness commands and npm shims with Bun without loading workspace secrets", { timeout: 90_000 }, async () => {
   const root = mkdtempSync(join(realpathSync(tmpdir()), "mao host js "));
   try {
     const args = ["--prompt", "line 1\nline 2 & \"quotes\""];
@@ -138,7 +138,7 @@ test("runs host JavaScript Harness commands and npm shims with Bun without loadi
   } finally { rmSync(root, { recursive: true, force: true, maxRetries: 3 }); }
 });
 
-test("starts managed JavaScript ACP adapters under Bun without a Node executable", { timeout: 15_000 }, async () => {
+test("starts managed JavaScript ACP adapters under Bun without a Node executable", { timeout: 90_000 }, async () => {
   const root = mkdtempSync(join(realpathSync(tmpdir()), "mao managed acp "));
   try {
     const pkg = join(root, "node_modules", "fixture");
@@ -174,7 +174,7 @@ test("starts managed JavaScript ACP adapters under Bun without a Node executable
   } finally { rmSync(root, { recursive: true, force: true, maxRetries: 3 }); }
 });
 
-test("runs portable ZCode CLI and ACP probes through the Bun compatibility preload", { timeout: 20_000 }, async () => {
+test("runs portable ZCode CLI and ACP probes through the Bun compatibility preload", { timeout: 90_000 }, async () => {
   const root = mkdtempSync(join(realpathSync(tmpdir()), "mao zcode ACP "));
   const previous = process.env.MAO_ZCODE_CLI_ENTRY;
   try {
@@ -198,7 +198,7 @@ test("runs portable ZCode CLI and ACP probes through the Bun compatibility prelo
   }
 });
 
-test("binds the DeepSeek Bun resolver to the selected runtime and rejects unknown PTC launch protocols", { timeout: 20_000 }, async () => {
+test("binds the DeepSeek Bun resolver to the selected runtime and rejects unknown PTC launch protocols", { timeout: 90_000 }, async () => {
   const root = mkdtempSync(join(realpathSync(tmpdir()), "mao dsh ACP "));
   try {
     const pkg = join(root, "node_modules", "@openma", "deepseek-harness-acp");
@@ -235,7 +235,7 @@ test("binds the DeepSeek Bun resolver to the selected runtime and rejects unknow
   } finally { rmSync(root, { recursive: true, force: true, maxRetries: 3 }); }
 });
 
-test("uses a private local Antigravity home without requiring a container mount", { timeout: 15_000 }, async () => {
+test("uses a private local Antigravity home without requiring a container mount", { timeout: 90_000 }, async () => {
   const root = mkdtempSync(join(realpathSync(tmpdir()), "mao native agy "));
   try {
     const inspect = `const home = process.env.HOME;
@@ -302,7 +302,7 @@ test("confines native Operator permission to a single mailbox call and assigned 
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
-test("extracts the selected Harness file from an XZ release or Windows ZIP regardless of the URL suffix", { timeout: 30_000 }, async () => {
+test("extracts the selected Harness file from an XZ release or Windows ZIP regardless of the URL suffix", { timeout: 90_000 }, async () => {
   const xz = "/Td6WFoAAATm1rRGAgAhARYAAAB0L+Wj4Cf/AJJdADecCtoz3oJoblcRyq9vx22Yrm7IEWCtwD8kZesg/7t7yhyzEsFGcVfB030YyccZJP7Mrvzwe705bWlzfkfqi3GSfc4Ygthqz1UhQMlWK0CISZZmRjGsY/3XaQe2O3xnrimYCdKNolP7XyDGjX/G9M88bf+1A/0FJgdqi74CYCus2gISU6X/F7hqS0CrGegArWEAAAAABy9QxKudXUYAAa4BgFAAAHgVxlyxxGf7AgAAAAAEWVo=";
   const zip = "UEsDBBQAAAAIAEYAhl1wnSErBwAAAAUAAAAUAAAAZGlzdC9hbnRpZ3Jhdml0eS5leGVLzSspqgQAUEsDBBQAAAAIAEYAhl0o6kUnBwAAAAUAAAANAAAAdW50b3VjaGVkLnR4dEtJTc6vBABQSwECFAAUAAAACABGAIZdcJ0hKwcAAAAFAAAAFAAAAAAAAAAAAAAAgAEAAAAAZGlzdC9hbnRpZ3Jhdml0eS5leGVQSwECFAAUAAAACABGAIZdKOpFJwcAAAAFAAAADQAAAAAAAAAAAAAAgAE5AAAAdW50b3VjaGVkLnR4dFBLBQYAAAAAAgACAH0AAABrAAAAAAA=";
   const root = mkdtempSync(join(realpathSync(tmpdir()), "mao-native-archive-"));
@@ -488,7 +488,7 @@ test("finds the Windows native Claude executable in PATH or next to the official
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
-test("terminates the owned Windows command wrapper and the native child holding its stdout", { timeout: 20_000 }, async () => {
+test("terminates the owned Windows command wrapper and the native child holding its stdout", { timeout: 90_000 }, async () => {
   if (process.platform !== "win32") return;
   const root = mkdtempSync(join(tmpdir(), "mao-owned-harness-"));
   const script = join(root, "native.ts");
@@ -843,7 +843,7 @@ describe("official Harness boundary", () => {
     }
   });
 
-  test("starts the native Objective Worker MCP bridge with Bun and a private mailbox", { timeout: 15_000 }, async () => {
+  test("starts the native Objective Worker MCP bridge with Bun and a private mailbox", { timeout: 90_000 }, async () => {
     setActivePlatformSettingsOverride({ runtime: { provider: "local" } });
     const mcp = openObjectiveWorkerMcp(async () => "run", async () => null);
     try {

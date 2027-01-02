@@ -101,7 +101,7 @@ test("recovery requires stopped allocations, current Machine receipts and settle
   }
 });
 
-test("stale UnitRuns fence pending calls until an administrator records evidence and explicitly releases them", { timeout: 20_000 }, async () => {
+test("stale UnitRuns fence pending calls until an administrator records evidence and explicitly releases them", { timeout: 90_000 }, async () => {
   for (const mode of ["sync", "async"] as const) {
     const root = mkdtempSync(join(tmpdir(), "mao-unit-review-"));
     const sync = mode === "sync" ? createApp({ storageRoot: root, dbPath: ":memory:", legacyPath: ":memory:", dispatchWork: false }) : undefined;

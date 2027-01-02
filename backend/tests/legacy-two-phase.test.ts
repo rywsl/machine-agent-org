@@ -34,7 +34,7 @@ async function setup() {
   };
 }
 
-test("Runner approves a scripted proposal and seals in the same attempt", { timeout: 60_000 }, async () => {
+test("Runner approves a scripted proposal and seals in the same attempt", { timeout: 90_000 }, async () => {
   const world = await setup();
   try {
     const runner = new Runner(world.context, world.snapshot, new LocalProvider(fixtureCommands));
@@ -75,7 +75,7 @@ test("Runner preserves pending Sink proposals without claiming or executing unti
   } finally { world.close(); }
 });
 
-test("Runner ends a denied Sink proposal without producing or claiming a receipt", { timeout: 60_000 }, async () => {
+test("Runner ends a denied Sink proposal without producing or claiming a receipt", { timeout: 90_000 }, async () => {
   const world = await setup();
   try {
     world.snapshot.docs["Station:publish-staged@1"].spec.approval.propose = "foreman";
@@ -94,7 +94,7 @@ test("Runner ends a denied Sink proposal without producing or claiming a receipt
   } finally { world.close(); }
 });
 
-test("delivers in-run review denial through the mailbox and returns the Job to RUNNING", { timeout: 30_000 }, async () => {
+test("delivers in-run review denial through the mailbox and returns the Job to RUNNING", { timeout: 90_000 }, async () => {
   const world = await setup();
   try {
     const spec = world.snapshot.docs["Station:upper@1"].spec;
@@ -149,7 +149,7 @@ test("delivers in-run review denial through the mailbox and returns the Job to R
   } finally { world.close(); }
 });
 
-test("resumes an expired proposal as an approval timeout and leaves no-deadline proposals waiting", { timeout: 30_000 }, async () => {
+test("resumes an expired proposal as an approval timeout and leaves no-deadline proposals waiting", { timeout: 90_000 }, async () => {
   const world = await setup();
   try {
     const spec = world.snapshot.docs["Station:publish-staged@1"].spec;

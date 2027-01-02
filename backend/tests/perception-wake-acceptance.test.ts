@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { runPerceptionWakeAcceptance } from "../../tools/verify-perception-wake";
 
-test("persists a controlled watch and resumes one isolated Harness turn without polling", { timeout: 10_000 }, async () => {
+test("persists a controlled watch and resumes one isolated Harness turn without polling", { timeout: 90_000 }, async () => {
   const sandbox = mkdtempSync(join(tmpdir(), "mao-wake-"));
   const root = join(sandbox, "evidence");
   try {

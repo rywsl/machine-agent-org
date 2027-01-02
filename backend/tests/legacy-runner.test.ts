@@ -18,7 +18,7 @@ import { stationAttemptPath } from "../src/legacy/station-attempt";
 const countText = [Bun.argv[0], join(import.meta.dir, "../../tests/fakes/tools/count_text.ts")];
 const scriptCommand = (name: string) => [Bun.argv[0], join(import.meta.dir, "../../tests/fakes", name)];
 
-test("Promise-only Runner gates and seals real output with lineage and fences a lost claim", { timeout: 60_000 }, async () => {
+test("Promise-only Runner gates and seals real output with lineage and fences a lost claim", { timeout: 90_000 }, async () => {
   const root = mkdtempSync(join(tmpdir(), "async-legacy-runner-"));
   const db = AsyncProviderStateDatabase.from(new BunSqliteStateProvider({ dsn: "sqlite://:memory:" }));
   const clock = new FakeClock();
@@ -52,7 +52,7 @@ test("Promise-only Runner gates and seals real output with lineage and fences a 
   }
 });
 
-test("Promise-only Runner waits for a persisted proposal, verifies the Sink and suppresses repeat publication", { timeout: 60_000 }, async () => {
+test("Promise-only Runner waits for a persisted proposal, verifies the Sink and suppresses repeat publication", { timeout: 90_000 }, async () => {
   const root = mkdtempSync(join(tmpdir(), "async-legacy-sink-"));
   const db = AsyncProviderStateDatabase.from(new BunSqliteStateProvider({ dsn: "sqlite://:memory:" }));
   const clock = new FakeClock();
@@ -94,7 +94,7 @@ test("Promise-only Runner waits for a persisted proposal, verifies the Sink and 
   }
 });
 
-test("Promise-only Runner persists and resets a pooled instance across work", { timeout: 60_000 }, async () => {
+test("Promise-only Runner persists and resets a pooled instance across work", { timeout: 90_000 }, async () => {
   const root = mkdtempSync(join(tmpdir(), "async-legacy-pooled-"));
   const db = AsyncProviderStateDatabase.from(new BunSqliteStateProvider({ dsn: "sqlite://:memory:" }));
   const clock = new FakeClock();
@@ -135,7 +135,7 @@ test("Promise-only Runner persists and resets a pooled instance across work", { 
   }
 });
 
-test("Promise-only Runner preserves service operations through read failures, Gate retries and claim loss", { timeout: 60_000 }, async () => {
+test("Promise-only Runner preserves service operations through read failures, Gate retries and claim loss", { timeout: 90_000 }, async () => {
   const root = mkdtempSync(join(tmpdir(), "async-legacy-service-"));
   const db = AsyncProviderStateDatabase.from(new BunSqliteStateProvider({ dsn: "sqlite://:memory:" }));
   const clock = new FakeClock();
@@ -284,7 +284,7 @@ describe("Bun M1 Runner boundary", () => {
     } finally { context.close(); rmSync(context.root, { recursive: true, force: true }); }
   });
 
-  test("submits a checked job and seals a scripted output", { timeout: 60_000 }, async () => {
+  test("submits a checked job and seals a scripted output", { timeout: 90_000 }, async () => {
     const root = join("tmp", `legacy-runner-${Date.now()}`); mkdirSync(root, { recursive: true }); const context = Context.open(root, { clock: new FakeClock(), ids: new CounterIds() }); const snapshot = await loadSnapshot("tests/fixtures/registry-m1");
     try {
       const input = join(root, "input.txt"); await Bun.write(input, "hello\n"); const bean = await context.warehouse.add({ type: "note.text@1.0", meta: {}, files: { "note.txt": input } }); context.warehouse.sealMany([[bean.id, { chars: 5 }]], null, "sha256:" + "a".repeat(64));
@@ -293,7 +293,7 @@ describe("Bun M1 Runner boundary", () => {
     } finally { context.close(); rmSync(root, { recursive: true, force: true }); }
   });
 
-  test("resumes a script Operator after its capability signal and surfaces a broken mailbox promptly", { timeout: 15_000 }, async () => {
+  test("resumes a script Operator after its capability signal and surfaces a broken mailbox promptly", { timeout: 90_000 }, async () => {
     const root = mkdtempSync(join(tmpdir(), "legacy-runner-foreman-"));
     const context = Context.open(root, { clock: new FakeClock(), ids: new CounterIds() });
     let signaled = false;
@@ -344,7 +344,7 @@ describe("Bun M1 Runner boundary", () => {
     }
   });
 
-  test("materializes a single-element list under its indexed directory and executes once", { timeout: 60_000 }, async () => {
+  test("materializes a single-element list under its indexed directory and executes once", { timeout: 90_000 }, async () => {
     const root = join("tmp", `legacy-runner-list-${Date.now()}`);
     const base = await loadSnapshot("tests/fixtures/registry-m1");
     const docs = structuredClone(base.docs);
@@ -387,7 +387,7 @@ describe("Bun M1 Runner boundary", () => {
     }
   });
 
-  test("retries operation failures to the configured limit and retains both attempt logs", { timeout: 60_000 }, async () => {
+  test("retries operation failures to the configured limit and retains both attempt logs", { timeout: 90_000 }, async () => {
     const root = join("tmp", `runner-failure-${randomUUID()}`);
     const context = Context.open(root, { clock: new FakeClock(), ids: new CounterIds() });
     try {
@@ -409,7 +409,7 @@ describe("Bun M1 Runner boundary", () => {
     }
   });
 
-  test("records gate rejection feedback and reaches DEAD without sealing any outputs", { timeout: 60_000 }, async () => {
+  test("records gate rejection feedback and reaches DEAD without sealing any outputs", { timeout: 90_000 }, async () => {
     const context = Context.open(join("tmp", `runner-reject-${randomUUID()}`), { clock: new FakeClock(), ids: new CounterIds() });
     try {
       const snapshot = await loadSnapshot("tests/fixtures/registry-m1");

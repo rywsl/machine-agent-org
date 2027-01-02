@@ -16,7 +16,7 @@ import { adoptConstitution, initializeConstitutionAuthority, readConstitutionAut
 import { validateConstitutionMrl } from "../src/mrl-governance-api";
 import { RegistrySelection } from "../src/registry-selection";
 
-test("new runs validate the host constitution and saved Git epochs retain their original policy", { timeout: 30_000 }, async () => {
+test("new runs validate the host constitution and saved Git epochs retain their original policy", { timeout: 90_000 }, async () => {
   const w = await world();
   const previousAuthority = process.env.MAO_CONSTITUTION_AUTHORITY_DIR;
   const authority = join(w.root, "authority");
@@ -42,7 +42,7 @@ test("new runs validate the host constitution and saved Git epochs retain their 
   }
 });
 
-const gitTest = { timeout: 30_000 };
+const gitTest = { timeout: 90_000 };
 
 async function git(root: string, ...args: string[]): Promise<string> {
   const bun = Bun as unknown as { spawn(argv: string[], options: object): { stdout: ReadableStream; stderr: ReadableStream; exited: Promise<number> } };

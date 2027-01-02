@@ -82,7 +82,7 @@ test("explicit publication pins script, Machine and skill versions on both store
   }
 });
 
-test("production publication and rollback fence graph and resources and preserve running versions on both stores", {timeout:30000}, async()=>{
+test("production publication and rollback fence graph and resources and preserve running versions on both stores", {timeout:90_000}, async()=>{
   for(const mode of ["sync","async"]) {
     const root=mkdtempSync(join(tmpdir(),"mao-publication-"));
     const app=mode==="sync"?createApp({storageRoot:root,dbPath:":memory:",legacyPath:":memory:",dispatchWork:false}):

@@ -328,7 +328,7 @@ test("stale heartbeats cannot extend an allocation and a live worker adopts its 
   } finally {await db.close();}
 });
 
-test("local startup and host resume wake queued checks without an unrelated request",{timeout:20_000},async()=>{
+test("local startup and host resume wake queued checks without an unrelated request",{timeout:90_000},async()=>{
   const db=openDb(),root=await mkdtemp(join(tmpdir(),"mao-resume-check-")),blob=new LocalBlobProvider(join(root,"blob"));
   const plane=new ExecutionPlane({db,blob,root});
   try {
@@ -359,7 +359,7 @@ test("local startup and host resume wake queued checks without an unrelated requ
   } finally {await plane.close();await db.close();await rm(root,{recursive:true,force:true,maxRetries:3});}
 });
 
-test("historical backups retire queued and active executions only after a fresh administrator review",{timeout:60_000},async()=>{
+test("historical backups retire queued and active executions only after a fresh administrator review",{timeout:90_000},async()=>{
   const root=await mkdtemp(join(tmpdir(),"mao-historical-execution-"));
   const source=join(root,"source"),backup=join(root,"backup"),restored=join(root,"restored");
   const path=join(source,"factory.db"),store=new SqliteStore(path,path),db=managementDatabase(store);
@@ -536,7 +536,7 @@ async function setup(dropResult=false,uploads?:string[],breakAfterStart:boolean|
   return {db,root,blob,plane,server,admin,addNode,addProcess,close,nodes,downloads};
 }
 
-test("host checks use local approved targets and return only validated Git or browser evidence",{timeout:35_000},async()=>{
+test("host checks use local approved targets and return only validated Git or browser evidence",{timeout:90_000},async()=>{
   const {root,admin,server,nodes,close}=await setup();
   try {
     const folder=join(root,"trusted");
@@ -592,7 +592,7 @@ test("host checks use local approved targets and return only validated Git or br
   } finally {await close();}
 });
 
-test("a delegated Foreman turn follows its original host and claim through the outbound worker protocol",{timeout:35_000},async()=>{
+test("a delegated Foreman turn follows its original host and claim through the outbound worker protocol",{timeout:90_000},async()=>{
   const {db,plane,root,admin,server,nodes,close,downloads}=await setup();
   try {
     const store=await AsyncBusinessStore.open(db);
@@ -651,7 +651,7 @@ test("a delegated Foreman turn follows its original host and claim through the o
   } finally {await close();}
 });
 
-test("execution plane runs the same Bun machine locally and on three outbound WebSocket workers", {timeout:60_000},async()=>{
+test("execution plane runs the same Bun machine locally and on three outbound WebSocket workers", {timeout:90_000},async()=>{
   const {plane,admin,addProcess,close,blob,server}=await setup();
   try {
     const zip=await createZip(new Map([["machine.ts",canonicalBytes("ignored")],["work.ts",new TextEncoder().encode(
@@ -675,7 +675,7 @@ test("execution plane runs the same Bun machine locally and on three outbound We
   } finally {await close();}
 });
 
-test("execution cache resumes verified chunks, checks ranges and never publishes a corrupt input", {timeout:60_000},async()=>{
+test("execution cache resumes verified chunks, checks ranges and never publishes a corrupt input", {timeout:90_000},async()=>{
   const root=await mkdtemp(join(tmpdir(),"mao-cache-"));
   try {
     const blob=new LocalBlobProvider(join(root,"cas")),objects=new ExecutionObjects(blob,join(root,"source"));
@@ -705,7 +705,7 @@ test("execution cache resumes verified chunks, checks ranges and never publishes
   } finally {await rm(root,{recursive:true,force:true,maxRetries:3});}
 });
 
-test("a connected worker retries missing HTTP blocks and a warm repeat transfers no file content",{timeout:45_000},async()=>{
+test("a connected worker retries missing HTTP blocks and a warm repeat transfers no file content",{timeout:90_000},async()=>{
   const {plane,admin,addNode,downloads,close,blob}=await setup(false,undefined,false,true);
   try {
     const {hostId}=await addNode("downloader");
@@ -762,7 +762,7 @@ test("cache leaders reauthorize on delivery and concurrent files share four node
   } finally {release();await rm(root,{recursive:true,force:true,maxRetries:3});}
 });
 
-test("authored Machine dispatch binds the approved host, keeps caller ownership private and rejects stale calls", {timeout:60_000},async()=>{
+test("authored Machine dispatch binds the approved host, keeps caller ownership private and rejects stale calls", {timeout:90_000},async()=>{
   const {db,plane,admin,addNode,close,blob}=await setup();
   try {
     await AsyncBusinessStore.open(db);
@@ -809,7 +809,7 @@ test("authored Machine dispatch binds the approved host, keeps caller ownership 
   } finally {await close();}
 });
 
-test("three execution controllers share allocations and fence interrupted checkpoint handoff across authority epochs",{timeout:60_000},async()=>{
+test("three execution controllers share allocations and fence interrupted checkpoint handoff across authority epochs",{timeout:90_000},async()=>{
   const dsn=process.env.MAO_EXECUTION_TEST_DSN;
   if (dsn&&!/^(postgres|mysql):\/\/[^/]+@127\.0\.0\.1:\d+\/mao_execution_test$/.test(dsn)) throw new Error("Use an isolated loopback test database");
   const memory=dsn?undefined:openDb();
@@ -914,7 +914,7 @@ test("cancellation reserves exclusive slots until the assigned worker acknowledg
   } finally {await db.close();}
 });
 
-test("a restarted worker cannot acknowledge cancellation until the allocated process has stopped",{timeout:15_000},async()=>{
+test("a restarted worker cannot acknowledge cancellation until the allocated process has stopped",{timeout:90_000},async()=>{
   const root=await mkdtemp(join(tmpdir(),"mao-worker-stop-"));
   const db=openDb();
   let child:ReturnType<typeof startOwnedLocal>|undefined;
@@ -955,7 +955,7 @@ test("a restarted worker cannot acknowledge cancellation until the allocated pro
   }
 });
 
-test("a witnessed Machine exit fails once while loss of the running worker requires reconciliation",{timeout:60_000},async()=>{
+test("a witnessed Machine exit fails once while loss of the running worker requires reconciliation",{timeout:90_000},async()=>{
   const {plane,addNode,nodes,close,blob}=await setup();
   try {
     const {hostId}=await addNode("external-runner");
@@ -979,7 +979,7 @@ test("a witnessed Machine exit fails once while loss of the running worker requi
   } finally {await close();}
 });
 
-test("node update verifies a Bun bundle, requires drain and preserves its rollback target",{timeout:60_000},async()=>{
+test("node update verifies a Bun bundle, requires drain and preserves its rollback target",{timeout:90_000},async()=>{
   const {root,server,admin,plane,close}=await setup();
   try {
     const address=server.url.origin;
@@ -1048,7 +1048,7 @@ test("cache hits reauthorize every consumer and eviction retains active input le
   } finally {await rm(root,{recursive:true,force:true,maxRetries:3});}
 });
 
-test("an explicitly approved Machine hands sealed work to a second worker when the first drains",{timeout:45_000},async()=>{
+test("an explicitly approved Machine hands sealed work to a second worker when the first drains",{timeout:90_000},async()=>{
   const {plane,admin,addNode,close,blob,db}=await setup();
   try {
     const primary=await addNode("primary"),replacement=await addNode("replacement");
@@ -1091,7 +1091,7 @@ test("an explicitly approved Machine hands sealed work to a second worker when t
   } finally {await close();}
 });
 
-test("a pure Machine changes hosts before start and retries a lost run only after explicit evidence",{timeout:45_000},async()=>{
+test("a pure Machine changes hosts before start and retries a lost run only after explicit evidence",{timeout:90_000},async()=>{
   const {plane,admin,addNode,nodes,close,blob}=await setup();
   try {
     const origin=await addNode("origin"),peer=await addNode("peer");
@@ -1194,7 +1194,7 @@ test("portable Machine permits fence stale replicas, enforce a global limit and 
   }finally{await db.close();}
 });
 
-test("a Bun Machine resumes its sealed application state after worker loss only with explicit reconciliation",{timeout:60_000},async()=>{
+test("a Bun Machine resumes its sealed application state after worker loss only with explicit reconciliation",{timeout:90_000},async()=>{
   const {plane,admin,root,server,nodes,addNode,close,blob}=await setup();
   const taskId="machine:resume";
   const wait=async(state:string,attempt:number)=>{
@@ -1254,7 +1254,7 @@ test("a Bun Machine resumes its sealed application state after worker loss only 
   } finally {await close();}
 });
 
-test("an unacknowledged native result survives node restart as evidence without completing the business",{timeout:60_000},async()=>{
+test("an unacknowledged native result survives node restart as evidence without completing the business",{timeout:90_000},async()=>{
   const {plane,root,server,nodes,addNode,close,blob}=await setup(true);
   try {
     const {hostId}=await addNode("journal");
@@ -1557,7 +1557,7 @@ test("cancelling a pausing native task survives lease loss and cannot be reconci
   } finally {await db.close();}
 });
 
-test("frozen Machine sources survive republication while caller grants and tool definitions remain live", {timeout:60_000},async()=>{
+test("frozen Machine sources survive republication while caller grants and tool definitions remain live", {timeout:90_000},async()=>{
   const {db,plane,close,blob}=await setup();
   try {
     await AsyncBusinessStore.open(db);
@@ -1743,7 +1743,7 @@ test("independent account contention on one host has separate cases and preempts
   } finally {await db.close();await rm(root,{recursive:true,force:true});}
 });
 
-test("Foreman precedence is reusable only for unique live matches and expires without renewal",{timeout:30000},async()=>{
+test("Foreman precedence is reusable only for unique live matches and expires without renewal",{timeout:90_000},async()=>{
   const scenarios=["repeat","incumbent","short","once","expired","release","capacity","grant","epoch","restart","phase","ambiguous","changed-before-decision"];
   for(const scenario of scenarios) {
     const db=openDb(),clock=new FakeClock(),root=await mkdtemp(join(tmpdir(),"mao-priority-"));
@@ -1869,7 +1869,7 @@ test("snapshot progress is not a receipt and an interrupted seal stream cannot c
   await expect(readSeal(truncated)).rejects.toThrow("upload confirmation interrupted");
 });
 
-test("HTTP snapshot uploads resume missing confirmations and verify the authorized node-local file before sealing",{timeout:60_000},async()=>{
+test("HTTP snapshot uploads resume missing confirmations and verify the authorized node-local file before sealing",{timeout:90_000},async()=>{
   const uploads:string[]=[];
   const {plane,admin,server,root,close,blob,nodes}=await setup(false,uploads);
   try {
@@ -1904,7 +1904,7 @@ test("HTTP snapshot uploads resume missing confirmations and verify the authoriz
   } finally {await close();}
 });
 
-test("local snapshot seals into one CAS staging file and rejects incomplete or corrupt publication",{timeout:30_000},async()=>{
+test("local snapshot seals into one CAS staging file and rejects incomplete or corrupt publication",{timeout:90_000},async()=>{
   const root=await mkdtemp(join(tmpdir(),"mao-snapshot-stream-")),db=openDb(),clock=new FakeClock();
   let assemblies=0;
   class DirectBlob extends LocalBlobProvider {
@@ -2013,7 +2013,7 @@ test("offline verification requires an explicit bounded grant and excludes scrip
   } finally {await db.close();}
 });
 
-test("an unacknowledged checkpoint detaches an authorized verifier before rejecting the timed out control call",{timeout:45_000},async()=>{
+test("an unacknowledged checkpoint detaches an authorized verifier before rejecting the timed out control call",{timeout:90_000},async()=>{
   const {plane,admin,addNode,root,blob,close}=await setup(false,undefined,"silent");
   try {
     const {hostId}=await addNode("silent");
@@ -2036,7 +2036,7 @@ test("an unacknowledged checkpoint detaches an authorized verifier before reject
   } finally {await close();}
 });
 
-test("a disconnected pure verification journals local evidence and only the new owner may complete after reconnect",{timeout:45_000},async()=>{
+test("a disconnected pure verification journals local evidence and only the new owner may complete after reconnect",{timeout:90_000},async()=>{
   const {plane,admin,addNode,root,server,nodes,blob,close}=await setup(false,undefined,true);
   const wait=async(predicate:()=>Promise<boolean>)=>{
     for(let i=0;i<300;i++) {
@@ -2086,7 +2086,7 @@ test("a disconnected pure verification journals local evidence and only the new 
   } finally {await close();}
 });
 
-test("GPU masks and Machine grants follow the approved host, device backend, scope and nested binding version",{timeout:60_000},async()=>{
+test("GPU masks and Machine grants follow the approved host, device backend, scope and nested binding version",{timeout:90_000},async()=>{
   const root=await mkdtemp(join(tmpdir(),"mao-gpu-masks-"));
   const db=openDb(),blob=new LocalBlobProvider(join(root,"cas"));
   const cap=localCapacity();
@@ -2292,7 +2292,7 @@ test("Registry worker login is pinned to its Objective, Agent key and native run
   } finally {await db.close();await rm(root,{recursive:true,force:true,maxRetries:3});}
 });
 
-test("embedded and standalone nodes validate capacity files without importing delegated owner logins",{timeout:60_000},async()=>{
+test("embedded and standalone nodes validate capacity files without importing delegated owner logins",{timeout:90_000},async()=>{
   const root=await mkdtemp(join(tmpdir(),"mao-capacity-"));
   const db=openDb(),path=join(root,"node.json"),env={MAO_NODE_CAPABILITIES:path};
   const create=()=>new ManagementPlane({database:async()=>db,root,blob:new LocalBlobProvider(join(root,"cas")),

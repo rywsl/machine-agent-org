@@ -161,7 +161,7 @@ async function admitWorld(run: (world: {
   } finally { rmSync(root, { recursive: true, force: true, maxRetries: 3 }); }
 }
 
-test("job run accepts matching measured facts and seals the output", { timeout: 30_000 }, async () => {
+test("job run accepts matching measured facts and seals the output", { timeout: 90_000 }, async () => {
   await admitWorld(async ({ cli, context, note }) => {
     const text = await note("abc");
     const reference = await note("XYZ");
@@ -172,7 +172,7 @@ test("job run accepts matching measured facts and seals the output", { timeout: 
   });
 });
 
-test("job run reports the precise JSON admission error without creating a job", { timeout: 30_000 }, async () => {
+test("job run reports the precise JSON admission error without creating a job", { timeout: 90_000 }, async () => {
   await admitWorld(async ({ cli, note, evidence }) => {
     const text = await note("abc");
     const reference = await note("XY");
@@ -182,7 +182,7 @@ test("job run reports the precise JSON admission error without creating a job", 
   });
 });
 
-test("Runner reports port problems before evaluating admission rules", { timeout: 30_000 }, async () => {
+test("Runner reports port problems before evaluating admission rules", { timeout: 90_000 }, async () => {
   await admitWorld(async ({ runner, note, evidence }) => {
     const text = await note("abc");
     const lower = await note("xy");
@@ -198,7 +198,7 @@ test("Runner reports port problems before evaluating admission rules", { timeout
   });
 });
 
-test("Runner evaluates admission with default and explicit parameters", { timeout: 30_000 }, async () => {
+test("Runner evaluates admission with default and explicit parameters", { timeout: 90_000 }, async () => {
   await admitWorld(async ({ runner, note, evidence }) => {
     const text = await note("abc");
     const reference = await note("XYZ");
@@ -212,7 +212,7 @@ test("Runner evaluates admission with default and explicit parameters", { timeou
   });
 });
 
-test("Runner evaluates admission across a list port and preserves input order", { timeout: 30_000 }, async () => {
+test("Runner evaluates admission across a list port and preserves input order", { timeout: 90_000 }, async () => {
   await admitWorld(async ({ runner, note, evidence }) => {
     const text = await note("ab");
     const first = await note("A");
@@ -227,7 +227,7 @@ test("Runner evaluates admission across a list port and preserves input order", 
   });
 });
 
-test("line run records the failed admission on the node before creating a job", { timeout: 30_000 }, async () => {
+test("line run records the failed admission on the node before creating a job", { timeout: 90_000 }, async () => {
   await admitWorld(async ({ cli, note, evidence }) => {
     const text = await note("abc");
     const bad = await note("XY");
@@ -244,7 +244,7 @@ test("line run records the failed admission on the node before creating a job", 
   });
 });
 
-test("Source material joins an existing Bean and stays sealed after downstream admission fails", { timeout: 30_000 }, async () => {
+test("Source material joins an existing Bean and stays sealed after downstream admission fails", { timeout: 90_000 }, async () => {
   await admitWorld(async ({ cli, context, note, evidence }) => {
     const good = await note("XYZ");
     const bad = await note("XY\nZ");

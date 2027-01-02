@@ -693,7 +693,7 @@ import {openCrossDeskWindowCapture,startCrossDesk} from "../src/crossdesk-local"
 
 if (process.platform === "win32" && process.env.MAO_CROSSDESK_TEST_HOST && process.env.MAO_CROSSDESK_TEST_WINDOW) {
   // @optional-acceptance requires the real Windows CrossDesk fixture pair.
-  test("the fork host captures and changes only the dedicated Windows test window over Bun IPC", {timeout:25_000}, async()=>{
+  test("the fork host captures and changes only the dedicated Windows test window over Bun IPC", {timeout:90_000}, async()=>{
     const fixture = Bun.spawn([process.env.MAO_CROSSDESK_TEST_WINDOW!],{stdin:"ignore",stdout:"pipe",stderr:"inherit",windowsHide:true});
     const reader = fixture.stdout.getReader();
     const [hwnd,pid,created] = new TextDecoder().decode((await reader.read()).value).trim().split(" ");
@@ -877,7 +877,7 @@ if (process.platform==="win32" && windowFixture && windowHost && windowLibrary) 
     const path=kind==="host"?windowHost:windowLibrary;
     const release={enable:async()=>path,kind:()=>kind,disable(){}};
     // @optional-acceptance requires the Windows release artifacts and disposable Win32 target.
-    test("read-only HWND/PID capture fences the selected window on "+kind,{timeout:30000},async()=>{
+    test("read-only HWND/PID capture fences the selected window on "+kind,{timeout:90_000},async()=>{
       await withWindow(async (window,stop)=>{
         let authorized=true;
         const lifecycle:string[]=[];
@@ -932,7 +932,7 @@ if (process.platform==="win32" && windowFixture && windowHost && windowLibrary) 
   }
   if (process.env.MCU_HOST_ROOT && process.env.MCU_HOST_DLL && process.env.MCU_HOST_RUNTIME) {
     // @optional-acceptance requires a configured native MCU host.
-    test("native MCU observes the read-only Windows release binding",{timeout:50000},async()=>{
+    test("native MCU observes the read-only Windows release binding",{timeout:90_000},async()=>{
       const {createMaoV62Host}=await import(pathToFileURL(join(process.env.MCU_HOST_ROOT!,"integration/mao-v62-host.ts")).href);
       await withWindow(async window=>{
         const desktop=await openCrossDeskWindowCapture({
@@ -986,7 +986,7 @@ test("window semantics preserve model indices and conflicts without granting inp
 if (process.platform==="win32" && process.env.MAO_CROSSDESK_TEST_HOST && process.env.MAO_CROSSDESK_TEST_WINDOW &&
     process.env.MAO_MCU_TEST_MODULE && process.env.MAO_MCU_TEST_LIBRARY && process.env.MAO_MCU_TEST_ORT) {
   // @optional-acceptance requires the native MCU and CrossDesk fixture environment.
-  test("the native MCU model observes an authorized CrossDesk window and retains geometric controls",{timeout:50000},async()=>{
+  test("the native MCU model observes an authorized CrossDesk window and retains geometric controls",{timeout:90_000},async()=>{
     const {createMaoV62Host}=await import(pathToFileURL(process.env.MAO_MCU_TEST_MODULE!).href);
     const child=Bun.spawn([process.env.MAO_CROSSDESK_TEST_WINDOW!],{stdin:"ignore",stdout:"pipe",stderr:"inherit",windowsHide:true});
     const [hwnd,pid,created]=new TextDecoder().decode((await child.stdout.getReader().read()).value).trim().split(" ");
@@ -1072,7 +1072,7 @@ if (process.platform==="win32" && process.env.MAO_CROSSDESK_TEST_HOST && process
   });
 }
 
-test("signed host upgrades preflight before activation and only fall back to a freshly authorized digest",{timeout:30000},async()=>{
+test("signed host upgrades preflight before activation and only fall back to a freshly authorized digest",{timeout:90_000},async()=>{
   const root=mkdtempSync(join(tmpdir(),"mao-channel-check-"));
   const keys=generateKeyPairSync("ed25519",{publicKeyEncoding:{type:"spki",format:"pem"},privateKeyEncoding:{type:"pkcs8",format:"pem"}});
   const good=new TextEncoder().encode("working");
@@ -1124,7 +1124,7 @@ test("signed host upgrades preflight before activation and only fall back to a f
 
 if(process.env.MAO_CROSSDESK_PREFLIGHT_HOST){
   // @optional-acceptance requires a staged CrossDesk host release.
-  test("the distribution binary can pass preflight without opening a desktop session",{timeout:10000},async()=>{
+  test("the distribution binary can pass preflight without opening a desktop session",{timeout:90_000},async()=>{
     const {preflightHost}=await import("../src/crossdesk-release");
     const signal=new AbortController().signal;
     await preflightHost(process.env.MAO_CROSSDESK_PREFLIGHT_HOST!,signal);

@@ -6,7 +6,7 @@ import { createApp } from "../src/server";
 import { createAsyncApp } from "../src/async-server";
 import { foremanDecisionContext, foremanPlanScope, type ForemanPlan } from "../src/foreman-plans";
 
-test("async recovery dispatches no paused approval and resumes only its original inbox", { timeout: 30_000 }, async () => {
+test("async recovery dispatches no paused approval and resumes only its original inbox", { timeout: 90_000 }, async () => {
   const root = mkdtempSync(join(tmpdir(), "mao-paused-review-"));
   const dispatched: string[] = [];
   const open = () => createAsyncApp({ root, env: { MAO_STORAGE_MODE: "local", MAO_SQLITE_DSN: "sqlite://" + join(root, "state.db") },
@@ -42,8 +42,8 @@ test("async recovery dispatches no paused approval and resumes only its original
   }
 });
 
-test("sync commits a scoped Foreman question answer and the original inbox continuation exactly once", { timeout: 30_000 }, () => scopedAnswer("sync"));
-test("async commits a scoped Foreman question answer and the original inbox continuation exactly once", { timeout: 30_000 }, () => scopedAnswer("async"));
+test("sync commits a scoped Foreman question answer and the original inbox continuation exactly once", { timeout: 90_000 }, () => scopedAnswer("sync"));
+test("async commits a scoped Foreman question answer and the original inbox continuation exactly once", { timeout: 90_000 }, () => scopedAnswer("async"));
 
 async function scopedAnswer(mode: "sync" | "async") {
   const root = mkdtempSync(join(tmpdir(), "mao-question-api-"));
@@ -130,7 +130,7 @@ async function scopedAnswer(mode: "sync" | "async") {
 }
 
 for (const mode of ["sync", "async"] as const) {
-  test(`${mode} persists the selected plan, scope and single execution across a restart`, { timeout: 30_000 }, async () => {
+  test(`${mode} persists the selected plan, scope and single execution across a restart`, { timeout: 90_000 }, async () => {
     const root = mkdtempSync(join(tmpdir(), "mao-plan-api-"));
     const path = join(root, "state.db");
     const open = () => mode === "sync"

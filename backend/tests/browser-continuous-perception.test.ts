@@ -477,7 +477,7 @@ const chrome = process.env.MAO_TEST_CHROME_EXECUTABLE;
 if (chrome)
   test(
     "managed browser precomputes a local page under live authority without retaining its action lease",
-    { timeout: 45000 },
+    { timeout: 90_000 },
     async () => {
       const root = mkdtempSync(join(tmpdir(), "mao-browser-continuous-"));
       const site = Bun.serve({

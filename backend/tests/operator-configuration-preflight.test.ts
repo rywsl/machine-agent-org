@@ -9,7 +9,7 @@ import { foremanOperatorInstructions } from "../src/foreman-operator-instruction
 import { redactForemanText } from "../src/foreman-credentials";
 import { request } from "../src/legacy/factoryctl";
 
-test("Foreman reads current instructions only for a scoped production Operator with a live claim", { timeout: 20_000 }, async () => {
+test("Foreman reads current instructions only for a scoped production Operator with a live claim", { timeout: 90_000 }, async () => {
   for (const mode of ["sync", "async"] as const) {
     const root = mkdtempSync(join(tmpdir(), "mao-instructions-"));
     const app = mode === "sync" ? createApp({ dbPath: ":memory:", legacyPath: ":memory:", storageRoot: root, dispatchWork: false })

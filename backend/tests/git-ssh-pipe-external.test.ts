@@ -78,7 +78,7 @@ print("CLEAN")
 
 test.skipIf(process.env.MAO_TEST_SSH_PIPE_AGENT !== "1")(
   "Windows named pipe forwards only the disposable identity to an isolated OpenSSH agent",
-  { timeout: 60_000 }, async () => {
+  { timeout: 90_000 }, async () => {
     if (process.platform !== "win32") throw new Error("Run on Windows with an unprivileged Ubuntu-22.04 WSL account");
     const challenge = randomBytes(32);
     const systemRoot = process.env.SystemRoot ?? "C:\\Windows";

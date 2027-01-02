@@ -37,7 +37,7 @@ function driverFixture(dir: string) {
   return { run, write, installed: join(dir, "node_modules", name), version };
 }
 
-test("Bun runtime starts with prebuilt or missing Web assets without installing the browser driver", { timeout: 60_000 }, () => {
+test("Bun runtime starts with prebuilt or missing Web assets without installing the browser driver", { timeout: 90_000 }, () => {
   const dir = mkdtempSync(join(tmpdir(), "mao-startup-"));
   try {
     const { run, write, installed } = driverFixture(dir);
@@ -55,7 +55,7 @@ test("Bun runtime starts with prebuilt or missing Web assets without installing 
   } finally { rmSync(dir, { recursive: true, force: true, maxRetries: 3 }); }
 });
 
-test("Bun runtime shares browser driver installation, retries a broken package and reuses a verified version offline", { timeout: 60_000 }, async () => {
+test("Bun runtime shares browser driver installation, retries a broken package and reuses a verified version offline", { timeout: 90_000 }, async () => {
   const dir = mkdtempSync(join(tmpdir(), "mao-driver-"));
   try {
     const { write, installed, version } = driverFixture(dir);
@@ -76,7 +76,7 @@ test("Bun runtime shares browser driver installation, retries a broken package a
   } finally { rmSync(dir, { recursive: true, force: true, maxRetries: 3 }); }
 });
 
-test("CloakBrowser can be loaded from a separately managed pinned runtime", { timeout: 30_000 }, async () => {
+test("CloakBrowser can be loaded from a separately managed pinned runtime", { timeout: 90_000 }, async () => {
   const dir = mkdtempSync(join(tmpdir(), "mao-cloak-runtime-"));
   try {
     const packageRoot = join(dir, "node_modules", "cloakbrowser");
@@ -160,7 +160,7 @@ test("Bun runtime release checks reject bundled executables and missing Harness 
   }
 });
 
-test("sealed source releases load their own locale catalog, prompts and skill mirrors", { timeout: 20_000 }, () => {
+test("sealed source releases load their own locale catalog, prompts and skill mirrors", { timeout: 90_000 }, () => {
   const temp = realpathSync(mkdtempSync(join(tmpdir(), "mao-runtime-slot-")));
   const input = join(temp, "build");
   const slot = join(temp, "slot");

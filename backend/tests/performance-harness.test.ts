@@ -18,7 +18,7 @@ const projectId = "perf-session";
 const assignment = { projectId, professorId: "professor.perf", task: "performance-trial", taskId: "perf-session-task",
   permissionDigest: "perf-test", effort: "high", executionSource: "foreman" as const };
 
-test("Perf Harness creates a study and measures a host implementation through the scoped command mailbox", { timeout: 60_000 }, async () => {
+test("Perf Harness creates a study and measures a host implementation through the scoped command mailbox", { timeout: 90_000 }, async () => {
   const store = new SqliteStore(":memory:", ":memory:");
   const repo = store.professorDevelopment;
   const runtime = new ProfessorRuntime(store.db);
@@ -68,7 +68,7 @@ test("Perf Harness creates a study and measures a host implementation through th
   } finally { store.db.close(); }
 });
 
-test("Perf mailbox rechecks lease and binding and rejects forged actors, measurements and releases", { timeout: 30_000 }, async () => {
+test("Perf mailbox rechecks lease and binding and rejects forged actors, measurements and releases", { timeout: 90_000 }, async () => {
   const store = new SqliteStore(":memory:", ":memory:");
   const repo = store.professorDevelopment;
   const runtime = new ProfessorRuntime(store.db);
@@ -146,7 +146,7 @@ test("ACP grants a literal bound Perf operation once without exposing other comm
   expect(check("bad", "perf.benchmark && whoami")).toBeUndefined();
 });
 
-test("Professor Harness discovers and calls learning, knowledge, scheduling and adversarial query tools", { timeout: 45_000 }, async () => {
+test("Professor Harness discovers and calls learning, knowledge, scheduling and adversarial query tools", { timeout: 90_000 }, async () => {
   const store = new SqliteStore(":memory:", ":memory:");
   const repo = store.professorDevelopment;
   const runtime = new ProfessorRuntime(store.db);
@@ -196,7 +196,7 @@ test("Professor Harness discovers and calls learning, knowledge, scheduling and 
   } finally { store.db.close(); }
 });
 
-test("Creative advisory runs through a real subprocess mailbox without execution tools", { timeout: 45_000 }, async () => {
+test("Creative advisory runs through a real subprocess mailbox without execution tools", { timeout: 90_000 }, async () => {
   const store = new SqliteStore(":memory:", ":memory:");
   const repo = store.professorDevelopment;
   const runtime = new ProfessorRuntime(store.db);

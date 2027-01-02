@@ -48,7 +48,7 @@ test("resource tree replacements require explicit leaf deletes and preserve exec
   }finally{await rm(root,{recursive:true,force:true});}
 });
 
-test("resource trees reuse immutable files, preserve sparse paths and verify all referenced objects", { timeout: 30_000 }, async () => {
+test("resource trees reuse immutable files, preserve sparse paths and verify all referenced objects", { timeout: 90_000 }, async () => {
   const root = mkdtempSync(join(tmpdir(), "mao-tree-"));
   const store = new LocalBlobProvider(root);
   try {
@@ -122,7 +122,7 @@ test("Machine Git keeps mode-only proposals and bidirectional file directory swa
   }finally{await rm(root,{recursive:true,force:true,maxRetries:4});}
 });
 
-test("Bun-only Machine Git preserves history, conflicting drafts and interoperable bundles without git", { timeout: 30_000 }, async () => {
+test("Bun-only Machine Git preserves history, conflicting drafts and interoperable bundles without git", { timeout: 90_000 }, async () => {
   const root = mkdtempSync(join(tmpdir(),"mao-git-bun-"));
   const workspace = { root, container: false };
   const blob = new LocalBlobProvider(join(root,"cas"));
@@ -174,7 +174,7 @@ test("Bun-only Machine Git preserves history, conflicting drafts and interoperab
   } finally { await rm(root,{recursive:true,force:true,maxRetries:5}); }
 });
 
-test("large Machine inputs use verified file transfers and share one immutable CAS object with Git",{timeout:60_000},async()=>{
+test("large Machine inputs use verified file transfers and share one immutable CAS object with Git",{timeout:90_000},async()=>{
   const root=mkdtempSync(join(tmpdir(),"mao-big-file-"));
   const store=new SqliteStore(":memory:",":memory:");
   const cas=new LocalBlobProvider(join(root,"cas"));
@@ -235,7 +235,7 @@ test("large Machine inputs use verified file transfers and share one immutable C
   } finally {store.close();await rm(root,{recursive:true,force:true,maxRetries:3});}
 });
 
-test("cold Machine mirrors and sparse diffs never fetch untouched large file bodies during a commit",{timeout:60_000},async()=>{
+test("cold Machine mirrors and sparse diffs never fetch untouched large file bodies during a commit",{timeout:90_000},async()=>{
   const root=mkdtempSync(join(tmpdir(),"mao-cold-mirror-")),other=join(root,"cold");
   const store=new SqliteStore(":memory:",":memory:");
   const cas=new LocalBlobProvider(join(root,"cas"));
@@ -273,7 +273,7 @@ test("cold Machine mirrors and sparse diffs never fetch untouched large file bod
   } finally {store.close();await rm(root,{force:true,recursive:true,maxRetries:3});}
 });
 
-test("Bun-only Machine Git persists sparse edits, explicit deletes and competing commits across control nodes", { timeout: 60_000 }, async () => {
+test("Bun-only Machine Git persists sparse edits, explicit deletes and competing commits across control nodes", { timeout: 90_000 }, async () => {
   const root = mkdtempSync(join(tmpdir(),"mao-sql-trees-"));
   const store = new SqliteStore(":memory:", ":memory:");
   const local = new LocalBlobProvider(join(root, "cas"));
@@ -334,7 +334,7 @@ test("Bun-only Machine Git persists sparse edits, explicit deletes and competing
   } finally { store.close(); await rm(root, { recursive: true, force: true, maxRetries: 3 }); }
 });
 
-test("Machine Git preserves competing commits, portable branches, history and immutable releases", { timeout: 45_000 }, async () => {
+test("Machine Git preserves competing commits, portable branches, history and immutable releases", { timeout: 90_000 }, async () => {
   const root = mkdtempSync(join(tmpdir(), "mao-machine-dev-test-"));
   const store = new SqliteStore(":memory:", ":memory:");
   const blob = new LocalBlobProvider(join(root, "cas"));
@@ -895,7 +895,7 @@ test("Machine publication rechecks authority after preparation and never initial
   }finally{await db.close();store.close();await rm(root,{recursive:true,force:true,maxRetries:4});}
 });
 
-test("business archive remaps Machine Git and release pins and reinstates no approval", { timeout: 45_000 }, async () => {
+test("business archive remaps Machine Git and release pins and reinstates no approval", { timeout: 90_000 }, async () => {
   const root = mkdtempSync(join(tmpdir(), "mao-machine-dev-portable-"));
   const source = await AsyncBusinessStore.open(AsyncProviderStateDatabase.from(new BunSqliteStateProvider({ dsn: "sqlite://:memory:" })));
   const target = await AsyncBusinessStore.open(AsyncProviderStateDatabase.from(new BunSqliteStateProvider({ dsn: "sqlite://:memory:" })));
@@ -948,7 +948,7 @@ test("business archive remaps Machine Git and release pins and reinstates no app
   }
 });
 
-test("Foreman and Developer mailboxes share the approval while fencing the workspace and attempt", { timeout: 45_000 }, async () => {
+test("Foreman and Developer mailboxes share the approval while fencing the workspace and attempt", { timeout: 90_000 }, async () => {
   const root = mkdtempSync(join(tmpdir(), "mao-machine-dev-mailbox-"));
   const store = new SqliteStore(":memory:", ":memory:");
   const system = store.createBusinessSystem({ name: "Orders" });

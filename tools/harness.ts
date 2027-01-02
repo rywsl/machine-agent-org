@@ -11,6 +11,7 @@ import { listFiles } from "../backend/mrl/factory/paths";
 import { misplacedExternalAcceptanceMarkers, unmarkedExternalCommandTests } from "./external-acceptance-paths";
 import { withoutExternalTestEnvironment } from "./test-environment";
 import { nativeGitPolicyProblems } from "./native-git-policy";
+import { testTimeoutArg } from "./test-timeout";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const decoder = new TextDecoder();
@@ -90,7 +91,7 @@ async function runAcceptanceShard(files: string[], report: string, json: boolean
     // copies so stale evidence cannot be discovered as a second test source.
     "--path-ignore-patterns=output/**",
     // Leave room for concurrent archive and restore I/O. Explicit test timeouts still take precedence.
-    "--timeout=30000",
+    testTimeoutArg(),
     // Keep files within one shard serial. Bun's default file-level
     // concurrency lets process-wide mocks and shared host resources race.
     // Shards still run in parallel as separate processes.

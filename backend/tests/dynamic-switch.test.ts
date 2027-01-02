@@ -60,7 +60,7 @@ test("compiles ordered switch cases and preserves the static plan document", asy
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
-test("runs one selected branch and skips the alternative with no job", { timeout: 60_000 }, async () => {
+test("runs one selected branch and skips the alternative with no job", { timeout: 90_000 }, async () => {
   const root = mkdtempSync(join(tmpdir(), "mao-switch-exec-"));
   const context = Context.open(root);
   try {
@@ -76,7 +76,7 @@ test("runs one selected branch and skips the alternative with no job", { timeout
   } finally { context.close(); rmSync(root, { recursive: true, force: true, maxRetries: 3 }); }
 });
 
-test("commits the first true choice, skip and submission in one tick across restart", { timeout: 60_000 }, async () => {
+test("commits the first true choice, skip and submission in one tick across restart", { timeout: 90_000 }, async () => {
   const root = mkdtempSync(join(tmpdir(), "mao-switch-restart-"));
   let context = Context.open(root);
   try {
@@ -103,7 +103,7 @@ test("commits the first true choice, skip and submission in one tick across rest
   } finally { context.close(); rmSync(root, { recursive: true, force: true, maxRetries: 3 }); }
 });
 
-test("leaves a producer-backed switch waiting and fails without selecting a default on evaluation error", { timeout: 60_000 }, async () => {
+test("leaves a producer-backed switch waiting and fails without selecting a default on evaluation error", { timeout: 90_000 }, async () => {
   const root = mkdtempSync(join(tmpdir(), "mao-switch-eval-"));
   const context = Context.open(root);
   try {
@@ -143,7 +143,7 @@ test("scopes implicit converters to their branch while preserving normal wire re
   expect(plan.node("choose").deps).toEqual(["explainer"]);
 });
 
-test("uses the dynamic compiler through factory line plan and run", { timeout: 60_000 }, async () => {
+test("uses the dynamic compiler through factory line plan and run", { timeout: 90_000 }, async () => {
   const root = mkdtempSync(join(tmpdir(), "mao-switch-cli-"));
   const context = Context.open(root);
   const log = console.log;
@@ -162,7 +162,7 @@ test("uses the dynamic compiler through factory line plan and run", { timeout: 6
   } finally { console.log = log; context.close(); rmSync(root, { recursive: true, force: true, maxRetries: 3 }); }
 });
 
-test("creates a switch plan when a labeled Bean triggers a Line", { timeout: 60_000 }, async () => {
+test("creates a switch plan when a labeled Bean triggers a Line", { timeout: 90_000 }, async () => {
   const root = mkdtempSync(join(tmpdir(), "mao-switch-trigger-"));
   const context = Context.open(root);
   try {

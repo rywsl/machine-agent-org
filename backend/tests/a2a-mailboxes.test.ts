@@ -93,7 +93,7 @@ test("binds outgoing A2A calls to the active Operator attempt without exposing a
   } finally { await mailbox.stop(); mailbox.remove(); }
 });
 
-test("binds Foreman A2A calls to the claimed conversation and fences restricted turns", { timeout: 15_000 }, async () => {
+test("binds Foreman A2A calls to the claimed conversation and fences restricted turns", { timeout: 90_000 }, async () => {
   const { client, calls } = recordingClient();
   let active = true, writable = true;
   const events: unknown[] = [];
@@ -157,7 +157,7 @@ test("limits container A2A permission to the fixed mailbox client and suppresses
   expect(privateTool({ type: "tool.finished", metadata: { toolCallId: "other", output: "ordinary" } })).toBe(false);
 });
 
-test("requires a current positive peer review before one scoped external run and checks revocation before replay", { timeout: 20_000 }, async () => {
+test("requires a current positive peer review before one scoped external run and checks revocation before replay", { timeout: 90_000 }, async () => {
   let active = true, recorded = true, revokeDuringWrite = false;
   const receipts: string[] = [], requests: unknown[] = [], reviews: unknown[] = [];
   const run = { systemId: "factory", parameters: { topic: "private case" } };

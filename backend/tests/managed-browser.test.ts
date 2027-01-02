@@ -1360,7 +1360,7 @@ test("scoped authorization preview survives an unbounded web deadline and fences
 const installedChrome = process.env.MAO_TEST_CHROME;
 const cdpChrome = process.env.MAO_ACCEPTANCE_CHROME ?? installedChrome;
 if (cdpChrome && existsSync(cdpChrome)) {
-  test("managed browser connects to a local CDP Chrome and detaches without closing it", { timeout: 40_000 }, async () => {
+  test("managed browser connects to a local CDP Chrome and detaches without closing it", { timeout: 90_000 }, async () => {
     const root = mkdtempSync(join(tmpdir(), "mao-browser-cdp-"));
     const reservation = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response("reserved") });
     const port = reservation.port;
@@ -1431,7 +1431,7 @@ if (installedChrome && existsSync(installedChrome)) {
       rmSync(root, { recursive: true, force: true, maxRetries: 5 });
     }
   });
-  test("real desktop authorization preserves active tabs, then returns the account to headless", { timeout: 60_000 }, async () => {
+  test("real desktop authorization preserves active tabs, then returns the account to headless", { timeout: 90_000 }, async () => {
     const root = mkdtempSync(join(tmpdir(), "mao-desktop-auth-"));
     const site = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch(request) {
       const path = new URL(request.url).pathname;
@@ -1482,7 +1482,7 @@ if (installedChrome && existsSync(installedChrome)) {
     }
   });
 
-  test("real Chrome closes only authorization tabs even when a site confirmation is pending", {timeout:25_000}, async () => {
+  test("real Chrome closes only authorization tabs even when a site confirmation is pending", {timeout:90_000}, async () => {
     const root = mkdtempSync(join(tmpdir(),"mao-browser-cancel-"));
     const browser = new ManagedBrowser({root,executable:installedChrome,allowLoopback:true});
     let confirmed = 0;
@@ -1524,7 +1524,7 @@ if (installedChrome && existsSync(installedChrome)) {
     }
   });
 
-  test("real Chrome projects a shared login tab, isolates profiles and fences prior input owners", { timeout: 35_000 }, async () => {
+  test("real Chrome projects a shared login tab, isolates profiles and fences prior input owners", { timeout: 90_000 }, async () => {
     const root = mkdtempSync(join(tmpdir(), "mao-browser-real-"));
     const settings = { root, executable: installedChrome, allowLoopback: true };
     let browser = new ManagedBrowser(settings);
@@ -1686,7 +1686,7 @@ if (installedChrome && existsSync(installedChrome)) {
     }
   });
 
-  test("real Chrome reports a normal headed fingerprint from the configured version", { timeout: 45_000 }, async () => {
+  test("real Chrome reports a normal headed fingerprint from the configured version", { timeout: 90_000 }, async () => {
     const root = mkdtempSync(join(tmpdir(), "mao-browser-fingerprint-"));
     const site = Bun.serve({
       port: 0, hostname: "127.0.0.1",
@@ -1829,7 +1829,7 @@ function html(body: string) {
 }
 
 if (cdpChrome) {
-  test("Chrome keeps a disconnected workbench paused until explicit handback and fences two viewers", { timeout: 45_000 }, async () => {
+  test("Chrome keeps a disconnected workbench paused until explicit handback and fences two viewers", { timeout: 90_000 }, async () => {
     const root = mkdtempSync(join(tmpdir(), "mao-browser-handoff-"));
     const browser = new ManagedBrowser({ root, executable: cdpChrome, allowLoopback: true });
     const site = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () =>

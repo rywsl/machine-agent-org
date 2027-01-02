@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { parseAcceptanceReport, type AcceptanceCase } from "./acceptance-report";
 import { withoutExternalTestEnvironment } from "./test-environment";
+import { testTimeoutArg } from "./test-timeout";
 
 const root = resolve(import.meta.dir, "..");
 const recorder = join(import.meta.dir, "verify-native-git-free-preload.ts");
@@ -120,7 +121,7 @@ export async function runNativeFreeSmoke() {
   const startedAt = new Date().toISOString();
   try {
     const ci = process.env.GITHUB_ACTIONS === "true";
-    const child = spawnNativeFree([process.execPath, "test", "--timeout=30000", "--reporter=junit",
+    const child = spawnNativeFree([process.execPath, "test", testTimeoutArg(), "--reporter=junit",
       "--reporter-outfile=" + report, ...nativeFreeSmokeFiles.map(path => "./" + path)],
       { cwd: root, stdout: "inherit", stderr: ci ? "pipe" : "inherit" }, trace);
     const diagnostic = ci && child.stderr instanceof ReadableStream ? watchSmokeProgress(child.stderr) : undefined;

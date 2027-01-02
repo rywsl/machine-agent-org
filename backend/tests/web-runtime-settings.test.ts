@@ -305,7 +305,7 @@ if (chrome) {
     }
   };
 
-  test("the workbench watches by default and only explicit control can create, type or hand back", { timeout: 60_000 }, () =>
+  test("the workbench watches by default and only explicit control can create, type or hand back", { timeout: 90_000 }, () =>
     withPage(async (page, url, app) => {
       const requests: string[] = [];
       const site = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: req => {
@@ -392,7 +392,7 @@ if (chrome) {
     }
   };
 
-  test("run details show the frozen release and verified multi-hop lineage in the existing drawer",{timeout:45_000},()=>withPage(async(page,url,app)=>{
+  test("run details show the frozen release and verified multi-hop lineage in the existing drawer",{timeout:90_000},()=>withPage(async(page,url,app)=>{
     const system=app.store.createBusinessSystem({name:"批次核对"});
     app.store.createIntake({business_system_id:system.id,name:"班组日志"});
     app.store.createBusinessUnit({id:"reader",businessSystemId:system.id,name:"Log reader",kind:"operator",metadata:{},status:"ready"});
@@ -420,7 +420,7 @@ if (chrome) {
     expect(links).toContain("operator:reader");
   }));
 
-  test("web switches through nine languages without rewriting user content or resetting the prompt language", { timeout: 60_000 }, () => withPage(async (page, url, app) => {
+  test("web switches through nine languages without rewriting user content or resetting the prompt language", { timeout: 90_000 }, () => withPage(async (page, url, app) => {
     // A real unit deliberately has the same name as a built-in label.
     app.store.createBusinessSystem({ name: "名称" });
     await page.setViewport({ width: 1366, height: 800 });
@@ -482,7 +482,7 @@ if (chrome) {
     expect(saved).toMatchObject({ uiLocale: "zh-CN", promptLocale: "ja-JP" });
   }));
 
-  test("browser authorization dialog localizes its accessible name and keeps the account label", { timeout: 45_000 }, () => withPage(async (page, url, app) => {
+  test("browser authorization dialog localizes its accessible name and keeps the account label", { timeout: 90_000 }, () => withPage(async (page, url, app) => {
     app.store.createHumanActionCard({ kind: "browser_authorization", title: "浏览器授权", summary: "名称",
       idempotencyKey: "localized-browser-card", payload: {}, answerSchema: {} });
     await page.evaluateOnNewDocument(() => localStorage.setItem("mao-m18-web-layout", JSON.stringify({ uiLocale: "ko-KR" })));
@@ -493,7 +493,7 @@ if (chrome) {
     expect(await page.$eval(".browser-authorization-modal .passive-card-summary", item => item.textContent)).toBe("名称");
   }));
 
-  test("browser authorization opens settings and keeps workbench actions reachable at desktop and mobile widths", { timeout: 60_000 }, () => withPage(async (page, url, app) => {
+  test("browser authorization opens settings and keeps workbench actions reachable at desktop and mobile widths", { timeout: 90_000 }, () => withPage(async (page, url, app) => {
     const site = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () =>
       new Response("<title>Local sign in</title>", { headers: { "content-type": "text/html" } }) });
     try {
@@ -552,7 +552,7 @@ if (chrome) {
     }
   }, { executable: chrome, allowLoopback: true }));
 
-  test("recovers failed bootstrap and keeps keyboard and mobile navigation reachable", { timeout: 45_000 }, () => withPage(async (page, url) => {
+  test("recovers failed bootstrap and keeps keyboard and mobile navigation reachable", { timeout: 90_000 }, () => withPage(async (page, url) => {
     await page.setViewport({ width: 1366, height: 768 });
     await page.evaluateOnNewDocument(() => localStorage.setItem("mao-m18-web-layout", JSON.stringify({ maoTop: 918 })));
     let offline = true;
@@ -594,7 +594,7 @@ if (chrome) {
     expect(await page.$(".mao-float")).not.toBeNull();
   }));
 
-  test("dashboard scrolling stops at the last visible panel after folding completed actions", { timeout: 45_000 }, () => withPage(async (page, url, app) => {
+  test("dashboard scrolling stops at the last visible panel after folding completed actions", { timeout: 90_000 }, () => withPage(async (page, url, app) => {
     await page.setRequestInterception(true);
     page.on("request", async request => {
       if (new URL(request.url()).pathname !== "/api/web/bootstrap") return request.continue();
@@ -653,7 +653,7 @@ if (chrome) {
     expect(await atEnd()).toBe(0);
   }));
 
-  test("page scrolling stays within current content after closing overlays and switching workspaces", { timeout: 45_000 }, () => withPage(async (page, url) => {
+  test("page scrolling stays within current content after closing overlays and switching workspaces", { timeout: 90_000 }, () => withPage(async (page, url) => {
     await page.setViewport({ width: 1366, height: 768 });
     await page.goto(url, { waitUntil: "domcontentloaded" });
     await page.waitForSelector(".metric-card");
@@ -711,7 +711,7 @@ if (chrome) {
     expect(dashboard.scroll).toBe(dashboard.max);
   }));
 
-  test("local constitution editor retries in Foreman chat without creating a governance request", { timeout: 45_000 }, () => withPage(async (page, url) => {
+  test("local constitution editor retries in Foreman chat without creating a governance request", { timeout: 90_000 }, () => withPage(async (page, url) => {
     await page.setViewport({ width: 1366, height: 768 });
     const writes: string[] = [];
     await page.setRequestInterception(true);
@@ -776,7 +776,7 @@ if (chrome) {
     });
   };
 
-  test("named sessions switch drafts and stream only the selected inbox", { timeout: 45_000 }, () => withPage(async (page, url, app) => {
+  test("named sessions switch drafts and stream only the selected inbox", { timeout: 90_000 }, () => withPage(async (page, url, app) => {
     await enableForemanComposer(page, app);
     const composer = ".talk-form textarea";
     await page.setViewport({ width: 1366, height: 800 });
@@ -819,7 +819,7 @@ if (chrome) {
     expect(await page.$eval(turn, el => el.textContent)).toContain("private progress");
   }));
 
-  test("host selectors show the approved Operator action and do not fall back after a Git grant disappears", {timeout:45_000},()=>withPage(async(page,url,app)=>{
+  test("host selectors show the approved Operator action and do not fall back after a Git grant disappears", {timeout:90_000},()=>withPage(async(page,url,app)=>{
     const scope=app.store.createBusinessSystem({name:"Sales"}).id;
     const registration={resourceId:"harness:operator:reports",scope,action:"harness.operator",ownerVersion:"approved"};
     const choice={hostId:"node-1",name:"Office",scope,resourceId:"git:report",version:4,branch:"orders",login:"token",action:"git.push"};
@@ -886,7 +886,7 @@ if (chrome) {
       hostBinding:{scope,resourceId:choice.resourceId,branch:"orders",expectedVersion:4}});
   }));
 
-  test("Git settings register an identity and isolate revoked client tokens from remote login", { timeout: 45_000 }, () => withPage(async (page,url,app) => {
+  test("Git settings register an identity and isolate revoked client tokens from remote login", { timeout: 90_000 }, () => withPage(async (page,url,app) => {
     const {db,git}=await app.management.start();
     const gateway=await git();
     const repoId="ui-repo";
@@ -988,7 +988,7 @@ if (chrome) {
     expect((await loadRepository(db,repoId)).remote?.identityId).toBe(identityId);
   }));
 
-  test("Foreman restore review keeps the old turn paused until explicit verified continuation",{timeout:45_000},()=>withPage(async(page,url,app)=>{
+  test("Foreman restore review keeps the old turn paused until explicit verified continuation",{timeout:90_000},()=>withPage(async(page,url,app)=>{
     const {ledger}=await app.management.start();
     const {id,messageId,text}=app.store.enqueueForemanTalk({body:"核对这笔业务后继续"},true).envelope;
     app.store.pauseForemanTurn(id,"queued",undefined,undefined,"restore-review");
@@ -1024,7 +1024,7 @@ if (chrome) {
     expect(app.store.getForemanMessage(id)?.status).toBe("queued");
   }));
 
-  test("browser recovery identifies the Operator and settles one submission with the original evidence key", {timeout:45_000},()=>withPage(async(page,url,app)=>{
+  test("browser recovery identifies the Operator and settles one submission with the original evidence key", {timeout:90_000},()=>withPage(async(page,url,app)=>{
     const {ledger,db,resources}=await app.management.start();
     const target="browser:operator:reports:submit:archive";
     const effect={kind:"browser.operator.submit",target,payload:{request:"daily-report"}};
@@ -1064,7 +1064,7 @@ if (chrome) {
     expect(proof).toMatchObject({format:"mao.browser-review/1",effectId:result,target,reference:"report-018",state:"confirmed"});
   }));
 
-  test("Foreman conflict review claims and decides the selected candidate through the management API", { timeout: 45_000 }, () => withPage(async (page, url, app) => {
+  test("Foreman conflict review claims and decides the selected candidate through the management API", { timeout: 90_000 }, () => withPage(async (page, url, app) => {
     const post = async (path: string, input: object) => {
       const response = await app.fetch(new Request(new URL("/api/v1/" + path, url), {
         method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(input),
@@ -1112,7 +1112,7 @@ if (chrome) {
     expect(await page.$eval(".conflict-review", el => el.textContent)).toContain(competing.revisionId);
   }));
 
-  test("Foreman keeps factory history, drafts and live replies across workarea navigation", { timeout: 45_000 }, () => withPage(async (page, url, app) => {
+  test("Foreman keeps factory history, drafts and live replies across workarea navigation", { timeout: 90_000 }, () => withPage(async (page, url, app) => {
     const { id: inboxId } = app.store.enqueueForemanTalk({ body: "准备采集任务" }, true).envelope;
     expect(app.store.claimForemanMessage(inboxId)?.status).toBe("claimed");
     const system = app.store.createBusinessSystem({ name: "主题采集" });
@@ -1172,7 +1172,7 @@ if (chrome) {
     expect(await page.$eval(turn, el => el.textContent)).toContain("export CSV");
   }));
 
-  test("workarea title adds the current unit to the Foreman draft once without sending", { timeout: 45_000 }, () => withPage(async (page, url, app) => {
+  test("workarea title adds the current unit to the Foreman draft once without sending", { timeout: 90_000 }, () => withPage(async (page, url, app) => {
     const system = app.store.createBusinessSystem({ name: "主题采集" });
     app.store.createIntake({ business_system_id: system.id, name: "采集项目" });
     await enableForemanComposer(page, app);
@@ -1220,7 +1220,7 @@ if (chrome) {
     expect(posts).toBe(1);
   }));
 
-  test("Foreman sends from a workarea and receives its live reply once in the shared factory conversation", { timeout: 45_000 }, () => withPage(async (page, url, app) => {
+  test("Foreman sends from a workarea and receives its live reply once in the shared factory conversation", { timeout: 90_000 }, () => withPage(async (page, url, app) => {
     const system = app.store.createBusinessSystem({ name: "导出记录" });
     app.store.createIntake({ business_system_id: system.id, name: "导出项目" });
     await enableForemanComposer(page, app);
@@ -1249,7 +1249,7 @@ if (chrome) {
     expect(await page.$eval(turn, el => el.textContent)).toContain("export records");
   }));
 
-  test("Foreman pause and resume survive navigation while the event stream is offline", { timeout: 45_000 }, () => withPage(async (page, url, app) => {
+  test("Foreman pause and resume survive navigation while the event stream is offline", { timeout: 90_000 }, () => withPage(async (page, url, app) => {
     const { id } = app.store.enqueueForemanTalk({ body: "保留队列中的任务" }, true).envelope;
     const system = app.store.createBusinessSystem({ name: "离线操作" });
     app.store.createIntake({ business_system_id: system.id, name: "操作项目" });
@@ -1300,7 +1300,7 @@ if (chrome) {
     expect(unitLoads).toBe(1);
   }));
 
-  test("Foreman history reopens one conversation inline and new sessions stay empty after reload", { timeout: 45_000 }, () => withPage(async (page, url, app) => {
+  test("Foreman history reopens one conversation inline and new sessions stay empty after reload", { timeout: 90_000 }, () => withPage(async (page, url, app) => {
     const enqueue = (body: string) => app.store.enqueueForemanTalk({ body }, true).envelope.id;
     const finish = (id: string, body: string) => {
       expect(app.store.claimForemanMessage(id)?.status).toBe("claimed");
@@ -1375,7 +1375,7 @@ if (chrome) {
     expect(await page.$eval(turns, group => group.textContent)).toContain("export CSV");
   }));
 
-  test("Harness card switches saved keys and delegates the Foreman key to one Operator", { timeout: 45_000 }, () => withPage(async (page, url, app) => {
+  test("Harness card switches saved keys and delegates the Foreman key to one Operator", { timeout: 90_000 }, () => withPage(async (page, url, app) => {
     const post = async (path: string, body: Record<string, unknown>) => {
       const response = await app.fetch(new Request(new URL(path, url), {
         method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body),
@@ -1452,7 +1452,7 @@ if (chrome) {
     expect(profile(shared.id)).toEqual(shared);
   }));
 
-  test("closing Foreman settings preserves the runtime draft without opening chat", { timeout: 45_000 }, () => withPage(async (page, url) => {
+  test("closing Foreman settings preserves the runtime draft without opening chat", { timeout: 90_000 }, () => withPage(async (page, url) => {
     await page.goto(url, { waitUntil: "domcontentloaded" });
     await openSidebar(page);
     await page.evaluate(() => Array.from(document.querySelectorAll<HTMLButtonElement>(".sidebar .nav-item"))

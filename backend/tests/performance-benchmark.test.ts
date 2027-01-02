@@ -23,7 +23,7 @@ const regression = implementation(2, (size: number) => {
 });
 
 describe("host performance evidence", () => {
-  test("case 5 detects a real quadratic PR regression despite exact functional equivalence", { timeout: 20_000 }, async () => {
+  test("case 5 detects a real quadratic PR regression despite exact functional equivalence", { timeout: 90_000 }, async () => {
     const verification = await verifyImplementations(fast, regression, def);
     expect(verification.passed).toBe(true);
     const before = await measureBenchmark(fast, def);
@@ -51,7 +51,7 @@ describe("host performance evidence", () => {
     expect(compareBenchmarks(before, smaller).outcome).toBe("incompatible");
   });
 
-  test("case 6 retains the incumbent when a faster kernel introduces expensive end-to-end serialization", { timeout: 30_000 }, async () => {
+  test("case 6 retains the incumbent when a faster kernel introduces expensive end-to-end serialization", { timeout: 90_000 }, async () => {
     const micro = { ...def, inputs: [2048], scope: "micro" as const };
     const local = compareBenchmarks(await measureBenchmark(regression, micro), await measureBenchmark(fast, micro), {
       verification: await verifyImplementations(regression, fast, micro),

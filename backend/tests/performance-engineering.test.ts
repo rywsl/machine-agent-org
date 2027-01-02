@@ -80,7 +80,7 @@ async function fixture(asyncStore: boolean) {
   }};
 }
 
-for (const asyncStore of [false,true]) test("Perf engineering uses scoped Git objects, host recipes, real leases, meetings and project-only grants " + (asyncStore ? "async" : "sync"), { timeout: 30_000 }, async () => {
+for (const asyncStore of [false,true]) test("Perf engineering uses scoped Git objects, host recipes, real leases, meetings and project-only grants " + (asyncStore ? "async" : "sync"), { timeout: 90_000 }, async () => {
   const { repo, store, initial, config, remote, researchCalls, close } = await fixture(asyncStore);
   try {
     const runtime = new ProfessorRuntime(store.db);

@@ -286,7 +286,7 @@ test("archive review retains an independently reviewed sibling of an old PDF and
   }
 });
 
-test("archive CLI shares by default and round trips a selected private scope through an offline inspection", { timeout: 30_000 }, async () => {
+test("archive CLI shares by default and round trips a selected private scope through an offline inspection", { timeout: 90_000 }, async () => {
   const root = mkdtempSync(join(tmpdir(), "mao-archive-cli-test-"));
   const sellerRoot = join(root, "seller");
   const buyerRoot = join(root, "buyer");

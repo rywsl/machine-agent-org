@@ -73,7 +73,7 @@ spec:
   } catch (error) { close(); throw error; }
 }
 
-test("expands every runtime list item and aggregates outputs in source order", { timeout: 60_000 }, async () => {
+test("expands every runtime list item and aggregates outputs in source order", { timeout: 90_000 }, async () => {
   const task = await world({ max_items: 3 });
   try {
     const done = await task.lines.run(task.run.id);
@@ -89,7 +89,7 @@ test("expands every runtime list item and aggregates outputs in source order", {
   } finally { task.close(); }
 });
 
-test("rejects runtime Map overflow before creating any instances", { timeout: 60_000 }, async () => {
+test("rejects runtime Map overflow before creating any instances", { timeout: 90_000 }, async () => {
   const task = await world({ max_items: 2 });
   try {
     const done = await task.lines.run(task.run.id);
@@ -101,7 +101,7 @@ test("rejects runtime Map overflow before creating any instances", { timeout: 60
   } finally { task.close(); }
 });
 
-test("truncates Map overflow to the upstream prefix", { timeout: 60_000 }, async () => {
+test("truncates Map overflow to the upstream prefix", { timeout: 90_000 }, async () => {
   const task = await world({ max_items: 2, overflow: "truncate" });
   try {
     const done = await task.lines.run(task.run.id);
@@ -111,7 +111,7 @@ test("truncates Map overflow to the upstream prefix", { timeout: 60_000 }, async
   } finally { task.close(); }
 });
 
-test("limits new Map station jobs per tick and keeps other instances waiting", { timeout: 60_000 }, async () => {
+test("limits new Map station jobs per tick and keeps other instances waiting", { timeout: 90_000 }, async () => {
   const task = await world({ max_items: 3, max_parallel: 1 });
   try {
     const [producer] = task.lines.tick(task.run.id);

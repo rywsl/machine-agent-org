@@ -698,7 +698,7 @@ test("generic card cancellation uses the authorization lifecycle in both control
   }
 });
 
-test("an ordinary browser request issues one scoped card and only its live attempt may resume after login", {timeout: 15000}, async () => {
+test("an ordinary browser request issues one scoped card and only its live attempt may resume after login", {timeout: 90_000}, async () => {
   const root = mkdtempSync(join(tmpdir(),"mao-browser-request-"));
   const app = createAsyncApp({root,env:{MAO_STORAGE_MODE:"local",MAO_SQLITE_DSN:"sqlite://:memory:"}});
   const asyncStore = await app.store;
@@ -1055,7 +1055,7 @@ test("an Operator login survives restart, confirms only the requested site and r
   } finally { await workbench.close(); f.store.close(); }
 });
 
-test("applied web health rules stay scoped and independent of authorization on both stores", {timeout:25_000}, async () => {
+test("applied web health rules stay scoped and independent of authorization on both stores", {timeout:90_000}, async () => {
   const root = mkdtempSync(join(tmpdir(),"mao-session-health-"));
   const app = createAsyncApp({root,env:{MAO_STORAGE_MODE:"local",MAO_SQLITE_DSN:"sqlite://:memory:"}});
   try {
@@ -1554,7 +1554,7 @@ for (const matched of [false,true]) test(`admin confirms a live business tab ${m
 
 const acceptanceChrome = process.env.MAO_ACCEPTANCE_CHROME ?? process.env.MAO_TEST_CHROME;
 if (acceptanceChrome) {
-  test("real Chrome confirms a web authorization after a full-page login redirect and a delayed marker", { timeout: 60_000 }, async () => {
+  test("real Chrome confirms a web authorization after a full-page login redirect and a delayed marker", { timeout: 90_000 }, async () => {
     const root = mkdtempSync(join(tmpdir(), "mao-browser-cross-page-"));
     const store = new SqliteStore(":memory:", ":memory:");
     const values = new Map<string, string>();

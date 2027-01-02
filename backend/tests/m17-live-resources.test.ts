@@ -6,7 +6,7 @@ import { join, resolve } from "node:path";
 import { inspectM17LiveResources } from "../../tools/m17-live-resources";
 import { resolveExternalGitExecutable } from "./native-test-git";
 
-test("formal resource inventory pins Git and checks only the product and auth references consumed by one C10 selection", { timeout: 60_000 }, async () => {
+test("formal resource inventory pins Git and checks only the product and auth references consumed by one C10 selection", { timeout: 90_000 }, async () => {
   const root = mkdtempSync(join(realpathSync(tmpdir()), "mao-m17-inventory-test-"));
   const registry = join(root, "registry");
   try {

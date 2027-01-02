@@ -33,7 +33,7 @@ function unit(stageKey: string, primaryOperatorId: string, primaryMachineId: str
     retryBoundary: "unit", archivePolicy: "retain" };
 }
 
-test("named Foreman graph writes retain competing proposals and revalidate catalog changes on both stores",{timeout:45000},async()=>{
+test("named Foreman graph writes retain competing proposals and revalidate catalog changes on both stores",{timeout:90_000},async()=>{
   for(const mode of ["sync","async"]) {
     const root=mkdtempSync(join(tmpdir(),"mao-graph-coordination-"));
     const app=mode==="sync"?createApp({storageRoot:root,dbPath:":memory:",legacyPath:":memory:",dispatchWork:false}):
@@ -151,7 +151,7 @@ test("named Foreman graph writes retain competing proposals and revalidate catal
   }
 });
 
-test("async named Foreman stores a rejected graph and its review in the original mailbox transaction",{timeout:25000},async()=>{
+test("async named Foreman stores a rejected graph and its review in the original mailbox transaction",{timeout:90_000},async()=>{
   const root=mkdtempSync(join(tmpdir(),"mao-graph-turn-"));
   let run:(ask:ReturnType<typeof client>)=>Promise<void>;
   let calls=0;
@@ -190,7 +190,7 @@ test("async named Foreman stores a rejected graph and its review in the original
   } finally {await app.shutdown();rmSync(root,{recursive:true,force:true,maxRetries:3});}
 });
 
-test("Foreman can replace an intake placeholder but cannot republish a primary Machine without its required products", { timeout: 15000 }, async () => {
+test("Foreman can replace an intake placeholder but cannot republish a primary Machine without its required products", { timeout: 90_000 }, async () => {
   for (const mode of ["sync", "async"]) {
     const root = mkdtempSync(join(tmpdir(), "mao-machine-publication-"));
     let publishMachine!: (ask: ReturnType<typeof client>) => Promise<void>;
@@ -556,7 +556,7 @@ test("manual port checks reject unusable forms and preserve unchanged historical
   }
 });
 
-test("Foreman previews and publishes the same manual fields and cannot silently drop an input", { timeout: 20000 }, async () => {
+test("Foreman previews and publishes the same manual fields and cannot silently drop an input", { timeout: 90_000 }, async () => {
   for (const mode of ["sync", "async"]) {
     const root = mkdtempSync(join(tmpdir(), "mao-setup-inputs-"));
     const app = mode === "sync"
@@ -624,8 +624,8 @@ test("Foreman previews and publishes the same manual fields and cannot silently 
   }
 });
 
-test("sync Foreman reserves and commits dependent stages atomically", { timeout: 20000 }, () => scenario("sync"));
-test("async Foreman reserves and commits dependent stages atomically", { timeout: 20000 }, () => scenario("async"));
+test("sync Foreman reserves and commits dependent stages atomically", { timeout: 90_000 }, () => scenario("sync"));
+test("async Foreman reserves and commits dependent stages atomically", { timeout: 90_000 }, () => scenario("async"));
 
 async function scenario(mode: "sync" | "async") {
   const root = mkdtempSync(join(tmpdir(), "mao-setup-"));
@@ -789,7 +789,7 @@ async function scenario(mode: "sync" | "async") {
   }
 }
 
-test("project intake only reports a business change after the architecture commits", { timeout: 30000 }, async () => {
+test("project intake only reports a business change after the architecture commits", { timeout: 90_000 }, async () => {
   for (const mode of ["sync", "async"]) {
     const root = mkdtempSync(join(tmpdir(), "mao-intake-architecture-"));
     const receipts: any[] = [];

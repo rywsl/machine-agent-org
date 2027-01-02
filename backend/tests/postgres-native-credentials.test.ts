@@ -126,7 +126,7 @@ test("native PostgreSQL TAR substitutes only COPY values and preserves all other
 
 const dsn = process.env.MAO_TEST_POSTGRES_NATIVE_DSN;
 const dockerContainer = process.env.MAO_TEST_POSTGRES_NATIVE_CONTAINER;
-if (dsn) test("live native PostgreSQL export and import preserves normal data and verifies buyer credentials and archive trust", { timeout: 50_000 }, async () => {
+if (dsn) test("live native PostgreSQL export and import preserves normal data and verifies buyer credentials and archive trust", { timeout: 90_000 }, async () => {
   const root = mkdtempSync(join(tmpdir(), "mao-native-credentials-live-"));
   const admin = new Bun.SQL(dsn, { max: 1 });
   const suffix = randomUUID().replace(/-/g, "");

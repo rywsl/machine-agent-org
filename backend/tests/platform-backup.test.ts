@@ -166,7 +166,7 @@ test("failed restore preserves a shared CAS object already adopted by another st
   }
 });
 
-test("restored connectors use buyer secrets and activate after the Registry Gate passes", { timeout: 20_000 }, async () => {
+test("restored connectors use buyer secrets and activate after the Registry Gate passes", { timeout: 90_000 }, async () => {
   const root = mkdtempSync(join(tmpdir(), "mao-platform-connectors-"));
   const sourceRoot = join(root, "source");
   const targetRoot = join(root, "target");

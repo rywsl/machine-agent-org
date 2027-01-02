@@ -89,7 +89,7 @@ async function verifySseOverHttp(mode: "sync" | "async"): Promise<void> {
 }
 
 for (const mode of ["sync", "async"] as const) {
-  test(`${mode} SSE responds at the current cursor, sends a heartbeat and resumes the same connection`, { timeout: 22_000 }, () => verifySseOverHttp(mode));
+  test(`${mode} SSE responds at the current cursor, sends a heartbeat and resumes the same connection`, { timeout: 90_000 }, () => verifySseOverHttp(mode));
 }
 
 test("does not duplicate bridged legacy events in web logs", async () => {

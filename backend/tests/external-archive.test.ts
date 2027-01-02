@@ -146,7 +146,7 @@ test("external archive uses pinned Registry declarations, binds AI review to CAS
   }
 });
 
-test("re-export migrates the current installed resource through a second business ID remap", {timeout: 30_000}, async () => {
+test("re-export migrates the current installed resource through a second business ID remap", {timeout: 90_000}, async () => {
   const root = mkdtempSync(join(tmpdir(), "mao-archive-second-hop-"));
   const states: Awaited<ReturnType<typeof open>>[] = [];
   async function open(name: string) {

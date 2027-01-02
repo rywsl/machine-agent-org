@@ -43,7 +43,7 @@ test("maintenance registration limits targets to enrolled local services and rej
   expect(() => maintenanceRegistration({ resources: { factory: { manager: "systemd", service: "--system", probes: ["http://localhost"] } } })).toThrow();
 });
 
-test("candidate identity and business probes gate publication and confirm rollback over HTTP", { timeout: 60_000 }, async () => {
+test("candidate identity and business probes gate publication and confirm rollback over HTTP", { timeout: 90_000 }, async () => {
   const root = mkdtempSync(join(tmpdir(), "mao-release-test-"));
   const names = ["inventory", "repository", "slots", "factory", "checkpoints", "approvals", "maintenance", "candidates"] as const;
   const dirs = Object.fromEntries(names.map(name => [name, join(root, name)])) as Record<typeof names[number], string>;

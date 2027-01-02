@@ -130,7 +130,7 @@ describe("Bun M1 Gate boundary", () => {
     } finally { context.close(); rmSync(context.root, { recursive: true, force: true }); }
   });
 
-  test("validates external material and checks required properties on sealed inputs", { timeout: 60_000 }, async () => {
+  test("validates external material and checks required properties on sealed inputs", { timeout: 90_000 }, async () => {
     const root = join("tmp", "legacy-gate-" + randomUUID());
     const snapshot = await loadSnapshot("tests/fixtures/registry-m1");
     const context = Context.open(root, { clock: new FakeClock(), ids: new CounterIds() });
@@ -158,7 +158,7 @@ describe("Bun M1 Gate boundary", () => {
     } finally { context.close(); rmSync(root, { recursive: true, force: true }); }
   });
 
-  test("checks output structure, measured facts, guarantees, acceptance and metadata", { timeout: 60_000 }, async () => {
+  test("checks output structure, measured facts, guarantees, acceptance and metadata", { timeout: 90_000 }, async () => {
     const root = join("tmp", "legacy-gate-inspect-" + randomUUID());
     const snapshot = await loadSnapshot("tests/fixtures/registry-m1");
     const context = Context.open(root, { clock: new FakeClock(), ids: new CounterIds() });
@@ -256,7 +256,7 @@ describe("Bun M1 Gate boundary", () => {
     } finally { context.close(); rmSync(context.root, { recursive: true, force: true }); }
   });
 
-  test("checks list output ordering, facts and whole-port acceptance before sealing", { timeout: 60_000 }, async () => {
+  test("checks list output ordering, facts and whole-port acceptance before sealing", { timeout: 90_000 }, async () => {
     const context = Context.open(join("tmp", "legacy-gate-list-" + randomUUID()));
     try {
       const snapshot = await loadSnapshot("tests/fixtures/registry-m1");

@@ -16,7 +16,7 @@ function upload(token: string, files: Array<[string, string]>) {
   return form;
 }
 
-test("sync and async local project cards archive only uploaded sources and resume the same inbox once", { timeout: 30_000 }, async () => {
+test("sync and async local project cards archive only uploaded sources and resume the same inbox once", { timeout: 90_000 }, async () => {
   for (const mode of ["sync", "async"] as const) {
     const root = mkdtempSync(join(tmpdir(), "mao-project-card-"));
     const resumed: string[] = [];

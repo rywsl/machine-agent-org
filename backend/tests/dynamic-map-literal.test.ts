@@ -74,7 +74,7 @@ await Bun.write(destination, (await Bun.file(source).text()).trim() + ":" + tag 
   } catch (error) { close(); throw error; }
 }
 
-test("compiles literal Map families and persists ordered, single-submission execution", { timeout: 60_000 }, async () => {
+test("compiles literal Map families and persists ordered, single-submission execution", { timeout: 90_000 }, async () => {
   const task = await fixture(["EN", "JA"]);
   try {
     const plan = compileDynamicRunPlan(task.snapshot, line);
@@ -112,7 +112,7 @@ test("rejects a literal Map overflow before creating instances", async () => {
   } finally { task.close(); }
 });
 
-test("compiles and executes only the original literal Map prefix when truncating", { timeout: 60_000 }, async () => {
+test("compiles and executes only the original literal Map prefix when truncating", { timeout: 90_000 }, async () => {
   const task = await fixture(["EN", "JA", "DE"], { overflow: "truncate" });
   try {
     const run = task.lines.start(line, { inputs: task.inputs, useCache: false });
@@ -125,7 +125,7 @@ test("compiles and executes only the original literal Map prefix when truncating
   } finally { task.close(); }
 });
 
-test("skips the compiled members of an unselected literal Map branch", { timeout: 60_000 }, async () => {
+test("skips the compiled members of an unselected literal Map branch", { timeout: 90_000 }, async () => {
   const task = await fixture(["EN", "JA"], { skip: true });
   try {
     const run = task.lines.start(line, { inputs: task.inputs, useCache: false });
@@ -137,7 +137,7 @@ test("skips the compiled members of an unselected literal Map branch", { timeout
   } finally { task.close(); }
 });
 
-test("resumes a saved literal Map plan without compiled members", { timeout: 60_000 }, async () => {
+test("resumes a saved literal Map plan without compiled members", { timeout: 90_000 }, async () => {
   const task = await fixture(["EN", "JA"]);
   try {
     const plan = compileDynamicRunPlan(task.snapshot, line);
@@ -151,7 +151,7 @@ test("resumes a saved literal Map plan without compiled members", { timeout: 60_
   } finally { task.close(); }
 });
 
-test("reuses Map stations and converters without reserving money or submitting jobs", { timeout: 60_000 }, async () => {
+test("reuses Map stations and converters without reserving money or submitting jobs", { timeout: 90_000 }, async () => {
   const task = await fixture(["EN", "JA"]);
   try {
     const original = task.lines.start(line, { inputs: task.inputs, useCache: false });

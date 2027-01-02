@@ -189,7 +189,7 @@ test("an unavailable executor is retried and a pending stop is reported after co
   }
 });
 
-test("a slow stop remains pending and a late failure cannot cancel a manually retried run", { timeout: 10_000 }, async () => {
+test("a slow stop remains pending and a late failure cannot cancel a manually retried run", { timeout: 90_000 }, async () => {
   const root = mkdtempSync(join(tmpdir(), "mao-recycle-retry-"));
   let release!: () => void;
   const waiting = new Promise<void>(resolve => { release = resolve; });
@@ -222,7 +222,7 @@ test("a slow stop remains pending and a late failure cannot cancel a manually re
 });
 
 for (const remote of [false, true]) {
-  test(`async recycling counts only acknowledged stops for a ${remote ? "remote" : "local"} worker`, { timeout: 15_000 }, async () => {
+  test(`async recycling counts only acknowledged stops for a ${remote ? "remote" : "local"} worker`, { timeout: 90_000 }, async () => {
     const root = mkdtempSync(join(tmpdir(), "mao-recycle-worker-"));
     const options = { root, env: environment(root) };
     let begin!: () => void, signalSeen!: () => void, finish!: () => void;

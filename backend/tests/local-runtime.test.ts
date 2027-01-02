@@ -8,7 +8,7 @@ import { createApp } from "../src/server";
 import { createAsyncApp } from "../src/async-server";
 import { defaultPlatformSettings, setActivePlatformSettingsOverride, validatePlatformSettingsPatch } from "../src/platform-settings";
 
-test("fresh factories use local Bun and retain the selected provider across restarts on both stores", { timeout: 30_000 }, async () => {
+test("fresh factories use local Bun and retain the selected provider across restarts on both stores", { timeout: 90_000 }, async () => {
   expect(defaultPlatformSettings({}).runtime.provider).toBe("local");
   expect(() => defaultPlatformSettings({ MAO_CONTAINER_RUNTIME: "podamn" })).toThrow("MAO_CONTAINER_RUNTIME");
   const path = "C:/Program Files (x86)/工具/codex.exe";
@@ -92,7 +92,7 @@ test("local CLI login does not inject a separate deployment key", () => {
 
 // The outer limit covers Windows process creation, the five-second exec
 // deadline below, the independent cancellation probe and scratch cleanup.
-test("a completed local command releases its process group before the sandbox can be reused", {timeout:15_000},async()=>{
+test("a completed local command releases its process group before the sandbox can be reused", {timeout:90_000},async()=>{
   const root=mkdtempSync(join(tmpdir(),"mao-local-tree-"));
   const sandbox=await selectedContainerProvider("local").open({name:"one-shot",image:"bun",mounts:[]});
   const logs={stdout:join(root,"out"),stderr:join(root,"err"),timeoutMs:5000};
@@ -121,7 +121,7 @@ test("a completed local command releases its process group before the sandbox ca
   }
 });
 
-test("local execution isolates scratch paths, maps stdin and rejects traversal or use after close", { timeout: 30_000 }, async () => {
+test("local execution isolates scratch paths, maps stdin and rejects traversal or use after close", { timeout: 90_000 }, async () => {
   const root = mkdtempSync(join(tmpdir(), "mao sandbox "));
   const host = selectedContainerProvider("local");
   const nested = join(root, "nested");

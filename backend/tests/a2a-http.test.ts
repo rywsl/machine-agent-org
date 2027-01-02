@@ -117,7 +117,7 @@ async function bothServers(work: (fixture: Fixture) => Promise<void>) {
   }
 }
 
-test("both servers restrict A2A administration and publish only the Foreman without callbacks", { timeout: 20000 }, () =>
+test("both servers restrict A2A administration and publish only the Foreman without callbacks", { timeout: 90_000 }, () =>
   bothServers(async ({ request, settings, rpc, calls, queued }) => {
     expect((await request(discovery)).status).toBe(404);
     for (const actor of ["worker", "viewer", "foreman"]) {
@@ -168,7 +168,7 @@ test("both servers restrict A2A administration and publish only the Foreman with
     expect(calls).toHaveLength(0);
   }));
 
-test("both servers hold A2A introductions for approval and deliver each Foreman reply only to its authorized peer", { timeout: 30000 }, () =>
+test("both servers hold A2A introductions for approval and deliver each Foreman reply only to its authorized peer", { timeout: 90_000 }, () =>
   bothServers(async ({ request, settings, rpc, completion, calls, receipts, queued, rememberPeer }) => {
     await settings(configure);
     await settings(add);

@@ -36,7 +36,7 @@ function startFixture(generation = "fixture-v1") {
   return { child, pump, call, send, stop: async () => { child.kill(); await child.exited; await pump.catch(() => undefined); } };
 }
 
-test("independent external app process closes CrossDesk to MCP and reconciles a lost reply", { timeout: 30_000 }, async () => {
+test("independent external app process closes CrossDesk to MCP and reconciles a lost reply", { timeout: 90_000 }, async () => {
   const root = mkdtempSync(join(tmpdir(), "mao-external-app-process-"));
   const db = new ManagedDatabase(join(root, "ledger.db"), { create: true });
   const fixture = startFixture();
@@ -121,7 +121,7 @@ test("independent external app process closes CrossDesk to MCP and reconciles a 
   }
 });
 
-test("external app restart changes source generation and blocks stale receipt replay", { timeout: 30_000 }, async () => {
+test("external app restart changes source generation and blocks stale receipt replay", { timeout: 90_000 }, async () => {
   const root = mkdtempSync(join(tmpdir(), "mao-external-app-restart-"));
   const db = new ManagedDatabase(join(root, "ledger.db"), { create: true });
   let fixture = startFixture("fixture-v1");

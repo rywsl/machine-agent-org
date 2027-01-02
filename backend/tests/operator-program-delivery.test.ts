@@ -326,10 +326,10 @@ async function verifyRepair(asynchronous: boolean) {
 }
 
 test("a missing delivery requires changed code and the repaired script delivers once from its checkpoint on both stores",
-  { timeout: 60_000 }, () => bothStores(verifyRepair));
+  { timeout: 90_000 }, () => bothStores(verifyRepair));
 
 test("a program fault after acceptance preserves receipts and refuses both restart and resume",
-  { timeout: 60_000 }, () => bothStores(async asynchronous => {
+  { timeout: 90_000 }, () => bothStores(async asynchronous => {
     let turns = 0;
     const fixture = await deliveryFixture(asynchronous, async ({ call, denied }) => {
       if (++turns === 1) {
@@ -360,7 +360,7 @@ test("a program fault after acceptance preserves receipts and refuses both resta
   }));
 
 test("an Agent can deliver judgment work but cannot launch a second production after acceptance on either store",
-  { timeout: 60_000 }, () => bothStores(async asynchronous => {
+  { timeout: 90_000 }, () => bothStores(async asynchronous => {
     const fixture = await deliveryFixture(asynchronous, async ({ call, denied }) => {
       expect(await call("operator.task.get")).toMatchObject({ execution: { nextAction: "choose", deliveryBy: "operator" } });
       const args = { machineId: "producer", tool: "build", requestId: "judgment", input: { round: 1 } };

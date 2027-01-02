@@ -62,7 +62,7 @@ async function open(prefix: Prefix) {
 }
 
 for (const prefix of ["/api/v1", "/api/async"] as const) {
-  test(prefix + " performance catalog enforces method, project and authenticated authority before execution", { timeout: 30_000 }, async () => {
+  test(prefix + " performance catalog enforces method, project and authenticated authority before execution", { timeout: 90_000 }, async () => {
     const { store, projectId, other, request, close } = await open(prefix);
     try {
       const overview = "overview?projectId=" + projectId;
@@ -98,7 +98,7 @@ for (const prefix of ["/api/v1", "/api/async"] as const) {
     } finally { await close(); }
   });
 
-  test(prefix + " performance studies persist, retries use one record, and project and Professor grants are rechecked", { timeout: 30_000 }, async () => {
+  test(prefix + " performance studies persist, retries use one record, and project and Professor grants are rechecked", { timeout: 90_000 }, async () => {
     const { store, projectId, other, request, ok, close } = await open(prefix);
     try {
       const overview = "overview?projectId=" + projectId;
@@ -134,7 +134,7 @@ for (const prefix of ["/api/v1", "/api/async"] as const) {
     } finally { await close(); }
   });
 
-  test(prefix + " host measures a development implementation, protects profiles and fences budget updates", { timeout: 30_000 }, async () => {
+  test(prefix + " host measures a development implementation, protects profiles and fences budget updates", { timeout: 90_000 }, async () => {
     const { projectId, other, request, ok, close } = await open(prefix);
     try {
       const capabilityId = "mao.histogram";

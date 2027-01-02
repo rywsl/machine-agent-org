@@ -47,7 +47,7 @@ test("produces a stable Claude MCP manifest", () => {
   expect(() => mcpManifest(tools, "unknown")).toThrow("不支持的 MCP manifest 格式");
 });
 
-test("AsyncRunner fetches a service workspace file through factoryctl and fences mount escapes", { timeout: 60_000 }, async () => {
+test("AsyncRunner fetches a service workspace file through factoryctl and fences mount escapes", { timeout: 90_000 }, async () => {
   const root = mkdtempSync(join(tmpdir(), "mao-service-file-"));
   const outside = join(root, "outside");
   mkdirSync(outside);
@@ -149,7 +149,7 @@ test("AsyncRunner fetches a service workspace file through factoryctl and fences
   }
 });
 
-test("factoryctl service checks the configured origin at every redirect", { timeout: 60_000 }, async () => {
+test("factoryctl service checks the configured origin at every redirect", { timeout: 90_000 }, async () => {
   const root = mkdtempSync(join(tmpdir(), "mao-service-redirect-"));
   const bodyFile = join(root, "request.json");
   await Bun.write(bodyFile, '{"task":"fixture"}');

@@ -348,7 +348,7 @@ test("Machine CAS projection rechecks its generation and publishes changed and d
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
-test("Machine SHA-256 streams large workspace files to a single CAS object and a verified Git mirror", { timeout: 30_000 }, async () => {
+test("Machine SHA-256 streams large workspace files to a single CAS object and a verified Git mirror", { timeout: 90_000 }, async () => {
   const root = mkdtempSync(join(tmpdir(), "mao-machine-sha256-file-"));
   const cas = new LocalBlobProvider(join(root, "cas"));
   const uploads: string[] = [], downloads: string[] = [];

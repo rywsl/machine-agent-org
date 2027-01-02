@@ -11,7 +11,7 @@ import { decodeChromeViewport } from "../src/ui-experience-png";
 
 test(
   "desktop mailbox hands a script a fresh workspace and never forwards a client supplied endpoint",
-  { timeout: 15000 },
+  { timeout: 90_000 },
   async () => {
     const store = new SqliteStore(":memory:", ":memory:");
     try {

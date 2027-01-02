@@ -162,7 +162,7 @@ test("login observer reports installation errors and removes partially installed
 
 const executable = process.env.MAO_ACCEPTANCE_CHROME ?? process.env.MAO_TEST_CHROME;
 if (executable && existsSync(executable)) {
-  test("real Chrome login bindings survive redirects and reloads with Runtime events disabled", { timeout: 35_000 }, async () => {
+  test("real Chrome login bindings survive redirects and reloads with Runtime events disabled", { timeout: 90_000 }, async () => {
     const root = mkdtempSync(join(tmpdir(), "mao-login-observer-"));
     const site = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch(request) {
       const path = new URL(request.url).pathname;

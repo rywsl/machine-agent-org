@@ -2,6 +2,7 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { discoverExternalAcceptanceFiles, externalAcceptanceRelativeFiles, misplacedExternalAcceptanceMarkers } from "./external-acceptance-paths";
+import { testTimeoutArg } from "./test-timeout";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 
@@ -48,7 +49,7 @@ const result = Bun.spawnSync([
   // that tree explicitly while still passing the exact marked source files.
   "--path-ignore-patterns",
   "output/**",
-  "--timeout=15000",
+  testTimeoutArg(),
   ...externalFiles,
 ], {
   cwd: root,

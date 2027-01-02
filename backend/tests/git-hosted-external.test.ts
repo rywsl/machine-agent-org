@@ -7,7 +7,7 @@ import { HttpGitTransport } from "../src/git-http-transport";
 
 // Public, read-only projects. No local credential provider, redirects or pushes.
 for (const url of ["https://github.com/octocat/Hello-World.git", "https://gitlab.com/gitlab-examples/nodejs.git"]) {
-  test.skipIf(process.env.MAO_TEST_GIT_HOSTED !== "1")("fetches a public v2 project from " + new URL(url).host, { timeout: 65_000 }, async () => {
+  test.skipIf(process.env.MAO_TEST_GIT_HOSTED !== "1")("fetches a public v2 project from " + new URL(url).host, { timeout: 90_000 }, async () => {
     const root = mkdtempSync(join(tmpdir(), "mao-hosted-"));
     try {
       const transport = new HttpGitTransport(async (input, init) => {

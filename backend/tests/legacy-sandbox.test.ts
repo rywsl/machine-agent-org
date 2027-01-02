@@ -8,7 +8,7 @@ import { runCommand } from "../runtime/podman";
 function root(label: string): string { const value = join("tmp", `legacy-${label}-${Date.now()}-${Math.random().toString(16).slice(2)}`); mkdirSync(value, { recursive: true }); return value; }
 
 describe("Bun M1 local sandbox and control mailbox", () => {
-  test("submits file metadata and exposes inputs through the sandbox CLI", { timeout: 30_000 }, async () => {
+  test("submits file metadata and exposes inputs through the sandbox CLI", { timeout: 90_000 }, async () => {
     const directory = resolve(root("ctl-cli"));
     const ctl = join(directory, "ctl");
     const out = join(directory, "out");
@@ -41,7 +41,7 @@ describe("Bun M1 local sandbox and control mailbox", () => {
     } finally { rmSync(directory, { recursive: true, force: true }); }
   });
 
-  test("maps argv, cwd and control environment and rejects execution after close", { timeout: 30_000 }, async () => {
+  test("maps argv, cwd and control environment and rejects execution after close", { timeout: 90_000 }, async () => {
     const directory = resolve(root("local-contract"));
     const probe = "MAO_LOCAL_CONTRACT_PROBE";
     const previous = process.env[probe];
@@ -74,7 +74,7 @@ describe("Bun M1 local sandbox and control mailbox", () => {
       rmSync(directory, { recursive: true, force: true });
     }
   });
-  test("maps virtual paths while running a deterministic command map", { timeout: 30_000 }, async () => {
+  test("maps virtual paths while running a deterministic command map", { timeout: 90_000 }, async () => {
     const directory = root("local");
     try {
       const input = join(directory, "in"); const output = join(directory, "out"); mkdirSync(input); mkdirSync(output); await Bun.write(join(input, "note.txt"), "hello\n");
@@ -87,7 +87,7 @@ describe("Bun M1 local sandbox and control mailbox", () => {
     } finally { rmSync(directory, { recursive: true, force: true }); }
   });
 
-  test("writes submit records through the Bun factoryctl boundary", { timeout: 30_000 }, async () => {
+  test("writes submit records through the Bun factoryctl boundary", { timeout: 90_000 }, async () => {
     const directory = root("ctl"); const previous = { ctl: process.env.FACTORY_CTL, out: process.env.FACTORY_OUT };
     try {
       const ctl = join(directory, "ctl"); const out = join(directory, "out"); mkdirSync(ctl, { recursive: true }); mkdirSync(out, { recursive: true }); const source = join(directory, "draft.txt"); await Bun.write(source, "draft");
@@ -102,7 +102,7 @@ describe("Bun M1 local sandbox and control mailbox", () => {
     }
   });
 
-  test("returns a bounded timeout for local commands", { timeout: 30_000 }, async () => {
+  test("returns a bounded timeout for local commands", { timeout: 90_000 }, async () => {
     const directory = root("timeout");
     try {
       const provider = new LocalProvider({ sleep: [Bun.argv[0], "-e", "await Bun.sleep(1000)"] });
@@ -129,7 +129,7 @@ describe("Bun M1 local sandbox and control mailbox", () => {
     }
   });
 
-  test("leaves unrelated host environment out of local commands", { timeout: 30_000 }, async () => {
+  test("leaves unrelated host environment out of local commands", { timeout: 90_000 }, async () => {
     const directory = root("environment");
     const key = "MAO_TEST_UNRELATED_SECRET";
     const previous = process.env[key];

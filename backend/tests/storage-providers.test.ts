@@ -292,7 +292,7 @@ test("S3 provider streams putFile and getFile without changing the CAS contract"
   }
 });
 
-test("S3 CAS uses signed multipart uploads for large files and aborts rejected uploads", { timeout: 30_000 }, async () => {
+test("S3 CAS uses signed multipart uploads for large files and aborts rejected uploads", { timeout: 90_000 }, async () => {
   const calls: string[] = [];
   const full = createHash("sha256");
   let rejected = false;

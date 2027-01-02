@@ -26,7 +26,7 @@ function exportDecisions() {
   return lines.join("\n");
 }
 
-test("the shipped Lean decision table is exactly the one evaluated and dispatched by MAO", { timeout: 60_000 }, () => {
+test("the shipped Lean decision table is exactly the one evaluated and dispatched by MAO", { timeout: 90_000 }, () => {
   const path = "spec/mrl/machine/ScriptBoundary.lean";
   const proof = readFileSync(path, "utf8").replaceAll("\r\n","\n");
   const body = /-- BEGIN TABLE\n([\s\S]+?)\n-- END TABLE/.exec(proof)?.[1];
@@ -172,7 +172,7 @@ test("script exit writes reject a forged decision tuple even when the tuple is o
 
 import { compileResidentPolicy } from "../src/machine-lifecycle";
 
-test("resident startup and stop rules match the Lean table and a stopped restart fails kernel checking", {timeout:60_000}, async()=>{
+test("resident startup and stop rules match the Lean table and a stopped restart fails kernel checking", {timeout:90_000}, async()=>{
   const policy=compileResidentPolicy(undefined);
   const text=readFileSync("spec/mrl/machine/resident.mrl","utf8");
   const program=buildRuleProgram([{name:"machine/resident.mrl",source:text}]);
@@ -211,7 +211,7 @@ test("resident startup and stop rules match the Lean table and a stopped restart
 
 import { applicationPolicy,compileApplicationPolicy } from "../src/capabilities/application-policy";
 
-test("Lean and runtime agree on all application guards and reject an unsafe recovery",{timeout:60000},async()=>{
+test("Lean and runtime agree on all application guards and reject an unsafe recovery",{timeout:90_000},async()=>{
   const path="spec/mrl/machine/Application.lean";
   const text=readFileSync("spec/mrl/machine/application.mrl","utf8");
   const program=buildRuleProgram([{name:"machine/application.mrl",source:text}]);

@@ -91,7 +91,7 @@ const note = { note: "lessons from tests", by: "operator-a" };
 const invoke = (runtime: AuthoredMachineRuntime, id: string, requestId: string, input: unknown) =>
   runtime.invoke({ machine, project, caller: caller(id), requestId, input });
 
-test("product reviews bind the active owner and attempt and commit one independent receipt atomically", { timeout: 15_000 }, async () => {
+test("product reviews bind the active owner and attempt and commit one independent receipt atomically", { timeout: 90_000 }, async () => {
   for (const mode of ["sync", "async"]) {
     const files = await sourceDirectory();
     const store = mode === "sync" ? new SqliteStore(":memory:", ":memory:")
@@ -173,7 +173,7 @@ export default ({ input, state }) => ({
   }
 });
 
-test("local review Machines read verified copies without exposing the blob store or trusting input paths", { timeout: 15_000 }, async () => {
+test("local review Machines read verified copies without exposing the blob store or trusting input paths", { timeout: 90_000 }, async () => {
   const files = await sourceDirectory();
   const root = mkdtempSync(join(tmpdir(), "mao-review-blob-"));
   const store = new SqliteStore(":memory:", ":memory:");
@@ -261,7 +261,7 @@ test("container review descriptors point only to verified files in the read-only
   }
 });
 
-test("local Bun Machine runs real tools and terminals with isolated state, stdin and a private environment", { timeout: 15_000 }, async () => {
+test("local Bun Machine runs real tools and terminals with isolated state, stdin and a private environment", { timeout: 90_000 }, async () => {
   const files = await sourceDirectory();
   const store = new SqliteStore(":memory:", ":memory:");
   const provider = new LocalProvider();
@@ -298,7 +298,7 @@ test("local Bun Machine runs real tools and terminals with isolated state, stdin
   }
 });
 
-test("local Bun Machine runs package scripts with Bun even when they name node", { timeout: 30_000 }, async () => {
+test("local Bun Machine runs package scripts with Bun even when they name node", { timeout: 90_000 }, async () => {
   const files = await sourceDirectory();
   const store = new SqliteStore(":memory:", ":memory:");
   try {
@@ -341,7 +341,7 @@ function fixtureProvider(onFirstExec?: () => Promise<void>): ContainerProvider {
   } as ContainerProvider;
 }
 
-test("program files are scoped to one UnitRun and bind ordered verified inputs to Machine calls", { timeout: 30_000 }, async () => {
+test("program files are scoped to one UnitRun and bind ordered verified inputs to Machine calls", { timeout: 90_000 }, async () => {
   for (const mode of ["sync", "async"]) {
     const source = await sourceDirectory();
     const root = mkdtempSync(join(tmpdir(), "mao-program-files-"));

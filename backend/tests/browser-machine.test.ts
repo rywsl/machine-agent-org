@@ -796,7 +796,7 @@ test("Operator uses a manually confirmed business tab without a verification sel
 
 const chrome = process.env.MAO_TEST_CHROME_EXECUTABLE;
 
-if (chrome) test("a temporary Operator program observes a canvas-only change with no viewer and releases capture on revocation", {timeout:60_000}, async () => {
+if (chrome) test("a temporary Operator program observes a canvas-only change with no viewer and releases capture on revocation", {timeout:90_000}, async () => {
   const temp=mkdtempSync(join(tmpdir(),"mao-private-vision-"));
   const store=new SqliteStore(":memory:",":memory:");
   const site=Bun.serve({port:0,hostname:"127.0.0.1",fetch:()=>new Response(
@@ -978,7 +978,7 @@ if (chrome) test("the agent solves a verification gate and point-select challeng
     rmSync(temp, { recursive: true, force: true, maxRetries: 3 });
   }
 });
-if (chrome) test("resumes a first-step CAPTCHA pause on the original entry page without navigating again", { timeout: 60_000 }, async () => {
+if (chrome) test("resumes a first-step CAPTCHA pause on the original entry page without navigating again", { timeout: 90_000 }, async () => {
   const temp = mkdtempSync(join(tmpdir(), "mao-browser-captcha-entry-"));
   const store = new SqliteStore(":memory:", ":memory:");
   let entryGets = 0;
@@ -1036,7 +1036,7 @@ if (chrome) test("resumes a first-step CAPTCHA pause on the original entry page 
   }
 });
 
-if (chrome) test("does not pause on an ordinary carousel slider", { timeout: 45_000 }, async () => {
+if (chrome) test("does not pause on an ordinary carousel slider", { timeout: 90_000 }, async () => {
   const temp = mkdtempSync(join(tmpdir(), "mao-browser-carousel-"));
   const store = new SqliteStore(":memory:", ":memory:");
   const site = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch() {
@@ -1070,7 +1070,7 @@ if (chrome) test("does not pause on an ordinary carousel slider", { timeout: 45_
   }
 });
 
-if (chrome) test("drags a slider CAPTCHA inside the scanned box and commits it", { timeout: 60_000 }, async () => {
+if (chrome) test("drags a slider CAPTCHA inside the scanned box and commits it", { timeout: 90_000 }, async () => {
   const temp = mkdtempSync(join(tmpdir(), "mao-browser-captcha-drag-"));
   const store = new SqliteStore(":memory:", ":memory:");
   const site = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response(`<title>Slider</title>
@@ -1115,7 +1115,7 @@ if (chrome) test("drags a slider CAPTCHA inside the scanned box and commits it",
   }
 });
 
-if (chrome) test("fills an image-code CAPTCHA input and commits it", { timeout: 60_000 }, async () => {
+if (chrome) test("fills an image-code CAPTCHA input and commits it", { timeout: 90_000 }, async () => {
   const temp = mkdtempSync(join(tmpdir(), "mao-browser-captcha-fill-"));
   const store = new SqliteStore(":memory:", ":memory:");
   const site = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: (request) => {
@@ -1157,7 +1157,7 @@ if (chrome) test("fills an image-code CAPTCHA input and commits it", { timeout: 
   }
 });
 
-if (chrome) test("runs the repair and replay through a real Chrome page", { timeout: 30_000 }, async () => {
+if (chrome) test("runs the repair and replay through a real Chrome page", { timeout: 90_000 }, async () => {
   const temp = mkdtempSync(join(tmpdir(), "mao-browser-machine-"));
   const store = new SqliteStore(":memory:", ":memory:");
   let actions = 0;

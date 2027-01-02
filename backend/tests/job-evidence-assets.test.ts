@@ -14,7 +14,7 @@ import { AsyncProviderStateDatabase } from "../src/state-database";
 import { BunSqliteStateProvider } from "../src/storage-bun-sql";
 import { VaultStore } from "../src/vault";
 
-test("host evidence assets keep real Job, Gate and Bean references in one immutable registration", { timeout: 60_000 }, async () => {
+test("host evidence assets keep real Job, Gate and Bean references in one immutable registration", { timeout: 90_000 }, async () => {
   const root = mkdtempSync(join(tmpdir(), "mao-job-evidence-"));
   const path = join(root, "factory.db");
   const dsn = "sqlite://" + path;

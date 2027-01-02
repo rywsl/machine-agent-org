@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import { listFiles } from "../backend/mrl/factory/paths";
 import { discoverExternalAcceptanceFiles, misplacedExternalAcceptanceMarkers, unmarkedExternalCommandTests } from "./external-acceptance-paths";
 import { withoutExternalTestEnvironment } from "./test-environment";
+import { testTimeoutArg } from "./test-timeout";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const external = new Set(discoverExternalAcceptanceFiles(root));
@@ -34,7 +35,7 @@ const result = Bun.spawnSync([
   "test",
   "--preload",
   join(root, "tools/test-windows.ts"),
-  "--timeout=15000",
+  testTimeoutArg(),
   ...files,
 ], {
   cwd: root,

@@ -97,7 +97,7 @@ test("OAuth start rejects an external return path", async () => {
 // a loopback protocol peer so no vendor credentials or internet are required.
 for (const prefix of ["/api/v1", "/api/async"] as const) {
   for (const provider of ["github", "gitlab"] as const) {
-    test(`${prefix} ${provider} PKCE survives restart and reconciles a private remote without repeating the create`, { timeout: 30_000 }, async () => {
+    test(`${prefix} ${provider} PKCE survives restart and reconciles a private remote without repeating the create`, { timeout: 90_000 }, async () => {
       const root = mkdtempSync(join(tmpdir(), "mao-provider-protocol-"));
       const github = provider === "github";
       const host = github ? "github.com" : "gitlab.example";

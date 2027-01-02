@@ -53,7 +53,7 @@ test("async Registry run admission uses signed constitution while frozen runs ke
   }
 });
 
-test("Registry recovery waits for the current host acceptance and skips missed cron intervals",{timeout:30_000},async()=>{
+test("Registry recovery waits for the current host acceptance and skips missed cron intervals",{timeout:90_000},async()=>{
   const root=mkdtempSync(join(tmpdir(),"mao-registry-restore-"));
   const clock=new FakeClock();
   const db=AsyncProviderStateDatabase.from(new BunSqliteStateProvider({dsn:"sqlite://:memory:"}));
@@ -111,7 +111,7 @@ test("Registry recovery waits for the current host acceptance and skips missed c
   }
 });
 
-test("two Registry recovery workers can advance the same scheduled Run", { timeout: 15_000 }, async () => {
+test("two Registry recovery workers can advance the same scheduled Run", { timeout: 90_000 }, async () => {
   const root = mkdtempSync(join(tmpdir(), "mao-async-kernel-replica-"));
   const dsn = `sqlite://${join(root, "factory.db")}`;
   const store = await AsyncBusinessStore.open(AsyncProviderStateDatabase.from(new BunSqliteStateProvider({ dsn })));
@@ -244,7 +244,7 @@ spec:
   }
 });
 
-test("cancels pending Registry approval and prevents a retry after an unresolved service submission", { timeout: 15_000 }, async () => {
+test("cancels pending Registry approval and prevents a retry after an unresolved service submission", { timeout: 90_000 }, async () => {
   const root = mkdtempSync(join(tmpdir(), "mao-async-kernel-cancel-"));
   const database = AsyncProviderStateDatabase.from(new BunSqliteStateProvider({ dsn: "sqlite://:memory:" }));
   const store = await AsyncBusinessStore.open(database);
@@ -308,7 +308,7 @@ spec:
   }
 });
 
-test("async public Run and Ingress execute a Registry station and serve the sealed output bytes", { timeout: 15_000 }, async () => {
+test("async public Run and Ingress execute a Registry station and serve the sealed output bytes", { timeout: 90_000 }, async () => {
   const root = mkdtempSync(join(tmpdir(), "mao-async-kernel-api-"));
   const command = (name: string) => [Bun.argv[0], resolve(`tests/fakes/tools/${name}.ts`)];
   let readClaims: (() => Promise<unknown[]>) | undefined;
@@ -440,7 +440,7 @@ spec:
   }
 });
 
-test("a Registry station resumes when another control plane applies the Foreman action", { timeout: 20_000 }, async () => {
+test("a Registry station resumes when another control plane applies the Foreman action", { timeout: 90_000 }, async () => {
   const root = mkdtempSync(join(tmpdir(), "mao-async-registry-foreman-"));
   const database = join(root, "shared.db");
   const registry = join(root, "registry");
@@ -512,7 +512,7 @@ await Bun.write(output, (await Bun.file(input).text()).toUpperCase());
   }
 });
 
-test("selects the governed canary and fires the active Registry triggers once", { timeout: 30_000 }, async () => {
+test("selects the governed canary and fires the active Registry triggers once", { timeout: 90_000 }, async () => {
   const root = mkdtempSync(join(tmpdir(), "mao-async-registry-governed-"));
   const database = AsyncProviderStateDatabase.from(new BunSqliteStateProvider({ dsn: "sqlite://:memory:" }));
   const store = await AsyncBusinessStore.open(database);

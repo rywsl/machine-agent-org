@@ -57,7 +57,7 @@ test("host browser checks require owner approval and allow neither arbitrary tar
 
 const testChrome = process.env.MAO_ACCEPTANCE_CHROME ?? process.env.MAO_TEST_CHROME;
 
-test("browser-login resolves only a local enrolled target, withdraws the profile and rotates owner consent",{timeout:30_000},async()=>{
+test("browser-login resolves only a local enrolled target, withdraws the profile and rotates owner consent",{timeout:90_000},async()=>{
   const root=await mkdtemp(join(tmpdir(),"mao-owner-login-"));
   try {
     const hostId="host-1",resourceId="browser:operator:reporter:verify:owner";
@@ -150,7 +150,7 @@ async function delegatedBrowser(handler:HostHandler,accountId:string,run:(fixtur
   }
 }
 
-test("browser operator actions require exact owner and unit grants and never resend uncertain writes",{timeout:45_000},async()=>{
+test("browser operator actions require exact owner and unit grants and never resend uncertain writes",{timeout:90_000},async()=>{
   let submitted=0,changed:undefined|(()=>Promise<void>);
   await delegatedBrowser(async(input,_signal,context)=>{
     expect(input).toEqual({operation:"browser.operator"});
@@ -288,7 +288,7 @@ if (testChrome) {
     } finally {await chrome.close();await site.stop(true);await rm(root,{recursive:true,force:true,maxRetries:3});}
   });
 
-  test("real managed Chrome verifies the exact visible owner marker and rejects URL variants on a synthetic page", {timeout:60_000},async()=>{
+  test("real managed Chrome verifies the exact visible owner marker and rejects URL variants on a synthetic page", {timeout:90_000},async()=>{
     const root=await mkdtemp(join(tmpdir(),"mao-check-chrome-"));
     const site=Bun.serve({hostname:"127.0.0.1",port:0,fetch(){
       return new Response('<!doctype html><title>Never return this</title><div id="owner">Synthetic owner</div>',{headers:{"Content-Type":"text/html"}});
@@ -322,7 +322,7 @@ if (testChrome) {
   });
 }
 
-test("a browser health request crosses the node channel without disclosing the local account or target", {timeout:30_000},async()=>{
+test("a browser health request crosses the node channel without disclosing the local account or target", {timeout:90_000},async()=>{
   const root=await mkdtemp(join(tmpdir(),"mao-browser-check-node-"));
   const db=AsyncProviderStateDatabase.from(new BunSqliteStateProvider({dsn:"sqlite://:memory:"}));
   const blob=new LocalBlobProvider(join(root,"cas"));

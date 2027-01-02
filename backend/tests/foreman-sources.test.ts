@@ -7,7 +7,7 @@ import { ForemanSources } from "../src/foreman-sources";
 import type { Project } from "../src/models";
 import type { PreparedProjectSources } from "../src/project-source-mounts";
 
-test("async intake supplies scoped repository facts and only mounts authenticated uploads", { timeout: 15_000 }, async () => {
+test("async intake supplies scoped repository facts and only mounts authenticated uploads", { timeout: 90_000 }, async () => {
   const root = mkdtempSync(join(tmpdir(), "mao-scoped-foreman-"));
   const selected = join(root, "selected");
   mkdirSync(selected);

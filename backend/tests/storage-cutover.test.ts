@@ -22,7 +22,7 @@ import { createAsyncStorageProviders } from "../src/storage-factory";
 import { migrateStorage,readActiveStoragePointer } from "../src/storage-migration";
 import { freezeAuthority,acceptAuthority,stageCutover } from "../../tools/management-cutover";
 
-test("a local stage rechecks the split warehouse and exact retained CAS before activation or migration",{timeout:30000},async()=>{
+test("a local stage rechecks the split warehouse and exact retained CAS before activation or migration",{timeout:90_000},async()=>{
   const temp=await mkdtemp(join(tmpdir(),"mao-stage-split-"));
   const source=join(temp,"original"),root=join(temp,"restored");
   const file=join(source,"factory.db"),business=join(temp,"business.sqlite");
@@ -84,7 +84,7 @@ test("a local stage rechecks the split warehouse and exact retained CAS before a
   } finally {await target.state.close();await rm(temp,{recursive:true,force:true,maxRetries:4});}
 });
 
-test("split migration preserves distinct typed rows and refuses conflicting schemas, keys and constraints",{timeout:30000},async()=>{
+test("split migration preserves distinct typed rows and refuses conflicting schemas, keys and constraints",{timeout:90_000},async()=>{
   const root=await mkdtemp(join(tmpdir(),"mao-split-"));
   const old=new ManagedDatabase(join(root,"factory.db"),{create:true});
   const current=new ManagedDatabase(join(root,"business.db"),{create:true});
@@ -126,7 +126,7 @@ test("split migration preserves distinct typed rows and refuses conflicting sche
   }
 });
 
-test("remote migration blocks unstaged history, missing objects, vault collisions and concurrent source changes",{timeout:30000},async()=>{
+test("remote migration blocks unstaged history, missing objects, vault collisions and concurrent source changes",{timeout:90_000},async()=>{
   const root=await mkdtemp(join(tmpdir(),"mao-stale-"));
   const source=createAsyncStorageProviders({root,env:{} as NodeJS.ProcessEnv});
   const target=createAsyncStorageProviders({root:join(root,"target"),env:{} as NodeJS.ProcessEnv});

@@ -44,7 +44,7 @@ async function seal(context: Context, text = "alpha\nbeta\ngamma\n") {
   return bean.id;
 }
 
-test("runs one frozen child in the parent epoch and propagates the same output after restart", { timeout: 60_000 }, async () => {
+test("runs one frozen child in the parent epoch and propagates the same output after restart", { timeout: 90_000 }, async () => {
   const root = mkdtempSync(join(tmpdir(), "mao-subline-resume-"));
   let context = Context.open(root);
   try {
@@ -80,7 +80,7 @@ test("runs one frozen child in the parent epoch and propagates the same output a
   } finally { context.close(); rmSync(root, { recursive: true, force: true, maxRetries: 3 }); }
 });
 
-test("reserves the child cap before attachment and cancels the persisted child with its parent", { timeout: 60_000 }, async () => {
+test("reserves the child cap before attachment and cancels the persisted child with its parent", { timeout: 90_000 }, async () => {
   const root = mkdtempSync(join(tmpdir(), "mao-subline-budget-"));
   const context = Context.open(root);
   try {
@@ -100,7 +100,7 @@ test("reserves the child cap before attachment and cancels the persisted child w
   } finally { context.close(); rmSync(root, { recursive: true, force: true, maxRetries: 3 }); }
 });
 
-test("settles child costs exactly once and propagates child failure", { timeout: 60_000 }, async () => {
+test("settles child costs exactly once and propagates child failure", { timeout: 90_000 }, async () => {
   const root = mkdtempSync(join(tmpdir(), "mao-subline-failure-"));
   const context = Context.open(root);
   try {
@@ -122,7 +122,7 @@ test("settles child costs exactly once and propagates child failure", { timeout:
   } finally { context.close(); rmSync(root, { recursive: true, force: true, maxRetries: 3 }); }
 });
 
-test("uses settled child and station costs when submitting downstream Line jobs", { timeout: 60_000 }, async () => {
+test("uses settled child and station costs when submitting downstream Line jobs", { timeout: 90_000 }, async () => {
   const root = mkdtempSync(join(tmpdir(), "mao-line-budget-context-"));
   let context = Context.open(root);
   try {

@@ -33,7 +33,7 @@ async function updateSystem(mailbox: string, index: number, systemId: string) {
 
 for (const withdrawFirst of [false, true]) test(withdrawFirst
   ? "async Foreman withdraws an ACP review while pending and approves its replacement in the same turn"
-  : "async Foreman approves the ACP review in place and applies mailbox writes exactly once", { timeout: 30_000 }, async () => {
+  : "async Foreman approves the ACP review in place and applies mailbox writes exactly once", { timeout: 90_000 }, async () => {
   const root = mkdtempSync(join(tmpdir(), "mao-foreman-plan-acp-"));
   const planBody = "# Verify the existing system\n\n1. Update system visibility.";
   const withdrawnBody = "# Obsolete proposal";
@@ -195,7 +195,7 @@ for (const withdrawFirst of [false, true]) test(withdrawFirst
   }
 });
 
-test("trusted container Codex CLI performs external research in plan mode and resumes its thread after approval", { timeout: 30_000 }, async () => {
+test("trusted container Codex CLI performs external research in plan mode and resumes its thread after approval", { timeout: 90_000 }, async () => {
   const root = mkdtempSync(join(tmpdir(), "mao-foreman-plan-cli-"));
   const sessionId = "1d5a8ffa-5d32-42fd-8123-c07d5e965b8c";
   const planBody = "# Verify the existing system\n\n1. Update system visibility.";

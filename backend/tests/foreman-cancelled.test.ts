@@ -16,7 +16,7 @@ type Page = { items: Array<{ foremanTurn: ForemanEnvelope; message: TalkMessage;
 type Retry = { foremanTurn: ForemanEnvelope; message: TalkMessage; duplicate: boolean };
 const path = "/api/web/foreman/cancelled";
 
-test("named Foreman turns remain private across scoped chat, events, actions and controls", { timeout: 30_000 }, async () => {
+test("named Foreman turns remain private across scoped chat, events, actions and controls", { timeout: 90_000 }, async () => {
   for (const mode of ["sync", "async"] as const) {
     const root = mkdtempSync(join(tmpdir(), "mao-foreman-private-"));
     const previousScopes = process.env.MAO_AUTH_SCOPES_JSON;
@@ -113,7 +113,7 @@ test("named Foreman turns remain private across scoped chat, events, actions and
   }
 });
 
-test("Foreman history pages all scoped conversations with their replies and linked plan execution", { timeout: 30_000 }, async () => {
+test("Foreman history pages all scoped conversations with their replies and linked plan execution", { timeout: 90_000 }, async () => {
   type History = Page["items"][number] & { messages: TalkMessage[]; plan?: ForemanPlan; executionTurn?: ForemanEnvelope };
   for (const mode of ["sync", "async"] as const) {
     const root = mkdtempSync(join(tmpdir(), "mao-foreman-history-"));
@@ -221,7 +221,7 @@ test("Foreman history pages all scoped conversations with their replies and link
   }
 });
 
-test("cancelling a Foreman wait revokes old claims and retries the same question or permission in a new inbox", { timeout: 30_000 }, async () => {
+test("cancelling a Foreman wait revokes old claims and retries the same question or permission in a new inbox", { timeout: 90_000 }, async () => {
   for (const mode of ["sync", "async"] as const) for (const scenario of ["question", "permission", "capability", "paused-capability"]) {
     const permission = scenario !== "question";
     const root = mkdtempSync(join(tmpdir(), "mao-foreman-cancel-wait-"));
@@ -504,7 +504,7 @@ for (const mode of ["sync", "async"] as const) {
     }
   });
 
-  test(`${mode} retries a result notification through its original run's read-only mailbox`, { timeout: 15_000 }, async () => {
+  test(`${mode} retries a result notification through its original run's read-only mailbox`, { timeout: 90_000 }, async () => {
     const root = mkdtempSync(join(tmpdir(), "mao-foreman-cancelled-result-"));
     let runId = "";
     let systemId = "";

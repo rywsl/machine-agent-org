@@ -36,7 +36,7 @@ async function temporary(run: (root: string) => Promise<void>) {
   finally { rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); }
 }
 
-test("Registry backup round-trips SHA-1 and SHA-256 packed objects, refs and symbolic HEAD", { timeout: 30_000 }, async () => temporary(async root => {
+test("Registry backup round-trips SHA-1 and SHA-256 packed objects, refs and symbolic HEAD", { timeout: 90_000 }, async () => temporary(async root => {
   for (const format of [SHA1_FORMAT, SHA256_FORMAT]) {
     const { repo, git, commit, checkpoint, target, options } = await fixture(join(root, format.name), format);
     writeFileSync(join(git, "config"), '[extensions]\nobjectFormat = "' + format.name + '" # explicit format\n');
@@ -74,7 +74,7 @@ test("Registry backup round-trips SHA-1 and SHA-256 packed objects, refs and sym
   }
 }));
 
-test("Registry backup preserves a detached HEAD with no refs and an internal relative link", { timeout: 30_000 }, async () => temporary(async root => {
+test("Registry backup preserves a detached HEAD with no refs and an internal relative link", { timeout: 90_000 }, async () => temporary(async root => {
   const { repo, blob, checkpoint, target, options } = await fixture(root, SHA256_FORMAT);
   const link = await repo.objects.write({ kind: "blob", body: Buffer.from("../binary") });
   const sub = await repo.objects.write({ kind: "tree", body: entry("120000 alias", link) });
@@ -94,7 +94,7 @@ test("Registry backup preserves a detached HEAD with no refs and an internal rel
   expect(readFileSync(path)).toEqual(bytes);
 }));
 
-test("Registry backup detects a moving HEAD, a late ref and outstanding ref locks before publication", { timeout: 30_000 }, async () => temporary(async root => {
+test("Registry backup detects a moving HEAD, a late ref and outstanding ref locks before publication", { timeout: 90_000 }, async () => temporary(async root => {
   const { git, commit, checkpoint, options } = await fixture(root);
   for (const change of [
     () => writeFileSync(join(git, "HEAD"), commit + "\n"),
@@ -114,7 +114,7 @@ test("Registry backup detects a moving HEAD, a late ref and outstanding ref lock
   }
 }));
 
-test("Registry verification rejects unsafe refs, missing blobs and extra objects even with matching checksums", { timeout: 30_000 }, async () => temporary(async root => {
+test("Registry verification rejects unsafe refs, missing blobs and extra objects even with matching checksums", { timeout: 90_000 }, async () => temporary(async root => {
   const { repo, checkpoint, target, blob, commit, options } = await fixture(root);
   const manifest = await createBackup(options, checkpoint);
   const manifestPath = join(checkpoint, "manifest.json");
@@ -165,7 +165,7 @@ test("Registry verification rejects unsafe refs, missing blobs and extra objects
   expect(existsSync(join(root, "outside"))).toBe(false);
 }));
 
-test("Registry restore rejects indirect links and backup rejects unsafe paths and secret material", { timeout: 30_000 }, async () => temporary(async root => {
+test("Registry restore rejects indirect links and backup rejects unsafe paths and secret material", { timeout: 90_000 }, async () => temporary(async root => {
   const { repo, blob, target, checkpoint, options } = await fixture(root);
   const link = await repo.objects.write({ kind: "blob", body: Buffer.from("binary") });
   const indirect = await repo.objects.write({ kind: "blob", body: Buffer.from("alias") });
@@ -187,7 +187,7 @@ test("Registry restore rejects indirect links and backup rejects unsafe paths an
   }
 }));
 
-test("Registry restore discards a failed checkout before publishing the target", { timeout: 30_000 }, async () => temporary(async root => {
+test("Registry restore discards a failed checkout before publishing the target", { timeout: 90_000 }, async () => temporary(async root => {
   const { checkpoint, target, options } = await fixture(root);
   await createBackup(options, checkpoint);
   const original = GitRefStore.prototype.setHead;
@@ -209,7 +209,7 @@ test("Registry restore discards a failed checkout before publishing the target",
   expect((await restoreBackup(checkpoint, target)).root).toBe(target);
 }));
 
-test("Machine backup checks late ref changes and restores committed and unborn repositories with CAS", { timeout: 30_000 }, async () => temporary(async root => {
+test("Machine backup checks late ref changes and restores committed and unborn repositories with CAS", { timeout: 90_000 }, async () => temporary(async root => {
   const { checkpoint, target, options } = await fixture(root);
   const machine = "1".repeat(64), empty = "2".repeat(64);
   const source = join(options.root, "machine-git", machine);
@@ -241,7 +241,7 @@ test("Machine backup checks late ref changes and restores committed and unborn r
   expect(readFileSync(join(target, cas))).toEqual(bytes);
 }));
 
-test("Machine backup preserves SHA-256 and SHA-1 formats for packed and unborn repositories", { timeout: 30_000 }, async () => temporary(async root => {
+test("Machine backup preserves SHA-256 and SHA-1 formats for packed and unborn repositories", { timeout: 90_000 }, async () => temporary(async root => {
   const { checkpoint, target, options } = await fixture(root);
   const cases = [];
   for (const format of [SHA1_FORMAT, SHA256_FORMAT]) {

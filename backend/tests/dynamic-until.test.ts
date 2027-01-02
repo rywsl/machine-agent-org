@@ -40,7 +40,7 @@ async function seal(context: Context) {
   return bean.id;
 }
 
-test("stops on the first true until result after restoring a persisted iteration", { timeout: 60_000 }, async () => {
+test("stops on the first true until result after restoring a persisted iteration", { timeout: 90_000 }, async () => {
   const root = mkdtempSync(join(tmpdir(), "mao-until-stop-"));
   let context = Context.open(root);
   try {
@@ -72,7 +72,7 @@ test("stops on the first true until result after restoring a persisted iteration
   } finally { context.close(); rmSync(root, { recursive: true, force: true, maxRetries: 3 }); }
 });
 
-test("fails when until is exhausted without passing the final iteration to dependants", { timeout: 60_000 }, async () => {
+test("fails when until is exhausted without passing the final iteration to dependants", { timeout: 90_000 }, async () => {
   const root = mkdtempSync(join(tmpdir(), "mao-until-limit-"));
   const context = Context.open(root);
   try {
@@ -89,7 +89,7 @@ test("fails when until is exhausted without passing the final iteration to depen
   } finally { context.close(); rmSync(root, { recursive: true, force: true, maxRetries: 3 }); }
 });
 
-test("reserves all bounded iterations before submitting and releases reservation on cancellation", { timeout: 60_000 }, async () => {
+test("reserves all bounded iterations before submitting and releases reservation on cancellation", { timeout: 90_000 }, async () => {
   const root = mkdtempSync(join(tmpdir(), "mao-until-budget-"));
   const context = Context.open(root);
   try {

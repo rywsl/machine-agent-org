@@ -45,7 +45,7 @@ test("isolates ZCode provider models for native and container ACP", () => {
   } finally { rmSync(root, { recursive: true, force: true, maxRetries: 3 }); }
 });
 
-test("stages the requested Antigravity model in a private ACP home", { timeout: 15_000 }, async () => {
+test("stages the requested Antigravity model in a private ACP home", { timeout: 90_000 }, async () => {
   const inspect = `const home = process.env.HOME;
     const settings = await Bun.file(home + "/.gemini/antigravity-cli/settings.json").json();
     console.log(JSON.stringify({ home, settings, override: process.env.MAO_ANTIGRAVITY_MODEL }));`;

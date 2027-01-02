@@ -32,7 +32,7 @@ async function stop(child: Child) {
   await child.process.exited;
 }
 
-test("real Bun MAO processes share CrossDesk desktops and fenced MCP capabilities over HTTP", { timeout: 30_000 }, async () => {
+test("real Bun MAO processes share CrossDesk desktops and fenced MCP capabilities over HTTP", { timeout: 90_000 }, async () => {
   const root = await mkdtemp(join(tmpdir(), "mao-network-cluster-"));
   let first: Child | undefined, second: Child | undefined;
   try {

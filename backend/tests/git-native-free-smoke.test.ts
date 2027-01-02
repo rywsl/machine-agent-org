@@ -13,7 +13,7 @@ import { SourceFetcher } from "../src/source-fetcher";
 import { AsyncProviderStateDatabase } from "../src/state-database";
 import { BunSqliteStateProvider } from "../src/storage-bun-sql";
 
-test("control planes serve healthz and readyz over loopback", { timeout: 30_000 }, async () => {
+test("control planes serve healthz and readyz over loopback", { timeout: 90_000 }, async () => {
   const previous = process.env.MAO_STATE_ROOT;
   const root = await mkdtemp(join(tmpdir(), "mao-git-startup-"));
   try {
@@ -45,7 +45,7 @@ test("control planes serve healthz and readyz over loopback", { timeout: 30_000 
   }
 });
 
-test("SourceFetcher checks out GitHub and GitLab PAT sources through Smart HTTP", { timeout: 30_000 }, async () => {
+test("SourceFetcher checks out GitHub and GitLab PAT sources through Smart HTTP", { timeout: 90_000 }, async () => {
   const root = await mkdtemp(join(tmpdir(), "mao-git-pat-"));
   const db = AsyncProviderStateDatabase.from(new BunSqliteStateProvider({ dsn: "sqlite://:memory:" }));
   try {

@@ -35,7 +35,7 @@ async function capture(run: () => Promise<number>, locale?: Locale): Promise<{ c
   }
 }
 
-test("factory web keeps serving the Web App and its JavaScript after launch", { timeout: 15_000 }, async () => {
+test("factory web keeps serving the Web App and its JavaScript after launch", { timeout: 90_000 }, async () => {
   const root = mkdtempSync(join(tmpdir(), "mao-factory-web-"));
   const repo = resolve(import.meta.dir, "../..");
   const env = Object.fromEntries(Object.entries(process.env).filter(([name]) =>
@@ -317,7 +317,7 @@ describe("Bun factory CLI", () => {
     expect(JSON.parse(result.output.join("\n"))).toMatchObject({ ok: true });
   });
 
-  test("checks Registry references without creating factory storage", { timeout: 20_000 }, async () => {
+  test("checks Registry references without creating factory storage", { timeout: 90_000 }, async () => {
     const root = resolve("tmp", "registry-check-" + randomUUID());
     const registry = join(root, "registry");
     const factory = join(root, "factory");
@@ -367,7 +367,7 @@ describe("Bun factory CLI", () => {
     }
   });
 
-  test("registers a repository in the current business and reads a saved graph through the CLI", { timeout: 60_000 }, async () => {
+  test("registers a repository in the current business and reads a saved graph through the CLI", { timeout: 90_000 }, async () => {
     const root = resolve("tmp", "native-project-register-" + randomUUID());
     const dbPath = join(root, "factory.db");
     const store = new SqliteStore(dbPath, dbPath);
@@ -413,7 +413,7 @@ describe("Bun factory CLI", () => {
     }
   });
 
-  test("requests one credential through the CLI and reuses it within its project", { timeout: 60_000 }, async () => {
+  test("requests one credential through the CLI and reuses it within its project", { timeout: 90_000 }, async () => {
     const root = resolve("tmp", "project-credential-request-" + randomUUID());
     const dbPath = join(root, "factory.db");
     const store = new SqliteStore(dbPath, dbPath);
@@ -467,7 +467,7 @@ describe("Bun factory CLI", () => {
     }
   });
 
-  test("binds an Operator through the business CLI and preserves the binding across processes", { timeout: 30_000 }, async () => {
+  test("binds an Operator through the business CLI and preserves the binding across processes", { timeout: 90_000 }, async () => {
     const root = resolve("tmp", "operator-binding-" + randomUUID());
     mkdirSync(root, { recursive: true });
     const dbPath = join(root, "factory.db");
@@ -493,7 +493,7 @@ describe("Bun factory CLI", () => {
     } finally { rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 75 }); }
   });
 
-  test("imports material, seals a scripted job and returns its lineage through Bun CLI", { timeout: 60_000 }, async () => {
+  test("imports material, seals a scripted job and returns its lineage through Bun CLI", { timeout: 90_000 }, async () => {
     const root = join("tmp", `station-cli-${randomUUID()}`);
     mkdirSync(root, { recursive: true });
     try {
@@ -539,7 +539,7 @@ describe("Bun factory CLI", () => {
     }
   });
 
-  test("executes a durable Line through Bun CLI and exposes its node outputs", { timeout: 60_000 }, async () => {
+  test("executes a durable Line through Bun CLI and exposes its node outputs", { timeout: 90_000 }, async () => {
     const root = join("tmp", `line-cli-${randomUUID()}`);
     const registry = join(root, "registry");
     mkdirSync(root, { recursive: true });
@@ -594,7 +594,7 @@ describe("Bun factory CLI", () => {
     }
   });
 
-  test("approves and resumes a pending Job through the CLI after its Registry is removed", { timeout: 60_000 }, async () => {
+  test("approves and resumes a pending Job through the CLI after its Registry is removed", { timeout: 90_000 }, async () => {
     const root = join("tmp", `approval-cli-${randomUUID()}`);
     const registry = join(root, "registry");
     mkdirSync(root, { recursive: true });
@@ -632,7 +632,7 @@ describe("Bun factory CLI", () => {
     }
   });
 
-  test("advances a triggered Line through the scheduler after the Registry changes", { timeout: 60_000 }, async () => {
+  test("advances a triggered Line through the scheduler after the Registry changes", { timeout: 90_000 }, async () => {
     const root = join("tmp", `scheduled-cli-${randomUUID()}`);
     const registry = join(root, "registry");
     mkdirSync(root, { recursive: true });

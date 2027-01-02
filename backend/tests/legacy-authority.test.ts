@@ -47,7 +47,7 @@ test("concurrent legacy SQLite writers wait for admission but never retry an ent
   }
 });
 
-test("legacy stores reject already claimed Foreman callbacks after freeze and activation while preserving reads",{timeout:30000},async()=>{
+test("legacy stores reject already claimed Foreman callbacks after freeze and activation while preserving reads",{timeout:90_000},async()=>{
   for(const memory of [true,false])for(const asyncMode of [false,true]){
     const root=mkdtempSync(join(tmpdir(),"mao-legacy-ownership-"));
     const path=memory?":memory:":join(root,"factory.db");

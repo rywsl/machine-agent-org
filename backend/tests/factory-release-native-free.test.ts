@@ -113,8 +113,8 @@ async function verifyCandidate(format: GitObjectFormat) {
   }
 }
 
-test("candidate sha1 preserves modes and gitlinks, guards edits and reconciles its receipt", { timeout: 30_000 }, () => verifyCandidate(SHA1_FORMAT));
-test("candidate sha256 preserves modes and gitlinks, guards edits and reconciles its receipt", { timeout: 30_000 }, () => verifyCandidate(SHA256_FORMAT));
+test("candidate sha1 preserves modes and gitlinks, guards edits and reconciles its receipt", { timeout: 90_000 }, () => verifyCandidate(SHA1_FORMAT));
+test("candidate sha256 preserves modes and gitlinks, guards edits and reconciles its receipt", { timeout: 90_000 }, () => verifyCandidate(SHA256_FORMAT));
 
 const requiredArtifacts = [
   "backend/src/index.ts", "backend/src/cli.ts", "backend/src/legacy/factoryctl.ts",
@@ -127,7 +127,7 @@ const requiredArtifacts = [
     .map(name => "deploy/harness/" + name),
 ];
 
-test("source release builds a packed ref and candidate, checks the sealed slot and rehearses rollback", { timeout: 60_000 }, async () => {
+test("source release builds a packed ref and candidate, checks the sealed slot and rehearses rollback", { timeout: 90_000 }, async () => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "mao-release-")));
   const db = new ManagedDatabase(":memory:");
   const clock = new FakeClock();

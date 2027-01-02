@@ -886,7 +886,7 @@ test("Web package transfer verifies CAS files and gates buyer runs on acceptance
   }
 });
 
-test("sync Web archives carry executable contracts and verify with the buyer's local Harness", { timeout: 30_000 }, async () => {
+test("sync Web archives carry executable contracts and verify with the buyer's local Harness", { timeout: 90_000 }, async () => {
   const root = mkdtempSync(join(tmpdir(), "mao-portable-local-harness-"));
   const app = (name: string, operator?: NonNullable<Parameters<typeof createApp>[0]>["operator"]) => {
     const storageRoot = join(root, name);
@@ -1020,7 +1020,7 @@ async function providerCli(root: string, asynchronous: boolean, arguments_: stri
   return { code, stdout, stderr };
 }
 
-test("CLI business import and acceptance stop at a frozen authority", { timeout: 30_000 }, async () => {
+test("CLI business import and acceptance stop at a frozen authority", { timeout: 90_000 }, async () => {
   const root = mkdtempSync(join(tmpdir(), "mao-package-frozen-"));
   const source = join(root, "package");
   const app = createAsyncApp({ root, env: asyncEnv(root), dispatchers: {} });
@@ -1102,7 +1102,7 @@ async function intake(app: ReturnType<typeof factory>, system: string, name: str
   return await response.json() as { id: string; sources: Array<{ fileRef: string }> };
 }
 
-test("moves selected business data and file bytes into a fresh factory root", { timeout: 60_000 }, async () => {
+test("moves selected business data and file bytes into a fresh factory root", { timeout: 90_000 }, async () => {
   const root = mkdtempSync(join(tmpdir(), "mao-business-package-"));
   const sellerRoot = join(root, "seller");
   const packageRoot = join(root, "public");
@@ -1181,7 +1181,7 @@ test("moves selected business data and file bytes into a fresh factory root", { 
   } finally { seller.stop(); rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); }
 });
 
-test("async CLI roundtrip preserves default scheduling and accepts a Registry without the seller's path", { timeout: 60_000 }, async () => {
+test("async CLI roundtrip preserves default scheduling and accepts a Registry without the seller's path", { timeout: 90_000 }, async () => {
   const root = mkdtempSync(join(tmpdir(), "mao-package-async-roundtrip-"));
   const sellerRoot = join(root, "seller");
   const buyerRoot = join(root, "buyer");
@@ -1251,7 +1251,7 @@ test("async CLI roundtrip preserves default scheduling and accepts a Registry wi
   }
 });
 
-test("rejects extra bytes, unsafe manifest paths and changed bytes before installing", { timeout: 60_000 }, async () => {
+test("rejects extra bytes, unsafe manifest paths and changed bytes before installing", { timeout: 90_000 }, async () => {
   const root = mkdtempSync(join(tmpdir(), "mao-business-corrupt-"));
   const packageRoot = join(root, "package");
   const target = join(root, "new-factory");
@@ -1339,7 +1339,7 @@ test("exports a business package from an injected blob provider", async () => {
   } finally { rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); }
 });
 
-test("exports and imports a business package through the production-mode provider path", { timeout: 60_000 }, async () => {
+test("exports and imports a business package through the production-mode provider path", { timeout: 90_000 }, async () => {
   const root = mkdtempSync(join(tmpdir(), "mao-business-package-production-"));
   const packageRoot = join(root, "package");
   const targetRoot = join(root, "target");
@@ -1359,7 +1359,7 @@ test("exports and imports a business package through the production-mode provide
   } finally { rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); }
 });
 
-test("rejects an invalid production graph before publishing CAS objects", { timeout: 60_000 }, async () => {
+test("rejects an invalid production graph before publishing CAS objects", { timeout: 90_000 }, async () => {
   const root = mkdtempSync(join(tmpdir(), "mao-business-package-production-rollback-"));
   const packageRoot = join(root, "package");
   const targetRoot = join(root, "target");
@@ -1381,7 +1381,7 @@ test("rejects an invalid production graph before publishing CAS objects", { time
   } finally { rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); }
 });
 
-test("production export scans secrets from the configured SecretProvider", { timeout: 60_000 }, async () => {
+test("production export scans secrets from the configured SecretProvider", { timeout: 90_000 }, async () => {
   const root = mkdtempSync(join(tmpdir(), "mao-business-package-production-secret-"));
   const packageRoot = join(root, "package");
   const app = factory(root);

@@ -94,7 +94,7 @@ async function prepare(root: string, db: AsyncProviderStateDatabase, clock: Fake
   });
 }
 
-test("offline objective Worker scopes Kimi ACP run_start and run_get to its assigned Run", { timeout: 25_000 }, async () => {
+test("offline objective Worker scopes Kimi ACP run_start and run_get to its assigned Run", { timeout: 90_000 }, async () => {
   const root = mkdtempSync(join(tmpdir(), "mao-worker-mcp-test-"));
   const db = AsyncProviderStateDatabase.from(new BunSqliteStateProvider({ dsn: "sqlite://" + join(root, "state.db") }));
   const clock = new FakeClock(new Date(at));

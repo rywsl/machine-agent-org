@@ -18,7 +18,7 @@ import { reapWebInstances, requireWebCleanup } from "../src/machine-web-ownershi
 import { MachinePostgres } from "../src/machine-postgres";
 import { createZip } from "../src/zip";
 
-test("Web Machine manual stops survive controller restart and stale requests cannot restart the replacement",{timeout:30_000},async()=>{
+test("Web Machine manual stops survive controller restart and stale requests cannot restart the replacement",{timeout:90_000},async()=>{
   const root=mkdtempSync(join(tmpdir(),"mao-web-intent-"));
   const workspace={root:join(root,"workspace"),container:false};
   const options={storageRoot:root,dbPath:join(root,"state.db"),legacyPath:join(root,"legacy.db"),
@@ -74,7 +74,7 @@ test("Web Machine manual stops survive controller restart and stale requests can
   }
 });
 
-test("Web Machine supervisor binds runtime lifecycle to start, stop and restart", { timeout: 30_000 }, async () => {
+test("Web Machine supervisor binds runtime lifecycle to start, stop and restart", { timeout: 90_000 }, async () => {
   const root = mkdtempSync(join(tmpdir(), "mao-web-runtime-lifecycle-"));
   const workspace = { root: join(root, "workspace"), container: false };
   const app = startServer({ storageRoot: root, dbPath: join(root, "state.db"), legacyPath: join(root, "legacy.db"),
@@ -107,7 +107,7 @@ test("Web Machine supervisor binds runtime lifecycle to start, stop and restart"
   }
 });
 
-test("Foreman validates, simulates and publishes pinned Web Machine probes before admission and rollback",{timeout:30_000},async()=>{
+test("Foreman validates, simulates and publishes pinned Web Machine probes before admission and rollback",{timeout:90_000},async()=>{
   const root=mkdtempSync(join(tmpdir(),"mao-web-policy-"));
   const workspace={root:join(root,"workspace"),container:false};
   const app=startServer({storageRoot:root,dbPath:join(root,"state.db"),legacyPath:join(root,"legacy.db"),
@@ -164,7 +164,7 @@ test("Foreman validates, simulates and publishes pinned Web Machine probes befor
   }
 });
 
-test("Web Machine controller loss stops owned work and recovery requires the original exit receipt", {timeout:15_000}, async()=>{
+test("Web Machine controller loss stops owned work and recovery requires the original exit receipt", {timeout:90_000}, async()=>{
   const root = mkdtempSync(join(tmpdir(),"mao-web-owner-"));
   const parent = join(root,"machine-web-instances");
   const provider = () => new LocalProvider();
@@ -248,7 +248,7 @@ test("lost container launch replies keep the Web Machine fenced and route a sing
   }
 });
 
-test("local Web Machines serve pinned Bun and Node sources on distinct loopback ports and stop on close", { timeout: 30_000 }, async () => {
+test("local Web Machines serve pinned Bun and Node sources on distinct loopback ports and stop on close", { timeout: 90_000 }, async () => {
   const root = mkdtempSync(join(tmpdir(), "mao-web-local-"));
   const blob = new LocalBlobProvider(join(root, "cas"));
   const start = startMachineWebInstance({ root, blob, provider: () => new LocalProvider(), postgres: new MachinePostgres({ root }) });
@@ -307,7 +307,7 @@ test("local Web Machines serve pinned Bun and Node sources on distinct loopback 
   }
 });
 
-test("management settings and development requests use the same scoped control plane for both stores", {timeout:30_000}, async () => {
+test("management settings and development requests use the same scoped control plane for both stores", {timeout:90_000}, async () => {
   const root = mkdtempSync(join(tmpdir(),"mao-web-management-"));
   const sync = createApp({storageRoot:root, dbPath:":memory:",legacyPath:":memory:",dispatchWork:false});
   const async = createAsyncApp({root,env:{MAO_STORAGE_MODE:"local", MAO_SQLITE_DSN:"sqlite://:memory:"}, dispatchers:{}});

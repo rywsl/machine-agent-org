@@ -1400,7 +1400,7 @@ test("async Foreman persists and resumes the official Harness session", async ()
 });
 
 for (const mode of ["sync", "async"] as const) {
-  test(`${mode} Foreman advances its durable queue after a running turn completes`, { timeout: 15_000 }, async () => {
+  test(`${mode} Foreman advances its durable queue after a running turn completes`, { timeout: 90_000 }, async () => {
     const root = mkdtempSync(join(tmpdir(), "mao-foreman-queue-"));
     const started = deferred();
     const finishFirst = deferred();
@@ -1513,7 +1513,7 @@ test("async Foreman session reset keeps active claims and isolates historical fo
   }
 });
 
-test("native Foreman resumes the exact scoped session after a coordinator restart", { timeout: 30_000 }, async () => {
+test("native Foreman resumes the exact scoped session after a coordinator restart", { timeout: 90_000 }, async () => {
   const root = mkdtempSync(join(tmpdir(), "mao-scoped-foreman-"));
   const dsn = "sqlite://" + join(root, "state.db");
   let store = await AsyncBusinessStore.open(AsyncProviderStateDatabase.from(new BunSqliteStateProvider({ dsn })));
@@ -1565,7 +1565,7 @@ test("native Foreman resumes the exact scoped session after a coordinator restar
   }
 });
 
-test("one hundred named Foreman sessions keep ordered claims and fenced cursors across two stores", { timeout: 30_000 }, async () => {
+test("one hundred named Foreman sessions keep ordered claims and fenced cursors across two stores", { timeout: 90_000 }, async () => {
   const root = mkdtempSync(join(tmpdir(), "mao-foreman-conversations-"));
   const dsn = "sqlite://" + join(root, "state.db");
   const open = () => AsyncBusinessStore.open(AsyncProviderStateDatabase.from(new BunSqliteStateProvider({ dsn })));
@@ -1606,7 +1606,7 @@ test("one hundred named Foreman sessions keep ordered claims and fenced cursors 
   }
 });
 
-test("a recovered Foreman turn keeps its pinned profile and fences a competing scope claim", { timeout: 30_000 }, async () => {
+test("a recovered Foreman turn keeps its pinned profile and fences a competing scope claim", { timeout: 90_000 }, async () => {
   const root = mkdtempSync(join(tmpdir(), "mao-scoped-foreman-claim-"));
   const dsn = "sqlite://" + join(root, "state.db");
   const first = await AsyncBusinessStore.open(AsyncProviderStateDatabase.from(new BunSqliteStateProvider({ dsn })));

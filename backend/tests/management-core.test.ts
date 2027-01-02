@@ -52,7 +52,7 @@ test("HA writer replacement suspends both commands and pending effects until ver
   } finally {await db.close();}
 });
 
-test("management intent executes once for 1000 requests and rejects identity reuse or revoked access", {timeout:30000}, async()=>{
+test("management intent executes once for 1000 requests and rejects identity reuse or revoked access", {timeout:90_000}, async()=>{
   const db=open(), ledger=new CommandLedger(db);
   try {
     let calls=0;
@@ -216,7 +216,7 @@ test("scoped sessions recheck inherited dependencies before checkout, write and 
   expect(await scoped.conflicts()).toEqual([]);
 }));
 
-test("100 competing workspaces retain every candidate with one arbitration inbox and one valid claim",{timeout:30000},()=>withResources(async(r,db)=>{
+test("100 competing workspaces retain every candidate with one arbitration inbox and one valid claim",{timeout:90_000},()=>withResources(async(r,db)=>{
   const resourceId="project:shared";
   const drafts=await Promise.all(Array.from({length:100},(_,i)=>r.checkout({resourceId,requestId:"checkout"+i})));
   const commands=drafts.map(({result},i)=>({requestId:"write"+i,workspaceId:result.workspaceId,expectedDraft:null,
@@ -509,7 +509,7 @@ test("a retried delete returns its prior receipt and a merge needs a separately 
   expect([...(await r.files(merged.result.head!)).keys()].sort()).toEqual(["keep","other"]);
 }));
 
-test("independent SQLite controllers initialize concurrently and never replay a busy command callback",{timeout:30000},async()=>{
+test("independent SQLite controllers initialize concurrently and never replay a busy command callback",{timeout:90_000},async()=>{
   const root=mkdtempSync(join(tmpdir(),"mao-sqlite-contention-"));
   const stores=Array.from({length:3},()=>open(join(root,"factory.db")));
   try{

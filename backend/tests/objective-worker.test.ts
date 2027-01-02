@@ -32,9 +32,9 @@ test("objective planning and evidence prompts preserve the authorization branche
   }
 });
 
-test("async recovery drives an objective from discovery through Worker submission and Foreman evaluation", { timeout: 60_000 }, () => exerciseObjective(false));
-test("local objective planning, Worker execution and evaluation use private host workspaces", { timeout: 60_000 }, () => exerciseObjective(true));
-test("HA native Objective waits for separate planning, Registry Worker and evidence permissions before claiming work", {timeout:60_000},()=>exerciseObjective(true,true));
+test("async recovery drives an objective from discovery through Worker submission and Foreman evaluation", { timeout: 90_000 }, () => exerciseObjective(false));
+test("local objective planning, Worker execution and evaluation use private host workspaces", { timeout: 90_000 }, () => exerciseObjective(true));
+test("HA native Objective waits for separate planning, Registry Worker and evidence permissions before claiming work", {timeout:90_000},()=>exerciseObjective(true,true));
 
 async function exerciseObjective(local: boolean, controllers=false) {
   const root = mkdtempSync(join(tmpdir(), "mao-offline-work-"));

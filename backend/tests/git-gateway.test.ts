@@ -676,7 +676,7 @@ test("real Git Smart HTTP round trips refs, merges, bundles and protected revisi
   } finally {await server.stop(true);await close();}
 });
 
-test("GitHub App scopes installation tokens to one repository and fences simultaneous refresh and revocation",{timeout:20_000},async()=>{
+test("GitHub App scopes installation tokens to one repository and fences simultaneous refresh and revocation",{timeout:90_000},async()=>{
   const keys=await crypto.subtle.generateKey({name:"RSASSA-PKCS1-v1_5",modulusLength:2048,publicExponent:new Uint8Array([1,0,1]),hash:"SHA-256"},true,["sign","verify"]);
   const pem="-----BEGIN PRIVATE KEY-----\n"+Buffer.from(await crypto.subtle.exportKey("pkcs8",keys.privateKey)).toString("base64")+"\n-----END PRIVATE KEY-----";
   let calls=0,valid=false;

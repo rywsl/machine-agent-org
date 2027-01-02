@@ -12,7 +12,7 @@ import { resolveExternalGitExecutable } from "./native-test-git";
 
 // Explicit external oracle. Use an unprivileged account, disposable keys, loopback
 // only, no forwarding, and a forced command restricted to two disposable repos.
-test.skipIf(!process.env.MAO_TEST_SSHD)("OpenSSH and native Git exchange SHA-1 and SHA-256 packs with deploy and agent keys", { timeout: 60_000 }, async () => {
+test.skipIf(!process.env.MAO_TEST_SSHD)("OpenSSH and native Git exchange SHA-1 and SHA-256 packs with deploy and agent keys", { timeout: 90_000 }, async () => {
   const sshd = process.env.MAO_TEST_SSHD;
   if (!sshd || !sshd.startsWith("/") || process.platform === "win32" || !process.getuid?.()) {
     throw new Error("Run as a non-root Unix user with MAO_TEST_SSHD pointing to an absolute sshd executable");

@@ -610,7 +610,7 @@ async function removeBrowserFixture(root: string) {
 if (chrome)
   test(
     "authorized Chrome uses one real page for private geometry and PNG, retaining only approved metadata across reopen",
-    { timeout: 30000 },
+    { timeout: 90_000 },
     async () => {
       const root = mkdtempSync(join(process.env.MAO_TEST_UI_TEMP ?? tmpdir(), "mao-ui-chrome-"));
       const site = Bun.serve({
@@ -684,7 +684,7 @@ const isolated = process.env.MAO_TEST_RUST_COPY;
 if (chrome && library && nativeHost && !isolated)
   test(
     "Rust matches an authorized icon in real Chrome after a move and abstains on conflict or changed pixels",
-    { timeout: 60000 },
+    { timeout: 90_000 },
     async () => {
       // Bun can retain a loaded DLL mapping until process exit on Windows.
       // The parent owns the copy and removes it after the isolated worker exits.
@@ -718,7 +718,7 @@ if (chrome && library && nativeHost && !isolated)
     },
   );
 if (chrome && library && nativeHost && isolated)
-  test("isolated visual prototype checks", { timeout: 45000 }, async () => {
+  test("isolated visual prototype checks", { timeout: 90_000 }, async () => {
     if (!isAbsolute(nativeHost)) throw Error("MAO_TEST_UI_NATIVE_HOST must be an absolute path");
     const { openNativeIconEngine } = await import(pathToFileURL(nativeHost).href);
     const engine: UiIconEngine & { close(): void } = openNativeIconEngine(isolated);

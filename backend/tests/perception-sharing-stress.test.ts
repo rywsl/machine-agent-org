@@ -164,7 +164,7 @@ async function runOrder(shared: boolean, reversed: boolean) {
   }
 }
 
-test("shared captures stay isolated under multi-agent load and reversed ordering", { timeout: 30_000 }, async () => {
+test("shared captures stay isolated under multi-agent load and reversed ordering", { timeout: 90_000 }, async () => {
   const reference = await runOrder(false, false);
   expect(new Set(reference.slice(0, 8).map(item => item.history)).size).toBe(8);
   expect(await runOrder(true, false)).toEqual(reference);

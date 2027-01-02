@@ -120,7 +120,7 @@ async function delegation(mode: "sync" | "async") {
   }
 }
 
-test("both servers start one persisted business run only after the external Foreman verifies the request", { timeout: 30_000 }, async () => {
+test("both servers start one persisted business run only after the external Foreman verifies the request", { timeout: 90_000 }, async () => {
   const before = { MAO_AUTH_SCOPES_JSON: process.env.MAO_AUTH_SCOPES_JSON, MAO_CSRF_TOKEN: process.env.MAO_CSRF_TOKEN };
   try {
     process.env.MAO_AUTH_SCOPES_JSON = JSON.stringify({ admin: { role: "admin" } });

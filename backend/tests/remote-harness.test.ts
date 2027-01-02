@@ -285,7 +285,7 @@ async function delegatedProduction(asynchronous:boolean) {
   }
 }
 
-test("remote Operator dispatches scoped Machine tools through management and fences revoked steps on both stores",{timeout:65_000},async()=>{
+test("remote Operator dispatches scoped Machine tools through management and fences revoked steps on both stores",{timeout:90_000},async()=>{
   const env={MAO_DEPLOYMENT_MODE:"distributed",MAO_TRUST_TLS_PROXY:"1",MAO_AUTH_TOKEN:"synthetic-admin",MAO_CSRF_TOKEN:"synthetic-form",MAO_CONTAINER_RUNTIME:"local"};
   const prev=Object.fromEntries(Object.keys(env).map(k=>[k,process.env[k]]));
   try {

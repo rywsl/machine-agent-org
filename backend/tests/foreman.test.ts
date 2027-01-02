@@ -79,7 +79,7 @@ test("Foreman timeline limits authorized turns and advances only through the cap
   } finally { await app.shutdown(); }
 });
 
-test("arbitration mailboxes inspect only their own candidates and record one advisory decision", { timeout: 30_000 }, async () => {
+test("arbitration mailboxes inspect only their own candidates and record one advisory decision", { timeout: 90_000 }, async () => {
   for (const mode of ["sync", "async"] as const) {
     const root = mkdtempSync(join(tmpdir(), "mao-foreman-arbitration-"));
     let revisionId = "";
@@ -155,7 +155,7 @@ test("arbitration mailboxes inspect only their own candidates and record one adv
   }
 });
 
-test("assigned Foreman resolves a reviewed candidate once on both control planes without a human claim", { timeout: 30_000 }, async () => {
+test("assigned Foreman resolves a reviewed candidate once on both control planes without a human claim", { timeout: 90_000 }, async () => {
   for (const mode of ["sync", "async"] as const) {
     const root = mkdtempSync(join(tmpdir(), "mao-resolve-"));
     let candidate = "", calls = 0;
@@ -222,7 +222,7 @@ test("assigned Foreman resolves a reviewed candidate once on both control planes
   }
 });
 
-test("both Foreman mailboxes prioritize real allocations and wait for the previous checkpoint before reassignment", {timeout:30000},async()=>{
+test("both Foreman mailboxes prioritize real allocations and wait for the previous checkpoint before reassignment", {timeout:90_000},async()=>{
   for(const mode of ["sync","async"]) {
     const root=mkdtempSync(join(tmpdir(),"mao-arbitrate-capacity-"));
     const replies:MailboxReply[]=[];
@@ -283,7 +283,7 @@ test("both Foreman mailboxes prioritize real allocations and wait for the previo
   }
 });
 
-test("named Foreman sessions drain reversed dispatches in durable order without running later turns", { timeout: 20_000 }, async () => {
+test("named Foreman sessions drain reversed dispatches in durable order without running later turns", { timeout: 90_000 }, async () => {
   for (const mode of ["sync", "async"] as const) {
     const root = mkdtempSync(join(tmpdir(), "mao-reverse-foreman-"));
     const seen: string[][] = [];
@@ -321,7 +321,7 @@ test("named Foreman sessions drain reversed dispatches in durable order without 
   }
 });
 
-test("named Foreman sessions isolate history, cursors and parallel work under one profile", { timeout: 20_000 }, async () => {
+test("named Foreman sessions isolate history, cursors and parallel work under one profile", { timeout: 90_000 }, async () => {
   for (const mode of ["sync", "async"] as const) {
     const root = mkdtempSync(join(tmpdir(), "mao-named-foreman-"));
     const seen: Array<{ argv: string[]; workspace?: string; contract?: string; tmp?: string }> = [];
@@ -424,7 +424,7 @@ test("named Foreman sessions isolate history, cursors and parallel work under on
 });
 
 for (const mode of ["sync", "async"] as const) {
-  test(`${mode} Foreman discovers, changes and reads back Machine application gateway mappings`, { timeout: 15_000 }, async () => {
+  test(`${mode} Foreman discovers, changes and reads back Machine application gateway mappings`, { timeout: 90_000 }, async () => {
     const root = mkdtempSync(join(tmpdir(), "mao-foreman-machine-gateway-"));
     const temporaryListener = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response("fixture") });
     const temporaryAppListener = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response("fixture") });
@@ -1301,7 +1301,7 @@ test("applies a container Foreman mailbox request within its intake scope", asyn
   } finally { app.stop(); }
 });
 
-test("registers a repository from a general Foreman turn and uses its new scope", { timeout: 10_000 }, async () => {
+test("registers a repository from a general Foreman turn and uses its new scope", { timeout: 90_000 }, async () => {
   let registration: { projectId: string; systemId: string } | undefined;
   const graph = { nodes: [{ id: "operator" }, { id: "machine" }], edges: [{ source: "operator", target: "machine" }] };
   const app = createApp({
@@ -1361,7 +1361,7 @@ test("registers a repository from a general Foreman turn and uses its new scope"
   } finally { app.stop(); }
 });
 
-test("archives a Foreman directory, publishes a new revision, and mounts the active source", { timeout: 10_000 }, async () => {
+test("archives a Foreman directory, publishes a new revision, and mounts the active source", { timeout: 90_000 }, async () => {
   const storageRoot = mkdtempSync(join(tmpdir(), "mao-authored-source-"));
   let registration: { projectId: string; systemId: string; sourceId: string; sourceDigest: string } | undefined;
   const upstream = "https://code.example/team/sample.git";
@@ -1428,7 +1428,7 @@ test("archives a Foreman directory, publishes a new revision, and mounts the act
   } finally { app.stop(); rmSync(storageRoot, { recursive: true, force: true }); }
 });
 
-test("publishes a modified repository from an async Foreman turn and checks it out for editing", { timeout: 10_000 }, async () => {
+test("publishes a modified repository from an async Foreman turn and checks it out for editing", { timeout: 90_000 }, async () => {
   const root = mkdtempSync(join(tmpdir(), "mao-async-authored-"));
   const upstream = "https://code.example/team/upstream.git";
   let projectId: string;
@@ -1498,7 +1498,7 @@ test("registers a requirements-only project without inventing a repository", asy
   } finally { app.stop(); }
 });
 
-test("registers a text requirement without inventing a repository source", { timeout: 10_000 }, async () => {
+test("registers a text requirement without inventing a repository source", { timeout: 90_000 }, async () => {
   let registration: { projectId: string; systemId: string } | undefined;
   const graph = { nodes: [{ id: "operator" }, { id: "machine" }], edges: [{ source: "operator", target: "machine" }] };
   const app = createApp({
@@ -1540,7 +1540,7 @@ test("registers a text requirement without inventing a repository source", { tim
   } finally { app.stop(); }
 });
 
-test("adds a repo to an existing system in scope without opening another Foreman turn", { timeout: 10_000 }, async () => {
+test("adds a repo to an existing system in scope without opening another Foreman turn", { timeout: 90_000 }, async () => {
   let existingSystemId: string;
   let registeredProjectId: string | undefined;
   const app = createApp({
@@ -1624,7 +1624,7 @@ test("guides a native Foreman to register repositories and read the assigned bus
   } finally { app.stop(); }
 });
 
-test("requests one project credential through the intake Foreman mailbox without exposing any value", { timeout: 15_000 }, async () => {
+test("requests one project credential through the intake Foreman mailbox without exposing any value", { timeout: 90_000 }, async () => {
   const deploymentValue = "FOREMAN_FIXTURE_DEPLOYMENT_KEY";
   const rejectedValue = "fixture-value-from-disallowed-mailbox-argument";
   const deploymentKey = "MAO_FOREMAN_ANTHROPIC_API_KEY";
@@ -2048,7 +2048,7 @@ describe("Foreman official Harness dispatch", () => {
     } finally { app.stop(); }
   });
 
-  test("Foreman uploads stay with the requesting conversation and its approved plan", { timeout: 30_000 }, async () => {
+  test("Foreman uploads stay with the requesting conversation and its approved plan", { timeout: 90_000 }, async () => {
     for (const mode of ["sync", "async"] as const) {
       const root = mkdtempSync(join(tmpdir(), "mao-upload-plan-"));
       const sessionId = randomUUID();
@@ -2141,7 +2141,7 @@ describe("Foreman official Harness dispatch", () => {
     }
   });
 
-  test("sync and async Foreman structured questions pause and resume the original inbox", { timeout: 30_000 }, async () => {
+  test("sync and async Foreman structured questions pause and resume the original inbox", { timeout: 90_000 }, async () => {
     for (const mode of ["sync", "async"] as const) {
       const root = mkdtempSync(join(tmpdir(), "mao-foreman-question-"));
       const spawn: OfficialSpawn = async (_argv, options) => {

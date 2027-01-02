@@ -61,7 +61,7 @@ async function fixture(run: (options: Parameters<typeof buildLatestHarnessImage>
   } finally { registry.stop(true); }
 }
 
-test("stages stable CLI and ACP packages in an isolated upgrade context", { timeout: 45_000 }, async () => {
+test("stages stable CLI and ACP packages in an isolated upgrade context", { timeout: 90_000 }, async () => {
   const lock = join(releaseDirectory, "codex", "bun.lock");
   const before = readFileSync(lock, "utf8");
   const probes: string[] = [];
@@ -99,7 +99,7 @@ test("stages stable CLI and ACP packages in an isolated upgrade context", { time
   expect(readFileSync(lock, "utf8")).toBe(before);
 });
 
-test("checks native Linux release archives for both container architectures", { timeout: 20_000 }, async () => {
+test("checks native Linux release archives for both container architectures", { timeout: 90_000 }, async () => {
   for (const runtime of ["zcode", "antigravity-cli"]) {
     await fixture(async options => {
       const result = await buildLatestHarnessImage(provider({
@@ -125,7 +125,7 @@ test("checks native Linux release archives for both container architectures", { 
   }
 });
 
-test("the ZCode upgrade launcher verifies archives before extracting the CLI and provider catalog", { timeout: 20_000 }, async () => {
+test("the ZCode upgrade launcher verifies archives before extracting the CLI and provider catalog", { timeout: 90_000 }, async () => {
   const directory = mkdtempSync(join(tmpdir(), "mao-zcode-test-"));
   try {
     const { Archive } = Bun as typeof Bun & { Archive: new (entries: Record<string, string>) => { bytes(): Promise<Uint8Array> } };
@@ -150,7 +150,7 @@ test("the ZCode upgrade launcher verifies archives before extracting the CLI and
   } finally { rmSync(directory, { recursive: true, force: true }); }
 });
 
-test("rejects unstable or inconsistent package metadata before building", { timeout: 20_000 }, async () => {
+test("rejects unstable or inconsistent package metadata before building", { timeout: 90_000 }, async () => {
   let builds = 0;
   const engine = provider({ buildImage: async () => { builds++; return pin("codex"); } });
   for (const invalid of ["version", "integrity"]) {

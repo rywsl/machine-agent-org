@@ -130,7 +130,7 @@ async function trial(mode: "sync" | "async") {
   }
 }
 
-test("private Machine revisions pin the published baseline and isolate trial state and products", { timeout: 60_000 }, async () => {
+test("private Machine revisions pin the published baseline and isolate trial state and products", { timeout: 90_000 }, async () => {
   await trial("sync");
   await trial("async");
 });

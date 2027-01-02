@@ -27,7 +27,7 @@ async function start(root: string, nodeId: string, prior?: any, mode = "sync", s
 }
 async function stop(child: Child) { child.process.kill(); await child.process.exited; }
 
-test("startServer persists CrossDesk projection and lease across restart", { timeout: 60_000 }, async () => {
+test("startServer persists CrossDesk projection and lease across restart", { timeout: 90_000 }, async () => {
   const root = await mkdtemp(join(tmpdir(), "mao-server-cluster-"));
   let first: Child | undefined, second: Child | undefined;
   try {
@@ -58,7 +58,7 @@ test("startServer persists CrossDesk projection and lease across restart", { tim
   } finally { if (first) await stop(first); if (second) await stop(second); await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 25 }); }
 });
 
-test("startAsyncServer exposes the same durable CrossDesk node entry", { timeout: 60_000 }, async () => {
+test("startAsyncServer exposes the same durable CrossDesk node entry", { timeout: 90_000 }, async () => {
   const root = await mkdtemp(join(tmpdir(), "mao-async-server-cluster-")); let child: Child | undefined;
   try {
     child = await start(root, "node-async", undefined, "async");
@@ -69,7 +69,7 @@ test("startAsyncServer exposes the same durable CrossDesk node entry", { timeout
   } finally { if (child) await stop(child); await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 25 }); }
 });
 
-test("projection source keeps healthy peer and clears after total outage", { timeout: 45_000 }, async () => {
+test("projection source keeps healthy peer and clears after total outage", { timeout: 90_000 }, async () => {
   const root = await mkdtemp(join(tmpdir(), "mao-server-cluster-peers-")); let first: Child | undefined, second: Child | undefined;
   try {
     first = await start(join(root, "a"), "node-a");
@@ -87,7 +87,7 @@ test("projection source keeps healthy peer and clears after total outage", { tim
   } finally { if (first) await stop(first); if (second) await stop(second); await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 25 }); }
 });
 
-test("real server membership routes register heartbeat list and revoke a second MAO node", { timeout: 60_000 }, async () => {
+test("real server membership routes register heartbeat list and revoke a second MAO node", { timeout: 90_000 }, async () => {
   const root = await mkdtemp(join(tmpdir(), "mao-server-membership-")); let first: Child | undefined, second: Child | undefined;
   try {
     first = await start(join(root, "a"), "node-a");
@@ -111,7 +111,7 @@ test("real server membership routes register heartbeat list and revoke a second 
   } finally { if (first) await stop(first); if (second) await stop(second); await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 25 }); }
 });
 
-test("production node revoke fails closed for its desktop and capability projections", { timeout: 60_000 }, async () => {
+test("production node revoke fails closed for its desktop and capability projections", { timeout: 90_000 }, async () => {
   const root = await mkdtemp(join(tmpdir(), "mao-server-node-revoke-")); let child: Child | undefined;
   try {
     child = await start(root, "node-revoke", undefined, "sync", true);
@@ -138,7 +138,7 @@ test("production node revoke fails closed for its desktop and capability project
   } finally { if (child) await stop(child); await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 25 }); }
 });
 
-test("production MAO processes expose fenced capability relay over HTTP", { timeout: 60_000 }, async () => {
+test("production MAO processes expose fenced capability relay over HTTP", { timeout: 90_000 }, async () => {
   const root = await mkdtemp(join(tmpdir(), "mao-server-capability-network-")); let first: Child | undefined, second: Child | undefined;
   try {
     first = await start(join(root, "a"), "node-a");

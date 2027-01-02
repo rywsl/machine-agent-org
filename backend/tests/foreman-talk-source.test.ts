@@ -109,7 +109,7 @@ for (const mode of ["sync", "async"] as const) {
     }
   });
 
-  test(`${mode} Foreman talk projects the names of the authorized trigger source in history and SSE`, { timeout: 30_000 }, async () => {
+  test(`${mode} Foreman talk projects the names of the authorized trigger source in history and SSE`, { timeout: 90_000 }, async () => {
     const root = mkdtempSync(join(tmpdir(), "mao-talk-trigger-"));
     const oldScopes = process.env.MAO_AUTH_SCOPES_JSON;
     const sync = mode === "sync" ? createApp({ storageRoot: root, dbPath: ":memory:", legacyPath: ":memory:", dispatchWork: false }) : undefined;

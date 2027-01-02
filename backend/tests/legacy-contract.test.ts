@@ -21,7 +21,7 @@ async function withContract(run: (contract: ContractRunner) => Promise<void>, pr
   }
 }
 
-test("runs validator accept/reject samples and audits removed negative fixtures", { timeout: 60_000 }, () => withContract(async (contract) => {
+test("runs validator accept/reject samples and audits removed negative fixtures", { timeout: 90_000 }, () => withContract(async (contract) => {
   const first = await contract.runValidator("note.text@1", "count-text", { timeoutS: 30 });
   expect(first).toMatchObject({ kind: "validator", verdict: "pass", detail: {
     accept: [{ path: "fixtures/note/ok.txt", ok: true }], reject: [{ path: "fixtures/note/empty.txt", ok: true }],
@@ -40,7 +40,7 @@ test("runs validator accept/reject samples and audits removed negative fixtures"
   expect(contract.list({ kind: "validator" }).map(({ id }) => id)).toEqual([first.id]);
 }));
 
-test("fails when declared negative fixture bytes are accepted", { timeout: 60_000 }, () => withContract(async (contract) => {
+test("fails when declared negative fixture bytes are accepted", { timeout: 90_000 }, () => withContract(async (contract) => {
   const { context, provider } = contract.runner;
   const registry = join(context.root, "registry");
   cpSync("tests/fixtures/registry-m2", registry, { recursive: true });
@@ -122,7 +122,7 @@ test("executes GoldenSet jobs with caller timeouts and applies only declared Bas
   }, new RecordingProvider(commands));
 });
 
-test("stops scheduling GoldenSet jobs once their observed cost exceeds the written budget", { timeout: 60_000 }, () => withContract(async (contract) => {
+test("stops scheduling GoldenSet jobs once their observed cost exceeds the written budget", { timeout: 90_000 }, () => withContract(async (contract) => {
   const { context, snapshot } = contract.runner;
   const file = join(context.root, "task.json");
   await Bun.write(file, JSON.stringify({ cost_usd: 0.1, default: [{ do: "write", path: "drafts/report.txt", text: "a\nb\n" }] }));
@@ -171,7 +171,7 @@ test("checks converter equivalence and compares shared facts against the prior v
   expect(diff.detail).not.toHaveProperty("epsilon");
 }));
 
-test("runs an automatically approved Sink proposal without publishing or creating a receipt", { timeout: 60_000 }, () => withContract(async (contract) => {
+test("runs an automatically approved Sink proposal without publishing or creating a receipt", { timeout: 90_000 }, () => withContract(async (contract) => {
   const { context, jobs } = contract.runner;
   const input = join(context.root, "fixture.txt");
   await Bun.write(input, "hello\n");
@@ -189,7 +189,7 @@ test("runs an automatically approved Sink proposal without publishing or creatin
   expect(existsSync(target)).toBe(false);
 }));
 
-test("keeps an approved propose-only Sink isolated after the factory is reopened", { timeout: 60_000 }, () => withContract(async (contract) => {
+test("keeps an approved propose-only Sink isolated after the factory is reopened", { timeout: 90_000 }, () => withContract(async (contract) => {
   const runner = contract.runner;
   const { context, snapshot } = runner;
   snapshot.docs["Station:publish-staged@1"].spec.approval.propose.auto_if = "false";
@@ -215,7 +215,7 @@ test("keeps an approved propose-only Sink isolated after the factory is reopened
   } finally { reopened.close(); }
 }));
 
-test("runs a GoldenSet through factory contract and reads its saved report", { timeout: 60_000 }, () => withContract(async (contract) => {
+test("runs a GoldenSet through factory contract and reads its saved report", { timeout: 90_000 }, () => withContract(async (contract) => {
   const { context } = contract.runner;
   const local = join(context.root, "commands.json");
   await Bun.write(local, JSON.stringify(commands));

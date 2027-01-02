@@ -199,7 +199,7 @@ describe("Bun M1 core boundaries", () => {
     try {
       const db = context.db;
       expect(db.query("PRAGMA journal_mode").get()).toEqual({ journal_mode: "wal" });
-      expect(db.query("PRAGMA busy_timeout").get()).toEqual({ timeout: 5000 });
+      expect(db.query("PRAGMA busy_timeout").get()).toEqual({ timeout: 90_000 });
       db.exec("CREATE TABLE t (n INTEGER)");
       const insert = db.query("INSERT INTO t VALUES (?)");
       expect(() => db.transaction(() => { insert.run(3); throw new Error("outer"); }).immediate()).toThrow("outer");

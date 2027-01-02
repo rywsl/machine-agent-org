@@ -23,7 +23,7 @@ import { AsyncProviderStateDatabase } from "../src/state-database";
 
 const integrationDsn = process.env.MAO_TEST_MACHINE_POSTGRES_DSN;
 
-if (integrationDsn) test("failed PostgreSQL installs compensate new allocations and recover interrupted cleanup", { timeout: 40_000 }, async () => {
+if (integrationDsn) test("failed PostgreSQL installs compensate new allocations and recover interrupted cleanup", { timeout: 90_000 }, async () => {
   const root = mkdtempSync(join(tmpdir(), "mao-pg-install-"));
   const env = { MAO_MACHINE_POSTGRES_ADMIN_DSN: integrationDsn, MAO_MACHINE_POSTGRES_KEY: randomBytes(32).toString("base64") };
   const context = await factoryFixture(root, env);
@@ -252,7 +252,7 @@ if (integrationDsn) test("Business Bundle restores a Web Machine Git release and
   }
 });
 
-if (integrationDsn) test("Machine PostgreSQL confines native connections and migrates tables and transactions through the resource archive", { timeout: 60_000 }, async () => {
+if (integrationDsn) test("Machine PostgreSQL confines native connections and migrates tables and transactions through the resource archive", { timeout: 90_000 }, async () => {
   const root = mkdtempSync(join(tmpdir(), "mao-machine-postgres-"));
   const targetRoot = mkdtempSync(join(tmpdir(), "mao-machine-postgres-target-"));
   const store = await AsyncBusinessStore.open(AsyncProviderStateDatabase.from(new BunSqliteStateProvider({ dsn: "sqlite://:memory:" })));

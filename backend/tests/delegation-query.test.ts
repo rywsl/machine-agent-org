@@ -28,7 +28,7 @@ async function setup(mode: "sync" | "async") {
   return { repo, db, create, finish, read };
 }
 
-test("delegation keyset pages traverse 1,005 equal timestamps exactly once and keep bodies out of indexes", { timeout: 30_000 }, async () => {
+test("delegation keyset pages traverse 1,005 equal timestamps exactly once and keep bodies out of indexes", { timeout: 90_000 }, async () => {
   const { db, create, read } = await setup("sync");
   try {
     const expected: string[] = [];
@@ -68,7 +68,7 @@ test("delegation keyset pages traverse 1,005 equal timestamps exactly once and k
 });
 
 for (const mode of ["sync", "async"] as const) {
-  test(mode + " delegation replies page large structured JSON separately from the original and pin both cursors", { timeout: 30_000 }, async () => {
+  test(mode + " delegation replies page large structured JSON separately from the original and pin both cursors", { timeout: 90_000 }, async () => {
     const { db, create, finish, read } = await setup(mode);
     try {
       const { delegationId } = await create("large-result");

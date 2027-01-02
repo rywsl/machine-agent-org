@@ -361,7 +361,7 @@ test("unsafe replay or changed acceptance rolls back the replacement and preserv
   }
 });
 
-test("the Foreman mailbox rebuilds only the claimed Machine request and returns the frozen binding in diagnosis", { timeout: 20000 }, async () => {
+test("the Foreman mailbox rebuilds only the claimed Machine request and returns the frozen binding in diagnosis", { timeout: 90_000 }, async () => {
   for (const mode of ["sync", "async"]) {
     const root = mkdtempSync(join(tmpdir(), "mao-rebuild-"));
     let target: { systemId: string; runId: string; unitRunId: string; attempt: number };
@@ -425,7 +425,7 @@ test("the Foreman mailbox rebuilds only the claimed Machine request and returns 
   }
 });
 
-test("Foreman closes a repair with original inputs and blocks replay after Machine activity", { timeout: 25000 }, async () => {
+test("Foreman closes a repair with original inputs and blocks replay after Machine activity", { timeout: 90_000 }, async () => {
   for (const mode of ["sync", "async"]) for (const operation of ["graph", "intent", "script", "unsafe", "unsafe-debug"]) {
     const root = mkdtempSync(join(tmpdir(), "mao-fault-repair-"));
     let args: Record<string, unknown>;
@@ -510,7 +510,7 @@ test("Foreman closes a repair with original inputs and blocks replay after Machi
   }
 });
 
-test("only a changed callable primary published in its fault turn can retry the original inputs", { timeout: 20000 }, async () => {
+test("only a changed callable primary published in its fault turn can retry the original inputs", { timeout: 90_000 }, async () => {
   for (const mode of ["sync", "async"]) for (const scenario of ["repair", "effect", "same", "other"]) {
     const root = mkdtempSync(join(tmpdir(), "mao-primary-repair-"));
     const dispatches: string[] = [];
@@ -609,7 +609,7 @@ test("a linked verification fences concurrent launches and retains effects after
   }
 });
 
-test("unsafe replay suppresses configuration-only followups while decisions, waits and cleared risks still wake", { timeout: 20000 }, async () => {
+test("unsafe replay suppresses configuration-only followups while decisions, waits and cleared risks still wake", { timeout: 90_000 }, async () => {
   for (const mode of ["sync", "async"]) for (const scenario of ["decision", "scheduled", "cleared", "other-reason", "unattributed"]) {
     const { store, system, blocked, start, publish } = await replacementFixture(mode);
     try {
@@ -1096,9 +1096,9 @@ test("numeric evidence must meet every frozen unit and system condition before d
   }
 });
 
-test("sync independent Machine reviews bind verified files and reject stale or changed products", { timeout: 30_000 },
+test("sync independent Machine reviews bind verified files and reject stale or changed products", { timeout: 90_000 },
   () => checkIndependentReviews("sync"));
-test("async independent Machine reviews bind verified files and reject stale or changed products", { timeout: 30_000 },
+test("async independent Machine reviews bind verified files and reject stale or changed products", { timeout: 90_000 },
   () => checkIndependentReviews("async"));
 
 async function checkIndependentReviews(mode: "sync" | "async") {

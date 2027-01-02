@@ -10,6 +10,7 @@ import type { OfficialSpawn } from "../src/harness";
 import { request } from "../src/legacy/factoryctl";
 import { demo } from "./capability-fixtures";
 import { operatorSkillManifest } from "../src/operator-skills";
+import { summarizeOperatorScriptTelemetry } from "../src/operator-script-telemetry";
 
 const machine = `
   export default ({ input, state, caller }) => {
@@ -218,6 +219,38 @@ async function bothStores(verify: (asynchronous: boolean) => Promise<void>) {
 
 test("one Agent launch hands off to a reusable script and delivers verified Machine products on both stores", { timeout: 150_000 },
   () => bothStores(verifyDelivery));
+
+test("normal script retries stay on the script path and only an exception opens maintenance Agent telemetry", { timeout: 150_000 },
+  () => bothStores(async asynchronous => {
+    let turns = 0;
+    const fixture = await deliveryFixture(asynchronous, async ({ call }, root) => {
+      turns++;
+      if (turns > 1) throw Error("unexpected maintenance Agent wake");
+      const source = `
+        import { join } from "node:path";
+        import { pathToFileURL } from "node:url";
+        const { request, script } = await import(pathToFileURL(join(process.env.MAO_PLATFORM_CONTRACT_ROOT, "machine.mjs")).href);
+        const { checkpoint, input } = await script.readInput();
+        if (!checkpoint) {
+          const receipt = await request("machine.call", { machineId: "producer", tool: "build", requestId: "build", input });
+          await script.checkpoint({ callId: receipt.callId });
+          script.finish({ status: "waiting", reason: "rate_limit", resumeAt: new Date(Date.now() + 120).toISOString() });
+        } else script.finish({ status: "completed", result: { callId: checkpoint.callId } });
+      `;
+      const saved = await call("operator.skill.save", { key: "build", summary: "Repeatable build", applicability: "Build", files: [{ path: "main.ts", content: source }] });
+      await call("operator.script.start", { versionId: saved.versionId, requestId: "normal", input: { round: 1 } });
+    });
+    try {
+      const { diagnosis } = await fixture.runRound(1);
+      const events = await fixture.store.eventsAfter(0);
+      const telemetry = summarizeOperatorScriptTelemetry(events);
+      expect(turns).toBe(1);
+      expect(telemetry).toMatchObject({ scriptStarts: 1, scriptResumes: 1, scriptExecutions: 2,
+        maintenanceWakeRequests: 0, programCompletions: 1, programNeedsAgent: 0 });
+      expect(telemetry.harnessStarts).toBeLessThanOrEqual(1);
+      expect(diagnosis).toMatchObject({ units: [{ programHistory: [{ agentStarts: 1, executions: 2, interventions: 0, status: "completed" }] }] });
+    } finally { await fixture.close(); }
+  }));
 
 async function verifyRepair(asynchronous: boolean) {
   const imports = `

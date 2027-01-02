@@ -19,6 +19,7 @@ import type { FrozenProduction } from "../src/production-delivery";
 import { canonicalBytes, digestBytes } from "../src/legacy/foundation";
 import { bindScriptPerception, outputPostconditionContract, perceptionStructureRevision, type ScriptPromotionCandidate } from "../src/operator-promotion-gate";
 import { bindRegisteredScript, capturePerceptionStructure } from "../src/operator-perception-registry";
+import { summarizeOperatorScriptTelemetry } from "../src/operator-script-telemetry";
 
 const imports = `
 import { pathToFileURL } from "node:url";
@@ -162,6 +163,9 @@ test("an unexpected fault wakes the Operator once and the repaired draft inherit
       expect(f.launches()).toBe(2);
       expect(f.calls[2]).toMatchObject({ok:true,result:{status:"needs_agent",reason:"unexpected_state",checkpoint:{n:41},diagnostics:{step:2}}});
       expect(await f.snapshot()).toMatchObject({status:"completed",result:42,interventions:1});
+      const telemetry = summarizeOperatorScriptTelemetry(await f.store.eventsAfter(0));
+      expect(telemetry).toMatchObject({ scriptStarts: 2, scriptExecutions: 2, programNeedsAgent: 1, programCompletions: 1 });
+      expect(telemetry.maintenanceWakeRequests).toBe(1);
       expect((await f.row())?.status).toBe("completed");
       expect(await f.store.listHumanActionCards()).toHaveLength(0);
     } finally {await f.close();}
@@ -290,6 +294,10 @@ test("repeated execution faults stop the repair loop and reach the Foreman witho
       if (mode === "sync") { await f.dispatch(); await f.dispatch(); }
       expect(f.launches()).toBe(3);
       expect(await f.snapshot()).toMatchObject({ interventions: 3, checkpoint: { round: 3 }, lastFault: { reason: "script_failed", count: 3 } });
+      const telemetry = summarizeOperatorScriptTelemetry(await f.store.eventsAfter(0));
+      expect(telemetry).toMatchObject({ scriptStarts: 3, scriptExecutions: 3, programNeedsAgent: 3 });
+      expect(telemetry.maintenanceWakeRequests).toBe(3);
+      expect(f.launches()).toBe(3);
       expect(await f.row()).toMatchObject({ status: "waiting_resources", error: "operator-execution-fault" });
       expect(await f.store.db.query("SELECT * FROM operator_faults WHERE unit_run_id=?").all(f.scope.unitRunId)).toHaveLength(1);
       expect(await f.store.listHumanActionCards()).toHaveLength(0);

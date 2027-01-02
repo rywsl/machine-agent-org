@@ -6,6 +6,7 @@ import { BunSqliteStateProvider } from "../src/storage-bun-sql";
 import { seedDefaultProfessorsAsync, seedDefaultProfessorsSync } from "../src/professor-defaults";
 import { handleProfessorDevelopmentHttp } from "../src/professor-development-http";
 import { handleUnifiedReviewHttp } from "../src/unified-review-http";
+import { handleHumanLockHttp } from "../src/human-lock-http";
 import { captureProfessorDevelopmentArchiveSync, restoreProfessorDevelopmentArchiveSync } from "../src/professor-development-archive";
 
 const response = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
@@ -56,6 +57,30 @@ for (const prefix of ["/api/v1", "/api/async"] as const) {
       const result = await handleUnifiedReviewHttp(new Request(`http://localhost${prefix}/review/cycles`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ projectId: "p", subjectType: "idea", subjectId: "idea-review", subjectRevision: 1, requestId: "cycle-1", criteria: { kind: "creative-advisory" } }) }), `${prefix}/review/cycles`, principal, repo, response, prefix);
       expect(result?.status).toBe(201);
       expect((await result!.json()).cycle.subjectType).toBe("idea");
+    } finally { await db.close(); }
+  });
+}
+
+for (const prefix of ["/api/v1", "/api/async"] as const) {
+  test(`Human Lock keeps Idea advisory reviews out of final acceptance ${prefix}`, async () => {
+    const db = prefix === "/api/v1" ? new SqliteStore(":memory:", ":memory:") : await AsyncBusinessStore.open(AsyncProviderStateDatabase.from(new BunSqliteStateProvider({ dsn: "sqlite://:memory:" })));
+    const repo = db.professorDevelopment;
+    const research = { role: "professor", professorId: "professor.research", principalId: "professor.research", scoped: true, projects: new Set(["p"]) };
+    const qa = { role: "professor", professorId: "professor.qa_verification", principalId: "professor.qa_verification", scoped: true, projects: new Set(["p"]) };
+    const human = { role: "user", principalId: "human-1", principalKind: "human", scoped: true, projects: new Set(["p"]) };
+    const callDev = (principal: typeof research, path: string, method: string, body?: unknown) => handleProfessorDevelopmentHttp(new Request(`http://localhost${prefix}${path}`, { method, headers: { "content-type": "application/json" }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) }), `${prefix}${path.split("?", 1)[0]}`, principal, repo, response, prefix);
+    try {
+      if (prefix === "/api/v1") await seedDefaultProfessorsSync(db.db);
+      else await seedDefaultProfessorsAsync(db.db);
+      await callDev(research, "/learning/ideas", "POST", { id: "idea-locked", projectId: "p", requestId: "idea-lock", subjectType: "epic", subjectId: "epic-lock", domainType: "business", title: "Locked idea", body: "Locked body" });
+      const lock = await handleHumanLockHttp(new Request(`http://localhost${prefix}/human-locks`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ projectId: "p", selectorType: "subject", subjectType: "idea", subjectId: "idea-locked", selector: { subjectType: "idea", subjectId: "idea-locked" }, reason: "human review" }) }), `${prefix}/human-locks`, human, repo, response, prefix);
+      expect(lock?.status).toBe(201);
+      const cycle = await handleUnifiedReviewHttp(new Request(`http://localhost${prefix}/review/cycles`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ projectId: "p", subjectType: "idea", subjectId: "idea-locked", subjectRevision: 1, requestId: "cycle-lock", criteria: { kind: "creative" } }) }), `${prefix}/review/cycles`, qa, repo, response, prefix);
+      expect(cycle?.status).toBe(201);
+      const cycleBody = await cycle!.json();
+      const submit = await handleUnifiedReviewHttp(new Request(`http://localhost${prefix}/review/cycles/${cycleBody.cycle.reviewCycleId}/submit`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ projectId: "p", requestId: "submit-lock", decision: "accepted", subjectRevision: 1, workItemRevision: 1 }) }), `${prefix}/review/cycles/${cycleBody.cycle.reviewCycleId}/submit`, qa, repo, response, prefix);
+      expect(submit?.status).toBe(201);
+      expect((await submit!.json()).cycle.status).toBe("human_approval_pending");
     } finally { await db.close(); }
   });
 }

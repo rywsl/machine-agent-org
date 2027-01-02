@@ -5,7 +5,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 const key = process.argv[2]!;
 if (process.platform !== "linux" || !process.getuid?.() || !/^[A-Za-z0-9+/]{68}$/.test(key)) throw new Error("Invalid WSL oracle parameters");
-const user = Buffer.from(Bun.spawnSync(["/usr/bin/id", "-un"], { stdout: "pipe" }).stdout).toString().trim();
+const user = Buffer.from(Bun.spawnSync(["/usr/bin/id", "-un"], { stdout: "pipe", windowsHide: true }).stdout).toString().trim();
 const root = mkdtempSync(join(homedir(), ".mao-perf-"));
 let daemon: ReturnType<typeof Bun.spawn> | undefined;
 try {
@@ -16,7 +16,7 @@ try {
   reservation.stop(true);
   const env = { PATH: "/usr/bin:/bin:/usr/local/bin", HOME: root };
   const generated = Bun.spawnSync(["/usr/bin/ssh-keygen", "-q", "-t", "ed25519", "-f", "host", "-N", ""],
-    { cwd: root, env, stdin: "ignore", stdout: "pipe", stderr: "pipe", timeout: 10_000 });
+    { cwd: root, env, stdin: "ignore", stdout: "pipe", stderr: "pipe", timeout: 10_000, windowsHide: true });
   if (generated.exitCode !== 0) throw new Error("Host key setup failed");
   const blob = Buffer.from(readFileSync(join(root, "host.pub"), "utf8").split(" ")[1]!, "base64");
   const fingerprint = "SHA256:" + createHash("sha256").update(blob).digest("base64").replace(/=+$/, "");
@@ -30,7 +30,7 @@ try {
     "DisableForwarding yes", "PermitTTY no", "PasswordAuthentication no", "PermitRootLogin no", "",
   ].join("\n"));
   daemon = Bun.spawn(["/usr/sbin/sshd", "-D", "-e", "-f", join(root, "config")],
-    { cwd: root, env, stdin: "ignore", stdout: "ignore", stderr: "ignore" });
+    { cwd: root, env, stdin: "ignore", stdout: "ignore", stderr: "ignore", windowsHide: true });
   for (let i = 0; i < 300 && !existsSync(pid); i++) await Bun.sleep(10);
   if (!existsSync(pid)) throw new Error("Disposable sshd unavailable");
   console.log(JSON.stringify({ host, port, user, releases, fingerprint }));

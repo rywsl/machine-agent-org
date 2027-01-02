@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { SqliteStore } from "../src/db";
 import { handleProfessorDevelopmentHttp } from "../src/professor-development-http";
+import { handleHumanLockHttp } from "../src/human-lock-http";
 
 const response = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
 
@@ -44,6 +45,21 @@ for (const prefix of ["/api/v1", "/api/async"] as const) {
       expect((await call(professor, "/learning/ideas/idea-tech/materialize", "POST", { projectId: "p", requestId: "m" }))?.status).toBe(403);
       const human = { role: "user", principalId: "human", principalKind: "human", scoped: true, projects: new Set(["p"]) };
       expect((await call(human, "/learning/ideas/idea-tech/materialize", "POST", { projectId: "p", requestId: "m2", domainType: "technical" }))?.status).toBe(409);
+    } finally { db.db.close(); }
+  });
+
+  test(`human lock blocks materialization until an approval receipt exists ${prefix}`, async () => {
+    const db = new SqliteStore(":memory:", ":memory:");
+    const repo = db.professorDevelopment;
+    const human = { role: "user", principalId: "human", principalKind: "human", scoped: true, projects: new Set(["p"]) };
+    const call = (path: string, method: string, body?: unknown) => handleProfessorDevelopmentHttp(new Request(`http://localhost${prefix}${path}`, { method, headers: { "content-type": "application/json" }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) }), `${prefix}${path}`, human, repo, response, prefix);
+    try {
+      await call("/learning/ideas", "POST", { id: "idea-lock", projectId: "p", requestId: "i", subjectType: "epic", subjectId: "epic-lock", title: "Locked", body: "Locked", status: "proposed" });
+      const lockResponse = await handleHumanLockHttp(new Request(`http://localhost${prefix}/human-locks`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ projectId: "p", selectorType: "subject", subjectType: "epic", subjectId: "epic-lock", selector: { subjectType: "epic", subjectId: "epic-lock" }, reason: "review first" }) }), `${prefix}/human-locks`, human, repo, response, prefix);
+      expect(lockResponse?.status).toBe(201);
+      const blocked = await call("/learning/ideas/idea-lock/materialize", "POST", { projectId: "p", requestId: "m" });
+      expect(blocked?.status).toBe(409);
+      expect((await blocked!.json()).code).toBe("HUMAN_LOCK_FINAL_DECISION_REQUIRED");
     } finally { db.db.close(); }
   });
 }

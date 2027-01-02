@@ -1354,7 +1354,7 @@ export async function handleProfessorDevelopmentHttp(
   if (developmentProject && method === "GET") {
     const projectId = idOf(developmentProject[1]);
     if (!projectAllowed(principal, projectId)) return respond({ code: "FORBIDDEN_SCOPE" }, 403);
-    const [workItems, repositories, environments, actions, meetings, professors, subscriptions, allSkills, workItemEvents, actionRuns, allStructures, allBindings, toolBindings, qaAcceptances, qaPublications, qaReviewers, qaQuestions, qaReceipts, qaBlockers, rebindTasks, sshServers, sshMachines, sshTransfers, sshCalls, researchTasks, researchReports, researchDelegations, factorySandboxes, factoryUnits, factoryLines, factoryExperiments, factoryCandidates, factoryReceipts, releaseCandidates, releaseApprovals, releasePublications, releaseEmergencyActions, reviewComments, reviewCycles, reviewRecords, reviewReworkTasks, humanReviewBlockers, reviewReceipts, humanLocks, humanLockActionRequests, humanLockReceipts, platformSubscriptions] = await Promise.all([
+    const [workItems, repositories, environments, actions, meetings, professors, subscriptions, allSkills, workItemEvents, actionRuns, allStructures, allBindings, toolBindings, qaAcceptances, qaPublications, qaReviewers, qaQuestions, qaReceipts, qaBlockers, rebindTasks, sshServers, sshMachines, sshTransfers, sshCalls, researchTasks, researchReports, researchDelegations, ideas, creativeAdvisories, factorySandboxes, factoryUnits, factoryLines, factoryExperiments, factoryCandidates, factoryReceipts, releaseCandidates, releaseApprovals, releasePublications, releaseEmergencyActions, reviewComments, reviewCycles, reviewRecords, reviewReworkTasks, humanReviewBlockers, reviewReceipts, humanLocks, humanLockActionRequests, humanLockReceipts, platformSubscriptions] = await Promise.all([
       repository.list("development_work_items", "project_id=?", [projectId]), repository.list("project_repositories", "project_id=?", [projectId]),
       repository.list("project_environments", "project_id=?", [projectId]), repository.list("mao_action_definitions", "project_id=?", [projectId]), repository.list("expert_meetings", "project_id=?", [projectId]),
       repository.list("professor_agents", "project_id=? OR project_id IS NULL", [projectId]),
@@ -1382,6 +1382,8 @@ export async function handleProfessorDevelopmentHttp(
       repository.list("research_tasks", "project_id=?", [projectId]).catch(() => []),
       repository.list("research_reports", "task_id IN (SELECT id FROM research_tasks WHERE project_id=?)", [projectId]).catch(() => []),
       repository.list("research_delegations", "task_id IN (SELECT id FROM research_tasks WHERE project_id=?)", [projectId]).catch(() => []),
+      repository.list("ideas", "project_id=?", [projectId]).catch(() => []),
+      repository.list("creative_advisories", "project_id=?", [projectId]).catch(() => []),
       repository.list("factory_sandboxes", "project_id=?", [projectId]).catch(() => []),
       repository.list("factory_production_units", "project_id=?", [projectId]).catch(() => []),
       repository.list("factory_production_lines", "project_id=?", [projectId]).catch(() => []),
@@ -1450,6 +1452,7 @@ export async function handleProfessorDevelopmentHttp(
       role: principal.role ?? "viewer", canManagePlatformLocks: canManagePlatformLocks(principal) };
     return respond({ projectId, principal: viewer, workItems, repositories, environments, actions, actionRuns, meetings, professors, subscriptions, skills, toolBindings: visibleTools, structures, bindings, perceptionReceipts, audit,
       researchTasks: projectRows(researchTasks), researchReports: projectRows(researchReports), researchDelegations: projectRows(researchDelegations),
+      ideas: projectRows(ideas), creativeIdeas: projectRows(ideas), creativeAdvisories: projectRows(creativeAdvisories),
       factorySandboxes: projectRows(factorySandboxes), factoryUnits: projectRows(factoryUnits), factoryLines: projectRows(factoryLines), factoryExperiments: projectRows(factoryExperiments), factoryCandidates: projectRows(factoryCandidates), factoryReceipts: projectRows(factoryReceipts),
       releaseCandidates: projectRows(releaseCandidates), releaseApprovals: projectRows(releaseApprovals), releasePublications: redactProjection(projectRows(releasePublications)), releaseEmergencyActions: redactProjection(projectRows(releaseEmergencyActions)),
       rebindTasks: projectRows(rebindTasks).map((task) => ({ ...task, status: task.state ?? task.status ?? "pending", summary: task.summary ?? task.archivePath ?? task.id, kind: task.resourceKind ?? task.kind ?? "credential" })),

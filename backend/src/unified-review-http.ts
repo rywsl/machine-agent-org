@@ -130,6 +130,13 @@ const latestCycle = async (repo: ProfessorDevelopmentRepository, s: Subject) =>
     .sort((a, b) => b.subjectRevision - a.subjectRevision)[0];
 
 const assertSubjectRevision = async (repo: ProfessorDevelopmentRepository, s: Subject) => {
+  if (s.subjectType === "idea") {
+    const row = await one(repo, "ideas", s.subjectId);
+    if (!row || String(row.payload.projectId) !== s.projectId) throw new Error("REVIEW_SUBJECT_NOT_FOUND");
+    if (Number(row.revision ?? row.payload.revision ?? 0) !== s.subjectRevision || Number(row.payload.revision ?? row.revision ?? 0) !== s.subjectRevision)
+      throw new Error("REVIEW_CYCLE_REVISION_MISMATCH");
+    return row;
+  }
   const row = await one(repo, "development_work_items", s.subjectId);
   if (row && (row.payload.projectId !== s.projectId || row.payload.type !== s.subjectType)) throw new Error("REVIEW_SUBJECT_SCOPE_MISMATCH");
   if (row && (row.revision !== s.subjectRevision || Number(row.payload.revision ?? row.revision) !== s.subjectRevision)) throw new Error("REVIEW_CYCLE_REVISION_MISMATCH");

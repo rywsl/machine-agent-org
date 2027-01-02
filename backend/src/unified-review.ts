@@ -1,7 +1,7 @@
 import { canonicalBytes, digestBytes, randomUuid, SystemClock } from "./legacy/foundation";
 import { createHash } from "node:crypto";
 
-export const reviewSubjectTypes = ["epic", "feature", "user_story", "task", "sub_task", "pr", "research_report", "factory_candidate", "skill", "design_document", "release_candidate", "qa_acceptance", "review_record", "expert_meeting", "other"] as const;
+export const reviewSubjectTypes = ["idea", "epic", "feature", "user_story", "task", "sub_task", "pr", "research_report", "factory_candidate", "skill", "design_document", "release_candidate", "qa_acceptance", "review_record", "expert_meeting", "other"] as const;
 export type ReviewSubjectType = typeof reviewSubjectTypes[number];
 export const reviewDecisions = ["submitted", "in_review", "accepted", "changes_requested", "rejected", "needs_clarification", "blocked", "human_review_required", "stale", "needs_reconcile", "human_locked", "human_approval_pending", "human_approved", "human_rejected", "qa_review_requested", "qa_review_completed", "expert_review_requested", "expert_review_completed", "expert_modify_requested", "expert_modify_completed", "rework_requested", "rework_assigned", "revised"] as const;
 export type ReviewDecision = typeof reviewDecisions[number];

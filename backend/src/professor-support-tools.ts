@@ -16,7 +16,7 @@ export const professorSupportToolInputs: Record<ProfessorSupportToolId, string> 
   "knowledge.query": "subjectId?,limit?,cursor?,q?",
   "learning.list": "kind?,subjectId?,limit?,cursor?,since?", "skill.evaluate.get": "evaluationId",
   "skill.schedule.get": "skillId?", "adversarial.query": "subjectId?,limit?,cursor?",
-  "creative_advisory": "question,requestId,context?,subjectId?",
+  "creative_advisory": "question,requestId,context?,source?,assumptions?,uncertainties?,counterEvidence?,subjectId?,subjectType?,ideaRevision?,ideaDigest?",
 };
 
 type Actor = Parameters<typeof authorizeDelegation>[1];
@@ -33,20 +33,49 @@ export async function professorSupportCommand(repo: ProfessorDevelopmentReposito
   const projectId = project(args, actor);
   const delegationId = await authorizeDelegation(repo, actor, projectId, op);
   if (op === "creative_advisory") {
-    const allowed = new Set(["question", "requestId", "context", "subjectId", "projectId"]);
+    const allowed = new Set(["question", "requestId", "context", "source", "assumptions", "uncertainties", "counterEvidence", "subjectId", "subjectType", "ideaRevision", "ideaDigest", "projectId"]);
     if (Object.keys(args).some(key => !allowed.has(key))) throw new Error("CREATIVE_ADVISORY_INPUT_INVALID");
     const question = typeof args.question === "string" ? args.question.trim() : "";
     const requestId = typeof args.requestId === "string" ? args.requestId.trim() : "";
     if (!question || question.length > 4000 || !requestId || requestId.length > 512) throw new Error("CREATIVE_ADVISORY_INPUT_INVALID");
     const subjectId = args.subjectId === undefined ? undefined : typeof args.subjectId === "string" ? args.subjectId.trim() : "";
     if (args.subjectId !== undefined && (!subjectId || subjectId.length > 512)) throw new Error("CREATIVE_ADVISORY_INPUT_INVALID");
+    const subjectType = args.subjectType === undefined ? undefined : String(args.subjectType);
+    if (subjectType !== undefined && subjectType !== "idea") throw new Error("CREATIVE_ADVISORY_SUBJECT_INVALID");
+    let ideaRevision: number | undefined;
+    let ideaDigest: string | undefined;
+    let ideaTitle: string | undefined;
+    if (subjectType === "idea") {
+      if (!subjectId) throw new Error("CREATIVE_ADVISORY_IDEA_REQUIRED");
+      const idea = await repo.get("ideas", subjectId);
+      if (!idea || String(idea.payload.projectId) !== projectId) throw new Error("CREATIVE_ADVISORY_IDEA_NOT_FOUND");
+      ideaRevision = Number(idea.revision ?? idea.payload.revision ?? 0);
+      ideaDigest = String(idea.payload.digest ?? "");
+      ideaTitle = typeof idea.payload.title === "string" ? idea.payload.title : undefined;
+      if (args.ideaRevision !== undefined && Number(args.ideaRevision) !== ideaRevision) throw new Error("CREATIVE_ADVISORY_IDEA_REVISION_CONFLICT");
+      if (args.ideaDigest !== undefined && String(args.ideaDigest) !== ideaDigest) throw new Error("CREATIVE_ADVISORY_IDEA_DIGEST_CONFLICT");
+    }
     const contextValue = args.context === undefined ? undefined : args.context;
     const serializedContext = contextValue === undefined ? undefined : JSON.stringify(contextValue);
     if (contextValue !== undefined && (typeof serializedContext !== "string" || serializedContext.length > 16_384)) throw new Error("CREATIVE_ADVISORY_INPUT_INVALID");
+    const evidenceField = (name: string) => {
+      const value = args[name];
+      if (value === undefined) return undefined;
+      if (!Array.isArray(value) || value.length > 64) throw new Error("CREATIVE_ADVISORY_EPISTEMIC_INVALID");
+      const serialized = JSON.stringify(value);
+      if (typeof serialized !== "string" || serialized.length > 32_768 || /vault:\/\/|secret:\/\/|Bearer\s+|PRIVATE KEY/i.test(serialized)) throw new Error("CREATIVE_ADVISORY_EPISTEMIC_INVALID");
+      return value;
+    };
+    const source = evidenceField("source");
+    const assumptions = evidenceField("assumptions");
+    const uncertainties = evidenceField("uncertainties");
+    const counterEvidence = evidenceField("counterEvidence");
     const safeQuestion = sanitizeDelegationBody(question);
     const safeContext = serializedContext === undefined ? undefined : sanitizeDelegationBody(serializedContext);
     const requestDigest = digestBytes(canonicalBytes({ projectId, callerId: actor.principalId, requestId, question: safeQuestion,
-      ...(safeContext === undefined ? {} : { context: safeContext }), ...(subjectId ? { subjectId } : {}) }));
+      ...(safeContext === undefined ? {} : { context: safeContext }), ...(source ? { source } : {}), ...(assumptions ? { assumptions } : {}),
+      ...(uncertainties ? { uncertainties } : {}), ...(counterEvidence ? { counterEvidence } : {}), ...(subjectId ? { subjectId } : {}), ...(subjectType ? { subjectType } : {}),
+      ...(ideaRevision !== undefined ? { ideaRevision } : {}), ...(ideaDigest ? { ideaDigest } : {}) }));
     const requestKeyDigest = digestBytes(canonicalBytes({ projectId, callerId: actor.principalId, requestId }));
     const advisoryId = `creative-advisory:${requestKeyDigest}`;
     const existing = await repo.get("creative_advisories", advisoryId);
@@ -61,7 +90,9 @@ export async function professorSupportCommand(repo: ProfessorDevelopmentReposito
     const at = repo.now().toISOString();
     const receiptId = `creative-receipt:${requestDigest}`;
     const auditId = `audit:creative-advisory:${requestDigest}`;
-    const originalBody = ["Creative advisory request", `Question: ${safeQuestion}`,
+    const originalBody = ["Creative advisory request", ...(subjectType === "idea" ? [`Idea: ${subjectId}${ideaTitle ? ` · ${ideaTitle}` : ""}`, `Idea revision: ${ideaRevision}`, `Idea digest: ${ideaDigest}`] : []), `Question: ${safeQuestion}`,
+      source ? `Sources: ${JSON.stringify(source)}` : undefined, assumptions ? `Assumptions: ${JSON.stringify(assumptions)}` : undefined,
+      uncertainties ? `Uncertainties: ${JSON.stringify(uncertainties)}` : undefined, counterEvidence ? `Counter-evidence: ${JSON.stringify(counterEvidence)}` : undefined,
       safeContext === undefined ? undefined : `Context: ${safeContext}`,
       "Advisory: This is a creative perspective for consideration. It is not an execution command or an implementation approval.",
     ].filter(Boolean).join("\n\n");
@@ -73,7 +104,10 @@ export async function professorSupportCommand(repo: ProfessorDevelopmentReposito
       verificationRequired: true,
       epistemicStatus: "unverified_hypothesis" as const,
       question: safeQuestion,
-      ...(subjectId ? { subjectId } : {}),
+      ...(source ? { source } : {}), ...(assumptions ? { assumptions } : {}), ...(uncertainties ? { uncertainties } : {}), ...(counterEvidence ? { counterEvidence } : {}),
+      validation: { status: "unverified", sourceCount: source?.length ?? 0, assumptionCount: assumptions?.length ?? 0, uncertaintyCount: uncertainties?.length ?? 0, counterEvidenceCount: counterEvidence?.length ?? 0 },
+      ...(subjectId ? { subjectId } : {}), ...(subjectType ? { subjectType } : {}),
+      ...(ideaRevision !== undefined ? { ideaRevision } : {}), ...(ideaDigest ? { ideaDigest } : {}),
       ...(safeContext === undefined ? {} : { context: JSON.parse(safeContext) }),
       perspective: "Explore alternatives, constraints, and user-visible possibilities before implementation.",
       originalBody,
@@ -82,8 +116,10 @@ export async function professorSupportCommand(repo: ProfessorDevelopmentReposito
       ...(actor.runId ? { runId: actor.runId } : {}), ...(delegationId ? { delegationId } : {}),
     };
     const payloadBase = { projectId, callerId: actor.principalId, callerKind: actor.principalKind ?? actor.role,
-      requestId, requestDigest, question: safeQuestion, ...(safeContext === undefined ? {} : { context: safeContext }),
-      ...(subjectId ? { subjectId } : {}), ...(actor.runId ? { runId: actor.runId } : {}), ...(delegationId ? { delegationId } : {}),
+      requestId, requestDigest, question: safeQuestion, ...(safeContext === undefined ? {} : { context: safeContext }), ...(source ? { source } : {}),
+      ...(assumptions ? { assumptions } : {}), ...(uncertainties ? { uncertainties } : {}), ...(counterEvidence ? { counterEvidence } : {}),
+      ...(subjectId ? { subjectId } : {}), ...(subjectType ? { subjectType } : {}), ...(ideaRevision !== undefined ? { ideaRevision } : {}),
+      ...(ideaDigest ? { ideaDigest } : {}), ...(actor.runId ? { runId: actor.runId } : {}), ...(delegationId ? { delegationId } : {}),
       originalBody, originalBodyDigest, result, receiptId, auditId };
     let persistedDigest = "";
     let consultationDelegationId: string | undefined;

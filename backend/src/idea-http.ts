@@ -3,6 +3,7 @@ import { assertDevelopmentWorkItemGraph, createDevelopmentWorkItem, developmentD
 import { ideaReceiptId, listIdeaRevisions, listIdeas, newIdea, saveIdea, type IdeaRecord } from "./idea-store";
 import type { PersistedEntity, ProfessorDevelopmentRepository } from "./professor-development-store";
 import { canonicalBytes, digestBytes, randomUuid, SystemClock, type Clock } from "./legacy/foundation";
+import { professorSupportCommand } from "./professor-support-tools";
 
 type Principal = { role?: string; principalId?: string; principalKind?: string; professorId?: string; projects?: ReadonlySet<string>; scoped?: boolean };
 type Respond = (body: unknown, status?: number) => Response;
@@ -34,10 +35,35 @@ export async function handleIdeaHttp(request: Request, pathname: string, princip
   const revisions = /^\/([^/]+)\/revisions$/.exec(suffix);
   const derive = /^\/([^/]+)\/derive$/.exec(suffix);
   const materialize = /^\/([^/]+)\/materialize$/.exec(suffix);
-  if (suffix && !detail && !revisions && !derive && !materialize) return undefined;
+  const advisory = /^\/([^/]+)\/advisory(?:\/?)$/.exec(suffix);
+  const advisories = /^\/([^/]+)\/advisories$/.exec(suffix);
+  if (suffix && !detail && !revisions && !derive && !materialize && !advisory && !advisories) return undefined;
   const method = request.method.toUpperCase(); const clock = options.clock ?? new SystemClock(); const uuid = options.uuid ?? randomUuid; const now = () => clock.now().toISOString();
   try {
     const query = new URL(request.url).searchParams;
+    if (advisory || advisories) {
+      const ideaId = idOf((advisory ?? advisories)![1]);
+      const current = await repository.get("ideas", ideaId);
+      if (!current || String(current.payload.projectId) !== String(query.get("projectId") ?? current.payload.projectId) || !scoped(principal, String(current.payload.projectId))) return respond({ code: "IDEA_NOT_FOUND" }, 404);
+      if (method === "GET") {
+        const rows = await repository.list("creative_advisories", "project_id=? AND subject_id=?", [String(current.payload.projectId), ideaId]);
+        return respond({ advisories: rows.map(row => row.payload) });
+      }
+      if (!advisory || method !== "POST") return respond({ code: "METHOD_NOT_ALLOWED" }, 405);
+      const body = await bodyOf(request);
+      const requestId = text(body.requestId ?? uuid(), "requestId");
+      const actor = {
+        role: principal.role, principalId: principal.role === "professor" ? principal.professorId ?? principal.principalId : actorId(principal),
+        principalKind: principal.principalKind, professorId: principal.professorId, projectId: String(current.payload.projectId),
+        projects: principal.projects ? [...principal.projects] : undefined, scoped: principal.scoped,
+      } as Parameters<typeof professorSupportCommand>[1];
+      const result = await professorSupportCommand(repository, actor, "creative_advisory", {
+        projectId: String(current.payload.projectId), requestId, question: body.question, context: body.context, source: body.source,
+        assumptions: body.assumptions, uncertainties: body.uncertainties, counterEvidence: body.counterEvidence,
+        subjectId: ideaId, subjectType: "idea", ideaRevision: body.ideaRevision ?? body.expectedRevision, ideaDigest: body.ideaDigest,
+      });
+      return respond(result, result.replay ? 200 : 201);
+    }
     if (method === "GET") {
       const projectId = text(query.get("projectId"), "projectId"); if (!scoped(principal, projectId)) return respond({ code: "FORBIDDEN_SCOPE" }, 403);
       if (detail || revisions) {

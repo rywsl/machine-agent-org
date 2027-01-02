@@ -44,7 +44,7 @@ const secretKey = /(secret|token|password|private[_-]?key|authorization|cookie|c
 function sanitize(value: unknown, rebinds: Set<string>, path = ""): unknown {
   const performance = path.startsWith("performance_records.");
   const learning = path.startsWith("learning_records.");
-  const idea = path.startsWith("ideas.") || path.startsWith("idea_revisions.") || path.startsWith("idea_receipts.");
+  const idea = path.startsWith("ideas.") || path.startsWith("idea_revisions.") || path.startsWith("idea_receipts.") || path.startsWith("creative_advisories.");
   if (Array.isArray(value)) return value.map((item, index) => sanitize(item, rebinds, `${path}[${index}]`));
   if (!value || typeof value !== "object") {
     if (typeof value === "string" && (value.startsWith("vault://") || value.startsWith("secret://"))) {

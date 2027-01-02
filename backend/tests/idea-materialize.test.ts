@@ -15,7 +15,7 @@ for (const prefix of ["/api/v1", "/api/async"] as const) {
       `${prefix}${path.split("?", 1)[0]}`, human, repo, response, prefix,
     );
     try {
-      const created = await call("/learning/ideas", "POST", { id: "idea-materialize", projectId: "p", requestId: "idea-1", subjectType: "epic", subjectId: "epic-1", title: "Video pipeline", body: "Business goal", status: "proposed", sourceRunId: "run-1" });
+      const created = await call("/learning/ideas", "POST", { id: "idea-materialize", projectId: "p", requestId: "idea-1", subjectType: "epic", subjectId: "epic-1", title: "Video pipeline", body: "Business goal", domainType: "business", status: "proposed", sourceRunId: "run-1" });
       expect(created?.status).toBe(201);
       const materialized = await call("/learning/ideas/idea-materialize/materialize", "POST", { projectId: "p", requestId: "mat-1", items: [
         { type: "epic", title: "Video pipeline" },
@@ -54,7 +54,7 @@ for (const prefix of ["/api/v1", "/api/async"] as const) {
     const human = { role: "user", principalId: "human", principalKind: "human", scoped: true, projects: new Set(["p"]) };
     const call = (path: string, method: string, body?: unknown) => handleProfessorDevelopmentHttp(new Request(`http://localhost${prefix}${path}`, { method, headers: { "content-type": "application/json" }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) }), `${prefix}${path}`, human, repo, response, prefix);
     try {
-      await call("/learning/ideas", "POST", { id: "idea-lock", projectId: "p", requestId: "i", subjectType: "epic", subjectId: "epic-lock", title: "Locked", body: "Locked", status: "proposed" });
+      await call("/learning/ideas", "POST", { id: "idea-lock", projectId: "p", requestId: "i", subjectType: "epic", subjectId: "epic-lock", title: "Locked", body: "Locked", domainType: "business", status: "proposed" });
       const lockResponse = await handleHumanLockHttp(new Request(`http://localhost${prefix}/human-locks`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ projectId: "p", selectorType: "subject", subjectType: "epic", subjectId: "epic-lock", selector: { subjectType: "epic", subjectId: "epic-lock" }, reason: "review first" }) }), `${prefix}/human-locks`, human, repo, response, prefix);
       expect(lockResponse?.status).toBe(201);
       const blocked = await call("/learning/ideas/idea-lock/materialize", "POST", { projectId: "p", requestId: "m" });

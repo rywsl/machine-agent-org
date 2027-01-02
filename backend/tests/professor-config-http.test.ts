@@ -5,7 +5,7 @@ import { AsyncBusinessStore } from "../src/async-db";
 import { AsyncProviderStateDatabase } from "../src/state-database";
 import { BunSqliteStateProvider } from "../src/storage-bun-sql";
 import { ProfessorDevelopmentRepository } from "../src/professor-development-store";
-import { professorDelegationToolIds } from "../src/professor-catalog";
+import { defaultProfessorToolIds } from "../src/professor-catalog";
 import { ProfessorRuntime } from "../src/professor-runtime";
 import { staticProfessorPromptBody } from "../src/professor-prompt-catalog";
 import { professorCan, type ProfessorGrant } from "../src/professor-domain";
@@ -107,7 +107,10 @@ describe("Professor configuration HTTP", () => {
       expect(grants[0].payload).toMatchObject({ professorId: "analyst", projectIds: ["a"], capabilities: ["professor.message", "project.read"], productionRead: false, productionWrite: false });
       const catalog = async () => (await json((await call("GET", "/analyst/tools/catalog?projectId=a", undefined, agent))!)).entries;
       const entries = await catalog();
-      expect(entries.map((entry: {toolId: string}) => entry.toolId)).toEqual([...professorDelegationToolIds].sort());
+      // New custom Professors receive the shared mailbox and learning/query
+      // bindings by default. The explicit `toolBindings` request above must
+      // not narrow that host-owned baseline or grant the disabled code tool.
+      expect(entries.map((entry: {toolId: string}) => entry.toolId)).toEqual([...defaultProfessorToolIds("custom")].sort());
       const route = "/analyst/tools/delegation.reply";
       expect((await call("PATCH", route, { expectedRevision: 1, permission: "execute" }))?.status).toBe(409);
       expect((await call("PATCH", route, { expectedRevision: 1, enabled: false }))?.status).toBe(200);

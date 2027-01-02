@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { createHash } from "node:crypto";
 import { SqliteStore } from "../src/db";
 import { professorDevelopmentRepository } from "../src/professor-development-store";
 import { handleLearningHttp } from "../src/learning-http";
@@ -13,12 +14,12 @@ import { operatorExecution } from "../src/operator-program";
 import type { FrozenProduction } from "../src/production-delivery";
 
 const at = "2027-01-03T00:00:00.000Z";
-const digest = (value: unknown) => new Bun.CryptoHasher("sha256").update(JSON.stringify(value)).digest("hex");
+const digest = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
 const human = { role: "user", principalId: "human:1", principalKind: "human" };
 const professor = { role: "professor", principalId: "professor.perf", professorId: "professor.perf", principalKind: "professor" };
 
 function response(body: unknown, status = 200) { return Response.json(body, { status }); }
-function request(method: string, path: string, body: unknown) {
+function request(method: string, path: string, body: unknown = undefined) {
   return new Request("http://localhost/api/v1" + path, {
     method, headers: { "content-type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body),
   });

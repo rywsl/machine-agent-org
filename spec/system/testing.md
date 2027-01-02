@@ -300,7 +300,7 @@
 | `backend/tests/ssh-machine-openssh-external.test.ts` | 外部独立验收，在隔离的本机 OpenSSH 上验证上传、远端完整性、对账、撤销和指纹拒绝 |
 | `backend/tests/professor-domain.test.ts` | Professor 身份、生命周期、提示词层级与最新 revision 选择、prompt lineage、生产写入拒绝和不可变运行快照 |
 | `backend/tests/professor-kind-validation.test.ts` | Professor 创建的显式 kind、legacy role 规范化、非法 kind 和 project scope 校验 |
-| `backend/tests/professor-defaults.test.ts` | 同步/异步平台默认 Professor catalog seed、九个稳定实例、默认 skills/tools/prompt/grant、prompt version/digest/audit receipt、幂等性和用户修改保留 |
+| `backend/tests/professor-defaults.test.ts` | 同步/异步平台默认 Professor catalog seed、十个稳定实例（含 Creative Vision）、默认 skills/tools/prompt/grant、prompt version/digest/audit receipt、幂等性和用户修改保留 |
 | `backend/tests/professor-auth.test.ts` | Professor principal、grant scope、能力解析和非 Professor 拒绝 |
 | `backend/tests/professor-auth-routes.test.ts` | 同步与异步 HTTP 路由的 Professor 读取范围和生产单元写入拒绝 |
 | `backend/tests/professor-development-http.test.ts` | Professor 研发 HTTP API 的同步异步权限、项目范围、生产只读边界、仅提供 work-item 类型时的复杂任务分类、host-owned execution policy，以及归档 rebind task 的 Vault reference、revision fencing 和 scope |

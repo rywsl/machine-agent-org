@@ -51,6 +51,14 @@ export async function saveLearningRecord(repo: ProfessorDevelopmentRepository, r
   validateLearningRecord(record);
   const previous = await repo.get("learning_records", record.id);
   const prior = previous?.payload as LearningRecord | undefined;
+  // Learning lineage is project-scoped. External evidence references such as
+  // receipt IDs remain valid when no learning row exists, while a reference to
+  // an existing learning record must stay inside the current project.
+  const references = [...new Set([...(record.sourceRefs ?? []), ...(record.parentId ? [record.parentId] : [])])];
+  for (const reference of references) {
+    const linked = await repo.get("learning_records", reference);
+    if (linked && String(linked.payload.projectId) !== record.projectId) throw new Error("LEARNING_SCOPE_CONFLICT");
+  }
   if (prior) {
     if (prior.projectId !== record.projectId || prior.kind !== record.kind || prior.subjectType !== record.subjectType || prior.subjectId !== record.subjectId)
       throw new Error("LEARNING_SCOPE_CONFLICT");

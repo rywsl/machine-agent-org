@@ -139,6 +139,12 @@ test("adversarial review and Human Lock stop automatic skill activation until a 
       requestId: "other-knowledge", content: { secret: "isolated" },
     });
     expect(otherProject.record.projectId).toBe("project-other");
+    const crossProjectReference = await learning(repo, human, {
+      projectId: "project-lock", kind: "knowledge", subjectType: "skill", subjectId: skill.id,
+      requestId: "cross-project-reference", content: { proposal: "must stay isolated" },
+      sourceRefs: [otherProject.record.id], parentId: otherProject.record.id,
+    });
+    expect(crossProjectReference.code).toBe("LEARNING_SCOPE_CONFLICT");
     const scoped = { role: "user", principalId: "human:scoped", principalKind: "human", scoped: true, projects: new Set(["project-lock"]) };
     const deniedPath = "/api/v1/learning/records?projectId=project-other";
     const denied = await handleLearningHttp(request("GET", deniedPath), "/api/v1/learning/records", scoped, repo, response, "/api/v1");

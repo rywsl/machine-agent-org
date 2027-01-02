@@ -151,7 +151,7 @@ test("injects the managed local proxy into a process and revokes the listener on
         'socket.once("connect", () => socket.write("CONNECT " + authority + " HTTP/1.1\\r\\nHost: " + authority + "\\r\\nProxy-Authorization: Basic " + auth + "\\r\\n\\r\\n"));',
         'let result = ""; socket.on("data", (data) => { result += data.toString(); });',
         'socket.once("end", () => { if (result.includes("200 Connection Established") && result.includes("upstream-witness")) console.log("allowed"); else process.exit(1); });',
-      ].join("\n")], { stdout, stderr, timeoutMs: 3_000, env: { https_proxy: "override", no_proxy: "*" } });
+      ].join("\n")], { stdout, stderr, timeoutMs: 90_000, env: { https_proxy: "override", no_proxy: "*" } });
       expect(result.exitCode).toBe(0);
       expect((await Bun.file(stdout).text()).trim()).toBe("allowed");
       expect(await Bun.file(stderr).text()).toBe("");

@@ -13,7 +13,7 @@ test("test timeout policy accepts an explicit bounded override", () => {
 
 test("full verification gives Web regression the shared timeout policy", async () => {
   const source = await Bun.file(new URL("./harness.ts", import.meta.url)).text();
-  const webRegression = source.split("\n").find((line) => line.includes('run("Web 回归"'));
+  const webRegression = source.split("\n").find((line) => line.includes("Web 回归") && line.includes("testTimeoutArg()"));
   expect(webRegression).toContain("testTimeoutArg()");
 });
 

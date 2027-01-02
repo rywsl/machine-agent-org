@@ -34,6 +34,36 @@ function run(label: string, argv: string[], quiet = false): void {
   if (result.exitCode !== 0) throw new Error(`${label} exit=${result.exitCode}`);
 }
 
+async function runAsync(label: string, argv: string[], quiet = false): Promise<void> {
+  const output = quiet ? "pipe" : "inherit";
+  const child = Bun.spawn(argv, {
+    cwd: root,
+    stdout: output,
+    stderr: output,
+    ...(process.platform === "win32" ? { windowsHide: true } : {}),
+  });
+  const [exitCode, stdout, stderr] = await Promise.all([
+    child.exited,
+    quiet ? new Response(child.stdout).text() : Promise.resolve(""),
+    quiet ? new Response(child.stderr).text() : Promise.resolve(""),
+  ]);
+  if (exitCode !== 0) {
+    if (quiet) {
+      process.stdout.write(stdout);
+      process.stderr.write(stderr);
+    }
+    throw new Error(`${label} exit=${exitCode}`);
+  }
+}
+
+async function runParallelStages(stages: Array<{ label: string; run: () => Promise<void> }>): Promise<void> {
+  const results = await Promise.allSettled(stages.map(stage => Promise.resolve().then(stage.run)));
+  const failures = results.flatMap((result, index) => result.status === "rejected"
+    ? [`${stages[index].label}: ${result.reason instanceof Error ? result.reason.message : String(result.reason)}`]
+    : []);
+  if (failures.length) throw new Error(failures.join("\n"));
+}
+
 function reportProblems(problems: string[]): void {
   if (problems.length) throw new Error(problems.join("\n"));
 }
@@ -231,8 +261,8 @@ function verifyMrl(spec: Awaited<ReturnType<typeof inspectSpecifications>>) {
   return { mrl, unwitnessedRules };
 }
 
-function checkBackendTypes(json: boolean): void {
-  run("后端 TypeScript", [process.execPath, "--bun", "run", "--cwd", "frontend", "tsc", "--noEmit", "-p", "../backend/tsconfig.json", "--pretty", "false"], json);
+function checkBackendTypes(json: boolean): Promise<void> {
+  return runAsync("后端 TypeScript", [process.execPath, "--bun", "run", "--cwd", "frontend", "tsc", "--noEmit", "-p", "../backend/tsconfig.json", "--pretty", "false"], json);
 }
 
 function verifyParity(spec: Awaited<ReturnType<typeof inspectSpecifications>>, caseCount: number, json: boolean): number {
@@ -279,27 +309,63 @@ async function main(): Promise<number> {
   if (command === "docs") return 0;
   const caseCount = await acceptance(spec, json, command === "acceptance-fast" ? "fast" : "full");
   if (command === "parity") {
-    checkBackendTypes(json);
+    await checkBackendTypes(json);
     return verifyParity(spec, caseCount, json);
   }
   if (command === "verify") {
-    run("空 PATH Git 验收", [process.execPath, "--no-env-file", "--no-install", "tools/verify-native-git-free.ts"], true);
-    // A bare test path is a name filter and may also match old release copies.
-    run("工具与代码策略回归", [process.execPath, "test", "--preload", join(root, "tools/test-windows.ts"), "./tools/"]);
-    const { mrl, unwitnessedRules } = verifyMrl(spec);
-    reportProblems([
-      ...mrl.failures.map(({ name, reason }) => name + " " + reason),
-      ...mrl.unverifiedCodes.map((code) => "诊断码缺少通过的用例 " + code),
-      ...unwitnessedRules.map(({ file, line }) => `内核诊断规则缺少触发证据 ${file}:${line}`),
+    await runParallelStages([
+      {
+        label: "空 PATH Git 验收",
+        run: () => runAsync("空 PATH Git 验收", [process.execPath, "--no-env-file", "--no-install", "tools/verify-native-git-free.ts"], true),
+      },
+      {
+        label: "工具与代码策略回归",
+        run: () => runAsync("工具与代码策略回归", [process.execPath, "test", "--preload", join(root, "tools/test-windows.ts"), "./tools/"]),
+      },
+      {
+        label: "MRL 一致性",
+        run: async () => {
+          const { mrl, unwitnessedRules } = verifyMrl(spec);
+          reportProblems([
+            ...mrl.failures.map(({ name, reason }) => name + " " + reason),
+            ...mrl.unverifiedCodes.map((code) => "诊断码缺少通过的用例 " + code),
+            ...unwitnessedRules.map(({ file, line }) => `内核诊断规则缺少触发证据 ${file}:${line}`),
+          ]);
+          const count = Object.values(mrl.passed).reduce((sum, value) => sum + value, 0);
+          console.error(`✔ MRL 一致性（${count} 项，${spec.diagnosticRules.length} 条内核诊断规则有触发证据）`);
+        },
+      },
     ]);
-    const count = Object.values(mrl.passed).reduce((sum, value) => sum + value, 0);
-    console.error(`✔ MRL 一致性（${count} 项，${spec.diagnosticRules.length} 条内核诊断规则有触发证据）`);
-    checkBackendTypes(json);
-    run("Web 回归", [process.execPath, "test", "--preload", join(root, "tools/test-windows.ts"), testTimeoutArg(), "./frontend/tests/"]);
-    run("Web TypeScript", [process.execPath, "--bun", "run", "--cwd", "frontend", "check"]);
-    run("Web 发布构建", [process.execPath, "--bun", "run", "--cwd", "frontend", "build"], json);
-    run("Interactive interface TypeScript", [process.execPath, "--bun", "run", "--cwd", "apps/interactive-interface", "check"]);
-    run("Interactive interface 发布构建", [process.execPath, "--bun", "run", "--cwd", "apps/interactive-interface", "build"], json);
+
+    await runParallelStages([
+      {
+        label: "后端 TypeScript",
+        run: () => checkBackendTypes(json),
+      },
+      {
+        label: "Web 回归",
+        run: () => runAsync("Web 回归", [process.execPath, "test", "--preload", join(root, "tools/test-windows.ts"), testTimeoutArg(), "./frontend/tests/"]),
+      },
+      {
+        label: "Web TypeScript",
+        run: () => runAsync("Web TypeScript", [process.execPath, "--bun", "run", "--cwd", "frontend", "check"]),
+      },
+      {
+        label: "Interactive interface TypeScript",
+        run: () => runAsync("Interactive interface TypeScript", [process.execPath, "--bun", "run", "--cwd", "apps/interactive-interface", "check"]),
+      },
+    ]);
+
+    await runParallelStages([
+      {
+        label: "Web 发布构建",
+        run: () => runAsync("Web 发布构建", [process.execPath, "--bun", "run", "--cwd", "frontend", "build"], json),
+      },
+      {
+        label: "Interactive interface 发布构建",
+        run: () => runAsync("Interactive interface 发布构建", [process.execPath, "--bun", "run", "--cwd", "apps/interactive-interface", "build"], json),
+      },
+    ]);
     console.error("✔ 后端与 Web TypeScript");
     console.error("活动验收、MRL、后端和 Web 校验均已完成");
   }

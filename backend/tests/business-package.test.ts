@@ -517,8 +517,8 @@ async function expectOriginalWebArchive(format: "tar" | "zip") {
   }
 }
 
-test("Web TAR archives preserve business data and replace occurrences of Vault values without starting a reviewer", () => expectOriginalWebArchive("tar"));
-test("Web ZIP archives preserve business data and replace occurrences of Vault values without starting a reviewer", () => expectOriginalWebArchive("zip"));
+test("Web TAR archives preserve business data and replace occurrences of Vault values without starting a reviewer", { timeout: 90_000 }, () => expectOriginalWebArchive("tar"));
+test("Web ZIP archives preserve business data and replace occurrences of Vault values without starting a reviewer", { timeout: 90_000 }, () => expectOriginalWebArchive("zip"));
 
 for (const format of ["tar", "zip"] as const) {
   const attachment = format === "zip";

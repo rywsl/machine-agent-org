@@ -1479,5 +1479,3 @@ test("rejects an unsupported encrypted package envelope instead of treating it a
     await expect(readBusinessPackage(packageRoot)).rejects.toMatchObject({ code: "PACKAGE_CORRUPT", detail: { reason: "manifest" } });
   } finally { rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); }
 });
-
-

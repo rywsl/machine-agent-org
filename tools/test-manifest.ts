@@ -127,6 +127,7 @@ const lanePriority: Array<[TestExecutionLane, TestResourceTag]> = [
  * still share host state even when the test itself creates a temp directory.
  */
 const processIsolatedPaths = new Set([
+  "backend/tests/a2a-mailboxes.test.ts",
   "backend/tests/dynamic-map-literal.test.ts",
   "backend/tests/dynamic-map.test.ts",
   "backend/tests/dynamic-plan.test.ts",
@@ -152,7 +153,7 @@ function staticWeight(path: string, tags: readonly TestResourceTag[]): number {
   if (normalized.endsWith("/objective-authority.test.ts")) return 35;
   if (normalized.endsWith("/changesets.test.ts")) return 30;
   if (normalized.endsWith("/foreman.test.ts")) return 25;
-  if (normalized.endsWith("/business-package.test.ts")) return 18;
+  if (normalized.endsWith("/business-package.test.ts") || normalized.endsWith("/business-package-bundle.test.ts") || normalized.endsWith("/business-package-web.test.ts")) return 18;
   if (normalized.endsWith("/business-runtime.test.ts")) return 15;
   if (normalized.includes("/legacy-")) return 8;
   if (tags.includes("archive") || tags.includes("large-io")) return 8;
@@ -170,6 +171,7 @@ export function classifyTestSource(
 ): TestManifestEntry {
   const options = typeof externalOrOptions === "boolean" ? { external: externalOrOptions, override } : { external: externalOrOptions.external, override: externalOrOptions };
   const normalized = normalizePath(path);
+  const effectiveOverride = options.override;
   const text = `${normalized}\n${source}`;
   const tags: TestResourceTag[] = [];
   if (options.external || externalMarker.test(source)) tags.push("external");
@@ -179,22 +181,22 @@ export function classifyTestSource(
   }
   if (tags.length === (tags.includes("external") ? 1 : 0)) tags.push("pure");
 
-  const isolatedProcess = !options.override?.tags
-    && !options.override?.locks
-    && !options.override?.lane
+  const isolatedProcess = !effectiveOverride?.tags
+    && !effectiveOverride?.locks
+    && !effectiveOverride?.lane
     && tags.length === 1
     && tags[0] === "process"
     && processIsolatedPaths.has(normalized);
   const derivedTags = isolatedProcess ? ["process-isolated" as const] : tags;
-  const selectedTags = options.override?.tags
-    ? [...new Set([...options.override.tags, ...(tags.includes("external") ? ["external" as const] : [])])]
+  const selectedTags = effectiveOverride?.tags
+    ? [...new Set([...effectiveOverride.tags, ...(tags.includes("external") ? ["external" as const] : [])])]
     : derivedTags;
-  const locks = [...new Set(options.override?.locks ?? selectedTags.flatMap(tag => tagLocks[tag as keyof typeof tagLocks] ?? []))];
-  const capacity = options.override?.capacity !== undefined
-    ? Math.max(1, Math.trunc(options.override.capacity))
+  const locks = [...new Set(effectiveOverride?.locks ?? selectedTags.flatMap(tag => tagLocks[tag as keyof typeof tagLocks] ?? []))];
+  const capacity = effectiveOverride?.capacity !== undefined
+    ? Math.max(1, Math.trunc(effectiveOverride.capacity))
     : locks.length ? Math.min(...locks.map(lock => testResourceCapacity[lock])) : 8;
-  const lane = options.override?.lane ?? lanePriority.find(([, tag]) => selectedTags.includes(tag))?.[0] ?? "fast";
-  const weight = options.override?.weight === undefined ? staticWeight(normalized, selectedTags) : Math.max(1, Math.trunc(options.override.weight));
+  const lane = effectiveOverride?.lane ?? lanePriority.find(([, tag]) => selectedTags.includes(tag))?.[0] ?? "fast";
+  const weight = effectiveOverride?.weight === undefined ? staticWeight(normalized, selectedTags) : Math.max(1, Math.trunc(effectiveOverride.weight));
   return { path: normalized, tags: selectedTags, locks, lane, pool: lane, capacity, weight };
 }
 

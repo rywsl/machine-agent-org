@@ -45,7 +45,7 @@ test("classifies global fetch as loopback while keeping global mocks exclusive",
 
 test("combines archive and SQLite resources and takes the most restrictive capacity", () => {
   const result = classifyTestSource(
-    "backend/tests/business-package.test.ts",
+    "backend/tests/business-package-web.test.ts",
     "const db = new SqliteStore(path); await writeBusinessTar(path);",
   );
   expect(result.tags).toEqual(expect.arrayContaining(["sqlite", "archive"]));
@@ -97,8 +97,16 @@ test("classifies only the audited process-isolated paths with the bounded parall
   }
 });
 
-test("keeps unreviewed process tests on the conservative child-process lock", () => {
+test("classifies the audited A2A mailbox process as process-isolated", () => {
   const result = classifyTestSource("backend/tests/a2a-mailboxes.test.ts", "const child = Bun.spawn([process.execPath]);");
+  expect(result.tags).toEqual(["process-isolated"]);
+  expect(result.locks).toEqual(["process-isolated"]);
+  expect(result.lane).toBe("process-isolated");
+  expect(result.capacity).toBe(3);
+});
+
+test("keeps unreviewed process tests on the conservative child-process lock", () => {
+  const result = classifyTestSource("backend/tests/unreviewed-process.test.ts", "const child = Bun.spawn([process.execPath]);");
   expect(result.tags).toEqual(["process"]);
   expect(result.locks).toEqual(["child-process"]);
   expect(result.lane).toBe("child-process");

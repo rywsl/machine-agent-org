@@ -1,5 +1,9 @@
 import { useEffect, useMemo, useState } from "react";
 import { useLocale } from "../locale";
+import { tr } from "../translations";
+import { DelegationMailbox } from "./DelegationMailbox";
+import { RepositoryBindingPanel, repositoryOAuthReturn, type RepositoryBindingPanelProps } from "./RepositoryBindingPanel";
+import { decisionContext, humanLockRule, type LockTarget, type LockReceipt, type LockSelector } from "../development-human-lock";
 import "./development-page.css";
 
 const local = (source: string, ...values: unknown[]) => values.length
@@ -133,12 +137,12 @@ export type DevelopmentCommentSummary = {
   createdAt?: string;
   updatedAt?: string;
 };
-export type DevelopmentReviewCycleSummary = { id: string; subjectType: string; subjectId: string; subjectRevision?: number | string; status: string; attempt?: number | string; createdAt?: string; updatedAt?: string; digest?: string };
-export type DevelopmentReviewSummary = { id: string; reviewCycleId: string; subjectType: string; subjectId: string; subjectRevision?: number | string; reviewerPrincipalId?: string; reviewerKind?: string; reviewerForkDigest?: string; criteriaDigest?: string; workItemRevision?: number | string; previousReviewId?: string; attempt?: number | string; decision: string; recommendationCommentIds?: string[]; reviewReceiptId?: string; createdAt?: string; updatedAt?: string };
-export type DevelopmentReworkTaskSummary = { id: string; reviewId?: string; reviewCycleId?: string; subjectType?: string; subjectId?: string; subjectRevision?: number | string; publisherPrincipalId?: string; publisherForkDigest?: string; runSnapshotDigest?: string; recommendationCommentId?: string; status: string; updatedAt?: string };
-export type DevelopmentHumanReviewSummary = { id: string; reviewCycleId?: string; subjectType?: string; subjectId?: string; status: string; summary?: string; attempt?: number | string; owner?: string; updatedAt?: string; receiptId?: string };
+export type DevelopmentReviewCycleSummary = { revision?: number; currentHumanLockSnapshotDigest?: string; id: string; subjectType: string; subjectId: string; subjectRevision?: number | string; status: string; attempt?: number | string; createdAt?: string; updatedAt?: string; digest?: string };
+export type DevelopmentReviewSummary = { advisory?: boolean; advisoryDecision?: string; id: string; reviewCycleId: string; subjectType: string; subjectId: string; subjectRevision?: number | string; reviewerPrincipalId?: string; reviewerKind?: string; reviewerForkDigest?: string; criteriaDigest?: string; workItemRevision?: number | string; previousReviewId?: string; attempt?: number | string; decision: string; recommendationCommentIds?: string[]; reviewReceiptId?: string; createdAt?: string; updatedAt?: string };
+export type DevelopmentReworkTaskSummary = { assignedPrincipalId?: string; id: string; reviewId?: string; reviewCycleId?: string; subjectType?: string; subjectId?: string; subjectRevision?: number | string; publisherPrincipalId?: string; publisherForkDigest?: string; runSnapshotDigest?: string; recommendationCommentId?: string; status: string; updatedAt?: string };
+export type DevelopmentHumanReviewSummary = { revision?: number; receiptIds?: string[]; reviewIds?: string[]; commentIds?: string[]; id: string; reviewCycleId?: string; subjectType?: string; subjectId?: string; status: string; summary?: string; attempt?: number | string; owner?: string; updatedAt?: string; receiptId?: string };
 export type DevelopmentHumanLockSummary = { id: string; lockId?: string; projectId?: string; selectorType?: string; selector?: Record<string, unknown>; subjectType?: string; subjectId?: string; enabled?: boolean; reason?: string; createdByPrincipalId?: string; createdByPrincipalKind?: string; revision?: number | string; digest?: string; expiresAt?: string; auditReceiptId?: string; updatedAt?: string };
-export type DevelopmentHumanLockDecisionContext = { subjectId: string; subjectRevision?: number | string; reviewCycleId?: string };
+export type DevelopmentHumanLockDecisionContext = ReturnType<typeof decisionContext>;
 export type DevelopmentHumanLockActionRequestSummary = { id: string; actionRequestId?: string; lockId?: string; subjectType?: string; subjectId?: string; subjectRevision?: number | string; reviewCycleId?: string; action?: string; requestedByPrincipalId?: string; targetKind?: string; targetId?: string; status: string; receiptId?: string; digest?: string; updatedAt?: string };
 export type DevelopmentSshMachineSummary = { id: string; machineId?: string; serverId?: string; host?: string; port?: number | string; user?: string; hostKeyFingerprint?: string; connectionStatus?: string; status: string; skillPackRevision?: string; capabilityProfile?: string | Record<string, unknown>; revision?: number | string; digest?: string; receiptId?: string; updatedAt?: string };
 export type DevelopmentSshTransferSummary = { id: string; transferId?: string; machineId?: string; serverId?: string; sourceRevision?: number | string; archiveDigest?: string; remotePath?: string; requestId?: string; hostKeyFingerprint?: string; connectionGeneration?: number | string; leaseToken?: string; status: string; error?: string; reconcileReceiptId?: string; revision?: number | string; digest?: string; receiptId?: string; updatedAt?: string };
@@ -197,6 +201,9 @@ export type DevelopmentPageData = {
   reviews?: DevelopmentReviewSummary[];
   reworkTasks?: DevelopmentReworkTaskSummary[];
   humanReviewBlockers?: DevelopmentHumanReviewSummary[];
+  canManagePlatformLocks?: boolean;
+  humanLockTargets?: LockTarget[];
+  humanLockReceipts?: LockReceipt[];
   humanLocks?: DevelopmentHumanLockSummary[];
   humanLockActionRequests?: DevelopmentHumanLockActionRequestSummary[];
   sshMachines?: DevelopmentSshMachineSummary[];
@@ -209,6 +216,7 @@ export type DevelopmentPageProps = {
   readOnly?: boolean;
   onOpenWorkItem?: (item: DevelopmentWorkItemSummary) => void;
   onOpenRepository?: (repository: DevelopmentRepositorySummary) => void;
+  onRepositoriesChanged?: RepositoryBindingPanelProps["onChanged"];
   onOpenEnvironment?: (environment: DevelopmentEnvironmentSummary) => void;
   onOpenProfessor?: (professor: DevelopmentProfessorSummary) => void;
   onOpenAction?: (action: DevelopmentActionSummary) => void;
@@ -227,14 +235,17 @@ export type DevelopmentPageProps = {
   onCommentCreate?: (body: { subjectType: string; subjectId: string; body: string; parentCommentId?: string; subjectRevision?: number | string; reviewCycleId?: string }) => void | Promise<void>;
   onCommentReply?: (body: { subjectType: string; subjectId: string; body: string; parentCommentId: string; subjectRevision?: number | string; reviewCycleId?: string }) => void | Promise<void>;
   onCommentEdit?: (comment: DevelopmentCommentSummary, body: string) => void | Promise<void>;
-  onReviewSubmit?: (body: { reviewCycleId: string; decision: string; recommendationCommentIds?: string[] }) => void | Promise<void>;
+  onReviewCreate?: (body: { subjectType: string; subjectId: string; subjectRevision: number }) => void | Promise<void>;
+  onHumanLockCreate?: (body: Record<string, unknown>) => void | Promise<void>;
+  onHumanLockUpdate?: (lock: DevelopmentHumanLockSummary, reason: string) => void | Promise<void>;
+  onReviewSubmit?: (body: { reviewCycleId: string; snapshotDigest?: string; expectedRevision?: number; subjectRevision: number; decision: string; recommendationCommentIds?: string[] }) => void | Promise<void>;
   onForemanTakeover?: (blocker: DevelopmentHumanReviewSummary) => void | Promise<void>;
-  onHumanLockDecision?: (lock: DevelopmentHumanLockSummary, decision: "human_approved" | "human_rejected", reason: string, context?: DevelopmentHumanLockDecisionContext) => void | Promise<void>;
-  onHumanLockAction?: (lock: DevelopmentHumanLockSummary, action: "rework_requested" | "qa_review_requested" | "expert_review_requested" | "expert_modify_requested", reason: string, context?: DevelopmentHumanLockDecisionContext) => void | Promise<void>;
+  onHumanLockDecision?: (lock: DevelopmentHumanLockSummary, decision: "human_approved" | "human_rejected" | "override", reason: string, context: DevelopmentHumanLockDecisionContext) => void | Promise<void>;
+  onHumanLockAction?: (lock: DevelopmentHumanLockSummary, action: "rework_requested" | "qa_review_requested" | "expert_review_requested" | "expert_modify_requested", reason: string, context: DevelopmentHumanLockDecisionContext) => void | Promise<void>;
   onHumanLockUnlock?: (lock: DevelopmentHumanLockSummary, reason: string) => void | Promise<void>;
 };
 
-type Section = "overview" | "work-items" | "repositories" | "environments" | "professors" | "groups" | "prompts" | "skills" | "subscriptions" | "actions" | "meetings" | "proofs" | "blockers" | "audit" | "qa-verification" | "research" | "factory" | "release" | "reviews" | "ssh";
+type Section = "overview" | "work-items" | "repositories" | "environments" | "professors" | "delegations" | "groups" | "prompts" | "skills" | "subscriptions" | "actions" | "meetings" | "proofs" | "blockers" | "audit" | "qa-verification" | "research" | "factory" | "release" | "reviews" | "ssh";
 
 const workItemTypeLabel: Record<DevelopmentWorkItemSummary["type"], string> = {
   epic: "Epic",
@@ -280,6 +291,12 @@ const statusLabels: Record<string, string> = {
   human_approval_pending: "等待人类批准",
   human_approved: "人类已批准",
   human_rejected: "人类已拒绝",
+  qa_review_requested: "已请求 QA 评审",
+  qa_review_completed: "QA 评审已完成",
+  expert_modify_completed: "专家组已完成修改",
+  unlocked: "已解除人工锁",
+  override: "已允许独立审批",
+  updated: "已更新",
   expert_review_requested: "已请求专家组评审",
   expert_review_completed: "专家组评审已完成",
   expert_modify_requested: "已请求专家组修改",
@@ -321,9 +338,10 @@ function CardMeta({ id, revision, digest, receiptId }: { id: string; revision?: 
 }
 
 function SectionHeader({ title, count, onView }: { title: string; count?: number; onView?: () => void }) {
+  const locale = useLocale();
   return <div className="development-section-header">
     <div><h2>{title}</h2>{count !== undefined && <span className="development-count">{count}</span>}</div>
-    {onView && <button type="button" className="development-link-button" onClick={onView}>查看全部</button>}
+    {onView && <button type="button" className="development-link-button" onClick={onView}>{tr(locale, "查看全部")}</button>}
   </div>;
 }
 
@@ -368,6 +386,7 @@ function ProfessorConfigPanel({
   onProfessorAudit?: DevelopmentPageProps["onProfessorAudit"];
   onProfessorRuns?: DevelopmentPageProps["onProfessorRuns"];
 }) {
+  const locale = useLocale();
   const applicable = prompts.filter(item => {
     if (item.scope === "professor") return (item.professorId ?? item.scopeId) === professor.id;
     if (item.scope === "project") return !projectId || (item.projectId ?? item.scopeId) === projectId;
@@ -419,7 +438,7 @@ function ProfessorConfigPanel({
     <div className="development-professor-facts"><span>{local("来源")}: {professor.defaultInstance ? local("平台内置") : professor.scope || local("项目")}</span><span>{local("Skill")}: {professor.skillCount ?? professorSkills.length} · {local("Tools")}: {professor.toolCount ?? tools.length}</span><span>{local("权限模板")}: {professor.permissionTemplate || local("已绑定")}</span></div>
     <label>{local("思考 effort")}<select value={professor.effort || "high"} onChange={event => void onProfessorAction?.(professor, "effort", { effort: event.target.value })}><option value="low">low</option><option value="medium">medium</option><option value="high">high</option><option value="max">max</option></select></label>
     <label className="development-checkbox"><input type="checkbox" checked={professor.subagentEnabled === true} onChange={event => void onProfessorUpdate?.(professor, { subagentsEnabled: event.target.checked })}/>{local("允许 subagent")}</label>
-    <div className="development-prompt-inheritance" aria-label="Prompt 继承链">
+    <div className="development-prompt-inheritance" aria-label={tr(locale, "Prompt 继承链")}>
       <strong>{local("Prompt 继承与覆盖")}</strong>
       <small>{local("运行时按总提示词、组、实例、项目和任务顺序合并，较具体层覆盖同一目标的旧 revision")}</small>
       <div className="development-prompt-layer-list">{options.map(option => {
@@ -441,6 +460,7 @@ export function DevelopmentPage({
   readOnly = false,
   onOpenWorkItem,
   onOpenRepository,
+  onRepositoriesChanged,
   onOpenEnvironment,
   onOpenProfessor,
   onOpenAction,
@@ -457,15 +477,19 @@ export function DevelopmentPage({
   onCommentCreate,
   onCommentReply,
   onCommentEdit,
+  onReviewCreate,
+  onHumanLockCreate,
+  onHumanLockUpdate,
   onReviewSubmit,
   onForemanTakeover,
   onHumanLockDecision,
   onHumanLockAction,
   onHumanLockUnlock,
 }: DevelopmentPageProps) {
-  useLocale();
-  const [section, setSection] = useState<Section>("overview");
-  const [mobileDetailOpen, setMobileDetailOpen] = useState(false);
+  const locale = useLocale();
+  const [section, setSection] = useState<Section>(() =>
+    data.projectId && data.projectId === repositoryOAuthReturn() ? "repositories" : "overview");
+  const [mobileDetailOpen, setMobileDetailOpen] = useState(section !== "overview");
   const [qaAnswers, setQaAnswers] = useState<Record<string, string>>({});
   const workItems = data.workItems ?? [];
   const repositories = data.repositories ?? [];
@@ -502,6 +526,9 @@ export function DevelopmentPage({
   const reworkReviewTasks = data.reworkTasks ?? [];
   const humanReviewBlockers = data.humanReviewBlockers ?? [];
   const humanLocks = data.humanLocks ?? [];
+  const lockTargets = data.humanLockTargets ?? [];
+  const lockReceipts = data.humanLockReceipts ?? [];
+  const humanPrincipal = !readOnly && data.principalKind === "human" && (!data.principalRole || ["user", "human", "admin"].includes(data.principalRole.toLowerCase()));
   const humanLockActionRequests = data.humanLockActionRequests ?? [];
   const sshMachines = data.sshMachines ?? [];
   const sshTransfers = data.sshTransfers ?? [];
@@ -524,15 +551,16 @@ export function DevelopmentPage({
     research: researchTasks.length + researchReports.length + researchDelegations.length,
     factory: factorySandboxes.length + factoryUnits.length + factoryLines.length + factoryExperiments.length + factoryCandidates.length,
     release: releaseCandidates.length + releaseApprovals.length + releasePublications.length + releaseEmergencyActions.length,
-    reviews: comments.length + reviewCycles.length + reviews.length + reworkReviewTasks.length + humanReviewBlockers.length + humanLocks.length + humanLockActionRequests.length,
+    reviews: comments.length + reviewCycles.length + reviews.length + reworkReviewTasks.length + humanReviewBlockers.length + lockReceipts.length + humanLocks.length + humanLockActionRequests.length,
     ssh: sshMachines.length + sshTransfers.length + sshCalls.length,
-  }), [actions.length, audit.length, blockers.length, comments.length, environments.length, factoryCandidates.length, factoryExperiments.length, factoryLines.length, factorySandboxes.length, factoryUnits.length, groups.length, humanLockActionRequests.length, humanLocks.length, humanReviewBlockers.length, meetings.length, professors.length, promotionProofs.length, prompts.length, rebindTasks.length, releaseApprovals.length, releaseCandidates.length, releaseEmergencyActions.length, releasePublications.length, repositories.length, researchDelegations.length, researchReports.length, researchTasks.length, reviewCycles.length, reviews.length, reworkReviewTasks.length, skills.length, sshCalls.length, sshMachines.length, sshTransfers.length, subscriptions.length, workItems.length]);
+  }), [actions.length, audit.length, blockers.length, comments.length, environments.length, factoryCandidates.length, factoryExperiments.length, factoryLines.length, factorySandboxes.length, factoryUnits.length, groups.length, humanLockActionRequests.length, humanLocks.length, lockReceipts.length, humanReviewBlockers.length, meetings.length, professors.length, promotionProofs.length, prompts.length, rebindTasks.length, releaseApprovals.length, releaseCandidates.length, releaseEmergencyActions.length, releasePublications.length, repositories.length, researchDelegations.length, researchReports.length, researchTasks.length, reviewCycles.length, reviews.length, reworkReviewTasks.length, skills.length, sshCalls.length, sshMachines.length, sshTransfers.length, subscriptions.length, workItems.length]);
   const sectionLabel: Record<Section, string> = {
     overview: "概览",
     "work-items": "工作项",
     repositories: "代码仓库",
     environments: "环境",
     professors: "Professor",
+    delegations: tr(locale, "委托信箱"),
     groups: "Professor 组",
     prompts: "提示词",
     skills: "Skills",
@@ -549,8 +577,10 @@ export function DevelopmentPage({
     reviews: "评论与评审",
     ssh: "SSH Machine",
   };
-  const tabs: Section[] = ["overview", "work-items", "repositories", "environments", "professors", "groups", "prompts", "skills", "subscriptions", "actions", "meetings", "proofs", "blockers", "audit", "qa-verification", "research", "factory", "release", "reviews", "ssh"];
-  const selectSection = (next: Section) => {
+  const tabs: Section[] = ["overview", "work-items", "repositories", "environments", "professors", "delegations", "groups", "prompts", "skills", "subscriptions", "actions", "meetings", "proofs", "blockers", "audit", "qa-verification", "research", "factory", "release", "reviews", "ssh"];
+  const [mailboxTask, setMailboxTask] = useState("");
+  const selectSection = (next: Section, taskId = "") => {
+    if (next === "delegations") setMailboxTask(taskId);
     setSection(next);
     setMobileDetailOpen(next !== "overview");
   };
@@ -558,7 +588,28 @@ export function DevelopmentPage({
   const empty = local("暂无记录");
   const [commentDraft, setCommentDraft] = useState("");
   const [commentMode, setCommentMode] = useState<{ kind: "create" | "reply" | "edit"; comment?: DevelopmentCommentSummary }>({ kind: "create" });
-  const [humanLockCycleSelections, setHumanLockCycleSelections] = useState<Record<string, string>>({});
+  const [selectedTargets, setSelectedTargets] = useState<Record<string, string>>({});
+  const [lockScope, setLockScope] = useState<LockSelector>("subject");
+  const [lockValue, setLockValue] = useState("");
+  const [lockReason, setLockReason] = useState("");
+  const [recommendations, setRecommendations] = useState<Record<string, string>>({});
+  const [reviewBusy, setReviewBusy] = useState(false);
+  const [reviewError, setReviewError] = useState("");
+  const runReview = async (run: () => void | Promise<void>) => {
+    if (readOnly || reviewBusy) return;
+    setReviewBusy(true);
+    setReviewError("");
+    try {
+      await run();
+    } catch (error) {
+      const payload = error && typeof error === "object" && "payload" in error ? error.payload : null;
+      const message = payload && typeof payload === "object" && "code" in payload ? String(payload.code) : error instanceof Error ? error.message : "";
+      const code = message.match(/\b(?:HUMAN_LOCK|REVIEW|COMMENT|PROJECT)_[A-Z0-9_]+\b/)?.[0];
+      setReviewError(local("操作未确认，请刷新并核对记录") + (code ? " · " + code : ""));
+    } finally {
+      setReviewBusy(false);
+    }
+  };
   const reviewSubjectOptions = useMemo(() => {
     const options: Array<{ key: string; subjectType: string; subjectId: string; label: string; subjectRevision?: number | string }> = [];
     const add = (subjectType: string, subjectId: string | undefined, label: string, subjectRevision?: number | string) => {
@@ -566,22 +617,32 @@ export function DevelopmentPage({
       const key = `${subjectType}:${subjectId}`;
       if (!options.some(option => option.key === key)) options.push({ key, subjectType, subjectId, label, subjectRevision });
     };
-    workItems.forEach(item => add("work_item", item.id, `${workItemTypeLabel[item.type]} · ${item.title}`, item.revision));
+    workItems.forEach(item => add(item.type, item.id, `${workItemTypeLabel[item.type]} · ${item.title}`, item.revision));
     meetings.forEach(item => add("expert_meeting", item.id, `专家会议 · ${item.topic}`, item.revision));
     researchReports.forEach(item => add("research_report", item.id, `Research · ${item.name || item.id}`, item.revision));
     factoryCandidates.forEach(item => add("factory_candidate", item.id, `Factory candidate · ${item.name || item.id}`, item.revision));
     releaseCandidates.forEach(item => add("release_candidate", item.id, `Release candidate · ${item.name || item.id}`, item.revision));
     skills.forEach(item => add("skill", item.id, `Skill · ${item.name}`));
+    [...reviewCycles].sort((a, b) => Number(b.subjectRevision) - Number(a.subjectRevision)).forEach(item =>
+      add(item.subjectType, item.subjectId, `${item.subjectType} · ${item.subjectId}`, item.subjectRevision));
     comments.forEach(item => add(item.subjectType, item.subjectId, `${item.subjectType} · ${item.subjectId}`, item.subjectRevision));
     reviews.forEach(item => add(item.subjectType, item.subjectId, `${item.subjectType} · ${item.subjectId}`, item.subjectRevision));
     return options;
-  }, [comments, factoryCandidates, meetings, releaseCandidates, researchReports, reviews, skills, workItems]);
+  }, [comments, factoryCandidates, meetings, releaseCandidates, researchReports, reviews, reviewCycles, skills, workItems]);
   const [selectedReviewSubjectKey, setSelectedReviewSubjectKey] = useState<string>();
-  const defaultCommentSubject = reviewSubjectOptions.find(option => option.key === selectedReviewSubjectKey) || reviewSubjectOptions[0];
+  const defaultCommentSubject = selectedReviewSubjectKey ? reviewSubjectOptions.find(option => option.key === selectedReviewSubjectKey) : reviewSubjectOptions[0];
+  const selectedCycle = reviewCycles.find(cycle => cycle.subjectType === defaultCommentSubject?.subjectType &&
+    cycle.subjectId === defaultCommentSubject.subjectId && Number(cycle.subjectRevision) === Number(defaultCommentSubject.subjectRevision));
+  const targetKey = (target: LockTarget) => JSON.stringify([target.subjectType, target.subjectId, target.subjectRevision, target.reviewCycleId, target.snapshotDigest]);
+  const lockScopes: Record<LockSelector, string> = {
+    subject: "单个工作项", project: "整个项目", project_item_type: "项目内工作项类型", label: "标签",
+    repository: "仓库", parent: "父工作项", subscription: "订阅", platform: "全平台工作项类型",
+  };
   const renderReviews = () => {
     const sortedComments = [...comments].sort((left, right) => String(right.createdAt ?? right.updatedAt ?? "").localeCompare(String(left.createdAt ?? left.updatedAt ?? "")));
     const sortedReviews = [...reviews].sort((left, right) => String(right.createdAt ?? right.updatedAt ?? "").localeCompare(String(left.createdAt ?? left.updatedAt ?? "")));
     return <div className="development-review-surface">
+      {reviewError && <div role="alert">{reviewError}</div>}
       <section className="development-review-panel">
         <SectionHeader title={local("评论时间线")} count={comments.length}/>
         {sortedComments.length ? <ol className="development-comment-timeline">{sortedComments.map(comment => <li key={`${comment.id}:${comment.revision ?? 1}`} className="development-comment-entry">
@@ -591,71 +652,194 @@ export function DevelopmentPage({
           <small>{comment.subjectType} · {comment.subjectId}{comment.subjectRevision !== undefined ? ` · revision ${comment.subjectRevision}` : ""}{comment.parentCommentId ? ` · 回复 ${comment.parentCommentId}` : ""}</small>
           {!readOnly && <div className="development-comment-actions">{onCommentReply && <button type="button" onClick={() => { setCommentMode({ kind: "reply", comment }); setCommentDraft(""); }}>{local("回复")}</button>}{onCommentEdit && <button type="button" onClick={() => { setCommentMode({ kind: "edit", comment }); setCommentDraft(comment.body); }}>{local("编辑 revision")}</button>}</div>}
         </li>)}</ol> : <EmptyBlock>{local("还没有评论")}</EmptyBlock>}
-        {!readOnly && <form className="development-comment-form" onSubmit={(event) => { event.preventDefault(); if (!commentDraft.trim()) return; if (commentMode.kind === "edit" && commentMode.comment && onCommentEdit) void onCommentEdit(commentMode.comment, commentDraft.trim()); else if (commentMode.kind === "reply" && commentMode.comment && onCommentReply) void onCommentReply({ subjectType: commentMode.comment.subjectType, subjectId: commentMode.comment.subjectId, parentCommentId: commentMode.comment.id, subjectRevision: commentMode.comment.subjectRevision, reviewCycleId: commentMode.comment.reviewCycleId, body: commentDraft.trim() }); else if (defaultCommentSubject && onCommentCreate) void onCommentCreate({ ...defaultCommentSubject, body: commentDraft.trim() }); setCommentDraft(""); setCommentMode({ kind: "create" }); }}>
+        {!readOnly && <form className="development-comment-form" onSubmit={event => {
+          event.preventDefault();
+          const body = commentDraft.trim();
+          if (!body) return;
+          void runReview(async () => {
+            const comment = commentMode.comment;
+            if (commentMode.kind === "edit" && comment && onCommentEdit) await onCommentEdit(comment, body);
+            else if (commentMode.kind === "reply" && comment && onCommentReply) await onCommentReply({
+              subjectType: comment.subjectType, subjectId: comment.subjectId, parentCommentId: comment.id,
+              subjectRevision: comment.subjectRevision, reviewCycleId: comment.reviewCycleId, body,
+            });
+            else if (defaultCommentSubject && onCommentCreate) await onCommentCreate({ ...defaultCommentSubject, reviewCycleId: selectedCycle?.id, body });
+            else return;
+            setCommentDraft("");
+            setCommentMode({ kind: "create" });
+          });
+        }}>
           <label>{commentMode.kind === "reply" ? local("回复评论") : commentMode.kind === "edit" ? local("编辑评论并生成新 revision") : local("添加评论")}</label>
           {commentMode.kind === "create" && reviewSubjectOptions.length > 0 && <label className="development-review-subject">{local("评审对象")}
             <select value={defaultCommentSubject?.key ?? ""} onChange={event => setSelectedReviewSubjectKey(event.target.value)} aria-label={local("选择评审对象")}>
               {reviewSubjectOptions.map(option => <option key={option.key} value={option.key}>{option.label}</option>)}
             </select>
           </label>}
-          <textarea value={commentDraft} onChange={event => setCommentDraft(event.target.value)} placeholder={local("写入结构化评论或修改建议")}/>
-          <div className="development-comment-actions"><button type="submit" disabled={!commentDraft.trim() || (commentMode.kind === "create" ? !defaultCommentSubject || !onCommentCreate : commentMode.kind === "reply" ? !commentMode.comment || !onCommentReply : !commentMode.comment || !onCommentEdit)}>{local("提交")}</button>{commentMode.kind !== "create" && <button type="button" onClick={() => { setCommentMode({ kind: "create" }); setCommentDraft(""); }}>{local("取消")}</button>}</div>
+          <textarea disabled={reviewBusy} value={commentDraft} onChange={event => setCommentDraft(event.target.value)} placeholder={local("写入结构化评论或修改建议")}/>
+          <div className="development-comment-actions"><button type="submit" disabled={reviewBusy || !commentDraft.trim() || (commentMode.kind === "create" ? !defaultCommentSubject || !onCommentCreate : commentMode.kind === "reply" ? !commentMode.comment || !onCommentReply : !commentMode.comment || !onCommentEdit)}>{local("提交")}</button>{commentMode.kind !== "create" && <button type="button" onClick={() => { setCommentMode({ kind: "create" }); setCommentDraft(""); }}>{local("取消")}</button>}</div>
+          {commentMode.kind === "create" && defaultCommentSubject && onReviewCreate && !selectedCycle &&
+            <button type="button" disabled={reviewBusy || !Number(defaultCommentSubject.subjectRevision)} onClick={() => void runReview(() =>
+              onReviewCreate({ subjectType: defaultCommentSubject.subjectType, subjectId: defaultCommentSubject.subjectId, subjectRevision: Number(defaultCommentSubject.subjectRevision) })
+            )}>{local("创建评审轮次")}</button>}
         </form>}
       </section>
       <section className="development-review-panel">
         <SectionHeader title={local("评审历史")} count={reviewCycles.length + reviews.length}/>
         {reviewCycles.length || sortedReviews.length ? <div className="development-review-history">
-          {reviewCycles.map(cycle => <article key={cycle.id} className="development-review-cycle"><div><strong>{cycle.subjectType} · {cycle.subjectId}</strong><StatusBadge status={cycle.status}/></div><small>cycle {cycle.id} · revision {cycle.subjectRevision ?? "?"} · attempt {cycle.attempt ?? 0}</small><CardMeta id={cycle.id} digest={cycle.digest}/>{!readOnly && onReviewSubmit && (cycle.status === "submitted" || cycle.status === "draft") && <div className="development-review-actions"><button type="button" onClick={() => void onReviewSubmit({ reviewCycleId: cycle.id, decision: "in_review" })}>{local("提交评审")}</button></div>}</article>)}
-          {sortedReviews.map(review => <article key={review.id} className="development-review-record"><div><strong>{statusLabel(review.decision)}</strong><StatusBadge status={review.decision}/></div><small>{review.subjectType} · {review.subjectId} · reviewer {review.reviewerPrincipalId || local("未知 Principal")} · attempt {review.attempt ?? 0}</small><small>fork {review.reviewerForkDigest || "—"} · criteria {review.criteriaDigest || "—"}</small><CardMeta id={review.id} revision={review.subjectRevision} receiptId={review.reviewReceiptId}/>{review.recommendationCommentIds?.length ? <small>{local("修改建议评论")} · {review.recommendationCommentIds.join(", ")}</small> : null}{!readOnly && onReviewSubmit && review.reviewCycleId && <div className="development-review-actions"><button type="button" onClick={() => void onReviewSubmit({ reviewCycleId: review.reviewCycleId, decision: "changes_requested", recommendationCommentIds: review.recommendationCommentIds })}>{local("要求修改")}</button><button type="button" onClick={() => void onReviewSubmit({ reviewCycleId: review.reviewCycleId, decision: "accepted" })}>{local("接受")}</button></div>}</article>)}
+          {reviewCycles.map(cycle => {
+            const current = reviewSubjectOptions.find(item => item.subjectId === cycle.subjectId && item.subjectType === cycle.subjectType);
+            const active = current && Number(current.subjectRevision) === Number(cycle.subjectRevision) &&
+              ["submitted", "in_review", "human_approved", "human_locked", "human_approval_pending"].includes(cycle.status);
+            const lockTarget = lockTargets.find(target => target.subjectId === cycle.subjectId && target.subjectType === cycle.subjectType &&
+              target.subjectRevision === Number(cycle.subjectRevision));
+            const locked = lockTarget ? !lockTarget.approved : !cycle.currentHumanLockSnapshotDigest && ["human_locked", "human_approval_pending"].includes(cycle.status);
+            const suggestions = comments.filter(comment => comment.status === "active" && comment.subjectType === cycle.subjectType &&
+              comment.subjectId === cycle.subjectId && Number(comment.subjectRevision) === Number(cycle.subjectRevision) &&
+              (!comment.reviewCycleId || comment.reviewCycleId === cycle.id));
+            const recommendation = suggestions.find(comment => comment.id === recommendations[cycle.id]);
+            const submit = (decision: string) => void runReview(() => onReviewSubmit?.({
+              reviewCycleId: cycle.id, decision, subjectRevision: Number(cycle.subjectRevision), expectedRevision: cycle.revision,
+              snapshotDigest: lockTarget?.snapshotDigest ?? cycle.currentHumanLockSnapshotDigest,
+              recommendationCommentIds: recommendation ? [recommendation.id] : undefined,
+            }));
+            return <article key={cycle.id} className="development-review-cycle">
+              <div><strong>{cycle.subjectType} · {cycle.subjectId}</strong><StatusBadge status={cycle.status}/></div>
+              <small>cycle {cycle.id} · revision {cycle.subjectRevision ?? "?"} · attempt {cycle.attempt ?? 0}</small>
+              <CardMeta id={cycle.id} digest={cycle.digest}/>
+              {!readOnly && onReviewSubmit && active && (!locked || !humanPrincipal) && <div className="development-review-actions">
+                <select aria-label={local("修改建议评论")} value={recommendation?.id ?? ""} onChange={event => {
+                  const value = event.target.value;
+                  setRecommendations(previous => ({ ...previous, [cycle.id]: value }));
+                }}>
+                  <option value="">{local("选择修改建议评论")}</option>
+                  {suggestions.map(comment => <option key={comment.id} value={comment.id}>{comment.body.slice(0, 80)} · {comment.id}</option>)}
+                </select>
+                <button type="button" disabled={reviewBusy || !recommendation} onClick={() => submit("changes_requested")}>{local("要求修改")}</button>
+                <button type="button" disabled={reviewBusy || !recommendation} onClick={() => submit("rejected")}>{local(locked ? "建议拒绝" : "拒绝")}</button>
+                <button type="button" disabled={reviewBusy} onClick={() => submit("accepted")}>{local(locked ? "建议通过" : "接受")}</button>
+              </div>}
+            </article>;
+          })}
+          {sortedReviews.map(review => <article key={review.id} className="development-review-record">
+            <div><strong>{review.advisory ? local("评审意见（仅供参考）") : statusLabel(review.decision)}</strong>
+              {review.advisory && <small>{review.advisoryDecision || review.decision}</small>}<StatusBadge status={review.decision}/></div>
+            <small>{review.subjectType} · {review.subjectId} · cycle {review.reviewCycleId} · reviewer {review.reviewerPrincipalId || local("未知 Principal")} · attempt {review.attempt ?? 0}</small>
+            <small>fork {review.reviewerForkDigest || "—"} · criteria {review.criteriaDigest || "—"}</small>
+            <CardMeta id={review.id} revision={review.subjectRevision} receiptId={review.reviewReceiptId}/>
+            {review.recommendationCommentIds?.length ? <small>{local("修改建议评论")} · {review.recommendationCommentIds.join(", ")}</small> : null}
+          </article>)}
         </div> : <EmptyBlock>{local("还没有评审记录")}</EmptyBlock>}
       </section>
       <section className="development-review-panel">
         <SectionHeader title={local("返工任务")} count={reworkReviewTasks.length}/>
-        {reworkReviewTasks.length ? <div className="development-review-history">{reworkReviewTasks.map(task => <article key={task.id} className="development-rework-record"><div><strong>{task.subjectType || "subject"} · {task.subjectId || task.id}</strong><StatusBadge status={task.status}/></div><small>review {task.reviewId || "—"} · cycle {task.reviewCycleId || "—"} · revision {task.subjectRevision ?? "—"}</small><small>publisher {task.publisherPrincipalId || "—"} · fork {task.publisherForkDigest || "—"}</small><CardMeta id={task.id} digest={task.runSnapshotDigest}/></article>)}</div> : <EmptyBlock>{local("没有待返工任务")}</EmptyBlock>}
+        {reworkReviewTasks.length ? <div className="development-review-history">{reworkReviewTasks.map(task => <article key={task.id} className="development-rework-record"><div><strong>{task.subjectType || "subject"} · {task.subjectId || task.id}</strong><StatusBadge status={task.status}/></div><small>review {task.reviewId || "—"} · cycle {task.reviewCycleId || "—"} · revision {task.subjectRevision ?? "—"}</small><small>{tr(locale, "负责人")} {task.assignedPrincipalId || task.publisherPrincipalId || "—"} · publisher {task.publisherPrincipalId || "—"} · fork {task.publisherForkDigest || "—"}</small><CardMeta id={task.id} digest={task.runSnapshotDigest}/></article>)}</div> : <EmptyBlock>{local("没有待返工任务")}</EmptyBlock>}
       </section>
       <section className="development-review-panel">
         <SectionHeader title={local("Human Lock 人工审批锁")} count={humanLocks.length}/>
+        {humanPrincipal && onHumanLockCreate && data.projectId && <form className="development-comment-form" onSubmit={event => {
+          event.preventDefault();
+          void runReview(async () => {
+            await onHumanLockCreate(humanLockRule(data, lockScope, lockValue, lockReason));
+            setLockReason("");
+            setLockValue("");
+          });
+        }}>
+          <label>{local("锁定范围")}
+            <select aria-label={local("锁定范围")} value={lockScope} onChange={event => { setLockScope(event.target.value as LockSelector); setLockValue(""); }}>
+              {Object.entries(lockScopes).filter(([scope]) => scope !== "platform" || data.canManagePlatformLocks)
+                .map(([scope, label]) => <option key={scope} value={scope}>{local(label)}</option>)}
+            </select>
+          </label>
+          {lockScope === "label" ? <input aria-label={local("标签")} placeholder={local("标签")} value={lockValue} onChange={event => setLockValue(event.target.value)} required/> :
+            lockScope !== "project" && <select aria-label={local("选择锁定范围值")} required value={lockValue} onChange={event => setLockValue(event.target.value)}>
+              <option value="">{local("请选择")}</option>
+              {(lockScope === "platform" || lockScope === "project_item_type") ? Object.entries(workItemTypeLabel).map(([value, label]) => <option key={value} value={value}>{label}</option>) :
+                lockScope === "repository" ? repositories.map(item => <option key={item.id} value={item.id}>{item.name}</option>) :
+                lockScope === "subscription" ? subscriptions.map(item => <option key={item.id} value={item.id}>{item.id}</option>) :
+                workItems.map(item => <option key={item.id} value={item.id}>{workItemTypeLabel[item.type]} · {item.title} · {item.id}</option>)}
+            </select>}
+          <input aria-label={local("锁定原因")} placeholder={local("锁定原因")} value={lockReason} onChange={event => setLockReason(event.target.value)} required/>
+          <button type="submit" disabled={reviewBusy || !lockReason.trim() || (lockScope !== "project" && !lockValue.trim())}>{local("创建 Human Lock")}</button>
+        </form>}
         {humanLocks.length ? <div className="development-review-history">{humanLocks.map(lock => {
-          const lockCandidates = reviewCycles
-            .filter(cycle => (!lock.subjectType || cycle.subjectType === lock.subjectType) && (!lock.subjectId || cycle.subjectId === lock.subjectId) && (!lock.selector?.itemType || cycle.subjectType === lock.selector.itemType))
-            .sort((left, right) => Number(right.attempt ?? 0) - Number(left.attempt ?? 0));
-          const currentCycle = lockCandidates.find(cycle => cycle.id === humanLockCycleSelections[lock.id]) || lockCandidates[0];
-          const selectorText = lock.selector && Object.keys(lock.selector).length ? JSON.stringify(lock.selector) : "—";
-          const principalRole = String(data.principalRole ?? "").toLowerCase();
-          const humanPrincipal = data.principalKind === "human" && (!principalRole || ["user", "human", "admin"].includes(principalRole));
-          const decisionContext = lock.subjectId || currentCycle?.subjectId ? {
-            subjectId: lock.subjectId || currentCycle!.subjectId,
-            ...(currentCycle?.subjectRevision !== undefined ? { subjectRevision: currentCycle.subjectRevision } : {}),
-            ...(currentCycle?.id ? { reviewCycleId: currentCycle.id } : {}),
-          } satisfies DevelopmentHumanLockDecisionContext : undefined;
-          const ask = (action: "rework_requested" | "qa_review_requested" | "expert_review_requested" | "expert_modify_requested", label: string) => {
-            if (!decisionContext) return;
-            const reason = window.prompt(local(`输入${label}原因`));
-            if (reason?.trim()) void onHumanLockAction?.(lock, action, reason.trim(), decisionContext);
+          const lockId = lock.lockId || lock.id;
+          const candidates = lockTargets.filter(target => target.lockId === lockId && target.projectId === data.projectId);
+          const selected = selectedTargets[lockId];
+          const target = selected ? candidates.find(candidate => targetKey(candidate) === selected)
+            : candidates.length === 1 ? candidates[0] : undefined;
+          const currentCycle = target?.reviewCycleId ? reviewCycles.find(cycle => cycle.id === target.reviewCycleId)
+            : !data.humanLockTargets && lock.subjectId ? reviewCycles.find(cycle => cycle.subjectId === lock.subjectId && cycle.subjectType === lock.subjectType) : undefined;
+          const editable = Number.isSafeInteger(Number(lock.revision)) && Number(lock.revision) > 0;
+          const canManage = lock.selectorType !== "platform" || data.canManagePlatformLocks;
+          const ask = (label: string, operation: (reason: string) => void | Promise<void>) => {
+            const reason = window.prompt(local(`输入${label}原因`))?.trim();
+            if (reason) void runReview(() => operation(reason));
           };
-          return <article key={lock.id} className="development-human-review" data-human-lock={lock.enabled === false ? "disabled" : "enabled"}>
-          <div><strong>{lock.subjectType && lock.subjectId ? `${lock.subjectType} · ${lock.subjectId}` : lock.selectorType || local("项目任务规则")}</strong><StatusBadge status={lock.enabled === false ? "disabled" : "human_locked"}/></div>
-          <small>{local("匹配规则")} · {lock.selectorType || local("未声明")} · {selectorText}</small>
-          <small>{lock.reason || local("最终决定必须由人类 Principal 作出")}</small>
-          <small>{local("锁定 Principal")} · {lock.createdByPrincipalId || local("未知 Principal")}{lock.createdByPrincipalKind ? ` · ${lock.createdByPrincipalKind}` : ""}{lock.expiresAt ? ` · ${local("到期")} ${lock.expiresAt}` : ""}</small>
-          {currentCycle && <small>{local("当前 review cycle")} · {currentCycle.id} · {local("attempt")} {currentCycle.attempt ?? 0} · <StatusBadge status={currentCycle.status}/></small>}
-          {humanLockActionRequests.filter(action => action.lockId === (lock.lockId || lock.id) && (!lock.subjectId || action.subjectId === lock.subjectId)).map(action => <small key={action.id}>{local("人工请求")} · {action.action || local("未声明")} · {action.targetKind}:{action.targetId} · <StatusBadge status={action.status}/>{action.receiptId ? ` · ${action.receiptId}` : ""}</small>)}
-          {!lock.subjectId && lockCandidates.length > 1 && <label className="development-review-subject">{local("选择要处理的锁定对象")}
-            <select value={currentCycle?.id ?? ""} onChange={event => setHumanLockCycleSelections(current => ({ ...current, [lock.id]: event.target.value }))} aria-label={local("选择锁定对象")}>{lockCandidates.map(cycle => <option key={cycle.id} value={cycle.id}>{cycle.subjectType} · {cycle.subjectId} · cycle {cycle.id}</option>)}</select>
-          </label>}
-          <CardMeta id={lock.lockId || lock.id} revision={lock.revision} digest={lock.digest} receiptId={lock.auditReceiptId}/>
-          <small>{local("Professor、Foreman、QA 和专家组只能提供 advisory review，不能替代人类最终批准")}</small>
-          {humanPrincipal && lock.enabled !== false && !readOnly && <div className="development-comment-actions">
-            {decisionContext && onHumanLockDecision && <><button type="button" onClick={() => { const reason = window.prompt(local("输入人类批准原因")); if (reason?.trim()) void onHumanLockDecision(lock, "human_approved", reason.trim(), decisionContext); }}>{local("人类批准")}</button><button type="button" onClick={() => { const reason = window.prompt(local("输入人类拒绝原因")); if (reason?.trim()) void onHumanLockDecision(lock, "human_rejected", reason.trim(), decisionContext); }}>{local("人类拒绝")}</button></>}
-            {decisionContext && onHumanLockAction && <><button type="button" onClick={() => ask("rework_requested", "要求原始 Agent 返工")}>{local("要求原始 Agent 返工")}</button><button type="button" onClick={() => ask("qa_review_requested", "要求 QA/Verification 评审")}>{local("要求 QA 评审")}</button><button type="button" onClick={() => ask("expert_review_requested", "要求专家组评审")}>{local("要求专家组评审")}</button><button type="button" onClick={() => ask("expert_modify_requested", "要求专家组直接修改")}>{local("要求专家组直接修改")}</button></>}
-            {onHumanLockUnlock && <button type="button" onClick={() => { const reason = window.prompt(local("输入解除 Human Lock 的原因")); if (reason?.trim()) void onHumanLockUnlock(lock, reason.trim()); }}>{local("解除 Human Lock")}</button>}
-          </div>}
-        </article>;
+          const actions = [
+            ["human_approved", "人类批准"], ["human_rejected", "人类拒绝"], ["rework_requested", "要求原始 Agent 返工"],
+            ["qa_review_requested", "要求 QA 评审"], ["expert_review_requested", "要求专家组评审"], ["expert_modify_requested", "要求专家组直接修改"],
+            ["override", "允许下游独立审批"],
+          ] as const;
+          return <article key={lockId} className="development-human-review" data-human-lock={lock.enabled === false ? "disabled" : "enabled"}>
+            <div><strong>{lock.subjectType && lock.subjectId ? `${lock.subjectType} · ${lock.subjectId}` : lockScopes[lock.selectorType as LockSelector] || local("项目任务规则")}</strong><StatusBadge status={lock.enabled === false ? "disabled" : "human_locked"}/></div>
+            <small>{local("匹配规则")} · {lock.selectorType || local("未声明")} · {JSON.stringify(lock.selector ?? {})}</small>
+            <small>{lock.reason || local("最终决定必须由人类 Principal 作出")}</small>
+            <small>{local("锁定 Principal")} · {lock.createdByPrincipalId || local("未知 Principal")} · {lock.createdByPrincipalKind}{lock.expiresAt ? ` · 到期 ${lock.expiresAt}` : ""}</small>
+            {candidates.length > 0 && (candidates.length > 1 || selected) && <label className="development-review-subject">{local("选择要处理的锁定对象")}
+              <select value={target ? targetKey(target) : ""} onChange={event => {
+                const value = event.target.value;
+                setSelectedTargets(previous => ({ ...previous, [lockId]: value }));
+              }} aria-label={local("选择锁定对象")}>
+                <option value="">{local("请选择")}</option>
+                {candidates.map(candidate => <option key={targetKey(candidate)} value={targetKey(candidate)}>{candidate.subjectType} · {candidate.subjectId} · revision {candidate.subjectRevision}</option>)}
+              </select>
+            </label>}
+            {target && <small>{target.subjectType} · {target.subjectId} · revision {target.subjectRevision} · {target.inherited ? local("继承锁") : local("匹配锁")} {target.matchedLockIds.join(", ")} · <StatusBadge status={target.approved ? "human_approved" : "human_approval_pending"}/></small>}
+            {currentCycle && <small>{local("当前 review cycle")} · {currentCycle.id} · attempt {currentCycle.attempt ?? 0} · <StatusBadge status={currentCycle.status}/></small>}
+            {humanLockActionRequests.filter(action => action.lockId === lockId).map(action => <small key={action.id}>{local("人工请求")} · {action.action} · {action.subjectId} · revision {action.subjectRevision} · {action.targetKind}:{action.targetId} · <StatusBadge status={action.status}/> · {action.receiptId} · {action.id}</small>)}
+            <CardMeta id={lockId} revision={lock.revision} digest={lock.digest} receiptId={lock.auditReceiptId}/>
+            <small>{local("Professor、Foreman、QA 和专家组只能提供 advisory review，不能替代人类最终批准")}</small>
+            {humanPrincipal && lock.enabled !== false && <div className="development-comment-actions">
+              {(target || (!data.humanLockTargets && lock.subjectId)) && actions.map(([action, label]) => {
+                if (action === "override" && !target?.inherited) return null;
+                const final = action === "human_approved" || action === "human_rejected" || action === "override";
+                if (!(final ? onHumanLockDecision : onHumanLockAction)) return null;
+                return <button key={action} type="button" disabled={reviewBusy || !target || !editable || target.approved} onClick={() => target && ask(label, reason => {
+                  const context = decisionContext(lock, target);
+                  return final ? onHumanLockDecision?.(lock, action, reason, context) : onHumanLockAction?.(lock, action, reason, context);
+                })}>{local(label)}</button>;
+              })}
+              {canManage && onHumanLockUpdate && <button type="button" disabled={reviewBusy || !editable} onClick={() => ask("修改锁定", reason => onHumanLockUpdate(lock, reason))}>{local("修改锁定原因")}</button>}
+              {canManage && onHumanLockUnlock && <button type="button" disabled={reviewBusy || !editable} onClick={() => ask("解除 Human Lock", reason => onHumanLockUnlock(lock, reason))}>{local("解除 Human Lock")}</button>}
+            </div>}
+          </article>;
         })}</div> : <EmptyBlock>{local("当前没有 Human Lock")}</EmptyBlock>}
+        {lockReceipts.length > 0 && <div className="development-review-history">
+          <SectionHeader title={local("人工审批记录")} count={lockReceipts.length}/>
+          {lockReceipts.map(receipt => <article key={receipt.id} className="development-human-review">
+            <div><StatusBadge status={receipt.decision}/><strong>{receipt.principalId}</strong><small>{receipt.principalKind} · {receipt.createdAt}</small></div>
+            <small>{receipt.lockId} · {receipt.subjectId} · revision {receipt.subjectRevision}{receipt.reviewCycleId ? ` · cycle ${receipt.reviewCycleId}` : ""}</small>
+            <small>{receipt.reason}</small>
+            <CardMeta id={receipt.id} receiptId={receipt.id} digest={receipt.digest}/>
+          </article>)}
+        </div>}
       </section>
       <section className="development-review-panel">
         <SectionHeader title={local("人工接管")} count={humanReviewBlockers.length}/>
-        {humanReviewBlockers.length ? <div className="development-review-history">{humanReviewBlockers.map(blocker => <article key={blocker.id} className="development-human-review"><div><strong>{blocker.summary || local("评审达到人工接管门槛")}</strong><StatusBadge status={blocker.status}/></div><small>cycle {blocker.reviewCycleId || "—"} · attempt {blocker.attempt ?? 3} · owner {blocker.owner || local("Foreman")}</small><CardMeta id={blocker.id} receiptId={blocker.receiptId}/>{!readOnly && <button type="button" onClick={() => onForemanTakeover && void onForemanTakeover(blocker)} disabled={!onForemanTakeover}>{local("交给 Foreman 人工接管")}</button>}</article>)}</div> : <EmptyBlock>{local("当前没有人工接管事项")}</EmptyBlock>}
+        {humanReviewBlockers.length ? <div className="development-review-history">{humanReviewBlockers.map(blocker => {
+          const locked = lockTargets.some(target => target.subjectId === blocker.subjectId && target.subjectType === blocker.subjectType);
+          const canTakeOver = humanPrincipal || (!locked && data.principalRole === "foreman");
+          return <article key={blocker.id} className="development-human-review">
+            <div><strong>{blocker.summary || local("评审达到人工接管门槛")}</strong><StatusBadge status={blocker.status}/></div>
+            <small>{blocker.subjectId} · cycle {blocker.reviewCycleId || "—"} · attempt {blocker.attempt ?? 3} · owner {blocker.owner || "—"}</small>
+            {!!blocker.reviewIds?.length && <small>{local("评审记录")} · {blocker.reviewIds.join(", ")}</small>}
+            {!!blocker.commentIds?.length && <small>{local("修改建议评论")} · {blocker.commentIds.join(", ")}</small>}
+            {!!blocker.receiptIds?.length && <small>{local("评审回执")} · {blocker.receiptIds.join(", ")}</small>}
+            <CardMeta id={blocker.id} revision={blocker.revision} receiptId={blocker.receiptId}/>
+            {!readOnly && onForemanTakeover && canTakeOver && ["pending", "human_review_required"].includes(blocker.status) && blocker.owner !== data.principalId &&
+              <button type="button" onClick={() => void runReview(() => onForemanTakeover(blocker))} disabled={reviewBusy}>{local("接管评审")}</button>}
+          </article>;
+        })}</div> : <EmptyBlock>{local("当前没有人工接管事项")}</EmptyBlock>}
       </section>
     </div>;
   };
@@ -663,19 +847,35 @@ export function DevelopmentPage({
     const items = limit ? workItems.slice(0, limit) : workItems;
     if (!items.length) return <EmptyBlock>{local("当前项目还没有工作项")}</EmptyBlock>;
     return <div className="development-work-items" role="list">
-      {items.map(item => <button type="button" className="development-work-item" key={item.id} onClick={() => onOpenWorkItem?.(item)} role="listitem">
-        <span className="development-work-item-type">{workItemTypeLabel[item.type]}</span>
-        <strong>{item.title}</strong>
-        <CardMeta id={item.id} revision={item.revision} digest={item.digest} receiptId={item.receiptId}/>
-        <span className="development-work-item-meta"><StatusBadge status={item.status}/>{item.assignee && <span>{item.assignee}</span>}</span>
-        {!!item.labels?.length && <span className="development-labels">{item.labels.map(label => <span key={label}>{label}</span>)}</span>}
-      </button>)}
+      {items.map(item => <div role="listitem" key={item.id} className="development-work-item-entry">
+        <button type="button" className="development-work-item" onClick={() => {
+          if (onOpenWorkItem) return onOpenWorkItem(item);
+          setSelectedReviewSubjectKey(`${item.type}:${item.id}`);
+          setCommentMode({ kind: "create" });
+          setCommentDraft("");
+          setLockScope("subject");
+          setLockValue(item.id);
+          const target = lockTargets.find(target => target.subjectType === item.type && target.subjectId === item.id);
+          if (target) setSelectedTargets(previous => ({ ...previous, [target.lockId]: targetKey(target) }));
+          selectSection("reviews");
+        }}>
+          <span className="development-work-item-type">{workItemTypeLabel[item.type]}</span>
+          <strong>{item.title}</strong>
+          <CardMeta id={item.id} revision={item.revision} digest={item.digest} receiptId={item.receiptId}/>
+          <span className="development-work-item-meta"><StatusBadge status={item.status}/>{lockTargets.filter(target => target.subjectType === item.type && target.subjectId === item.id && target.subjectRevision === Number(item.revision))
+            .map(target => <StatusBadge key={target.lockId} status={target.approved ? "human_approved" : "human_locked"}/>)}{item.assignee && <span>{item.assignee}</span>}</span>
+          {!!item.labels?.length && <span className="development-labels">{item.labels.map(label => <span key={label}>{label}</span>)}</span>}
+        </button>
+        {data.projectId && <button type="button" className="development-link-button" onClick={() => selectSection("delegations", item.id)}>
+          {sectionLabel.delegations}
+        </button>}
+      </div>)}
     </div>;
   };
   const renderRepositories = (limit?: number) => {
     const items = limit ? repositories.slice(0, limit) : repositories;
     if (!items.length) return <EmptyBlock>{local("当前项目还没有绑定代码仓库")}</EmptyBlock>;
-    return <div className="development-repository-grid">{items.map(repository => <button type="button" className="development-repository-card" key={repository.id} onClick={() => onOpenRepository?.(repository)}>
+    return <div className="development-repository-grid">{items.map(repository => <button type="button" className="development-repository-card" key={repository.id} onClick={() => onOpenRepository ? onOpenRepository(repository) : selectSection("repositories")}>
       <span className="development-card-topline"><strong>{repository.name}</strong><StatusBadge status={repository.verification}/></span>
       <span>{repository.provider} · {repository.purpose}</span>
       <CardMeta id={repository.id} revision={repository.revision} digest={repository.digest} receiptId={repository.receiptId}/>
@@ -717,7 +917,7 @@ export function DevelopmentPage({
     if (!items.length) return <EmptyBlock>{local("当前项目还没有专家会议")}</EmptyBlock>;
     return <div className="development-meeting-list">{items.map(meeting => <button type="button" className="development-meeting-row" key={meeting.id} onClick={() => onOpenMeeting?.(meeting)}><span><strong>{meeting.topic}</strong><small>{meeting.proposer} · {meeting.participants} {local("位参与者")}</small><CardMeta id={meeting.id} revision={meeting.revision} digest={meeting.digest} receiptId={meeting.receiptId}/></span><StatusBadge status={meeting.status}/></button>)}</div>;
   };
-  const renderGroups = () => groups.length ? <div className="development-skill-grid">{groups.map(group => <article className="development-skill-card" key={group.id}><strong>{group.name}</strong><span>{group.memberCount ?? 0} 位成员 · {group.status || "active"}</span><CardMeta id={group.id} digest={group.promptDigest}/></article>)}</div> : <EmptyBlock>{local("当前项目还没有 Professor 组")}</EmptyBlock>;
+  const renderGroups = () => groups.length ? <div className="development-skill-grid">{groups.map(group => <article className="development-skill-card" key={group.id}><strong>{group.name}</strong><span>{tr(locale, "{0} 位成员", group.memberCount ?? 0)} · {group.status || "active"}</span><CardMeta id={group.id} digest={group.promptDigest}/></article>)}</div> : <EmptyBlock>{local("当前项目还没有 Professor 组")}</EmptyBlock>;
   const renderPrompts = () => prompts.length ? <div className="development-skill-grid">{prompts.map(prompt => <article className="development-skill-card" key={prompt.id}><strong>{prompt.scope}{prompt.scopeId ? ` · ${prompt.scopeId}` : ""}</strong><span>revision {prompt.revision ?? 0} · {prompt.status || "active"}</span><CardMeta id={prompt.id} revision={prompt.revision} digest={prompt.digest}/></article>)}</div> : <EmptyBlock>{local("当前项目还没有提示词版本")}</EmptyBlock>;
   const renderProofs = () => promotionProofs.length ? <div className="development-action-list">{promotionProofs.map(proof => <article className="development-action-row" key={proof.id}><span><strong>{proof.skill || proof.id}</strong><small>{proof.decision}{proof.revision !== undefined ? ` · revision ${proof.revision}` : ""}{proof.receiptId ? ` · receipt ${proof.receiptId}` : ""}</small></span><StatusBadge status={proof.decision}/></article>)}</div> : <EmptyBlock>{local("当前项目还没有脚本晋升证明")}</EmptyBlock>;
   const renderBlockers = () => blockers.length || rebindTasks.length ? <div className="development-action-list">{[...blockers.map(item => ({ ...item, category: "blocker" as const })), ...rebindTasks.map(item => ({ ...item, category: "rebind" as const, owner: undefined }))].map(item => <article className="development-action-row" key={`${item.category}-${item.id}`}><span><strong>{item.summary}</strong><small>{item.category} · {item.kind}{item.owner ? ` · ${item.owner}` : ""}</small><CardMeta id={item.id}/></span><span className="development-action-controls"><StatusBadge status={item.status}/>{item.category === "rebind" && item.status !== "completed" && onRebindTask && !readOnly && <button type="button" className="secondary-button" onClick={() => { const vaultRef = window.prompt(local("输入已保存的 Vault reference")); if (vaultRef?.trim()) void onRebindTask(item, { state: "completed", vaultRef: vaultRef.trim() }); }}>{local("完成重新绑定")}</button>}</span></article>)}</div> : <EmptyBlock>{local("没有阻塞或待重新绑定任务")}</EmptyBlock>;
@@ -748,21 +948,21 @@ export function DevelopmentPage({
     const testReceiptId = qaVerification.testReceiptId || qaVerification.testRunReceiptId;
     const snapshotDigest = qaVerification.qaSnapshotDigest || qaVerification.qaRunSnapshotDigest;
     return <div className="development-qa-verification" data-qa-status={qaVerification.status}>
-      <div className="development-qa-summary"><div><strong>{qaVerification.professorName || qaVerification.professorId || local("QA/Verification Professor")}</strong><small>{qaVerification.prId ? `PR ${qaVerification.prId}` : qaVerification.taskId ? `Task ${qaVerification.taskId}` : local("等待任务")}</small></div><StatusBadge status={qaVerification.status}/>{qaVerification.criteriaCoverage !== undefined && <span className="development-qa-coverage">验收标准覆盖率 {qaVerification.criteriaCoverage}%</span>}</div>
+      <div className="development-qa-summary"><div><strong>{qaVerification.professorName || qaVerification.professorId || local("QA/Verification Professor")}</strong><small>{qaVerification.prId ? `PR ${qaVerification.prId}` : qaVerification.taskId ? `Task ${qaVerification.taskId}` : local("等待任务")}</small></div><StatusBadge status={qaVerification.status}/>{qaVerification.criteriaCoverage !== undefined && <span className="development-qa-coverage">{tr(locale, "验收标准覆盖率")} {qaVerification.criteriaCoverage}%</span>}</div>
       <dl className="development-qa-facts">
-        {publisherForkDigest && <><dt>任务发布 fork</dt><dd>{qaVerification.publisherForkId || qaVerification.publisherFork?.forkId || "publisher"} · {publisherForkDigest}</dd></>}
-        {reviewerForkDigest && <><dt>审核 fork</dt><dd>{qaVerification.reviewerForkId || qaVerification.reviewerFork?.forkId || "reviewer"} · {reviewerForkDigest}</dd></>}
+        {publisherForkDigest && <><dt>{tr(locale, "任务发布 fork")}</dt><dd>{qaVerification.publisherForkId || qaVerification.publisherFork?.forkId || "publisher"} · {publisherForkDigest}</dd></>}
+        {reviewerForkDigest && <><dt>{tr(locale, "审核 fork")}</dt><dd>{qaVerification.reviewerForkId || qaVerification.reviewerFork?.forkId || "reviewer"} · {reviewerForkDigest}</dd></>}
         {snapshotDigest && <><dt>QA run snapshot</dt><dd>{snapshotDigest}</dd></>}
         {qaVerification.headCommit && <><dt>PR head commit</dt><dd>{qaVerification.headCommit}</dd></>}
         {qaVerification.diffDigest && <><dt>diff digest</dt><dd>{qaVerification.diffDigest}</dd></>}
-        {testReceiptId && <><dt>测试回执</dt><dd>{testReceiptId}</dd></>}
-        {qaVerification.reviewReceiptId && <><dt>审核回执</dt><dd>{qaVerification.reviewReceiptId}</dd></>}
-        {qaVerification.verificationReceiptId && <><dt>验收回执</dt><dd>{qaVerification.verificationReceiptId}</dd></>}
+        {testReceiptId && <><dt>{tr(locale, "测试回执")}</dt><dd>{testReceiptId}</dd></>}
+        {qaVerification.reviewReceiptId && <><dt>{tr(locale, "审核回执")}</dt><dd>{qaVerification.reviewReceiptId}</dd></>}
+        {qaVerification.verificationReceiptId && <><dt>{tr(locale, "验收回执")}</dt><dd>{qaVerification.verificationReceiptId}</dd></>}
       </dl>
-      {qaVerification.report && <article className="development-qa-report"><strong>验收报告</strong><p>{qaVerification.report}</p></article>}
-      {!!questions.length && <div className="development-qa-questions"><strong>待回答问题</strong>{questions.map(question => <article className="development-qa-question" key={question.id}><div><StatusBadge status={question.status}/>{question.blocking && <span className="development-qa-blocking">阻塞</span>}<strong>{question.question}</strong></div><small>{question.targetKind || "target"}{question.targetId ? ` · ${question.targetId}` : ""}{question.targetForkDigest ? ` · fork ${question.targetForkDigest}` : ""}</small>{question.answer && <p>{question.answer}{question.answerReceiptId ? ` · receipt ${question.answerReceiptId}` : ""}</p>}{question.status === "open" && onQaQuestion && !readOnly && <div className="development-qa-answer"><textarea rows={2} value={qaAnswers[question.id] || ""} onChange={event => setQaAnswers(current => ({ ...current, [question.id]: event.target.value }))} placeholder="输入带回执的回答"/><button type="button" className="secondary-button" disabled={!qaAnswers[question.id]?.trim()} onClick={() => void onQaQuestion(question, { status: "answered", answer: qaAnswers[question.id].trim(), targetForkDigest: question.targetForkDigest })}>记录回答</button></div>}</article>)}</div>}
-      {!!qaBlockers.length && <div className="development-qa-blockers"><strong>QA 阻塞</strong>{qaBlockers.map(blocker => <article key={blocker.id}><StatusBadge status={blocker.status}/><span>{blocker.summary}</span><CardMeta id={blocker.id}/></article>)}</div>}
-      {onQaRerun && !readOnly && <button type="button" className="primary-button" onClick={() => void onQaRerun(qaVerification)}>重新运行验收</button>}
+      {qaVerification.report && <article className="development-qa-report"><strong>{tr(locale, "验收报告")}</strong><p>{qaVerification.report}</p></article>}
+      {!!questions.length && <div className="development-qa-questions"><strong>{tr(locale, "待回答问题")}</strong>{questions.map(question => <article className="development-qa-question" key={question.id}><div><StatusBadge status={question.status}/>{question.blocking && <span className="development-qa-blocking">{tr(locale, "阻塞")}</span>}<strong>{question.question}</strong></div><small>{question.targetKind || "target"}{question.targetId ? ` · ${question.targetId}` : ""}{question.targetForkDigest ? ` · fork ${question.targetForkDigest}` : ""}</small>{question.answer && <p>{question.answer}{question.answerReceiptId ? ` · receipt ${question.answerReceiptId}` : ""}</p>}{question.status === "open" && onQaQuestion && !readOnly && <div className="development-qa-answer"><textarea rows={2} value={qaAnswers[question.id] || ""} onChange={event => setQaAnswers(current => ({ ...current, [question.id]: event.target.value }))} placeholder={tr(locale, "输入带回执的回答")}/><button type="button" className="secondary-button" disabled={!qaAnswers[question.id]?.trim()} onClick={() => void onQaQuestion(question, { status: "answered", answer: qaAnswers[question.id].trim(), targetForkDigest: question.targetForkDigest })}>{tr(locale, "记录回答")}</button></div>}</article>)}</div>}
+      {!!qaBlockers.length && <div className="development-qa-blockers"><strong>{tr(locale, "QA 阻塞")}</strong>{qaBlockers.map(blocker => <article key={blocker.id}><StatusBadge status={blocker.status}/><span>{blocker.summary}</span><CardMeta id={blocker.id}/></article>)}</div>}
+      {onQaRerun && !readOnly && <button type="button" className="primary-button" onClick={() => void onQaRerun(qaVerification)}>{tr(locale, "重新运行验收")}</button>}
     </div>;
   };
 
@@ -777,7 +977,7 @@ export function DevelopmentPage({
     {hasOffline && <div className="development-notice development-notice-warning" role="status"><strong>{local("项目数据当前离线或不可用")}</strong><span>{local("以下内容可能已过期，请恢复连接后重新检查状态")}</span></div>}
     {hasStale && <div className="development-notice development-notice-warning" role="status"><strong>{local("项目数据可能已过期")}</strong><span>{local("请重新加载项目投影后再进行决策")}</span></div>}
     <nav className="development-tabs" role="tablist" aria-label={local("项目开发导航")}>
-      {tabs.map(item => <button key={item} type="button" role="tab" aria-selected={section === item} className={section === item ? "active" : ""} onClick={() => selectSection(item)}>{sectionLabel[item]}{item !== "overview" && <span>{sectionCounts[item]}</span>}</button>)}
+      {tabs.map(item => <button key={item} type="button" role="tab" aria-selected={section === item} className={section === item ? "active" : ""} onClick={() => selectSection(item)}>{sectionLabel[item]}{item !== "overview" && item !== "delegations" && <span>{sectionCounts[item]}</span>}</button>)}
     </nav>
     {section === "overview" && <div className="development-overview">
       <div className="development-stat-grid">{[
@@ -808,9 +1008,17 @@ export function DevelopmentPage({
     </div>}
     {section !== "overview" && <div className="development-mobile-detail-header"><button type="button" onClick={() => selectSection("overview")}>{local("返回概览")}</button><strong>{sectionLabel[section]}</strong><span>{local("项目开发详情")}</span></div>}
     {section === "work-items" && <section className="development-panel development-single-panel"><SectionHeader title={local("工作项") } count={workItems.length}/>{renderWorkItems()}</section>}
-    {section === "repositories" && <section className="development-panel development-single-panel"><SectionHeader title={local("代码仓库") } count={repositories.length}/>{renderRepositories()}</section>}
+    {section === "repositories" && (data.projectId
+      ? <RepositoryBindingPanel key={JSON.stringify([data.projectId, data.principalId, data.principalRole])} projectId={data.projectId}
+          readOnly={readOnly || data.principalRole === "viewer" || data.principalRole === "user"} onChanged={onRepositoriesChanged}/>
+      : <section className="development-panel development-single-panel"><SectionHeader title={local("代码仓库") } count={repositories.length}/>{renderRepositories()}</section>)}
     {section === "environments" && <section className="development-panel development-single-panel"><SectionHeader title={local("环境") } count={environments.length}/>{renderEnvironments()}</section>}
     {section === "professors" && <section className="development-panel development-single-panel"><SectionHeader title={local("Professor") } count={professors.length}/>{renderProfessors()}</section>}
+    {section === "delegations" && <section className="development-panel development-single-panel">
+      <SectionHeader title={sectionLabel.delegations}/>
+      <DelegationMailbox key={JSON.stringify([data.projectId, data.principalId, data.principalKind, data.principalRole, mailboxTask])}
+        projectId={data.projectId} professors={professors} initialTaskId={mailboxTask} personal={data.principalRole === "professor"}/>
+    </section>}
     {section === "groups" && <section className="development-panel development-single-panel"><SectionHeader title={local("Professor 组") } count={groups.length}/>{renderGroups()}</section>}
     {section === "prompts" && <section className="development-panel development-single-panel"><SectionHeader title={local("提示词") } count={prompts.length}/>{renderPrompts()}</section>}
     {section === "skills" && <section className="development-panel development-single-panel"><SectionHeader title={local("Skills") } count={skills.length}/>{renderSkills()}</section>}
@@ -824,8 +1032,9 @@ export function DevelopmentPage({
     {section === "research" && <section className="development-panel development-single-panel"><SectionHeader title={local("Research Professor") } count={sectionCounts.research}/>{renderResearch()}</section>}
     {section === "factory" && <section className="development-panel development-single-panel"><SectionHeader title={local("Factory Systems") } count={sectionCounts.factory}/>{renderFactory()}</section>}
     {section === "release" && <section className="development-panel development-single-panel"><SectionHeader title={local("自动发布") } count={sectionCounts.release}/>{renderRelease()}</section>}
-    {section === "ssh" && <section className="development-panel development-single-panel"><SectionHeader title={local("SSH Machine") } count={sectionCounts.ssh}/>{renderSsh()}</section>}`r`n    {section === "reviews" && <section className="development-panel development-single-panel"><SectionHeader title={local("评论与评审") } count={sectionCounts.reviews}/>{renderReviews()}</section>}
-    {!workItems.length && !repositories.length && !environments.length && !professors.length && !groups.length && !prompts.length && !skills.length && !subscriptions.length && !actions.length && !meetings.length && !promotionProofs.length && !blockers.length && !rebindTasks.length && !audit.length && !researchTasks.length && !factorySandboxes.length && !releaseCandidates.length && !comments.length && !reviewCycles.length && !reviews.length && !reworkReviewTasks.length && !humanReviewBlockers.length && !sshMachines.length && !sshTransfers.length && !sshCalls.length && <div className="development-first-run" role="status"><strong>{local("项目开发视图已准备就绪")}</strong><span>{empty} · {local("连接项目数据后，这里会显示工作项、仓库、环境和 Agent 活动")}</span></div>}
+    {section === "ssh" && <section className="development-panel development-single-panel"><SectionHeader title={local("SSH Machine") } count={sectionCounts.ssh}/>{renderSsh()}</section>}
+    {section === "reviews" && <section className="development-panel development-single-panel"><SectionHeader title={local("评论与评审") } count={sectionCounts.reviews}/>{renderReviews()}</section>}
+    {section !== "delegations" && !workItems.length && !repositories.length && !environments.length && !professors.length && !groups.length && !prompts.length && !skills.length && !subscriptions.length && !actions.length && !meetings.length && !promotionProofs.length && !blockers.length && !rebindTasks.length && !audit.length && !researchTasks.length && !factorySandboxes.length && !releaseCandidates.length && !comments.length && !reviewCycles.length && !reviews.length && !reworkReviewTasks.length && !humanReviewBlockers.length && !sectionCounts.reviews && !sshMachines.length && !sshTransfers.length && !sshCalls.length && <div className="development-first-run" role="status"><strong>{local("项目开发视图已准备就绪")}</strong><span>{empty} · {local("连接项目数据后，这里会显示工作项、仓库、环境和 Agent 活动")}</span></div>}
   </section>;
 }
 

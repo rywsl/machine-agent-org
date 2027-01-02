@@ -3,6 +3,9 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { DevelopmentPage, type DevelopmentPageData } from "../src/components/DevelopmentPage";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { createRequire } from "node:module";
+import { createHumanLock, decideHumanLock, unlockHumanLock, updateHumanLock } from "../src/api";
+import { decisionContext, developmentLockProjection, humanLockRule } from "../src/development-human-lock";
 
 test("development page renders the complete empty-state shell", () => {
   const html = renderToStaticMarkup(<DevelopmentPage data={{ projectName: "Example" }} />);
@@ -208,6 +211,161 @@ test("Human Lock workflow actions remain hidden for agent or professor roles", (
     expect(html).not.toContain("要求原始 Agent 返工");
     expect(html).not.toContain("要求 QA 评审");
     expect(html).not.toContain("要求专家组直接修改");
+  }
+});
+
+const projectedLock = { lockId: "rule:epic", selectorType: "subject", subjectType: "epic", subjectId: "epic:1", projectId: "p1", revision: 4, enabled: true };
+const inheritedTarget = { projectId: "p1", subjectId: "task:1", subjectType: "task", subjectRevision: 8, reviewCycleId: "cycle:8", inherited: true,
+  approved: false, snapshotDigest: "sha256:current", matchedLockIds: ["rule:epic", "rule:project"], lockId: "rule:epic" };
+
+test("project projection preserves host-resolved inheritance, requests, receipts and advisory decisions", () => {
+  const projected = developmentLockProjection({
+    principal: { id: "owner", kind: "human", role: "user", canManagePlatformLocks: true }, humanLocks: [{ payload: projectedLock }],
+    humanLockTargets: [inheritedTarget, { ...inheritedTarget, projectId: "p2" }, { ...inheritedTarget, snapshotDigest: "" }, { ...inheritedTarget, matchedLockIds: [] }],
+    humanLockReceipts: [{ receiptId: "release:1", lockId: "rule:epic", decision: "unlocked", reason: "expiry check", principalId: "human:owner", principalKind: "human", subjectId: "epic:1", subjectRevision: 1 }],
+    humanLockActionRequests: [{ payload: { actionRequestId: "request:1", lockId: "rule:epic", action: "expert_review_requested", targetId: "expert:1", status: "pending" } },
+      { actionRequestId: "other-project", lockId: "rule:epic", projectId: "p2" }],
+  }, "p1");
+  expect(projected.humanLockTargets).toEqual([inheritedTarget]);
+  const data: DevelopmentPageData = {
+    projectName: "Example", projectId: "p1", ...projected,
+    workItems: [{ id: "task:1", type: "task", title: "Locked task", revision: 8, status: "submitted" }],
+    reviewCycles: [{ id: "cycle:8", subjectType: "task", subjectId: "task:1", subjectRevision: 8, status: "submitted", attempt: 1 }],
+    reviews: [{ id: "review:1", reviewCycleId: "cycle:8", subjectId: "task:1", subjectType: "task", advisory: true, advisoryDecision: "accepted", decision: "human_approval_pending" }],
+  };
+  const render = (overrides: Partial<DevelopmentPageData>) => renderToStaticMarkup(<DevelopmentPage data={{ ...data, ...overrides }}
+    onHumanLockCreate={() => {}} onHumanLockDecision={() => {}} onReviewSubmit={() => {}}/>);
+  const html = render({});
+  for (const text of ["人类批准", "允许下游独立审批", "创建 Human Lock", "全平台工作项类型", "继承锁", "rule:project", "cycle:8", "评审意见（仅供参考）", "request:1", "expert:1", "release:1", "已解除人工锁", "expiry check", "human:owner"]) expect(html).toContain(text);
+  expect(html).not.toContain("other-project");
+  expect(html).not.toContain(">接受</button>");
+  const agent = render({ principalRole: "foreman", principalKind: "agent" });
+  expect(agent).toContain("建议通过");
+  expect(agent).not.toContain(">人类批准</button>");
+  expect(agent).not.toContain(">创建 Human Lock</button>");
+  expect(render({ humanLockTargets: [] })).not.toContain(">人类批准</button>");
+  expect(render({ humanLockTargets: [{ ...inheritedTarget, inherited: false }] })).not.toContain("允许下游独立审批");
+  expect(agent).not.toContain("允许下游独立审批");
+  const multiple = render({ humanLockTargets: [inheritedTarget, { ...inheritedTarget, subjectId: "task:2" }] });
+  expect(multiple).toContain("选择锁定对象");
+  expect(multiple).not.toContain(">人类批准</button>");
+});
+
+test("human lock commands carry host subject revision and snapshot, rule revision and unique request IDs", async () => {
+  const data: DevelopmentPageData = { projectId: "p1", projectName: "Project", workItems: [{ id: "task:1", title: "Task", type: "task", status: "todo" }] };
+  const lock = { ...projectedLock, id: projectedLock.lockId };
+  expect(() => humanLockRule(data, "platform", "user_story", "all")).toThrow();
+  expect(humanLockRule({ ...data, canManagePlatformLocks: true }, "platform", "user_story", "all")).toEqual({
+    selectorType: "platform", selector: { platform: "mao", itemType: "user_story" }, reason: "all",
+  });
+  expect(humanLockRule(data, "subject", "task:1", "freeze")).toMatchObject({ subjectType: "task", subjectId: "task:1" });
+  expect(() => decisionContext(lock, { ...inheritedTarget, projectId: "p2" })).toThrow();
+  expect(() => decisionContext({ ...lock, revision: 0 }, inheritedTarget)).toThrow();
+  const calls: { url: string; method: string; body: Record<string, unknown> }[] = [];
+  const original = globalThis.fetch;
+  try {
+    globalThis.fetch = (async (url: string, options: RequestInit) => {
+      calls.push({ url, method: String(options.method), body: JSON.parse(String(options.body)) });
+      return Response.json({});
+    }) as typeof fetch;
+    await createHumanLock(humanLockRule(data, "project_item_type", "task", "manual gate"));
+    await decideHumanLock(lock.id, { ...decisionContext(lock, inheritedTarget), decision: "human_approved", reason: "verified" });
+    await updateHumanLock(lock.id, { expectedRevision: 4, reason: "new reason" });
+    await unlockHumanLock(lock.id, { expectedRevision: 5, reason: "retired", requestId: "retry:1" });
+  } finally {
+    globalThis.fetch = original;
+  }
+  expect(calls[0]).toMatchObject({ url: "/api/v1/human-locks", method: "POST", body: { selector: { projectId: "p1", itemType: "task" } } });
+  expect(calls[1]).toMatchObject({ url: "/api/v1/human-locks/rule%3Aepic/decide", body: { projectId: "p1", subjectId: "task:1", subjectType: "task", subjectRevision: 8, reviewCycleId: "cycle:8", expectedRevision: 4, snapshotDigest: "sha256:current" } });
+  expect(calls[2]).toMatchObject({ method: "PATCH", body: { expectedRevision: 4 } });
+  expect(calls[3]).toMatchObject({ url: "/api/v1/human-locks/rule%3Aepic/unlock", body: { expectedRevision: 5, requestId: "retry:1" } });
+  expect(new Set(calls.map(call => call.body.requestId).filter(Boolean)).size).toBe(4);
+});
+
+const chrome = process.env.MAO_ACCEPTANCE_CHROME ?? process.env.MAO_TEST_CHROME;
+if (chrome) test("desktop and mobile choose an explicit lock target, persist human approval and unlock through project HTTP", { timeout: 60000 }, async () => {
+  const { SqliteStore } = await import("../../backend/src/db");
+  const { professorDevelopmentRepository } = await import("../../backend/src/professor-development-store");
+  const { createDevelopmentWorkItem } = await import("../../backend/src/development-work-items");
+  const { handleHumanLockHttp } = await import("../../backend/src/human-lock-http");
+  const { handleProfessorDevelopmentHttp } = await import("../../backend/src/professor-development-http");
+  const puppeteer = createRequire(new URL("../../backend/package.json", import.meta.url))("rebrowser-puppeteer-core").default;
+  const bundle = await Bun.build({
+    entrypoints: [resolve(import.meta.dir, "fixtures/development-human-lock.tsx")],
+    target: "browser", define: { "import.meta.env": "{}", "process.env.NODE_ENV": '"production"' },
+  });
+  const js = bundle.outputs.find(output => output.path.endsWith(".js"))!;
+  const css = bundle.outputs.find(output => output.path.endsWith(".css"))!;
+  const browser = await puppeteer.launch({ executablePath: chrome, headless: true });
+  try {
+    for (const width of [1366, 390]) {
+      const store = new SqliteStore(":memory:", ":memory:");
+      const repo = professorDevelopmentRepository(store.db);
+      const projectId = "project:lock-browser";
+      const principal = { role: "user", principalKind: "human", principalId: "user:browser" } as const;
+      for (const id of ["task-1", "task-2"]) {
+        const item = createDevelopmentWorkItem({ id, projectId, type: "task", title: id, createdBy: principal.principalId, at: new Date().toISOString() });
+        await repo.saveWorkItem({ id, payload: { ...item }, status: item.status, revision: item.revision, createdAt: item.createdAt, updatedAt: item.updatedAt });
+      }
+      const writes: Record<string, unknown>[] = [];
+      const server = Bun.serve({
+        hostname: "127.0.0.1", port: 0,
+        async fetch(request) {
+          const path = new URL(request.url).pathname;
+          if (path === "/") return new Response('<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="/page.css"><div id="root"></div><script type="module" src="/page.js"></script>', { headers: { "Content-Type": "text/html" } });
+          if (path === "/page.js") return new Response(js);
+          if (path === "/page.css") return new Response(css);
+          if (!path.startsWith("/api/v1/")) return new Response(null, { status: 404 });
+          const respond = (body: unknown, status = 200) => Response.json(body, { status });
+          if (request.method !== "GET") writes.push(await request.clone().json());
+          const result = path.startsWith("/api/v1/human-locks")
+            ? await handleHumanLockHttp(request, path, principal, repo, respond, "/api/v1")
+            : await handleProfessorDevelopmentHttp(request, path, principal, repo, respond, "/api/v1");
+          return result ?? new Response(null, { status: 404 });
+        },
+      });
+      const page = await browser.newPage();
+      try {
+        page.setDefaultTimeout(7000);
+        await page.setViewport({ width, height: 840 });
+        page.on("dialog", (dialog: { accept: (reason: string) => Promise<void> }) => dialog.accept("verified by owner"));
+        await page.goto(server.url.href);
+        const scope = '[aria-label="锁定范围"]';
+        await page.waitForSelector(scope);
+        await page.select(scope, "project_item_type");
+        await page.select('[aria-label="选择锁定范围值"]', "task");
+        await page.type('[aria-label="锁定原因"]', "manual gate");
+        await page.click(".development-comment-form button[type=submit]:enabled");
+        const selector = '[aria-label="选择锁定对象"]';
+        await page.waitForSelector(selector);
+        expect(await page.evaluate(() => document.body.innerText.includes("人类批准"))).toBe(false);
+        const key = await page.$eval(selector, (select: HTMLSelectElement) => Array.from(select.options).find(option => option.textContent?.includes("task-2"))!.value);
+        await page.select(selector, key);
+        await page.evaluate(() => Array.from(document.querySelectorAll("button")).find(button => button.textContent === "人类批准")!.click());
+        await page.waitForFunction(() => document.body.innerText.includes("人类已批准"));
+        expect(writes[1]).toMatchObject({ subjectId: "task-2", subjectType: "task", expectedRevision: 1, subjectRevision: 1, decision: "human_approved" });
+        expect(writes[1].snapshotDigest).toBeTruthy();
+        expect(writes[1].requestId).toBeTruthy();
+        await page.reload();
+        await page.waitForFunction(() => document.body.innerText.includes("人类已批准"));
+        await page.evaluate(() => Array.from(document.querySelectorAll("button")).find(button => button.textContent === "解除 Human Lock")!.click());
+        await page.waitForFunction(() => document.body.innerText.includes("已解除人工锁"));
+        const receipts = (await repo.list("human_lock_receipts")).map(row => row.payload);
+        expect(receipts.some(row => row.subjectId === "task-2" && row.decision === "human_approved" && row.principalId === principal.principalId)).toBe(true);
+        expect(receipts.some(row => row.subjectId === "task-1" && row.decision === "human_approved")).toBe(false);
+        expect(receipts.some(row => row.decision === "unlocked")).toBe(true);
+        expect(await page.evaluate(() => {
+          const section = document.querySelector(".development-review-surface")!;
+          return section.scrollWidth - section.clientWidth;
+        })).toBe(0);
+      } finally {
+        await page.close();
+        server.stop(true);
+        store.db.close();
+      }
+    }
+  } finally {
+    await browser.close();
   }
 });
 

@@ -126,6 +126,10 @@
 .development-comment-form button:disabled, .development-human-review button:disabled { cursor: not-allowed; opacity: .55; }
 .development-comment-actions { display: flex; flex-wrap: wrap; gap: 6px; }
 .development-review-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.development-review-surface, .development-review-panel, .development-review-history, .development-review-history > article, .development-comment-form { min-width: 0; overflow-wrap: anywhere; }
+.development-review-panel select, .development-comment-form input { min-width: 0; max-width: 100%; padding: 6px 8px; border: 1px solid var(--border-default); border-radius: 7px; color: var(--text-primary); background: var(--surface-raised); font: inherit; }
+.development-comment-form label, .development-review-subject { min-width: 0; display: grid; gap: 4px; }
+.development-review-surface [role="alert"] { color: var(--text-danger, #b14444); }
 .development-prompt-inheritance { display: grid; gap: 5px; padding: 8px; border: 1px solid var(--border-default); border-radius: 8px; background: var(--surface-sunken); }
 .development-prompt-inheritance > small { color: var(--text-secondary); font-size: 10px; }
 .development-prompt-layer-list { display: grid; gap: 4px; }

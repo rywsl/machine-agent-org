@@ -42,6 +42,9 @@ import {
   getActiveOperators,
   getDevelopmentProject,
   createReviewComment,
+  createReviewCycle,
+  createHumanLock,
+  updateHumanLock,
   decideHumanLock,
   replyReviewComment,
   editReviewComment,
@@ -104,7 +107,9 @@ import { AskForemanButton } from "./components/ReferenceChipBar";
 import { BrowserNavigation, BrowserPreferences, ChromeWorkbench, DesktopIcon, MonitorIcon, useBrowserPreferences } from "./components/BrowserWorkbench";
 import { OperatorWorkbench } from "./components/OperatorWorkbench";
 import { SettingsPage } from "./components/SettingsPage";
-import { DevelopmentPage, type DevelopmentPageData, type DevelopmentHumanLockDecisionContext, type DevelopmentProfessorSummary } from "./components/DevelopmentPage";
+import { DevelopmentPage, type DevelopmentPageData, type DevelopmentPageProps, type DevelopmentProfessorSummary } from "./components/DevelopmentPage";
+import { repositoryOAuthReturn, repositorySummary } from "./components/RepositoryBindingPanel";
+import { developmentLockProjection } from "./development-human-lock";
 import { A2AProvider } from "./components/A2AConnections";
 import { RecoveryInbox } from "./components/RecoveryInbox";
 import { ResourceLineage } from "./components/ResourceLineage";
@@ -224,7 +229,7 @@ function normalizeDevelopmentPage(payload: Record<string, unknown>, projectId: s
     }) : [];
   };
   const workItems = list("workItems", "work_items").map((item: any) => ({ ...item, title: String(item.title ?? item.name ?? item.id), type: item.type ?? item.itemType ?? "task" }));
-  const repositories = list("repositories", "project_repositories").map((item: any) => ({ ...item, name: String(item.name ?? item.repository ?? item.id), verification: item.verification ?? item.verificationStatus ?? item.status ?? "unverified" }));
+  const repositories = list("repositories", "project_repositories").map(repositorySummary);
   const environments = list("environments", "project_environments").map((item: any) => ({ ...item, kind: item.kind ?? item.environmentKind ?? "development", tag: item.tag ?? item.tagName ?? "", status: item.status ?? "declared" }));
   const professors = list("professors", "professor_agents").map((item: any) => ({
     ...item,
@@ -285,9 +290,6 @@ function normalizeDevelopmentPage(payload: Record<string, unknown>, projectId: s
   });
   return {
     projectId,
-    principalId: typeof payload.principal === "object" && payload.principal ? String((payload.principal as any).id ?? "") : undefined,
-    principalKind: typeof payload.principal === "object" && payload.principal ? String((payload.principal as any).kind ?? "") : undefined,
-    principalRole: typeof payload.principal === "object" && payload.principal ? String((payload.principal as any).role ?? "") : undefined,
     projectName: String(payload.projectName ?? payload.project_name ?? project.name ?? project.title ?? projectId),
     projectDescription: typeof (payload.projectDescription ?? payload.project_description ?? project.description) === "string"
       ? String(payload.projectDescription ?? payload.project_description ?? project.description) : undefined,
@@ -328,8 +330,8 @@ function normalizeDevelopmentPage(payload: Record<string, unknown>, projectId: s
     reviewCycles: list("reviewCycles", "review_cycles").map((item: any) => ({ ...item, id: String(item.id ?? item.reviewCycleId), subjectType: String(item.subjectType ?? item.subject_type ?? "subject"), subjectId: String(item.subjectId ?? item.subject_id ?? ""), status: String(item.status ?? "submitted"), subjectRevision: item.subjectRevision ?? item.subject_revision, attempt: item.attempt ?? 0, createdAt: item.createdAt ?? item.created_at, updatedAt: item.updatedAt ?? item.updated_at })) as DevelopmentPageData["reviewCycles"],
     reviews: list("reviews", "review_records").map((item: any) => ({ ...item, id: String(item.id ?? item.reviewId), reviewCycleId: String(item.reviewCycleId ?? item.review_cycle_id ?? ""), subjectType: String(item.subjectType ?? item.subject_type ?? "subject"), subjectId: String(item.subjectId ?? item.subject_id ?? ""), decision: String(item.decision ?? item.status ?? "submitted"), subjectRevision: item.subjectRevision ?? item.subject_revision, reviewerPrincipalId: item.reviewerPrincipalId ?? item.reviewer_principal_id, reviewerForkDigest: item.reviewerForkDigest ?? item.reviewer_fork_digest, criteriaDigest: item.criteriaDigest ?? item.criteria_digest, attempt: item.attempt ?? 0, reviewReceiptId: item.reviewReceiptId ?? item.review_receipt_id, recommendationCommentIds: Array.isArray(item.recommendationCommentIds ?? item.recommendation_comment_ids) ? (item.recommendationCommentIds ?? item.recommendation_comment_ids) : [] })) as DevelopmentPageData["reviews"],
     reworkTasks: list("reworkTasks", "review_rework_tasks").map((item: any) => ({ ...item, id: String(item.id ?? item.reworkTaskId), status: String(item.status ?? "rework_assigned"), reviewId: item.reviewId ?? item.review_id, reviewCycleId: item.reviewCycleId ?? item.review_cycle_id, subjectType: item.subjectType ?? item.subject_type, subjectId: item.subjectId ?? item.subject_id, subjectRevision: item.subjectRevision ?? item.subject_revision, publisherPrincipalId: item.publisherPrincipalId ?? item.publisher_principal_id, publisherForkDigest: item.publisherForkDigest ?? item.publisher_fork_digest, runSnapshotDigest: item.runSnapshotDigest ?? item.run_snapshot_digest, recommendationCommentId: item.recommendationCommentId ?? item.recommendation_comment_id })) as DevelopmentPageData["reworkTasks"],
-    humanReviewBlockers: list("humanReviewBlockers", "human_review_blockers").map((item: any) => ({ ...item, id: String(item.id), status: String(item.status ?? "human_review_required"), summary: String(item.summary ?? item.message ?? item.id), reviewCycleId: item.reviewCycleId ?? item.review_cycle_id, subjectType: item.subjectType ?? item.subject_type, subjectId: item.subjectId ?? item.subject_id, attempt: item.attempt ?? 3, owner: item.owner ?? item.foremanId ?? item.foreman_id, receiptId: item.receiptId ?? item.receipt_id })) as DevelopmentPageData["humanReviewBlockers"],
-    humanLocks: list("humanLocks", "human_locks").map((item: any) => ({ ...item, id: String(item.id ?? item.lockId), lockId: item.lockId ?? item.lock_id ?? item.id, selectorType: item.selectorType ?? item.selector_type, subjectType: item.subjectType ?? item.subject_type, subjectId: item.subjectId ?? item.subject_id, enabled: item.enabled !== false, createdByPrincipalId: item.createdByPrincipalId ?? item.created_by_principal_id, createdByPrincipalKind: item.createdByPrincipalKind ?? item.created_by_principal_kind, auditReceiptId: item.auditReceiptId ?? item.audit_receipt_id, expiresAt: item.expiresAt ?? item.expires_at })) as DevelopmentPageData["humanLocks"],
+    humanReviewBlockers: list("humanReviewBlockers", "human_review_blockers").map((item: any) => ({ ...item, id: String(item.id ?? item.blockerId), status: item.state === "pending" ? "human_review_required" : String(item.state ?? item.status ?? "human_review_required"), summary: String(item.summary ?? item.reason ?? item.message ?? item.id), reviewCycleId: item.reviewCycleId ?? item.review_cycle_id, subjectType: item.subjectType ?? item.subject_type, subjectId: item.subjectId ?? item.subject_id, attempt: item.attempt ?? 3, owner: item.userPrincipalId ?? item.foremanPrincipalId ?? item.owner ?? item.foremanId ?? item.foreman_id, receiptId: item.receiptId ?? item.receipt_id })) as DevelopmentPageData["humanReviewBlockers"],
+    ...developmentLockProjection(payload, projectId),
   };
 }
 
@@ -4913,7 +4915,8 @@ function ConstitutionDrawer({
 
 export function App(): ReactElement {
   const initialLayout = useRef(readLayout());
-  const [page, setPage] = useState<Page>("dashboard");
+  const [repositoryReturn, setRepositoryReturn] = useState(() => repositoryOAuthReturn());
+  const [page, setPage] = useState<Page>(repositoryReturn ? "development" : "dashboard");
   const [bootstrap, setBootstrap] = useState<Bootstrap | null>(null);
   const [developmentData, setDevelopmentData] = useState<DevelopmentPageData>();
   const [developmentError, setDevelopmentError] = useState("");
@@ -5659,15 +5662,17 @@ export function App(): ReactElement {
   // A workarea bootstrap contains only that unit's slice of the factory.
   const factoryGraph = scope === "factory" && !scopeReady ? null : bootstrap?.graph.factory ?? null;
   const activeGraph = scope === "factory" ? factoryGraph : workareaGraph?.id === workarea ? workareaGraph : null;
+  useEffect(() => { if (page !== "development") setRepositoryReturn(undefined); }, [page]);
   const developmentProjectId = useMemo(() => {
     const scoped = activeWebScope()?.project_id;
     if (scoped) return scoped;
+    if (repositoryReturn) return repositoryReturn;
     const graphProject = activeGraph?.metadata?.project_id;
     if (typeof graphProject === "string" && graphProject) return graphProject;
     const operatorProject = activeOperators.find(item => !scopeKey || item.businessSystemId === scopeKey)?.projectId;
     if (operatorProject) return operatorProject;
     return bootstrap?.assets.find(item => typeof item.project_id === "string" && item.project_id)?.project_id;
-  }, [activeGraph?.metadata, activeOperators, activeWebScope, bootstrap?.assets, scopeKey]);
+  }, [activeGraph?.metadata, activeOperators, activeWebScope, bootstrap?.assets, scopeKey, repositoryReturn]);
   const canvasGraph = useProductionCanvas(activeGraph);
   const canvasLoadError = scope === "factory" ? error : workareaLoadError;
   const visibleFactoryNodeIds = useMemo(() => {
@@ -5706,9 +5711,17 @@ export function App(): ReactElement {
     return () => controller.abort();
   }, [developmentProjectId, page]);
 
+  const activeDevelopmentProject = useRef(developmentProjectId);
+  useLayoutEffect(() => { activeDevelopmentProject.current = developmentProjectId; }, [developmentProjectId]);
+  const handleRepositoriesChanged = useCallback<NonNullable<DevelopmentPageProps["onRepositoriesChanged"]>>(rows => {
+    if (!developmentProjectId || activeDevelopmentProject.current !== developmentProjectId) return;
+    setDevelopmentData(current => current?.projectId === developmentProjectId
+      ? { ...current, repositories: rows.map(repositorySummary) } : current);
+  }, [developmentProjectId]);
   const refreshDevelopmentProjection = useCallback(async () => {
     if (!developmentProjectId) return;
     const payload = await getDevelopmentProject(developmentProjectId);
+    if (activeDevelopmentProject.current !== developmentProjectId) return;
     setDevelopmentData(normalizeDevelopmentPage(payload, developmentProjectId));
   }, [developmentProjectId]);
   const handleProfessorAction = useCallback(async (professor: DevelopmentProfessorSummary, action: "enable" | "disable" | "effort", body: Record<string, unknown> = {}) => {
@@ -5743,35 +5756,44 @@ export function App(): ReactElement {
   }, [developmentProjectId, refreshDevelopmentProjection]);
   const handleCommentCreate = useCallback(async (body: { subjectType: string; subjectId: string; body: string; parentCommentId?: string; subjectRevision?: number | string; reviewCycleId?: string }) => {
     if (!developmentProjectId) return;
-    await createReviewComment(body.subjectType, body.subjectId, { projectId: developmentProjectId, subjectRevision: Number(body.subjectRevision ?? 1), body: body.body, reviewCycleId: body.reviewCycleId, parentCommentId: body.parentCommentId });
+    await createReviewComment(body.subjectType, body.subjectId, { projectId: developmentProjectId, subjectRevision: Number(body.subjectRevision ?? 1), body: body.body, reviewCycleId: body.reviewCycleId, parentCommentId: body.parentCommentId, requestId: crypto.randomUUID() });
     await refreshDevelopmentProjection();
   }, [developmentProjectId, refreshDevelopmentProjection]);
   const handleCommentReply = useCallback(async (body: { subjectType: string; subjectId: string; body: string; parentCommentId: string; subjectRevision?: number | string; reviewCycleId?: string }) => {
-    await replyReviewComment(body.parentCommentId, { projectId: developmentProjectId, subjectRevision: Number(body.subjectRevision ?? 1), body: body.body, reviewCycleId: body.reviewCycleId });
+    await replyReviewComment(body.parentCommentId, { projectId: developmentProjectId, subjectRevision: Number(body.subjectRevision ?? 1), body: body.body, reviewCycleId: body.reviewCycleId, requestId: crypto.randomUUID() });
     await refreshDevelopmentProjection();
   }, [developmentProjectId, refreshDevelopmentProjection]);
   const handleCommentEdit = useCallback(async (comment: { id: string; revision?: number | string }, body: string) => {
-    await editReviewComment(comment.id, { expectedRevision: Number(comment.revision ?? 1), body });
+    await editReviewComment(comment.id, { expectedRevision: Number(comment.revision ?? 1), body, requestId: crypto.randomUUID() });
     await refreshDevelopmentProjection();
   }, [refreshDevelopmentProjection]);
-  const handleReviewSubmit = useCallback(async (body: { reviewCycleId: string; decision: string; recommendationCommentIds?: string[] }) => {
-    await submitReviewCycle(body.reviewCycleId, body);
+  const handleReviewCreate = useCallback<NonNullable<DevelopmentPageProps["onReviewCreate"]>>(async body => {
+    await createReviewCycle({ ...body, projectId: developmentProjectId, requestId: crypto.randomUUID() });
+    await refreshDevelopmentProjection();
+  }, [developmentProjectId, refreshDevelopmentProjection]);
+  const handleReviewSubmit = useCallback<NonNullable<DevelopmentPageProps["onReviewSubmit"]>>(async body => {
+    await submitReviewCycle(body.reviewCycleId, { ...body, requestId: crypto.randomUUID() });
     await refreshDevelopmentProjection();
   }, [refreshDevelopmentProjection]);
-  const handleReviewTakeover = useCallback(async (blocker: { id: string }) => {
-    await takeoverReviewBlocker(blocker.id);
+  const handleReviewTakeover = useCallback<NonNullable<DevelopmentPageProps["onForemanTakeover"]>>(async blocker => {
+    await takeoverReviewBlocker(blocker.id, blocker.revision);
     await refreshDevelopmentProjection();
   }, [refreshDevelopmentProjection]);
-  const handleHumanLockDecision = useCallback(async (lock: { lockId?: string; id: string }, decision: "human_approved" | "human_rejected", reason: string, context?: DevelopmentHumanLockDecisionContext) => {
+  const handleHumanLockCreate = useCallback<NonNullable<DevelopmentPageProps["onHumanLockCreate"]>>(async body => {
+    await createHumanLock(body);
+    await refreshDevelopmentProjection();
+  }, [refreshDevelopmentProjection]);
+  type HumanLockArguments = Parameters<NonNullable<DevelopmentPageProps["onHumanLockDecision" | "onHumanLockAction"]>>;
+  const handleHumanLockDecision = useCallback(async (...[lock, decision, reason, context]: HumanLockArguments) => {
     await decideHumanLock(lock.lockId || lock.id, { decision, reason, ...context });
     await refreshDevelopmentProjection();
   }, [refreshDevelopmentProjection]);
-  const handleHumanLockAction = useCallback(async (lock: { lockId?: string; id: string }, action: "rework_requested" | "qa_review_requested" | "expert_review_requested" | "expert_modify_requested", reason: string, context?: DevelopmentHumanLockDecisionContext) => {
-    await decideHumanLock(lock.lockId || lock.id, { decision: action, reason, ...context });
+  const handleHumanLockUnlock = useCallback<NonNullable<DevelopmentPageProps["onHumanLockUnlock"]>>(async (lock, reason) => {
+    await unlockHumanLock(lock.lockId || lock.id, { reason, expectedRevision: lock.revision });
     await refreshDevelopmentProjection();
   }, [refreshDevelopmentProjection]);
-  const handleHumanLockUnlock = useCallback(async (lock: { lockId?: string; id: string }, reason: string) => {
-    await unlockHumanLock(lock.lockId || lock.id, { reason });
+  const handleHumanLockUpdate = useCallback<NonNullable<DevelopmentPageProps["onHumanLockUpdate"]>>(async (lock, reason) => {
+    await updateHumanLock(lock.lockId || lock.id, { reason, expectedRevision: lock.revision });
     await refreshDevelopmentProjection();
   }, [refreshDevelopmentProjection]);
 
@@ -6252,7 +6274,10 @@ export function App(): ReactElement {
             : <>
               {developmentError && <ErrorBanner message={developmentError} onDismiss={() => setDevelopmentError("")} />}
               <DevelopmentPage
+                key={developmentProjectId}
+                readOnly={!developmentData || developmentData.projectId !== developmentProjectId}
                 data={developmentData ?? { projectName: "项目开发", stage: "active" }}
+                onRepositoriesChanged={handleRepositoriesChanged}
                 onProfessorAction={handleProfessorAction}
                 onProfessorUpdate={handleProfessorUpdate}
                 onProfessorSubscribe={handleProfessorSubscribe}
@@ -6263,10 +6288,13 @@ export function App(): ReactElement {
                 onCommentCreate={handleCommentCreate}
                 onCommentReply={handleCommentReply}
                 onCommentEdit={handleCommentEdit}
+                onReviewCreate={handleReviewCreate}
                 onReviewSubmit={handleReviewSubmit}
                 onForemanTakeover={handleReviewTakeover}
                 onHumanLockDecision={handleHumanLockDecision}
-                onHumanLockAction={handleHumanLockAction}
+                onHumanLockAction={handleHumanLockDecision}
+                onHumanLockCreate={handleHumanLockCreate}
+                onHumanLockUpdate={handleHumanLockUpdate}
                 onHumanLockUnlock={handleHumanLockUnlock}
               />
             </>

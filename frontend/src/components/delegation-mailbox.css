@@ -1,0 +1,41 @@
+.development-work-item-entry { display: grid; min-width: 0; gap: 4px; }
+.development-work-item-entry > .development-link-button { justify-self: end; padding: 5px 0; }
+.delegation-mailbox { display: grid; gap: 12px; grid-template-columns: minmax(0, 1fr); color: var(--text-primary); font-size: 13px; overflow-wrap: anywhere; }
+.delegation-controls { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.delegation-mailbox form { margin-bottom: 12px; }
+.delegation-mailbox input, .delegation-mailbox button, .delegation-mailbox select {
+  min-width: 0;
+  max-width: 100%;
+  padding: 7px 10px;
+  border: 1px solid var(--border-default);
+  border-radius: 8px;
+  background: var(--surface-raised);
+  color: inherit;
+  font: inherit;
+}
+.delegation-mailbox button, .delegation-mailbox summary { cursor: pointer; }
+.delegation-mailbox input { flex: 1 1 100px; }
+.delegation-mailbox input[type="search"] { flex-basis: 220px; }
+.delegation-mailbox button:hover, .delegation-mailbox button[aria-pressed=true] { border-color: var(--accent-primary); background: var(--surface-hover); }
+.delegation-mailbox button:disabled { cursor: default; opacity: .55; }
+.delegation-mailbox [role=alert] { color: var(--danger, #b42318); }
+.delegation-mailbox small, .delegation-mailbox summary { color: var(--text-secondary); }
+.delegation-results, .delegation-record { display: grid; gap: 10px; grid-template-columns: minmax(0, 1fr); }
+.delegation-results > button, .delegation-record > button { justify-self: start; }
+.delegation-mailbox .delegation-entry, .delegation-record {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 12px;
+  border: 1px solid var(--border-default);
+  border-radius: 10px;
+  text-align: left;
+  background: var(--surface-sunken);
+}
+.delegation-entry { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; }
+.delegation-entry small:last-child { margin-inline-start: auto; }
+.delegation-record pre { margin: 0; white-space: pre-wrap; font-size: 12px; line-height: 1.55; }
+.delegation-record pre[data-original] { font-size: 14px; font-family: inherit; }
+@media (max-width: 560px) {
+  .delegation-entry small { flex-basis: 100%; }
+  .delegation-mailbox input[type="search"] { flex-basis: 100%; }
+}

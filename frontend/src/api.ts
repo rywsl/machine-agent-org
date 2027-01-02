@@ -72,12 +72,22 @@ export const editReviewComment = (commentId: string, body: Record<string, unknow
   api<Record<string, unknown>>(`/api/v1/review/comments/${encodeURIComponent(commentId)}`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
 export const submitReviewCycle = (cycleId: string, body: Record<string, unknown>) =>
   api<Record<string, unknown>>(`/api/v1/review/cycles/${encodeURIComponent(cycleId)}/submit`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
-export const takeoverReviewBlocker = (blockerId: string) =>
-  api<Record<string, unknown>>(`/api/v1/review/blockers/${encodeURIComponent(blockerId)}/takeover`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({}) });
+export const takeoverReviewBlocker = (blockerId: string, expectedRevision?: number) =>
+  api<Record<string, unknown>>(`/api/v1/review/blockers/${encodeURIComponent(blockerId)}/takeover`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ expectedRevision, requestId: crypto.randomUUID() }) });
+const humanLockCommand = (suffix: string, body: Record<string, unknown>, method = "POST") =>
+  api<Record<string, unknown>>(`/api/v1/human-locks${suffix}`, {
+    method, headers: { "content-type": "application/json" },
+    body: JSON.stringify({ ...body, requestId: body.requestId ?? crypto.randomUUID() }),
+  });
+export const createHumanLock = (body: Record<string, unknown>) => humanLockCommand("", body);
+export const updateHumanLock = (lockId: string, body: Record<string, unknown>) =>
+  humanLockCommand(`/${encodeURIComponent(lockId)}`, body, "PATCH");
 export const decideHumanLock = (lockId: string, body: Record<string, unknown>) =>
-  api<Record<string, unknown>>(`/api/v1/human-locks/${encodeURIComponent(lockId)}/decide`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
-export const unlockHumanLock = (lockId: string, body: Record<string, unknown> = {}) =>
-  api<Record<string, unknown>>(`/api/v1/human-locks/${encodeURIComponent(lockId)}/unlock`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  humanLockCommand(`/${encodeURIComponent(lockId)}/decide`, body);
+export const unlockHumanLock = (lockId: string, body: Record<string, unknown>) =>
+  humanLockCommand(`/${encodeURIComponent(lockId)}/unlock`, body);
+export const createReviewCycle = (body: Record<string, unknown>) =>
+  api<Record<string, unknown>>("/api/v1/review/cycles", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
 
 export const updateDevelopmentRebindTask = (projectId: string, taskId: string, body: Record<string, unknown>) =>
   api<Record<string, unknown>>(`/api/v1/development/projects/${encodeURIComponent(projectId)}/rebind-tasks/${encodeURIComponent(taskId)}`, {

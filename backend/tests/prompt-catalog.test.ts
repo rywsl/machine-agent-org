@@ -26,7 +26,7 @@ describe("locale settings and prompt catalog", () => {
     const ids = [
       "professor.chief_architect", "professor.research", "professor.factory_systems",
       "professor.frontend_developer", "professor.backend_developer", "professor.qa_verification",
-      "professor.devops_release", "professor.product_documentation", "professor.perf",
+      "professor.devops_release", "professor.product_documentation", "professor.creative_vision", "professor.perf",
     ];
     for (const id of ids) {
       const record = prompts.get(id);
@@ -44,7 +44,7 @@ describe("locale settings and prompt catalog", () => {
     const ids = [
       "professor.chief_architect", "professor.research", "professor.factory_systems",
       "professor.frontend_developer", "professor.backend_developer", "professor.qa_verification",
-      "professor.devops_release", "professor.product_documentation", "professor.perf",
+      "professor.devops_release", "professor.product_documentation", "professor.creative_vision", "professor.perf",
     ];
     for (const id of ids) {
       const path = `prompts/professor/${id.replace("professor.", "")}.yaml`;
@@ -55,6 +55,15 @@ describe("locale settings and prompt catalog", () => {
       expect(raw).toContain("content:");
       expect(raw).toContain("en-US: |-");
       expect(Bun.YAML.parse(raw)).toMatchObject({ id });
+    }
+  });
+
+  test("Creative Vision prompt keeps identity and write boundaries", () => {
+    const prompt = prompts.get("professor.creative_vision");
+    expect(prompt.content["en-US"]).toContain("Creative Vision Professor");
+    expect(prompt.content["zh-CN"]).toContain("创意愿景教授");
+    for (const forbidden of ["code.edit", "git.commit", "git.push", "mao.action.execute", "factory.", "production write"]) {
+      expect(prompt.content["en-US"]).not.toContain(forbidden);
     }
   });
 

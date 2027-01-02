@@ -149,7 +149,7 @@ describe("default Professor catalog seed", () => {
     expect(defaultProfessorCatalog.map(item => item.id)).toEqual([
       "professor.chief_architect", "professor.research", "professor.factory_systems",
       "professor.frontend_developer", "professor.backend_developer", "professor.qa_verification",
-      "professor.devops_release", "professor.product_documentation", "professor.perf",
+      "professor.devops_release", "professor.product_documentation", "professor.creative_vision", "professor.perf",
     ]);
     for (const [legacy, canonical] of Object.entries(defaultProfessorIdAliases)) expect(canonicalDefaultProfessorId(legacy)).toBe(canonical);
     expect(canonicalDefaultProfessorId("professor.research")).toBe("professor.research");
@@ -176,6 +176,12 @@ describe("default Professor catalog seed", () => {
       expect(payload.defaultSkillPackRevision).toMatch(/^sha256:/);
       expect(payload.toolPackRevision).toMatch(/^sha256:/);
       if (row.id === "professor.factory_systems") expect(payload.localizedNames).toEqual({ "zh-CN": "工厂系统教授" });
+      if (row.id === "professor.creative_vision") {
+        expect(payload.localizedNames).toEqual({ "zh-CN": "创意愿景教授" });
+        expect(payload.modelConfig).toEqual({ profile: "creative-vision" });
+        expect(payload.modelConfig.provider).toBeUndefined();
+        expect(payload.modelConfig.model).toBeUndefined();
+      }
     }
     expect(store.db.query<{ count: number }>("SELECT COUNT(*) AS count FROM professor_prompt_revisions").get()?.count).toBe(defaultProfessorCatalog.length);
     const prompt = JSON.parse(store.db.query<{ payload: string }>("SELECT payload FROM professor_prompt_revisions WHERE id=?").get("prompt:professor.research:1")!.payload);

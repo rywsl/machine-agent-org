@@ -51,6 +51,17 @@ describe("Professor builtin catalog", () => {
     expect(() => validateProfessorToolBinding({ professorId: "p", toolId: "learning.reflect", enabled: true, permission: "read", revision: 1, updatedBy: "test", updatedAt: at })).toThrow("PROFESSOR_TOOL_PERMISSION_INVALID");
   });
 
+  test("Creative Vision Professor has read/review tools without implementation or production writes", () => {
+    const bindings = defaultProfessorToolBindings("professor.creative_vision", "creative_vision", at);
+    const ids = bindings.map(binding => binding.toolId);
+    for (const tool of ["code.read", "docs.read", "research.read", "research.search", "playwright", "delegation.inbox", "knowledge.query"])
+      expect(ids).toContain(tool);
+    for (const forbidden of ["code.edit", "git.commit", "git.push", "mao.action.execute", "factory.sandbox.manage", "factory.unit.design", "factory.line.design", "factory.machine.compose", "factory.operator.compose", "factory.experiment.run", "factory.candidate.create", "production.write"])
+      expect(ids).not.toContain(forbidden);
+    expect(ids).not.toContain("production.read");
+    expect(bindings.every(binding => binding.permission !== "write" || ["docs.write", "board.write"].includes(binding.toolId))).toBe(true);
+  });
+
   test("creates stable active builtin skills and role bindings", () => {
     const first = builtinProfessorSkills(at);
     const second = builtinProfessorSkills(at);

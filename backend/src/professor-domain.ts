@@ -2,7 +2,7 @@ import { canonicalBytes, canonicalJson, clockTimestamp, digestBytes, SystemClock
 import type { ProfessorExecutionIntent } from "./professor-execution-policy";
 import type { PlatformLocale } from "./platform-settings";
 
-export const professorAgentKinds = ["developer", "researcher", "architect", "backend", "qa", "devops", "product", "perf", "specialist", "custom"] as const;
+export const professorAgentKinds = ["developer", "researcher", "architect", "backend", "qa", "devops", "product", "perf", "specialist", "creative_vision", "custom"] as const;
 export type ProfessorAgentKind = typeof professorAgentKinds[number];
 export const professorScopes = ["platform", "organization", "project"] as const;
 export type ProfessorScope = typeof professorScopes[number];
@@ -48,6 +48,15 @@ export type ProfessorAgent = {
   defaultPromptRevision: string;
   defaultSkillPackRevision: string;
   localizedNames?: Record<string, string>;
+  /** Optional host-selected model profile. Provider and model remain unset until
+   * a deployment explicitly binds them. */
+  modelConfig?: {
+    profile: string;
+    provider?: string;
+    model?: string;
+    effort?: string;
+    subagentsEnabled?: boolean;
+  };
   toolPackRevision?: string;
   toolBindings?: string[];
   effort: string;
@@ -160,6 +169,13 @@ export function validateProfessorAgent(agent: ProfessorAgent): ProfessorAgent {
   if (agent.scope === "project" && !agent.projectId) throw new Error("PROFESSOR_PROJECT_SCOPE_REQUIRED");
   if (agent.scope !== "project" && agent.projectId !== undefined) throw new Error("PROFESSOR_PROJECT_SCOPE_INVALID");
   stringList(agent.groupIds, "groups");
+  if (agent.modelConfig !== undefined) {
+    nonEmpty(agent.modelConfig.profile, "model_profile", 128);
+    if (agent.modelConfig.provider !== undefined) nonEmpty(agent.modelConfig.provider, "model_provider", 256);
+    if (agent.modelConfig.model !== undefined) nonEmpty(agent.modelConfig.model, "model", 256);
+    if (agent.modelConfig.effort !== undefined) nonEmpty(agent.modelConfig.effort, "model_effort", 128);
+    if (agent.modelConfig.subagentsEnabled !== undefined && typeof agent.modelConfig.subagentsEnabled !== "boolean") throw new Error("PROFESSOR_MODEL_SUBAGENTS_INVALID");
+  }
   nonEmpty(agent.defaultPromptRevision, "prompt_revision");
   nonEmpty(agent.defaultSkillPackRevision, "skill_pack_revision");
   nonEmpty(agent.effort, "effort", 128);
@@ -317,6 +333,9 @@ export function normalizeProfessorAgentPayload(
     ...(input.localizedNames && typeof input.localizedNames === "object" && !Array.isArray(input.localizedNames)
       ? { localizedNames: Object.fromEntries(Object.entries(input.localizedNames).filter(([key, value]) => typeof key === "string" && typeof value === "string")) }
       : existing?.localizedNames ? { localizedNames: existing.localizedNames } : {}),
+    ...(input.modelConfig && typeof input.modelConfig === "object" && !Array.isArray(input.modelConfig)
+      ? { modelConfig: { ...input.modelConfig as ProfessorAgent["modelConfig"] } }
+      : existing?.modelConfig ? { modelConfig: existing.modelConfig } : {}),
     effort: nonEmpty(input.effort ?? existing?.effort ?? "high", "effort", 128),
     subagentsEnabled: typeof input.subagentsEnabled === "boolean" ? input.subagentsEnabled : existing?.subagentsEnabled ?? true,
     permissionTemplate: nonEmpty(input.permissionTemplate ?? input.permission_template ?? existing?.permissionTemplate ?? "professor.standard", "permission_template"),

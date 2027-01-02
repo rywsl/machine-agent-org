@@ -10,7 +10,7 @@ export const professorDelegationToolIds = [
 
 export const professorLearningToolIds = [
   "learning.reflect", "learning.ruminate", "learning.meditate", "learning.list",
-  "knowledge.query", "skill.evaluate.get", "skill.schedule.get", "adversarial.query",
+  "knowledge.query", "skill.evaluate.get", "skill.schedule.get", "adversarial.query", "creative_advisory",
 ] as const;
 
 export const professorPerfToolIds = [
@@ -83,7 +83,7 @@ export function professorToolBindingDigest(bindings: readonly ProfessorToolBindi
 
 const commonToolPermissions: Record<ProfessorToolId, ProfessorToolBinding["permission"]> = {
   "learning.reflect": "execute", "learning.ruminate": "execute", "learning.meditate": "execute", "learning.list": "read",
-  "knowledge.query": "read", "skill.evaluate.get": "read", "skill.schedule.get": "read", "adversarial.query": "read",
+  "knowledge.query": "read", "skill.evaluate.get": "read", "skill.schedule.get": "read", "adversarial.query": "read", "creative_advisory": "execute",
   "perf.overview": "read", "perf.study": "write", "perf.budget": "write", "perf.benchmark": "execute",
   "perf.baseline": "write", "perf.compare": "write", "perf.profile": "read", "perf.verify": "execute",
   "perf.select": "execute", "perf.propose": "write", "perf.review": "write", "perf.compatibility": "read", "perf.execute": "execute",
@@ -113,10 +113,16 @@ const roleToolExtras: Record<string, readonly ProfessorToolId[]> = {
   product: ["docs.read", "docs.write", "board.read", "board.write", "research.read"],
   perf: [...professorPerfToolIds, ...professorPerfEngineeringToolIds],
   specialist: ["factory.sandbox.manage", "factory.unit.design", "factory.line.design", "factory.machine.compose", "factory.operator.compose", "factory.experiment.run", "factory.replay.run", "factory.stress.run", "factory.production.project", "factory.candidate.create", "factory.risk.analyze", "factory.emergency.stop", "factory.rollback"],
+  creative_vision: ["code.read", "docs.read", "board.read", "professor.message", "expert.meeting", "playwright",
+    "research.read", "research.search", "research.fetch", "research.browser.open", "research.browser.observe",
+    "research.browser.step", "research.browser.close"],
 };
 
 export function defaultProfessorToolIds(kind: string): ProfessorToolId[] {
   if (kind === "custom") return [...professorDelegationToolIds, ...professorLearningToolIds];
+  if (kind === "creative_vision") return [...new Set<ProfessorToolId>([
+    ...professorDelegationToolIds, ...professorLearningToolIds, ...roleToolExtras.creative_vision,
+  ])];
   const role = Object.hasOwn(roleToolExtras, kind) ? kind : "developer";
   return [...new Set<ProfessorToolId>(["code.read", "docs.read", "board.read", "skill.manage", "professor.message", "expert.meeting", "production.read", ...professorDelegationToolIds, ...professorLearningToolIds, ...roleToolExtras[role]])];
 }
@@ -231,6 +237,13 @@ const roleSkills: Record<string, readonly [string, string, string][]> = {
     ["mao.skill.product.docs", "User documentation", "Keep user-facing guides accurate, concise, and aligned with delivered behavior."],
     ["mao.skill.product.changelog", "Change notes", "Summarize user impact, migration, compatibility, and verification evidence."],
     ["mao.skill.product.board", "Board states and subscriptions", "Use todo, suspend, blocked, and done semantics with explicit subscription rules."],
+  ],
+  creative_vision: [
+    ["mao.skill.creative.visual-direction", "Visual direction", "Turn a product goal into a coherent visual direction with references, constraints, and acceptance evidence."],
+    ["mao.skill.creative.design-systems", "Visual design systems", "Define reusable visual tokens, layout rules, component states, and accessibility constraints without changing source code."],
+    ["mao.skill.creative.storyboards", "Storyboards and prototypes", "Create bounded storyboards, interaction prototypes, and reviewable visual artifacts linked to the originating requirement."],
+    ["mao.skill.creative.asset-review", "Asset review", "Inspect visual assets for consistency, provenance, licensing, responsive behavior, and content risks."],
+    ["mao.skill.creative.visual-qa", "Visual acceptance", "Review served visual output against explicit criteria and record reproducible screenshots, diffs, and unresolved questions."],
   ],
   perf: [
     ["mao.skill.perf.baseline", "Reproducible performance baselines",

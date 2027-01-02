@@ -28,6 +28,8 @@ const defaultProfessorDefinitions = [
   { id: "professor.qa_verification", name: "QA/Verification Professor", kind: "qa" },
   { id: "professor.devops_release", name: "DevOps and Release Professor", kind: "devops" },
   { id: "professor.product_documentation", name: "Product and Documentation Professor", kind: "product" },
+  { id: "professor.creative_vision", name: "Creative Vision Professor", nameZh: "创意愿景教授", kind: "creative_vision",
+    modelConfig: { profile: "creative-vision" } },
   { id: "professor.perf", name: "Performance Optimization Professor", nameZh: "性能优化教授", kind: "perf" },
 ] as const;
 
@@ -178,6 +180,7 @@ const qaSubscriptionDefinitions = [
 function professorPayload(definition: typeof defaultProfessorCatalog[number], now: string, actor: string, packRevision: string, toolsRevision: string, toolIds: readonly string[]) {
   return {
     id: definition.id, name: definition.name, ...("nameZh" in definition ? { localizedNames: { "zh-CN": definition.nameZh } } : {}),
+    ...("modelConfig" in definition ? { modelConfig: definition.modelConfig } : {}),
     kind: definition.kind, scope: "platform", status: "active",
     groupIds: definition.id === "professor.qa_verification" ? [qaGroupId] : definition.id === "professor.perf" ? [perfGroupId] : [],
     defaultPromptRevision: `prompt:${definition.id}:1`, defaultSkillPackRevision: packRevision, toolPackRevision: toolsRevision,

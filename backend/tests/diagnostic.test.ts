@@ -64,3 +64,18 @@ test("diagnostic async persistence and archive restore retain reconcile state", 
     syncSource.db.close();
   } finally { await sourceDb.close(); target.db.close(); }
 });
+
+test("diagnostic async HTTP route has the same idempotent scope contract", async () => {
+  const db = AsyncProviderStateDatabase.from(new BunSqliteStateProvider({ dsn: "sqlite://:memory:" }));
+  try {
+    const store = await AsyncBusinessStore.open(db);
+    const repo = store.professorDevelopment;
+    const principal = { role: "service", principalId: "mao.service", scoped: true, projects: new Set(["async-p"]) };
+    const respond = (body: unknown, status = 200) => Response.json(body, { status });
+    const request = () => new Request("http://localhost/api/async/diagnostics", { method: "POST", body: JSON.stringify({ projectId: "async-p", category: "dependency", code: "DEPENDENCY_MISSING", message: "dependency unavailable", source: "ignored", requestId: "async-1" }) });
+    expect((await handleDiagnosticHttp(request(), "/api/async/diagnostics", principal, repo, respond, "/api/async"))?.status).toBe(201);
+    expect((await handleDiagnosticHttp(request(), "/api/async/diagnostics", principal, repo, respond, "/api/async"))?.status).toBe(201);
+    const get = await handleDiagnosticHttp(new Request("http://localhost/api/async/diagnostics?projectId=async-p"), "/api/async/diagnostics", principal, repo, respond, "/api/async");
+    expect((await get?.json()).items).toHaveLength(1);
+  } finally { await db.close(); }
+});

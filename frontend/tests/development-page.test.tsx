@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import { DevelopmentPage, SkillEvolutionPanel, type DevelopmentPageData } from "../src/components/DevelopmentPage";
+import { CreativeIdeaPanel, DevelopmentPage, SkillEvolutionPanel, type DevelopmentPageData } from "../src/components/DevelopmentPage";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { createRequire } from "node:module";
@@ -146,6 +146,22 @@ test("Professor self-evolution view keeps skill bodies collapsed and exposes evo
   expect(html).not.toContain("private skill body");
   const source = readFileSync(resolve(import.meta.dir, "../src/components/DevelopmentPage.tsx"), "utf8");
   for (const text of ["绑定 Professor", "使用记录", "知识", "Reflect", "Ruminate", "Meditate", "评测", "调度", "回收站", "对抗评审", "收起详情"]) expect(source).toContain(text);
+});
+
+test("Creative Vision Professor keeps idea bodies collapsed and exposes advisory evidence on expansion", () => {
+  const idea = {
+    id: "idea:video-line", title: "One-click video line", status: "advisory", revision: 3, digest: "sha256:idea", receiptId: "receipt:idea",
+    authorPrincipalId: "professor.creative_vision", authorKind: "professor", originalIdea: "Build a one-click video processing line", assumptions: ["Users provide source video"],
+    uncertainties: ["Codec compatibility"], validation: { status: "needs_validation", evidence: "benchmark pending" }, advisoryStatus: "advisory", advisory: "Needs a codec benchmark before materialization",
+    materializeGate: { status: "materialize_blocked", reason: "validation pending" }, materializeAllowed: false,
+  } as NonNullable<DevelopmentPageData["creativeIdeas"]>[number];
+  const html = renderToStaticMarkup(<DevelopmentPage data={{ projectName: "Creative project", creativeIdeas: [idea] }} />);
+  for (const text of ["创意愿景教授", "One-click video line", "仅供参考", "实体化受阻", "sha256:idea", "receipt:idea"]) expect(html).toContain(text);
+  expect(html).not.toContain("Build a one-click video processing line");
+  const expanded = renderToStaticMarkup(<CreativeIdeaPanel idea={idea} />);
+  expect(expanded).not.toContain("Build a one-click video processing line");
+  const source = readFileSync(resolve(import.meta.dir, "../src/components/DevelopmentPage.tsx"), "utf8");
+  for (const text of ["原始创意", "假设", "不确定性", "验证", "Advisory 状态", "Materialize gate", "Advisory 只提供建议，不代表最终批准"]) expect(source).toContain(text);
 });
 
 test("Professor prompt configuration exposes inherited scope metadata and host-owned save contract", () => {

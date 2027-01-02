@@ -120,6 +120,31 @@ export type DevelopmentRebindTaskSummary = { id: string; kind: string; status: s
 export type DevelopmentQaQuestionSummary = { id: string; targetKind?: string; targetId?: string; status: string; question: string; blocking?: boolean; answer?: string; answerReceiptId?: string; targetForkDigest?: string };
 export type DevelopmentQaVerificationSummary = { id?: string; status: string; professorId?: string; professorName?: string; taskId?: string; prId?: string; publisherForkId?: string; publisherForkDigest?: string; reviewerForkId?: string; reviewerForkDigest?: string; publisherFork?: { forkId?: string; forkDigest?: string }; reviewerFork?: { forkId?: string; forkDigest?: string }; qaSnapshotDigest?: string; qaRunSnapshotDigest?: string; headCommit?: string; diffDigest?: string; testReceiptId?: string; testRunReceiptId?: string; reviewReceiptId?: string; verificationReceiptId?: string; acceptanceCriteriaDigest?: string; criteriaCoverage?: number | string; report?: string; questions?: DevelopmentQaQuestionSummary[]; blockers?: DevelopmentBlockerSummary[]; updatedAt?: string };
 export type DevelopmentOrchestrationSummary = { id: string; name?: string; kind?: string; status: string; projectId?: string; revision?: number | string; digest?: string; receiptId?: string; detail?: string; environment?: string; createdAt?: string; updatedAt?: string };
+export type DevelopmentCreativeIdeaSummary = {
+  id: string;
+  title?: string;
+  name?: string;
+  status: string;
+  revision?: number | string;
+  digest?: string;
+  createdAt?: string;
+  updatedAt?: string;
+  authorPrincipalId?: string;
+  authorKind?: string;
+  source?: string;
+  originalIdea?: string;
+  body?: string;
+  assumptions?: unknown[];
+  uncertainties?: unknown[];
+  validation?: unknown;
+  advisoryStatus?: string;
+  advisory?: string | boolean | Record<string, unknown>;
+  materializeGate?: string | Record<string, unknown>;
+  materializeAllowed?: boolean;
+  blockingReason?: string;
+  receiptId?: string;
+  reviewId?: string;
+};
 
 export type DevelopmentCommentSummary = {
   id: string;
@@ -189,6 +214,8 @@ export type DevelopmentPageData = {
   researchTasks?: DevelopmentOrchestrationSummary[];
   researchReports?: DevelopmentOrchestrationSummary[];
   researchDelegations?: DevelopmentOrchestrationSummary[];
+  creativeIdeas?: DevelopmentCreativeIdeaSummary[];
+  creativeAdvisories?: DevelopmentCreativeIdeaSummary[];
   factorySandboxes?: DevelopmentOrchestrationSummary[];
   factoryUnits?: DevelopmentOrchestrationSummary[];
   factoryLines?: DevelopmentOrchestrationSummary[];
@@ -248,7 +275,7 @@ export type DevelopmentPageProps = {
   onHumanLockUnlock?: (lock: DevelopmentHumanLockSummary, reason: string) => void | Promise<void>;
 };
 
-type Section = "overview" | "work-items" | "repositories" | "environments" | "professors" | "delegations" | "performance" | "groups" | "prompts" | "skills" | "subscriptions" | "actions" | "meetings" | "proofs" | "blockers" | "audit" | "qa-verification" | "research" | "factory" | "release" | "reviews" | "ssh";
+type Section = "overview" | "work-items" | "repositories" | "environments" | "professors" | "delegations" | "performance" | "groups" | "prompts" | "skills" | "subscriptions" | "actions" | "meetings" | "proofs" | "blockers" | "audit" | "qa-verification" | "research" | "creative" | "factory" | "release" | "reviews" | "ssh";
 
 const workItemTypeLabel: Record<DevelopmentWorkItemSummary["type"], string> = {
   epic: "Epic",
@@ -306,6 +333,12 @@ const statusLabels: Record<string, string> = {
   rework_requested: "已请求返工",
   rework_assigned: "已分派返工",
   revised: "已修订",
+  advisory: "仅供参考",
+  materialize_pending: "等待实体化",
+  materialize_allowed: "允许实体化",
+  materialize_blocked: "实体化受阻",
+  needs_validation: "需要验证",
+  uncertain: "存在不确定性",
   resource_required: "需要人工资源",
   running: "运行中",
   succeeded: "成功",
@@ -360,6 +393,13 @@ function skillRecordLabel(record: DevelopmentSkillRecordSummary): string {
   return String(record.title ?? record.name ?? record.kind ?? record.id ?? "record");
 }
 
+function creativeValue(value: unknown, fallback = "—"): string {
+  if (value === undefined || value === null || value === "") return fallback;
+  if (typeof value === "string") return value;
+  if (Array.isArray(value)) return value.map(item => creativeValue(item, "")).filter(Boolean).join(" · ") || fallback;
+  try { return JSON.stringify(value); } catch { return String(value); }
+}
+
 export function SkillEvolutionPanel({ skill }: { skill: DevelopmentSkillSummary }) {
   const [expanded, setExpanded] = useState(false);
   const versions = skill.versions ?? [];
@@ -403,6 +443,37 @@ export function SkillEvolutionPanel({ skill }: { skill: DevelopmentSkillSummary 
       {renderRecords(local("回收站"), trash)}
       {renderRecords(local("对抗评审"), reviews)}
       {!count && <EmptyBlock>{local("暂无自我进化记录")}</EmptyBlock>}
+    </div>}
+  </article>;
+}
+
+export function CreativeIdeaPanel({ idea }: { idea: DevelopmentCreativeIdeaSummary }) {
+  const [expanded, setExpanded] = useState(false);
+  const title = idea.title || idea.name || idea.id;
+  const advisory = idea.advisoryStatus || (typeof idea.advisory === "string" ? idea.advisory : idea.advisory ? "advisory" : undefined);
+  const gate = idea.materializeGate;
+  const gateStatus = idea.materializeAllowed === true ? "materialize_allowed" : idea.materializeAllowed === false ? "materialize_blocked" : undefined;
+  const body = idea.originalIdea || idea.body;
+  const hasDetails = Boolean(body || idea.assumptions?.length || idea.uncertainties?.length || idea.validation || idea.advisory || gate || idea.blockingReason);
+  return <article className="development-creative-idea-card" data-creative-idea={idea.id}>
+    <button type="button" className="development-skill-evolution-toggle" aria-expanded={expanded} onClick={() => setExpanded(value => !value)}>
+      <span><strong>{title}</strong><small>{[idea.revision !== undefined ? `revision ${idea.revision}` : undefined, idea.updatedAt || idea.createdAt].filter(Boolean).join(" · ")}</small><span className="development-creative-idea-statuses"><StatusBadge status={idea.status}/>{advisory && <StatusBadge status={advisory}/>} {gateStatus && <StatusBadge status={gateStatus}/>}</span><CardMeta id={idea.id} revision={idea.revision} digest={idea.digest} receiptId={idea.receiptId}/></span>
+      <span>{expanded ? local("收起详情") : local("展开详情")}</span>
+    </button>
+    {expanded && <div className="development-creative-idea-details">
+      <div className="development-skill-evolution-meta">
+        <CardMeta id={idea.id} revision={idea.revision} digest={idea.digest} receiptId={idea.receiptId}/>
+        {idea.authorPrincipalId && <small>{local("作者 Principal")} · {idea.authorPrincipalId}{idea.authorKind ? ` · ${idea.authorKind}` : ""}</small>}
+        {idea.source && <small>{local("来源")} · {idea.source}</small>}
+        {idea.reviewId && <small>{local("评审")} · {idea.reviewId}</small>}
+      </div>
+      {body && <section className="development-skill-evolution-section"><strong>{local("原始创意")}</strong><p className="development-creative-idea-body">{body}</p></section>}
+      {idea.assumptions?.length ? <section className="development-skill-evolution-section"><strong>{local("假设")}</strong><p className="development-creative-idea-body">{creativeValue(idea.assumptions)}</p></section> : null}
+      {idea.uncertainties?.length ? <section className="development-skill-evolution-section"><strong>{local("不确定性")}</strong><p className="development-creative-idea-body">{creativeValue(idea.uncertainties)}</p></section> : null}
+      {idea.validation !== undefined && <section className="development-skill-evolution-section"><strong>{local("验证")}</strong><p className="development-creative-idea-body">{creativeValue(idea.validation)}</p></section>}
+      {advisory && <section className="development-skill-evolution-section"><strong>{local("Advisory 状态")}</strong><div><StatusBadge status={advisory}/><p className="development-creative-idea-body">{creativeValue(idea.advisory)}</p></div><small>{local("Advisory 只提供建议，不代表最终批准")}</small></section>}
+      {(gate || gateStatus || idea.blockingReason) && <section className="development-skill-evolution-section"><strong>{local("Materialize gate")}</strong><div>{gateStatus && <StatusBadge status={gateStatus}/>}</div><p className="development-creative-idea-body">{creativeValue(gate || idea.blockingReason)}</p></section>}
+      {!hasDetails && <EmptyBlock>{local("暂无创意详情")}</EmptyBlock>}
     </div>}
   </article>;
 }
@@ -565,6 +636,14 @@ export function DevelopmentPage({
   const researchTasks = data.researchTasks ?? [];
   const researchReports = data.researchReports ?? [];
   const researchDelegations = data.researchDelegations ?? [];
+  const creativeIdeas = useMemo(() => {
+    const seen = new Set<string>();
+    return [...(data.creativeIdeas ?? []), ...(data.creativeAdvisories ?? [])].filter(item => {
+      if (seen.has(item.id)) return false;
+      seen.add(item.id);
+      return true;
+    });
+  }, [data.creativeAdvisories, data.creativeIdeas]);
   const factorySandboxes = data.factorySandboxes ?? [];
   const factoryUnits = data.factoryUnits ?? [];
   const factoryLines = data.factoryLines ?? [];
@@ -604,11 +683,12 @@ export function DevelopmentPage({
     audit: audit.length,
     "qa-verification": qaVerification ? 1 : 0,
     research: researchTasks.length + researchReports.length + researchDelegations.length,
+    creative: creativeIdeas.length,
     factory: factorySandboxes.length + factoryUnits.length + factoryLines.length + factoryExperiments.length + factoryCandidates.length,
     release: releaseCandidates.length + releaseApprovals.length + releasePublications.length + releaseEmergencyActions.length,
     reviews: comments.length + reviewCycles.length + reviews.length + reworkReviewTasks.length + humanReviewBlockers.length + lockReceipts.length + humanLocks.length + humanLockActionRequests.length,
     ssh: sshMachines.length + sshTransfers.length + sshCalls.length,
-  }), [actions.length, audit.length, blockers.length, comments.length, environments.length, factoryCandidates.length, factoryExperiments.length, factoryLines.length, factorySandboxes.length, factoryUnits.length, groups.length, humanLockActionRequests.length, humanLocks.length, lockReceipts.length, humanReviewBlockers.length, meetings.length, professors.length, promotionProofs.length, prompts.length, rebindTasks.length, releaseApprovals.length, releaseCandidates.length, releaseEmergencyActions.length, releasePublications.length, repositories.length, researchDelegations.length, researchReports.length, researchTasks.length, reviewCycles.length, reviews.length, reworkReviewTasks.length, skills.length, sshCalls.length, sshMachines.length, sshTransfers.length, subscriptions.length, workItems.length]);
+  }), [actions.length, audit.length, blockers.length, comments.length, creativeIdeas.length, environments.length, factoryCandidates.length, factoryExperiments.length, factoryLines.length, factorySandboxes.length, factoryUnits.length, groups.length, humanLockActionRequests.length, humanLocks.length, lockReceipts.length, humanReviewBlockers.length, meetings.length, professors.length, promotionProofs.length, prompts.length, rebindTasks.length, releaseApprovals.length, releaseCandidates.length, releaseEmergencyActions.length, releasePublications.length, repositories.length, researchDelegations.length, researchReports.length, researchTasks.length, reviewCycles.length, reviews.length, reworkReviewTasks.length, skills.length, sshCalls.length, sshMachines.length, sshTransfers.length, subscriptions.length, workItems.length]);
   const sectionLabel: Record<Section, string> = {
     overview: "概览",
     "work-items": "工作项",
@@ -628,12 +708,13 @@ export function DevelopmentPage({
     audit: "审计记录",
     "qa-verification": "QA/Verification",
     research: "Research Professor",
+    creative: "创意愿景教授",
     factory: "Factory Systems",
     release: "自动发布",
     reviews: "评论与评审",
     ssh: "SSH Machine",
   };
-  const tabs: Section[] = ["overview", "work-items", "repositories", "environments", "professors", "delegations", "performance", "groups", "prompts", "skills", "subscriptions", "actions", "meetings", "proofs", "blockers", "audit", "qa-verification", "research", "factory", "release", "reviews", "ssh"];
+  const tabs: Section[] = ["overview", "work-items", "repositories", "environments", "professors", "delegations", "performance", "groups", "prompts", "skills", "subscriptions", "actions", "meetings", "proofs", "blockers", "audit", "qa-verification", "research", "creative", "factory", "release", "reviews", "ssh"];
   const [mailboxTask, setMailboxTask] = useState("");
   const selectSection = (next: Section, taskId = "") => {
     if (next === "delegations") setMailboxTask(taskId);
@@ -676,6 +757,7 @@ export function DevelopmentPage({
     workItems.forEach(item => add(item.type, item.id, `${workItemTypeLabel[item.type]} · ${item.title}`, item.revision));
     meetings.forEach(item => add("expert_meeting", item.id, `专家会议 · ${item.topic}`, item.revision));
     researchReports.forEach(item => add("research_report", item.id, `Research · ${item.name || item.id}`, item.revision));
+    creativeIdeas.forEach(item => add("creative_idea", item.id, `创意愿景 · ${item.title || item.name || item.id}`, item.revision));
     factoryCandidates.forEach(item => add("factory_candidate", item.id, `Factory candidate · ${item.name || item.id}`, item.revision));
     releaseCandidates.forEach(item => add("release_candidate", item.id, `Release candidate · ${item.name || item.id}`, item.revision));
     skills.forEach(item => add("skill", item.id, `Skill · ${item.name}`));
@@ -684,7 +766,7 @@ export function DevelopmentPage({
     comments.forEach(item => add(item.subjectType, item.subjectId, `${item.subjectType} · ${item.subjectId}`, item.subjectRevision));
     reviews.forEach(item => add(item.subjectType, item.subjectId, `${item.subjectType} · ${item.subjectId}`, item.subjectRevision));
     return options;
-  }, [comments, factoryCandidates, meetings, releaseCandidates, researchReports, reviews, reviewCycles, skills, workItems]);
+  }, [comments, creativeIdeas, factoryCandidates, meetings, releaseCandidates, researchReports, reviews, reviewCycles, skills, workItems]);
   const [selectedReviewSubjectKey, setSelectedReviewSubjectKey] = useState<string>();
   const defaultCommentSubject = selectedReviewSubjectKey ? reviewSubjectOptions.find(option => option.key === selectedReviewSubjectKey) : reviewSubjectOptions[0];
   const selectedCycle = reviewCycles.find(cycle => cycle.subjectType === defaultCommentSubject?.subjectType &&
@@ -988,6 +1070,11 @@ export function DevelopmentPage({
     ? <div className="development-action-list">{items.map(item => <article className="development-action-row" key={item.id}><span><strong>{item.name || item.kind || item.id}</strong><small>{item.detail || item.environment || item.kind || ""}{item.revision !== undefined ? ` · revision ${item.revision}` : ""}</small><CardMeta id={item.id} digest={item.digest} receiptId={item.receiptId}/></span><StatusBadge status={item.status}/></article>)}</div>
     : <EmptyBlock>{local(emptyText)}</EmptyBlock>;
   const renderResearch = () => <div className="development-orchestration"><section><SectionHeader title={local("研究任务")} count={researchTasks.length}/>{renderOrchestration(researchTasks, "暂无研究任务")}</section><section><SectionHeader title={local("研究报告")} count={researchReports.length}/>{renderOrchestration(researchReports, "暂无研究报告")}</section><section><SectionHeader title={local("研究委派回执")} count={researchDelegations.length}/>{renderOrchestration(researchDelegations, "暂无研究委派")}</section></div>;
+  const renderCreative = (limit?: number) => {
+    const items = limit ? creativeIdeas.slice(0, limit) : creativeIdeas;
+    return items.length ? <div className="development-creative-ideas">{items.map(idea => <CreativeIdeaPanel key={idea.id} idea={idea}/>)}</div>
+      : <EmptyBlock>{local("当前项目还没有创意愿景或 advisory")}</EmptyBlock>;
+  };
   const renderFactory = () => <div className="development-orchestration"><section><SectionHeader title={local("Development sandbox")} count={factorySandboxes.length}/>{renderOrchestration(factorySandboxes, "暂无 sandbox")}</section><section><SectionHeader title={local("Production Units")} count={factoryUnits.length}/>{renderOrchestration(factoryUnits, "暂无生产单元")}</section><section><SectionHeader title={local("Production Lines")} count={factoryLines.length}/>{renderOrchestration(factoryLines, "暂无生产线")}</section><section><SectionHeader title={local("实验运行")} count={factoryExperiments.length}/>{renderOrchestration(factoryExperiments, "暂无实验")}</section><section><SectionHeader title={local("Factory candidates")} count={factoryCandidates.length}/>{renderOrchestration(factoryCandidates, "暂无 candidate")}</section><section><SectionHeader title={local("Factory receipts")} count={factoryReceipts.length}/>{renderOrchestration(factoryReceipts, "暂无工厂回执")}</section></div>;
   const renderRelease = () => <div className="development-orchestration"><section><SectionHeader title={local("Production candidates")} count={releaseCandidates.length}/>{renderOrchestration(releaseCandidates, "暂无发布 candidate")}</section><section><SectionHeader title={local("Foreman approvals")} count={releaseApprovals.length}/>{renderOrchestration(releaseApprovals, "暂无审批回执")}</section><section><SectionHeader title={local("Automatic publication")} count={releasePublications.length}/>{renderOrchestration(releasePublications, "暂无发布记录")}</section><section><SectionHeader title={local("Emergency actions")} count={releaseEmergencyActions.length}/>{renderOrchestration(releaseEmergencyActions, "暂无紧急动作")}</section></div>;
   const renderSsh = () => <div className="development-orchestration" data-testid="ssh-machine-section">
@@ -1038,7 +1125,7 @@ export function DevelopmentPage({
     {section === "overview" && <div className="development-overview">
       <div className="development-stat-grid">{[
         ["工作项", workItems.length, "work-items"], ["仓库", repositories.length, "repositories"], ["Professor", professors.length, "professors"], ["Action", actions.length, "actions"],
-        ["Research", researchTasks.length + researchReports.length, "research"], ["Factory", factorySandboxes.length + factoryCandidates.length, "factory"], ["发布", releaseCandidates.length + releasePublications.length, "release"], ["SSH Machine", sshMachines.length + sshTransfers.length, "ssh"],
+        ["Research", researchTasks.length + researchReports.length, "research"], ["创意愿景教授", creativeIdeas.length, "creative"], ["Factory", factorySandboxes.length + factoryCandidates.length, "factory"], ["发布", releaseCandidates.length + releasePublications.length, "release"], ["SSH Machine", sshMachines.length + sshTransfers.length, "ssh"],
       ].map(([label, count, target]) => <button type="button" key={String(target)} className="development-stat-card" onClick={() => selectSection(target as Section)}><small>{label}</small><strong>{count}</strong><span>{local("查看详情")}</span></button>)}</div>
       <div className="development-overview-grid">
         <section className="development-panel"><SectionHeader title={local("工作项") } count={workItems.length} onView={() => selectSection("work-items")}/>{renderWorkItems(5)}</section>
@@ -1055,6 +1142,7 @@ export function DevelopmentPage({
         <section className="development-panel"><SectionHeader title={local("阻塞与待处理") } count={blockers.length + rebindTasks.length} onView={() => selectSection("blockers")}/>{renderBlockers()}</section>
         <section className="development-panel"><SectionHeader title={local("QA/Verification") } count={qaVerification ? 1 : 0} onView={() => selectSection("qa-verification")}/>{renderQaVerification()}</section>
         <section className="development-panel"><SectionHeader title={local("Research Professor") } count={researchTasks.length + researchReports.length} onView={() => selectSection("research")}/>{renderResearch()}</section>
+        <section className="development-panel"><SectionHeader title={local("创意愿景教授") } count={creativeIdeas.length} onView={() => selectSection("creative")}/>{renderCreative(4)}</section>
         <section className="development-panel"><SectionHeader title={local("Factory Systems") } count={factorySandboxes.length + factoryCandidates.length} onView={() => selectSection("factory")}/>{renderFactory()}</section>
         <section className="development-panel"><SectionHeader title={local("自动发布") } count={releaseCandidates.length + releasePublications.length} onView={() => selectSection("release")}/>{renderRelease()}</section>
         <section className="development-panel"><SectionHeader title={local("SSH Machine") } count={sectionCounts.ssh} onView={() => selectSection("ssh")}/>{renderSsh()}</section>
@@ -1093,11 +1181,12 @@ export function DevelopmentPage({
     {section === "audit" && <section className="development-panel development-single-panel"><SectionHeader title={local("审计记录") } count={audit.length}/>{renderAudit()}</section>}
     {section === "qa-verification" && <section className="development-panel development-single-panel"><SectionHeader title={local("QA/Verification") } count={qaVerification ? 1 : 0}/>{renderQaVerification()}</section>}
     {section === "research" && <section className="development-panel development-single-panel"><SectionHeader title={local("Research Professor") } count={sectionCounts.research}/>{renderResearch()}</section>}
+    {section === "creative" && <section className="development-panel development-single-panel"><SectionHeader title={local("创意愿景教授") } count={sectionCounts.creative}/>{renderCreative()}</section>}
     {section === "factory" && <section className="development-panel development-single-panel"><SectionHeader title={local("Factory Systems") } count={sectionCounts.factory}/>{renderFactory()}</section>}
     {section === "release" && <section className="development-panel development-single-panel"><SectionHeader title={local("自动发布") } count={sectionCounts.release}/>{renderRelease()}</section>}
     {section === "ssh" && <section className="development-panel development-single-panel"><SectionHeader title={local("SSH Machine") } count={sectionCounts.ssh}/>{renderSsh()}</section>}
     {section === "reviews" && <section className="development-panel development-single-panel"><SectionHeader title={local("评论与评审") } count={sectionCounts.reviews}/>{renderReviews()}</section>}
-    {section === "overview" && !workItems.length && !repositories.length && !environments.length && !professors.length && !groups.length && !prompts.length && !skills.length && !subscriptions.length && !actions.length && !meetings.length && !promotionProofs.length && !blockers.length && !rebindTasks.length && !audit.length && !researchTasks.length && !factorySandboxes.length && !releaseCandidates.length && !comments.length && !reviewCycles.length && !reviews.length && !reworkReviewTasks.length && !humanReviewBlockers.length && !sectionCounts.reviews && !sshMachines.length && !sshTransfers.length && !sshCalls.length && <div className="development-first-run" role="status"><strong>{local("项目开发视图已准备就绪")}</strong><span>{empty} · {local("连接项目数据后，这里会显示工作项、仓库、环境和 Agent 活动")}</span></div>}
+    {section === "overview" && !workItems.length && !repositories.length && !environments.length && !professors.length && !groups.length && !prompts.length && !skills.length && !subscriptions.length && !actions.length && !meetings.length && !promotionProofs.length && !blockers.length && !rebindTasks.length && !audit.length && !researchTasks.length && !creativeIdeas.length && !factorySandboxes.length && !releaseCandidates.length && !comments.length && !reviewCycles.length && !reviews.length && !reworkReviewTasks.length && !humanReviewBlockers.length && !sectionCounts.reviews && !sshMachines.length && !sshTransfers.length && !sshCalls.length && <div className="development-first-run" role="status"><strong>{local("项目开发视图已准备就绪")}</strong><span>{empty} · {local("连接项目数据后，这里会显示工作项、仓库、环境和 Agent 活动")}</span></div>}
   </section>;
 }
 

@@ -273,6 +273,31 @@ function normalizeDevelopmentPage(payload: Record<string, unknown>, projectId: s
     : [...list("workItemEvents", "work_item_events"), ...list("actionEvents", "action_events"), ...actionRows];
   const qaRaw = payload.qaVerification ?? payload.qa_verification ?? payload.qaAcceptance ?? payload.qa_acceptance;
   const qaVerification = qaRaw && typeof qaRaw === "object" && !Array.isArray(qaRaw) ? qaRaw as Record<string, unknown> : undefined;
+  const normalizeCreative = (item: any) => ({
+    ...item,
+    id: String(item.id ?? item.ideaId ?? item.idea_id ?? item.advisoryId ?? item.advisory_id),
+    title: item.title ?? item.name ?? item.ideaTitle ?? item.idea_title,
+    status: String(item.status ?? item.state ?? item.advisoryStatus ?? item.advisory_status ?? "advisory"),
+    revision: item.revision ?? item.subjectRevision ?? item.subject_revision,
+    digest: item.digest ?? item.ideaDigest ?? item.idea_digest,
+    authorPrincipalId: item.authorPrincipalId ?? item.author_principal_id ?? item.createdByPrincipalId ?? item.created_by_principal_id ?? item.sourcePrincipalId ?? item.source_principal_id ?? item.generatedByProfessor ?? item.generated_by_professor,
+    authorKind: item.authorKind ?? item.author_kind ?? item.createdByPrincipalKind ?? item.created_by_principal_kind ?? item.sourcePrincipalKind ?? item.source_principal_kind ?? (item.generatedByProfessor ? "professor" : undefined),
+    source: item.source ?? item.sourceType ?? item.source_type,
+    originalIdea: item.originalIdea ?? item.original_idea ?? item.originalBody ?? item.original_body ?? item.idea ?? item.body,
+    body: item.body ?? item.content ?? item.text,
+    assumptions: Array.isArray(item.assumptions) ? item.assumptions : item.assumptions ? [item.assumptions] : undefined,
+    uncertainties: Array.isArray(item.uncertainties) ? item.uncertainties : item.uncertainties ? [item.uncertainties] : undefined,
+    validation: item.validation ?? item.validationResult ?? item.validation_result ?? item.evidence,
+    advisoryStatus: item.advisoryStatus ?? item.advisory_status ?? (item.advisory ? "advisory" : undefined),
+    advisory: item.advisory ?? item.advisoryDetail ?? item.advisory_detail,
+    materializeGate: item.materializeGate ?? item.materialize_gate ?? item.gate,
+    materializeAllowed: item.materializeAllowed ?? item.materialize_allowed,
+    blockingReason: item.blockingReason ?? item.blocking_reason ?? item.reason ?? item.counterEvidence,
+    receiptId: item.receiptId ?? item.receipt_id,
+    reviewId: item.reviewId ?? item.review_id,
+  });
+  const creativeIdeas = [...list("creativeIdeas", "creative_ideas"), ...list("creativeVision", "creative_vision"), ...list("ideas", "ideas")].map(normalizeCreative);
+  const creativeAdvisories = [...list("creativeAdvisories", "creative_advisories"), ...list("ideaAdvisories", "idea_advisories")].map(normalizeCreative);
   const audit = auditRows.map((item: any) => {
     const payload = item.payload && typeof item.payload === "object" && !Array.isArray(item.payload) ? item.payload : {};
     const status = String(item.status ?? payload.status ?? payload.state ?? payload.effectState ?? "");
@@ -316,6 +341,8 @@ function normalizeDevelopmentPage(payload: Record<string, unknown>, projectId: s
     researchTasks: list("researchTasks", "research_tasks") as DevelopmentPageData["researchTasks"],
     researchReports: list("researchReports", "research_reports") as DevelopmentPageData["researchReports"],
     researchDelegations: list("researchDelegations", "research_delegations") as DevelopmentPageData["researchDelegations"],
+    creativeIdeas: creativeIdeas as DevelopmentPageData["creativeIdeas"],
+    creativeAdvisories: creativeAdvisories as DevelopmentPageData["creativeAdvisories"],
     factorySandboxes: list("factorySandboxes", "factory_sandboxes") as DevelopmentPageData["factorySandboxes"],
     factoryUnits: list("factoryUnits", "factory_production_units") as DevelopmentPageData["factoryUnits"],
     factoryLines: list("factoryLines", "factory_production_lines") as DevelopmentPageData["factoryLines"],

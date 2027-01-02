@@ -13,6 +13,7 @@ import { withoutExternalTestEnvironment } from "./test-environment";
 import { nativeGitPolicyProblems } from "./native-git-policy";
 import { classifyTestSource, type TestExecutionLane, type TestManifestEntry } from "./test-manifest";
 import { assertExactShardCoverage, runLockAwareShards } from "./test-scheduler";
+import { acceptsAcceptanceProfile, type AcceptanceProfile } from "./acceptance-profile";
 import { testTimeoutArg } from "./test-timeout";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
@@ -76,6 +77,7 @@ function workerCount(): number {
 
 function laneCapacity(lane: TestExecutionLane, workers: number): number {
   if (lane === "fast") return workers;
+  if (lane === "process-isolated") return Math.min(3, workers);
   if (lane === "file-sqlite" || lane === "loopback") return Math.min(2, workers);
   return 1;
 }
@@ -113,6 +115,10 @@ function acceptanceShards(files: AcceptanceFile[], workers: number): AcceptanceS
     }
   }
   return shards;
+}
+
+function profileAcceptanceFile(file: AcceptanceFile, profile: AcceptanceProfile): boolean {
+  return acceptsAcceptanceProfile(file.manifest, profile);
 }
 
 async function runAcceptanceShard(shard: AcceptanceShard, report: string, json: boolean, index: number, env: NodeJS.ProcessEnv): Promise<AcceptanceShardResult> {
@@ -160,7 +166,7 @@ async function runAcceptanceShard(shard: AcceptanceShard, report: string, json: 
   return { ...shard, count: shard.files.length, durationMs: Math.round(performance.now() - started) };
 }
 
-async function acceptance(spec: Awaited<ReturnType<typeof inspectSpecifications>>, json: boolean) {
+async function acceptance(spec: Awaited<ReturnType<typeof inspectSpecifications>>, json: boolean, profile: AcceptanceProfile = "full") {
   const directory = mkdtempSync(join(tmpdir(), "mao-acceptance-"));
   try {
     const isolatedEnv = withoutExternalTestEnvironment(process.env);
@@ -168,7 +174,17 @@ async function acceptance(spec: Awaited<ReturnType<typeof inspectSpecifications>
     // The default unit and acceptance suite is self-contained. Browser,
     // CrossDesk, Git, database-server and other host integrations are registered
     // separately and never enter these shards.
-    const files = acceptanceFiles(root);
+    const allFiles = acceptanceFiles(root);
+    const fast = profile === "fast";
+    const files = allFiles.filter(file => profileAcceptanceFile(file, profile));
+    if (files.length === 0) throw new Error("快速验收没有匹配到任何 manifest 文件");
+    const acceptanceSpec = fast
+      ? {
+        mappedFiles: new Set(files.map(file => file.manifest.path)),
+        bindings: { cases: spec.bindings.cases.filter(item => files.some(file => file.manifest.path === item.file)) },
+        optionalCases: spec.optionalCases,
+      }
+      : spec;
     const workers = workerCount();
     const shards = acceptanceShards(files, workers);
     const reports = shards.map((_, index) => join(directory, `bun-${index + 1}.junit.xml`));
@@ -192,14 +208,15 @@ async function acceptance(spec: Awaited<ReturnType<typeof inspectSpecifications>
     const shardFailure = shardResults.find((result): result is PromiseRejectedResult => result.status === "rejected");
     if (shardFailure) throw shardFailure.reason;
     const cases = reports.flatMap((report) => parseAcceptanceReport(root, readFileSync(report, "utf8")));
-    reportProblems(acceptanceProblems(spec, cases));
+    reportProblems(acceptanceProblems(acceptanceSpec, cases));
     if (!json) {
       const results = shardResults
         .filter((result): result is PromiseFulfilledResult<AcceptanceShardResult> => result.status === "fulfilled")
         .map(result => result.value)
         .sort((left, right) => right.durationMs - left.durationMs);
       const summary = results.map(result => `${result.lane}:${result.count} files/${result.durationMs}ms/locks=${result.locks.join("+") || "none"}`).join("; ");
-      console.error(`✔ Bun 验收全部通过（${cases.length} 项、${spec.mappedFiles.size} 个文件、${shards.length} 个资源分片）`);
+      const profile = fast ? "快速验收" : "Bun 验收";
+      console.error(`✔ ${profile}全部通过（${cases.length} 项、${files.length} 个文件、${shards.length} 个资源分片）`);
       console.error(`验收调度 ${summary}`);
     }
     return cases.length;
@@ -253,14 +270,14 @@ async function checkPolicies(docsOnly: boolean) {
 async function main(): Promise<number> {
   const [command = "verify", ...args] = Bun.argv.slice(2);
   const json = args.length === 1 && args[0] === "--json";
-  if (!["docs", "acceptance", "verify", "parity"].includes(command) || (args.length > 0 && (command !== "parity" || !json))) {
-    console.error("bun run tools/harness.ts <docs|acceptance|verify|parity [--json]>");
+  if (!["docs", "acceptance", "acceptance-fast", "verify", "parity"].includes(command) || (args.length > 0 && (command !== "parity" || !json))) {
+    console.error("bun run tools/harness.ts <docs|acceptance|acceptance-fast|verify|parity [--json]>");
     return 2;
   }
   const spec = await checkPolicies(command === "docs");
   if (!json) console.error(`✔ 活动规范一致性（${spec.componentSpecs} 个组件、${spec.mappedFiles.size} 个验收文件、${spec.bindings.implementations.length} 个实现绑定、${spec.bindings.cases.length} 个用例绑定）`);
   if (command === "docs") return 0;
-  const caseCount = await acceptance(spec, json);
+  const caseCount = await acceptance(spec, json, command === "acceptance-fast" ? "fast" : "full");
   if (command === "parity") {
     checkBackendTypes(json);
     return verifyParity(spec, caseCount, json);

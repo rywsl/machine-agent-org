@@ -40,15 +40,15 @@
 
 ## 3. 接口
 
-在根目录使用 `bun run docs:check` 做快速静态检查。`bun run acceptance:bun` 执行活动规范、代码策略与 Bun 验收。`bun run backend:test` 只运行后端自包含测试，自动排除 `@external-acceptance-file` 文件。`bun run tools/harness.ts parity --json` 额外输出覆盖情况并检查后端类型。推送前运行 `bun run verify:bun`。
+在根目录使用 `bun run docs:check` 做快速静态检查。`bun run acceptance:bun` 执行完整的活动规范、代码策略与 Bun 验收。`bun run acceptance:fast` 执行 manifest 中的纯测试和已审计的隔离子进程测试，但会排除 Harness 矩阵和已知长时动态/legacy 场景，适合开发反馈，不能替代完整验收。`bun run backend:test` 只运行后端自包含测试，自动排除 `@external-acceptance-file` 文件。`bun run tools/harness.ts parity --json` 额外输出覆盖情况并检查后端类型。推送前运行 `bun run verify:bun`。
 
 ## 4. 数据格式
 
 活动文件来自 `backend/tests`、`backend/runtime`、`backend/mrl` 和 `tests/fakes` 下的 `*.test.ts`。表中每个路径对应一个文件。组件验收绑定使用文件路径和静态用例名称。JUnit 按 `file`、`name` 标识结果，Windows 分隔符统一转成斜线。
 
-每个默认验收文件会生成一个测试 manifest。manifest 保存规范化路径、资源 tags、资源 locks、执行 lane、静态 weight 和容量。当前资源 tags 包括 `pure`、`sqlite`、`archive`、`process`、`network`、`realtime`、`global-mock`、`large-io` 和 `external`。资源 lock 用于表达跨文件的共享约束，当前包括 `archive-io`、`child-process`、`file-sqlite`、`loopback`、`wall-clock`、`global-mock` 和 `large-io`。分类规则来自测试源码，边界不明确的文件可通过 manifest override 明确声明 tags、locks、lane、capacity 或 weight。
+每个默认验收文件会生成一个测试 manifest。manifest 保存规范化路径、资源 tags、资源 locks、执行 lane、静态 weight 和容量。当前资源 tags 包括 `pure`、`sqlite`、`archive`、`process`、`process-isolated`、`network`、`realtime`、`global-mock`、`large-io` 和 `external`。资源 lock 用于表达跨文件的共享约束，当前包括 `archive-io`、`child-process`、`process-isolated`、`file-sqlite`、`loopback`、`wall-clock`、`global-mock` 和 `large-io`。分类规则来自测试源码，边界不明确的文件可通过 manifest override 明确声明 tags、locks、lane、capacity 或 weight。
 
-资源容量是调度约束。`archive-io`、`child-process`、`wall-clock`、`global-mock` 和 `large-io` 默认容量为 1，`file-sqlite` 和 `loopback` 默认容量为 2。一个分片占用其全部文件 locks 的并集，只有各 lock 的当前占用量都低于容量时才能启动。未知 lock、重复且不一致的 manifest 事实、未登记的验收文件或无法证明覆盖关系时按失败处理。
+资源容量是调度约束。`archive-io`、`child-process`、`wall-clock`、`global-mock` 和 `large-io` 默认容量为 1，`process-isolated` 容量为 3，`file-sqlite` 和 `loopback` 默认容量为 2。一个分片占用其全部文件 locks 的并集，只有各 lock 的当前占用量都低于容量时才能启动。快速验收使用同一调度器，选择纯测试和已审计的隔离子进程测试，并排除已登记的长时场景，只验证所选文件的绑定覆盖。未知 lock、重复且不一致的 manifest 事实、未登记的验收文件或无法证明覆盖关系时按失败处理。
 
 ## 5. 行为
 

@@ -28,6 +28,7 @@ function repository() {
     saveExpertMeetingFork: (e: Entity) => save("expert_meeting_forks", e),
     saveExpertMeetingMessage: (e: Entity) => save("expert_meeting_messages", e),
     saveExpertMeetingDecisionReceipt: (e: Entity) => save("expert_meeting_decision_receipts", e),
+    saveForemanSchedulingSnapshot: (e: Entity) => save("foreman_scheduling_snapshots", e),
     rows,
   } as any;
 }

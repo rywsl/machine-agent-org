@@ -413,7 +413,10 @@
 | `backend/tests/material-files.test.ts` | 验证暂存普通文件、按摘要复用输入挂载、跨读取边界的密钥检测及临时文件清理 |
 | `backend/tests/cli.test.ts` | 分组帮助、禁用的业务写入、Bun 工厂命令、生产远程 provider 的同步 CLI 拒绝和 async server 边界、平台备份 CLI 的创建、校验和恢复、登记仓库与读取生产单元 产线、只读 Registry 检查与用法、缓存查询和失效、跨 epoch 重建、从冻结快照恢复审批和调度运行 |
 | `backend/tests/status.test.ts` | 工厂状态、按告警确定退出码、费用口径、Prometheus 文本及按活跃工位查询持久 Run 指标 |
-| `backend/tests/business-package.test.ts` | 业务包 CLI 跨目录移交、平台隔离清单、字节闭包校验、生产导入失败后的 blob 回滚、未来保护 envelope 拒绝和已知密钥拒绝、单包参数绑定、整包原子验收、回退和重启恢复 |
+| `backend/tests/business-package-bundle.test.ts` | 业务包整包原子验收、回退、重启恢复和 Web archive bridge 生命周期 |
+| `backend/tests/business-package-web.test.ts` | Web TAR/ZIP 归档、凭据冲突、CAS 文件传输和 Harness 合同验证 |
+| `backend/tests/business-package-cli.test.ts` | 业务包 CLI 跨目录移交、冻结 authority、projectless developer 和异步 Registry roundtrip |
+| `backend/tests/business-package-validation.test.ts` | 字节闭包校验、生产导入失败后的 blob 回滚、未来保护 envelope、平台隔离和已知密钥拒绝 |
 | `backend/tests/business-bundle.test.ts` | 多生产单元选择性 ZIP bundle、共享 CAS 去重、成员文档闭包校验和跨主机 ID 重映射 |
 | `backend/tests/archive-transfer.test.ts` | Web 分块上传回执、暂存凭据的验证和重试、安装前输入阻断、ZIP/TAR 安装结果恢复与幂等、过期清理保护已提交的凭据 |
 | `backend/tests/archive-linked-git.test.ts` | Machine Git 历史中的已知凭据替换、未改内容保持原对象、提交和合并关系重写、分支与草稿引用及 Git 完整性校验 |

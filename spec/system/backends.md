@@ -123,7 +123,7 @@ Bun 控制面按部署配置选择状态库、内容存储和密钥服务。默�
 - 验收：`backend/tests/legacy-authority.test.ts#legacy stores reject already claimed Foreman callbacks after freeze and activation while preserving reads`
 - 验收：`backend/tests/legacy-authority.test.ts#concurrent legacy SQLite writers wait for admission but never retry an entered callback`
 - 验收：`backend/tests/legacy-authority.test.ts#one execution authority check covers composed writes without replay or nested provider transactions`
-- 验收：`backend/tests/business-package.test.ts#CLI business import and acceptance stop at a frozen authority`
+- 验收：`backend/tests/business-package-cli.test.ts#CLI business import and acceptance stop at a frozen authority`
 - 验收：`backend/tests/management-retention.test.ts#offline CAS audit pins revisions, archives, grants and checkpoint evidence while retaining every unclassified byte`
 - 验收：`backend/tests/management-retention.test.ts#CAS audit rejects corrupt tree metadata and dangling heads without deleting objects or creating missing storage`
 - 验收：`backend/tests/storage-providers.test.ts#migration verification failure leaves the active provider pointer untouched`

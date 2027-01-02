@@ -177,14 +177,14 @@ ZIP 在导入事务中将安装 ID、固定成员集合和状态记录到 `archi
 - 验收：`backend/tests/archive-transfer.test.ts#archive tickets check the full digest before resuming, installing and replaying a receipt`
 - 验收：`backend/tests/archive-transfer.test.ts#archive upload replays only pending credentials and then the successful installation receipt`
 - 验收：`backend/tests/archive-linked-credentials.test.ts#linked credentials cannot clobber keys or corrupt the linking IDs and schema`
-- 验收：`backend/tests/business-package.test.ts#bundle acceptance commits all member events and connectors once across concurrent checks`
-- 验收：`backend/tests/business-package.test.ts#bundle rollback revokes pending and running claims and retries failed worker stops after restart`
-- 验收：`backend/tests/business-package.test.ts#slow and failing bundle stops do not block recovery or duplicate an in-flight cancellation`
-- 验收：`backend/tests/business-package.test.ts#keyless bundle checks redispatch the same queued acceptance runs`
-- 验收：`backend/tests/business-package.test.ts#default Web archive bridge recovers queued and stale acceptance runs without claiming ordinary async work`
-- 验收：`backend/tests/business-package.test.ts#bundle acceptance and rollback have one terminal winner and reject incomplete historical receipts`
-- 验收：`backend/tests/business-package.test.ts#default Web archive bridge retains bundle rollback and blocks delayed synchronous claims`
-- 验收：`backend/tests/business-package.test.ts#sync Web archives carry executable contracts and verify with the buyer's local Harness`
+- 验收：`backend/tests/business-package-bundle.test.ts#bundle acceptance commits all member events and connectors once across concurrent checks`
+- 验收：`backend/tests/business-package-bundle.test.ts#bundle rollback revokes pending and running claims and retries failed worker stops after restart`
+- 验收：`backend/tests/business-package-bundle.test.ts#slow and failing bundle stops do not block recovery or duplicate an in-flight cancellation`
+- 验收：`backend/tests/business-package-bundle.test.ts#keyless bundle checks redispatch the same queued acceptance runs`
+- 验收：`backend/tests/business-package-bundle.test.ts#default Web archive bridge recovers queued and stale acceptance runs without claiming ordinary async work`
+- 验收：`backend/tests/business-package-bundle.test.ts#bundle acceptance and rollback have one terminal winner and reject incomplete historical receipts`
+- 验收：`backend/tests/business-package-bundle.test.ts#default Web archive bridge retains bundle rollback and blocks delayed synchronous claims`
+- 验收：`backend/tests/business-package-web.test.ts#sync Web archives carry executable contracts and verify with the buyer's local Harness`
 - 验收：`backend/tests/async-portability.test.ts#portable reviewer bindings are member-local and retain literal tool names through debug runs`
 
 Web 回归 `frontend/tests/archive-import.test.ts` 的 `Web package checks replay the started key and parameters even after the form changes` 使用进程内接口检查验收参数与运行键的复用。

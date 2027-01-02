@@ -153,7 +153,7 @@ function staticWeight(path: string, tags: readonly TestResourceTag[]): number {
   if (normalized.endsWith("/objective-authority.test.ts")) return 35;
   if (normalized.endsWith("/changesets.test.ts")) return 30;
   if (normalized.endsWith("/foreman.test.ts")) return 25;
-  if (normalized.endsWith("/business-package.test.ts") || normalized.endsWith("/business-package-bundle.test.ts") || normalized.endsWith("/business-package-web.test.ts")) return 18;
+  if (normalized.endsWith("/business-package-bundle.test.ts") || normalized.endsWith("/business-package-web.test.ts")) return 18;
   if (normalized.endsWith("/business-runtime.test.ts")) return 15;
   if (normalized.includes("/legacy-")) return 8;
   if (tags.includes("archive") || tags.includes("large-io")) return 8;

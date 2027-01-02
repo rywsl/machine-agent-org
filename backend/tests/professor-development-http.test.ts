@@ -19,6 +19,7 @@ function repo() {
     async saveActionDefinition(entity: E) { return this.save("mao_action_definitions", entity); },
     async saveArchiveRebindTask(entity: E) { return this.save("professor_archive_rebind_tasks", entity); },
     async saveExpertMeeting(entity: E) { return this.save("expert_meetings", entity); },
+    async saveForemanSchedulingSnapshot(entity: E) { return this.save("foreman_scheduling_snapshots", entity); },
     async get(table: string, id: string) { return rows.get(`${table}:${id}`); },
     async list(table: string) { return [...rows.values()].filter((item: E) => item.table === table || rows.has(`${table}:${item.id}`)); },
   } as any;
@@ -36,7 +37,7 @@ describe("Professor development HTTP adapter", () => {
   });
   test("scopes project work items and keeps default suspend", async () => {
     const store = repo();
-    const created = await handleProfessorDevelopmentHttp(new Request("http://localhost/api/v1/projects/proj/work-items", { method: "POST", body: JSON.stringify({ id: "w1", type: "task" }) }), "/api/v1/projects/proj/work-items", { role: "professor", professorId: "p1", scoped: true, projects: new Set(["proj"]) }, store, respond, "/api/v1");
+    const created = await handleProfessorDevelopmentHttp(new Request("http://localhost/api/v1/projects/proj/work-items", { method: "POST", body: JSON.stringify({ id: "w1", type: "task", domainType: "business" }) }), "/api/v1/projects/proj/work-items", { role: "professor", professorId: "p1", scoped: true, projects: new Set(["proj"]) }, store, respond, "/api/v1");
     expect(created?.status).toBe(201);
     expect(await parse(created!)).toMatchObject({ payload: { status: "suspend" } });
     const denied = await handleProfessorDevelopmentHttp(new Request("http://localhost/api/v1/projects/other/work-items"), "/api/v1/projects/other/work-items", { role: "professor", scoped: true, projects: new Set(["proj"]) }, store, respond, "/api/v1");
@@ -168,6 +169,7 @@ test("Professor request bodies cannot override host-owned identity, scope or cap
       author: "attacker",
       grant: { projectIds: ["*"] },
       type: "task",
+      domainType: "business",
     }),
   }), "/api/v1/projects/proj/work-items", {
     role: "professor", professorId: "p1", scoped: true, projects: new Set(["proj"]),

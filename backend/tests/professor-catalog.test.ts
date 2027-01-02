@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { addProfessorSkillVersion, transitionProfessorSkillStatus } from "../src/professor-skills";
 import { bindBuiltinProfessorSkills, builtinProfessorSkills, createProfessorToolPack, defaultProfessorToolBindings, professorSkillDigests, professorSkillPackRevision, updateProfessorToolBinding } from "../src/professor-catalog";
 import { assertSkillDetailIntegrity, loadProfessorSkillDetails, professorLoadedSkillDigest, summarizeProfessorSkills, summarizeProfessorTools } from "../src/professor-capability-pack";
-import { professorDelegationToolIds, professorPerfEngineeringToolIds, professorPerfToolIds, professorToolPermission } from "../src/professor-catalog";
+import { professorDelegationToolIds, professorLearningToolIds, professorPerfEngineeringToolIds, professorPerfToolIds, professorToolPermission, validateProfessorToolBinding } from "../src/professor-catalog";
 import { perfOperations } from "../src/performance-contract";
 import { hideProfessorSkill, restoreProfessorSkill } from "../src/professor-skills";
 
@@ -42,6 +42,15 @@ describe("Professor builtin catalog", () => {
     expect(loadProfessorSkillDetails(skills, [restoreProfessorSkill(hidden, id, at)], [skillId])[0].content).toContain("marshaling");
   });
 
+  test("all default and custom Professor kinds receive learning and knowledge tools", () => {
+    const expected = [...professorLearningToolIds];
+    for (const kind of ["architect", "researcher", "developer", "qa", "specialist", "perf", "custom", "future_kind"]) {
+      const ids = defaultProfessorToolBindings("prof:" + kind, kind, at).map(binding => binding.toolId);
+      for (const tool of expected) expect(ids).toContain(tool);
+    }
+    expect(() => validateProfessorToolBinding({ professorId: "p", toolId: "learning.reflect", enabled: true, permission: "read", revision: 1, updatedBy: "test", updatedAt: at })).toThrow("PROFESSOR_TOOL_PERMISSION_INVALID");
+  });
+
   test("creates stable active builtin skills and role bindings", () => {
     const first = builtinProfessorSkills(at);
     const second = builtinProfessorSkills(at);
@@ -53,6 +62,13 @@ describe("Professor builtin catalog", () => {
     expect(bindings.every(binding => binding.enabled && !binding.hiddenByProfessor && binding.pinnedVersion === "1.0.0")).toBe(true);
     expect(professorSkillPackRevision(first, bindings)).toMatch(/^sha256:/);
     expect(professorSkillDigests(first, bindings)).toHaveLength(bindings.length);
+    const source = first.find(skill => skill.id === "mao.skill.common.evidence")!;
+    const provenance = source.versions[0]!.provenance!;
+    expect(provenance).toMatchObject({ sourceKind: "builtin", originalUrl: "https://github.com/rywsl/machine-agent-org/blob/main/backend/src/professor-catalog.ts", sourceCommit: "HEAD", originalPath: "backend/src/professor-catalog.ts#roleSkills", license: "repository-defined", importer: "mao.professor-catalog" });
+    expect(provenance.sourceDigest).toBe(source.versions[0]!.contentDigest);
+    expect(provenance.fileDigest).toBe(source.versions[0]!.contentDigest);
+    expect(provenance.importHistory).toHaveLength(1);
+    expect(source.versions[0]!.content).toContain("## Evidence and boundaries");
   });
 
   test("QA catalog covers evidence, review, and reconcile duties", () => {

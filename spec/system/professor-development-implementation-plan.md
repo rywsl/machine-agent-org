@@ -111,6 +111,7 @@ Foreman 负责一次性判断、生产治理、人工阻塞、付款、登录、
 | G-14 | closed-code | SSH Core、结构化 SSH CLI、SSH Machine、共享 ProjectTransferService、typed skill schema、host-key pin、Vault reference、lease/generation fencing、unknown/reconcile、sync/async HTTP、receipt 脱敏和归档恢复已接入。SSH archive restore 对 required credential/lease 列保留 redacted placeholder，并等待 rebind。真实 WSL OpenSSH/SSHD 与 Windows named-pipe agent 已通过独立验收 | 第 2.5 节记录本机 WSL 的真实传输和公钥撤销。跨物理主机网络仅作部署扩展验证 |
 | G-15 | closed-code | 九个默认 Professor 的静态 YAML catalog、host-owned digest/revision/audit、提示词继承、snapshot lineage、lazy catalog、共享 execution policy、Harness effort/subagents gating、按 Harness/模型解析的 `noSubagentOptions` capability metadata、profile effort 不能降低复杂或普通委派策略、直接 runtime caller 的 executionIntent 不能覆盖可信任务分类、中文复杂任务和显式简单任务分类、以及禁用 binding escalation 校验已接入 | 真实 Harness/模型会话中的策略回放和跨进程 prompt revision 恢复演练 |
 | G-16 | 分项验收 | 性能教授、测量、评审、实现选择和发布分开核验。用例与运行条件见第 7.2 节 | 硬件兼容性夹具与真实平台数据分列，确认收益须有同工作负载的端到端对照 |
+| G-17 | partial-code | 已接入受治理的 learning records、Reflect/Ruminate/Meditate deterministic engine、项目隔离与归档、blind no-skill/old/new Skill Evaluation、统一 Review/Human Lock 激活门禁、Skill scheduling metadata 与 Foreman snapshot、adversarial review、typed diagnostic envelope、Professor mailbox/Harness 工具和 DevelopmentPage 自我进化视图。外部 Noodle/pstack 能力已审计，未经审核的外部 Skill 仍不能 active | 真实模型/provider 的效果评测、跨项目知识提炼、完整 proposal 到 Operator promotion 的长期闭环、生产调度回放和大规模历史性能仍需外部环境验证 | 当前有 152 项定向测试、实际 Harness subprocess mailbox fixture 和归档/HTTP 证据。它们证明 MAO 受控子集，不能宣称外部模型或生产 Noodle 闭环已完成 |
 
 ### 2.5 外部验收记录
 
@@ -582,6 +583,30 @@ QA/Verification Professor 还必须在开发页展示当前验收状态、publis
 2. 执行锁定实现 revision 和代次。实际调用失败后只对可证实无效果的纯计算或同一已验证幂等协议执行降级。外部写入、超时失联及未知结果禁止自动重放。恢复时保留历史，重新核验凭据和主机能力。
 3. 开发页面按项目展示课题、工作项、测量、趋势、基线、预算、回归、候选、实现、兼容性、选择及回执。对照不同实现时区分实测、预测、无收益和证据不充分。检查离线、权限不足和项目切换时的数据隔离。
 
+### Phase 11J  Noodle 学习候选和 Skill 评测
+
+1. 先建立 evolution study 和 proposal 的稳定 ID、目标、预算、停止条件、source revision 和 lineage。pstack 导入的 skill 仍从 provenance、digest 和依赖开始，来源不能直接授予 active 权限。
+2. Skill evaluation 必须固定输入/输出合同、代表性和边界样本、差分结果、权限与 secret redaction、资源/取消/超时、回归矩阵和评测器版本。评测器异常、provider unavailable、缺凭据和 unknown effect 不计作业务失败，但必须形成诊断记录。
+3. Trial 结果只能进入独立 review。版本有引用、运行 snapshot、专家 fork 或订阅时不得 trash。实现文件稳定后，将新增 learning、skill-evaluation 和 evolution 测试注册到第 7 节和 `spec/system/testing.md`。
+
+### Phase 11K  知识图和确定性调度
+
+1. Knowledge fact 保存原始来源、source digest、revision、freshness、scope、confidence、contradiction 和引用回执。新事实与旧事实冲突时保留两者，禁止用模型摘要覆盖原事实。查询按项目和 Principal 隔离。
+2. Schedule snapshot 保存候选集、容量、WIP、预算、优先级、公平性、lease、generation、deduplication key 和 selection reason。调度使用稳定策略，不能因模型建议越过容量、租约或 Human Lock。
+3. 调度恢复时从 snapshot 和 durable receipt 继续，重复 requestId 返回既有结果。资源不足、人工等待、凭据缺失和 unknown effect 保持明确状态。新增 scheduling-snapshot 和 knowledge 测试后才能关闭本阶段。
+
+### Phase 11L  对抗评审与异常诊断
+
+1. Adversarial reviewer 使用冻结的 reviewer fork，从被审结论之外寻找伪造证据、scope escape、旧 revision、错误输入、资源耗尽、并发、降级和恢复反例。高风险发现阻止 active、accepted 或 publication。
+2. Diagnostic case 遵循 `symptom → facts → unknowns → hypotheses → replay → counterevidence → repair candidate → independent verification → close/escalate`。未知项不能被默认解释为无异常，可能副作用的修复必须先 reconcile。
+3. 诊断、对抗评审和普通 review 共享 comment、review cycle、receipt、Human Lock 和 archive contract。实现 diagnostic、adversarial-review 和 restore/replay 测试后再更新状态表。
+
+### Phase 11M  自我进化发布边界
+
+1. Noodle 生成的重复流程必须转为受控 Script 或 Skill，并经过唯一 `OperatorSkills.publish` promotion gate。Noodle 不能直接写 production、激活未批准 skill、修改平台安全规则或绕过人工审批。
+2. candidate 进入 publication 前必须绑定 source/artifact digest、compatibility、evaluation、adversarial review、QA、Human Lock 和 Foreman approval。归档恢复重新验证环境、凭据、Machine 和依赖，不重放已完成实验。
+3. 本阶段的验收必须区分 fixture、真实运行、外部 provider、跨主机和 production replay。没有独立测试和 durable evidence 时保持 `partial` 或 `external-pending`。
+
 ### Phase 12  交付编排和回归证据
 
 Phase 12 是发布阶段，不增加新的产品功能。它负责在全部实现阶段完成后闭合证据链。
@@ -706,6 +731,7 @@ The release record must list every registered gap from G-01 through G-16 and the
 | G-14 | `ssh-core.test.ts`, `ssh-machine.test.ts`, `ssh-machine-http.test.ts`, `ssh-machine-archive.test.ts`, `ssh-machine-openssh-external.test.ts` | native-free SSH Core、host-key pin、Vault reference、typed operation、SSH Machine 独立 server identity、skill/script fencing、ProjectTransferService 暂存校验与原子 rename、unknown effect reconcile、CLI/HTTP parity、归档脱敏和 credential rebind |
 | G-15 | `professor-domain.test.ts`, `professor-defaults.test.ts`, `professor-runtime.test.ts`, `professor-config-http.test.ts`, `professor-development-http.test.ts` | 默认 prompt `1.0.0`/stable ID/digest/audit、host digest 重算和 revision CAS、global/group/professor/project/repository/work-item precedence、disabled/latest revision、run snapshot prompt lineage、sync/async parity、archive/restore 与 lazy catalog metadata-only contract |
 | G-16 | `performance-benchmark.test.ts`、`performance-review.test.ts`、`performance-release.test.ts`、`performance-store.test.ts` | 见下方九组场景及其外部运行条件 |
+| G-17 | `backend/tests/learning-http.test.ts`, `skill-evaluation.test.ts`, `skill-evaluation-http.test.ts`, `skill-scheduling.test.ts`, `adversarial-review.test.ts`, `diagnostic.test.ts`, `self-evolution-acceptance.test.ts`, `performance-harness.test.ts`, `professor-delegation-mailbox.test.ts` | 受控 learning/evaluation/scheduling/adversarial/diagnostic HTTP、archive、Human Lock、sync/async parity 和实际 Harness mailbox fixture。真实模型效果、provider、生产调度和长期知识质量仍需单独验收 |
 
 每个测试族都应同时覆盖正常路径和至少一个中断点。涉及外部系统的场景使用可重放 fake provider 或记录型 fixture，并明确标注未执行的真实 provider 验收。
 
@@ -737,6 +763,7 @@ The release record must list every registered gap from G-01 through G-16 and the
 - Professor 默认高权限可用，但 production write、未授权外部 Git 和越权项目写入均拒绝。
 - 重复任务保持 script-primary，Agent 只在后台维护或处理异常。
 - pstack 导入有 provenance 和 review，个人 skill 可隐藏、回收和恢复，共享 skill 不可被个人删除。
+- Noodle 自我进化只有在 evolution study、Skill evaluation、knowledge provenance、schedule snapshot、adversarial review、diagnostic replay、QA/Human Lock、archive/restore 和 publication evidence 全部通过后，才可标记为 closed。仅有 pstack 导入、skill trial、调度单测或模型总结不得宣称 Noodle 闭环。
 - 看板、仓库、环境、Action、会议和审计可从项目页面互相导航，并显示稳定 ID、revision、digest 和 receipt。
 - Prompt 闭环必须额外满足默认九个 Professor 的 identity prompt 均有 `1.0.0`、稳定 revision ID、host-owned digest 和 seed audit。Foreman 总 catalog 只返回 metadata，详细 prompt/skill 按任务懒加载并记录 digest。任何运行的 snapshot 都必须列出实际生效 prompt layer IDs、revisions、versions，归档恢复保留同一 lineage，旧 snapshot 不得因后续 prompt revision 改写。
 - 委派读取必须从明确的项目、委派和回复 ID 取回上下文。关键上游过期、权限撤销或租约失效时禁止沿用原结论。

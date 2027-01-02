@@ -10,6 +10,7 @@ import { professorDelegationToolIds, professorPerfEngineeringToolIds, professorP
 import { perfOperations } from "./performance-contract";
 import { engineeringOperations, professorEngineeringOperations } from "./performance-engineering-contract";
 import { delegationCommand, sanitizeDelegationMetadata } from "./delegation-service";
+import { professorSupportToolIds, professorSupportToolInputs, professorSupportCommand } from "./professor-support-tools";
 import type { ProfessorDevelopmentRepository } from "./professor-development-store";
 import { professorMailboxHelper } from "./professor-mailbox-permission";
 import type { ProfessorTurnContext } from "./professor-runtime";
@@ -31,11 +32,17 @@ async function enabledTools(repository: ProfessorDevelopmentRepository, professo
   const enabled = new Set<string>();
   for (const { payload } of bindings) {
     if (payload.enabled !== true || payload.professorId !== professorId) continue;
+    const rawToolId = String(payload.toolId ?? "");
+    if ((professorSupportToolIds as readonly string[]).includes(rawToolId)) {
+      if (!frozen || frozen.includes(professorId + ":" + rawToolId)) enabled.add(rawToolId);
+      continue;
+    }
     const { toolId } = validateProfessorToolBinding(payload as ProfessorToolBinding);
     if (!frozen || frozen.includes(professorId + ":" + toolId)) enabled.add(toolId);
   }
   const tools = new Map<string, string>();
   for (const op of professorDelegationToolIds) if (enabled.has(op)) tools.set(op, inputs[op]);
+  for (const op of professorSupportToolIds) if (enabled.has(op)) tools.set(op, professorSupportToolInputs[op]);
   if (professor?.payload.kind === "perf") {
     for (const op of [...professorPerfToolIds, ...professorPerfEngineeringToolIds]) {
       if (!enabled.has(op)) continue;
@@ -113,6 +120,7 @@ export async function openProfessorDelegationMailbox(context: ProfessorTurnConte
         const denied = (code: string) => ({ id, ok: false, result: null, error: { code, message: code } });
         try {
           const perf = op.startsWith("perf.") && Object.hasOwn(perfOperations, op) ? perfOperations[op] : undefined;
+          const support = (professorSupportToolIds as readonly string[]).includes(op);
           if (!active || signal.aborted || !tools.has(op) || args.projectId !== undefined && args.projectId !== projectId
             || op !== "delegation.search" && (Object.hasOwn(args, "professorId") || Object.hasOwn(args, "senderPrincipalId"))
             || ["runId", "generation"].some(key => Object.hasOwn(args, key) && !perf?.required.includes(key) && !perf?.optional.includes(key))
@@ -133,6 +141,8 @@ export async function openProfessorDelegationMailbox(context: ProfessorTurnConte
           } else if (op.startsWith("delegation.")) {
             result = await delegationCommand(repository, actor, op, { ...args, projectId, requestId: args.requestId ?? id },
               { dispatch: context.dispatchDelegation });
+          } else if (support) {
+            result = await professorSupportCommand(repository, actor, op as typeof professorSupportToolIds[number], { ...args, projectId });
           } else {
             const { engineeringCommand } = await import("./performance-engineering");
             result = await engineeringCommand(repository, actor, op, { ...args, projectId });
@@ -140,7 +150,7 @@ export async function openProfessorDelegationMailbox(context: ProfessorTurnConte
           if (Buffer.byteLength(JSON.stringify(result)) > 1024 * 1024) return denied("DELEGATION_PAGE_TOO_LARGE");
           return { id, ok: true, result, error: null };
         } catch (error) {
-          return denied(error instanceof Error && /^(?:DELEGATION|PERF|PERFORMANCE|ENGINEERING|SSH|GIT|BENCHMARK|HUMAN_LOCK|REVIEW|COMMAND)_[A-Z_]{1,70}$/.test(error.message)
+          return denied(error instanceof Error && /^(?:DELEGATION|PERF|PERFORMANCE|ENGINEERING|SSH|GIT|BENCHMARK|HUMAN_LOCK|REVIEW|COMMAND|LEARNING|SKILL_EVALUATION)_[A-Z_]{1,70}$/.test(error.message)
             ? error.message : "DELEGATION_REQUEST_FAILED");
         }
       },

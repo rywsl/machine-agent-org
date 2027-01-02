@@ -22,11 +22,11 @@ const delegationTables = [
   "delegation_context_snapshots", "delegation_evidence_refs", "delegation_receipts",
 ] as const;
 const delegationTableNames = new Set<string>(delegationTables);
-const projectIndexedTables = new Set<string>([...delegationTables, "performance_records", "learning_records", "diagnostic_envelopes", "adversarial_reviews"]);
+const projectIndexedTables = new Set<string>([...delegationTables, "performance_records", "learning_records", "diagnostic_envelopes", "adversarial_reviews", "foreman_scheduling_snapshots"]);
 const tables = [
   "professor_agents", "professor_groups", "professor_grants", "professor_prompt_revisions", "professor_runs", "professor_run_events", "professor_messages",
   ...delegationTables,
-  "performance_records", "learning_records", "diagnostic_envelopes", "adversarial_reviews",
+  "performance_records", "learning_records", "diagnostic_envelopes", "adversarial_reviews", "foreman_scheduling_snapshots",
   "professor_skills", "professor_skill_versions", "professor_skill_trash", "professor_skill_reviews", "professor_skill_dependencies", "professor_skill_bindings", "professor_tool_bindings", "development_work_items", "development_work_item_events", "professor_subscriptions",
   "development_work_item_claims", "project_repositories", "project_repository_auth", "project_environments", "mao_action_definitions", "mao_action_runs", "mao_action_events", "expert_meetings", "expert_meeting_forks", "expert_meeting_messages", "expert_meeting_decision_receipts",
   "operator_skill_versions", "operator_skill_heads", "operator_skill_attempts", "operator_skill_publications", "operator_skill_promotion_proofs",

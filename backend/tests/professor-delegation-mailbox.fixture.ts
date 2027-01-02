@@ -75,6 +75,18 @@ async function runTurn(): Promise<string> {
   if (task === "simple") {
     return JSON.stringify({ answer: 42, calls: readdirSync(join(root, "requests")).length });
   }
+  if (task === "support-tools") {
+    const reflect = await call("learning.reflect", { requestId: "support-reflect", subjectType: "run", subjectId: delegationId, content: { note: "reflect" } });
+    const ruminate = await call("learning.ruminate", { requestId: "support-ruminate", subjectType: "run", subjectId: delegationId, sourceIds: [reflect.record.id], content: { note: "ruminate" } });
+    const meditate = await call("learning.meditate", { requestId: "support-meditate", subjectType: "run", subjectId: delegationId, sourceIds: [reflect.record.id], content: { note: "meditate" } });
+    const learning = await call("learning.list", { kind: "reflect", limit: 25 });
+    const knowledge = await call("knowledge.query", { q: "trace", limit: 25 });
+    const schedules = await call("skill.schedule.get");
+    const adversarial = await call("adversarial.query", { limit: 25 });
+    return JSON.stringify({ reflect: reflect.record ? 1 : 0, ruminate: ruminate.record ? 1 : 0, meditate: meditate.record ? 1 : 0,
+      learning: learning.records.length, knowledge: knowledge.records.length,
+      schedules: schedules.schedules.length, adversarial: adversarial.records.length, operations });
+  }
   if (task === "performance-trial") {
     const input = { title: "Video histogram", requestId: "trial-study", capabilityId: "mao.histogram" };
     const study = await call("perf.study", input);

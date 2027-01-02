@@ -264,8 +264,9 @@ export function assertExternalProfessorSkillDependenciesVerified(
   skill: ProfessorSkill,
   dependencies: readonly { dependency?: unknown; status?: unknown }[],
 ): void {
-  if (skill.sourceKind !== "pstack" && skill.provenance?.sourceKind !== "pstack") return;
-  const declared = new Set((skill.provenance?.externalDependencies ?? []).filter(value => typeof value === "string" && value.trim()));
+  const provenance = skill.versions.find(version => version.version === skill.currentVersion)?.provenance;
+  if (skill.sourceKind !== "pstack" && provenance?.sourceKind !== "pstack") return;
+  const declared = new Set((provenance?.externalDependencies ?? []).filter(value => typeof value === "string" && value.trim()));
   const seen = new Set(dependencies.map(item => String(item.dependency ?? "")));
   if (declared.size !== seen.size || [...declared].some(dependency => !seen.has(dependency) || dependencies.find(item => String(item.dependency) === dependency)?.status !== "verified")) {
     throw new Error("PROFESSOR_SKILL_EXTERNAL_DEPENDENCY_REVIEW_REQUIRED");

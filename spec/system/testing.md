@@ -233,7 +233,6 @@
 | `backend/tests/constitution-governance.test.ts` | 核对默认正文、修改方案与完整草案的厂长对话、发起人、原子签批、生效基线及历史记录迁移 |
 | `backend/tests/factory-maintenance.test.ts` | 独立宿主日志、受管服务恢复、候选工作区路径限制与发布探针 |
 | `backend/tests/management-capabilities.test.ts` | 厂长邮箱、CLI 和 Web 的管理契约，九语帮助、示例、资源目录标识映射及轮次内参数、资源和重建诊断的语言一致性 |
-| `backend/tests/foreman-skill.test.ts` | 厂长专用技能、邮箱协议、请求助手、角色隔离，九语挂载文件与评测上下文逐文件一致 |
 | `backend/tests/operator-configuration-preflight.test.ts` | 同步与异步服务在无运行时检测共享配置影响，派发受影响工位，核对修复结果 |
 | `backend/tests/operator-credential-delegation.test.ts` | 具名工位分配、端点及模型授权与撤销 |
 | `backend/tests/operator-faults.test.ts` | 故障去重、丢失通知补建、显式重试和产物验证 |
@@ -301,12 +300,23 @@
 | `backend/tests/ssh-machine-openssh-external.test.ts` | 外部独立验收，在隔离的本机 OpenSSH 上验证上传、远端完整性、对账、撤销和指纹拒绝 |
 | `backend/tests/professor-domain.test.ts` | Professor 身份、生命周期、提示词层级与最新 revision 选择、prompt lineage、生产写入拒绝和不可变运行快照 |
 | `backend/tests/professor-kind-validation.test.ts` | Professor 创建的显式 kind、legacy role 规范化、非法 kind 和 project scope 校验 |
-| `backend/tests/professor-defaults.test.ts` | 同步/异步平台默认 Professor catalog seed、八个稳定实例、默认 skills/tools/prompt/grant、prompt version/digest/audit receipt、幂等性和用户修改保留 |
+| `backend/tests/professor-defaults.test.ts` | 同步/异步平台默认 Professor catalog seed、九个稳定实例、默认 skills/tools/prompt/grant、prompt version/digest/audit receipt、幂等性和用户修改保留 |
 | `backend/tests/professor-auth.test.ts` | Professor principal、grant scope、能力解析和非 Professor 拒绝 |
 | `backend/tests/professor-auth-routes.test.ts` | 同步与异步 HTTP 路由的 Professor 读取范围和生产单元写入拒绝 |
 | `backend/tests/professor-development-http.test.ts` | Professor 研发 HTTP API 的同步异步权限、项目范围、生产只读边界、仅提供 work-item 类型时的复杂任务分类、host-owned execution policy，以及归档 rebind task 的 Vault reference、revision fencing 和 scope |
 | `backend/tests/professor-config-http.test.ts` | Professor 创建的 kind 规范化、暂停操作、tool binding revision/audit、prompt version/revision、host-owned digest 和生产 tool 写入拒绝 |
 | `backend/tests/professor-skills.test.ts` | skill 版本 digest、个人 hide/restore、共享 skill 删除边界与指定 pstack 导入 |
+| `backend/tests/adversarial-review.test.ts` | 对抗评审的独立 fork、冲突结论、Human Lock advisory、返工和归档项目重映射 |
+| `backend/tests/diagnostic.test.ts` | unknown effect 分类、禁止盲目重试、诊断 HTTP scope、幂等和归档恢复 |
+| `backend/tests/learning-http.test.ts` | learning record 的同步/异步 scope、幂等、revision、cursor 以及归档后不恢复 queued reflection |
+| `backend/tests/professor-worktree.test.ts` | 并行 Professor run 的私有 worktree 隔离和 owner fencing |
+| `backend/tests/self-evolution-acceptance.test.ts` | Reflect/Ruminate/Meditate/knowledge、adversarial review、Human Lock、skill scheduling 的组合验收。它证明当前 fixture 闭环，不代表外部模型或生产闭环 |
+| `backend/tests/skill-evaluation-http.test.ts` | skill evaluation 同步/异步 HTTP 的创建、幂等、variant 比较、revision drift 和 Human Lock |
+| `backend/tests/skill-evaluation.test.ts` | blind variant、隔离运行、比较、生命周期、统一评审和 Human Lock 激活边界 |
+| `backend/tests/skill-scheduling.test.ts` | skill scheduling 的稳定 digest、确定性优先级、容量边界和无 LLM 调用 |
+| `backend/tests/foreman-skill.test.ts` | Foreman skill provenance、角色挂载和诊断提示词依赖。它是 Noodle skill evaluation 的依赖证据，不是独立闭环 |
+| `backend/tests/perception-scheduler.test.ts`、`backend/tests/legacy-scheduler.test.ts`、`backend/tests/legacy-async-scheduler.test.ts` | 现有调度容量、公平性、claim、触发器、恢复和双入口调度边界。Noodle schedule snapshot、知识和自我进化调度尚待独立测试 |
+| `backend/tests/objective-evaluation.test.ts`、`backend/tests/objective-dispatch.test.ts`、`backend/tests/professor-blockers.test.ts` | 现有目标评估、受控派发、阻塞和证据边界。Noodle diagnostic、adversarial review 和 knowledge provenance 尚待独立测试 |
 | `backend/tests/professor-catalog.test.ts` | 平台内置 Professor skill catalog、builtin provenance、角色 skill bindings、skill pack digest、tool binding revision 和 production read-only tool 边界 |
 | `backend/tests/professor-blockers.test.ts` | Professor 资源阻塞、Foreman 用户动作回执与恢复边界 |
 | `backend/tests/qa-professor.test.ts` | QA Professor 的任务发布、不可变 fork、澄清问答、PR 快照和验收状态/回执不变量 |

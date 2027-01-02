@@ -67,6 +67,14 @@ export type ProfessorToolCatalog = {
 };
 
 const toolSummaries: Partial<Record<ProfessorToolId, string>> = {
+  "learning.reflect": "Record a bounded learning reflection with source evidence.",
+  "learning.ruminate": "Connect prior outcomes into a reviewable learning note.",
+  "learning.meditate": "Evaluate a learning proposal before it is retained.",
+  "learning.list": "List authorized learning records and their revisions.",
+  "knowledge.query": "Query authorized durable knowledge by stable reference.",
+  "skill.evaluate.get": "Read the latest skill evaluation for a version.",
+  "skill.schedule.get": "Read scheduled skill review and maintenance state.",
+  "adversarial.query": "Request an adversarial check of a claim or plan.",
   "perf.overview": "Read performance studies, measurements and artifacts.",
   "perf.study": "Record a performance question and scope.",
   "perf.budget": "Configure project performance limits.",

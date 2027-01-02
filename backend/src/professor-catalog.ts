@@ -8,6 +8,11 @@ export const professorDelegationToolIds = [
   "delegation.followup", "delegation.history", "delegation.create", "delegation.receipt",
 ] as const;
 
+export const professorLearningToolIds = [
+  "learning.reflect", "learning.ruminate", "learning.meditate", "learning.list",
+  "knowledge.query", "skill.evaluate.get", "skill.schedule.get", "adversarial.query",
+] as const;
+
 export const professorPerfToolIds = [
   "perf.overview", "perf.study", "perf.budget", "perf.benchmark", "perf.baseline", "perf.compare", "perf.profile",
   "perf.verify", "perf.select", "perf.propose", "perf.review", "perf.compatibility", "perf.execute",
@@ -23,7 +28,7 @@ export const professorPerfEngineeringToolIds = [
 /** Stable platform tool identifiers. They describe control-plane capabilities,
  * while the grant and host still decide whether a call is permitted. */
 export const professorToolIds = [
-  ...professorDelegationToolIds, ...professorPerfToolIds, ...professorPerfEngineeringToolIds,
+  ...professorDelegationToolIds, ...professorLearningToolIds, ...professorPerfToolIds, ...professorPerfEngineeringToolIds,
   "playwright", "docs.read", "docs.write", "board.read", "board.write",
   "skill.manage",
   "research.browser.open", "research.browser.observe", "research.browser.step", "research.browser.close",
@@ -64,7 +69,8 @@ export function validateProfessorToolBinding(binding: ProfessorToolBinding): Pro
   nonEmpty(binding.updatedBy, "updated_by");
   nonEmpty(binding.updatedAt, "updated_at", 64);
   if (binding.toolId === "production.read" && binding.permission !== "read") throw new Error("PROFESSOR_TOOL_PRODUCTION_WRITE_FORBIDDEN");
-  if ((binding.toolId.startsWith("delegation.") || binding.toolId.startsWith("perf.") ||
+  if ((binding.toolId.startsWith("delegation.") || binding.toolId.startsWith("perf.") || binding.toolId.startsWith("learning.") ||
+    ["knowledge.query", "skill.evaluate.get", "skill.schedule.get", "adversarial.query"].includes(binding.toolId) ||
     ["git.push", "ssh.machine.call", "project.upload"].includes(binding.toolId)) &&
     binding.permission !== commonToolPermissions[binding.toolId]) throw new Error("PROFESSOR_TOOL_PERMISSION_INVALID");
   return binding;
@@ -76,6 +82,8 @@ export function professorToolBindingDigest(bindings: readonly ProfessorToolBindi
 }
 
 const commonToolPermissions: Record<ProfessorToolId, ProfessorToolBinding["permission"]> = {
+  "learning.reflect": "execute", "learning.ruminate": "execute", "learning.meditate": "execute", "learning.list": "read",
+  "knowledge.query": "read", "skill.evaluate.get": "read", "skill.schedule.get": "read", "adversarial.query": "read",
   "perf.overview": "read", "perf.study": "write", "perf.budget": "write", "perf.benchmark": "execute",
   "perf.baseline": "write", "perf.compare": "write", "perf.profile": "read", "perf.verify": "execute",
   "perf.select": "execute", "perf.propose": "write", "perf.review": "write", "perf.compatibility": "read", "perf.execute": "execute",
@@ -108,9 +116,9 @@ const roleToolExtras: Record<string, readonly ProfessorToolId[]> = {
 };
 
 export function defaultProfessorToolIds(kind: string): ProfessorToolId[] {
-  if (kind === "custom") return [...professorDelegationToolIds];
+  if (kind === "custom") return [...professorDelegationToolIds, ...professorLearningToolIds];
   const role = Object.hasOwn(roleToolExtras, kind) ? kind : "developer";
-  return [...new Set<ProfessorToolId>(["code.read", "docs.read", "board.read", "skill.manage", "professor.message", "expert.meeting", "production.read", ...professorDelegationToolIds, ...roleToolExtras[role]])];
+  return [...new Set<ProfessorToolId>(["code.read", "docs.read", "board.read", "skill.manage", "professor.message", "expert.meeting", "production.read", ...professorDelegationToolIds, ...professorLearningToolIds, ...roleToolExtras[role]])];
 }
 
 function toolBindings(professorId: string, ids: readonly ProfessorToolId[], now: string, actor: string): ProfessorToolBinding[] {
@@ -284,16 +292,31 @@ const roleSkills: Record<string, readonly [string, string, string][]> = {
   ],
 };
 
-function builtinContent(name: string, description: string): string { return `# ${name}\n\n${description}\n\nThis is a platform builtin skill. Its version is immutable and its provenance is recorded by MAO.`; }
+function builtinContent(name: string, description: string): string {
+  return `# ${name}\n\n${description}\n\n## Evidence and boundaries\n\n- Treat this skill as an implementation contract, not an authority grant.\n- Preserve the input, output, effect, receipt, revision and failure semantics of the operation.\n- Verify claims with reproducible artifacts before promotion.\n- Stop and report blocked, stale or unknown effects instead of guessing.\n\nThis platform skill is immutable at version 1.0.0. Its source and import history are retained in provenance.`;
+}
+
+const builtinSkillSource = {
+  originalUrl: "https://github.com/rywsl/machine-agent-org/blob/main/backend/src/professor-catalog.ts",
+  sourceCommit: "HEAD",
+  originalPath: "backend/src/professor-catalog.ts#roleSkills",
+  license: "repository-defined",
+};
 
 export function builtinProfessorSkills(now: string, createdBy = "mao.platform.catalog"): ProfessorSkill[] {
   const all = new Map<string, readonly [string, string, string]>();
   for (const skill of commonSkills) all.set(skill[0], skill);
   for (const skills of Object.values(roleSkills)) for (const skill of skills) all.set(skill[0], skill);
-  return [...all.values()].map(([id, name, description]) => createProfessorSkill({
+  return [...all.values()].map(([id, name, description]) => {
+    const content = builtinContent(name, description);
+    const sourceDigest = professorSkillContentDigest(content);
+    return createProfessorSkill({
     id, name, scope: "platform", sourceKind: "builtin", status: "active", createdBy, createdAt: now, version: "1.0.0",
-    content: builtinContent(name, description), provenance: { sourceKind: "builtin", sourceRef: `mao://builtin-skills/${id}`, sourceDigest: professorSkillContentDigest(description), importer: "mao.professor-catalog", importedAt: now },
-  }));
+    content, provenance: { sourceKind: "builtin", sourceRef: `mao://builtin-skills/${id}`, sourceDigest, fileDigest: sourceDigest,
+      ...builtinSkillSource, importer: "mao.professor-catalog", importedAt: now,
+      importHistory: [{ importedAt: now, importer: "mao.professor-catalog", action: "created", sourceRef: `mao://builtin-skills/${id}`, sourceDigest }] },
+    });
+  });
 }
 
 export function builtinSkillIdsForProfessorKind(kind: string): string[] {

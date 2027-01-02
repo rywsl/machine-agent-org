@@ -10,6 +10,8 @@ import { professorHarnessExecutor } from "../src/professor-harness";
 import { professorMailboxHelper, professorMailboxPermission } from "../src/professor-mailbox-permission";
 import { ProfessorRuntime } from "../src/professor-runtime";
 import { replayCodexInbox } from "./professor-mailbox-codex.fixture";
+import { professorSupportToolIds } from "../src/professor-support-tools";
+import { saveLearningRecord } from "../src/learning-store";
 
 const projectId = "perf-session";
 const assignment = { projectId, professorId: "professor.perf", task: "performance-trial", taskId: "perf-session-task",
@@ -141,6 +143,48 @@ test("ACP grants a literal bound Perf operation once without exposing other comm
   expect(check("denied", "perf.activate")).toBeUndefined();
   expect(check("other", "git.push")).toBeUndefined();
   expect(check("bad", "perf.benchmark && whoami")).toBeUndefined();
+});
+
+test("Professor Harness discovers and calls learning, knowledge, scheduling and adversarial query tools", { timeout: 45_000 }, async () => {
+  const store = new SqliteStore(":memory:", ":memory:");
+  const repo = store.professorDevelopment;
+  const runtime = new ProfessorRuntime(store.db);
+  try {
+    const now = new Date().toISOString();
+    await repo.saveProfessorPromptRevision({ id: "support-prompt", revision: 1, payload: { body: "support" }, createdAt: now, updatedAt: now });
+    for (const toolId of professorSupportToolIds) {
+      await repo.saveProfessorToolBinding({ id: "professor.research:" + toolId, status: "active", revision: 1,
+        payload: { professorId: "professor.research", toolId, enabled: true, permission: toolId.startsWith("learning.") && toolId !== "learning.list" ? "execute" : "read", revision: 1, updatedBy: "test", updatedAt: now },
+        createdAt: now, updatedAt: now });
+    }
+    await saveLearningRecord(repo, {
+      id: "learning:reflect", projectId, kind: "reflect", subjectType: "run", subjectId: "support", requestId: "support",
+      status: "active", revision: 1, generation: 0, content: { note: "trace evidence" }, tags: ["trace"],
+      createdAt: now, updatedAt: now,
+    });
+    await saveLearningRecord(repo, {
+      id: "learning:knowledge", projectId, kind: "knowledge", subjectType: "run", subjectId: "support", requestId: "support-knowledge",
+      status: "active", revision: 1, generation: 0, content: { note: "trace knowledge" }, tags: ["trace"],
+      createdAt: now, updatedAt: now,
+    });
+    const run = await runtime.start({ professorId: "professor.research", projectId, task: "support-tools", taskId: "support-tools",
+      permissionDigest: "support", effort: "high", executionSource: "foreman" });
+    const executor = professorHarnessExecutor({
+      profile: { runtime: "codex", interfaceType: "official-cli", model: "fixture" },
+      spawn(argv, options) {
+        const prompt = argv.at(-1)!;
+        const child = Bun.spawn([process.execPath, "--no-env-file", join(import.meta.dir, "professor-delegation-mailbox.fixture.ts")], {
+          env: { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, ...options.env }, windowsHide: true,
+          stdin: new TextEncoder().encode(prompt), stdout: "pipe", stderr: "inherit",
+        });
+        return { stdout: child.stdout, exited: child.exited, kill: () => child.kill() };
+      },
+    });
+    const completed = await runtime.execute(run.id!, executor);
+    expect(completed.error).toBeUndefined();
+    expect(completed.output).toMatchObject({ reflect: 1, ruminate: 1, meditate: 1, learning: 2, knowledge: 1, schedules: 0, adversarial: 0 });
+    expect((completed.output as any).operations).toEqual(["learning.reflect", "learning.ruminate", "learning.meditate", "learning.list", "knowledge.query", "skill.schedule.get", "adversarial.query"]);
+  } finally { store.db.close(); }
 });
 
 if (process.env.MAO_TEST_CODEX_MAILBOX === "1") test("Installed Codex invokes Perf study, host benchmark and profile in one session", { timeout: 90_000 }, async () => {

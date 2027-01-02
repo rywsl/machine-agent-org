@@ -306,6 +306,8 @@
 | `backend/tests/professor-development-http.test.ts` | Professor 研发 HTTP API 的同步异步权限、项目范围、生产只读边界、仅提供 work-item 类型时的复杂任务分类、host-owned execution policy，以及归档 rebind task 的 Vault reference、revision fencing 和 scope |
 | `backend/tests/professor-config-http.test.ts` | Professor 创建的 kind 规范化、暂停操作、tool binding revision/audit、prompt version/revision、host-owned digest 和生产 tool 写入拒绝 |
 | `backend/tests/professor-skills.test.ts` | skill 版本 digest、个人 hide/restore、共享 skill 删除边界与指定 pstack 导入 |
+| `backend/tests/development-domain-routing.test.ts` | business/product/creative domainType 的订阅路由、Creative Vision 绑定、technical no-auto-claim、mixed business-only 和 unknown clarification |
+| `backend/tests/idea-http.test.ts` | Idea 的同步/异步 HTTP 创建、幂等、append-only revision、derive、项目隔离、归档项目重写和来源 secret 脱敏 |
 | `backend/tests/adversarial-review.test.ts` | 对抗评审的独立 fork、冲突结论、Human Lock advisory、返工和归档项目重映射 |
 | `backend/tests/diagnostic.test.ts` | unknown effect 分类、禁止盲目重试、诊断 HTTP scope、幂等和归档恢复 |
 | `backend/tests/learning-http.test.ts` | learning record 的同步/异步 scope、幂等、revision、cursor 以及归档后不恢复 queued reflection |
@@ -530,6 +532,8 @@
 ### 7.2 独立验证
 
 工具策略回归和 Web 测试由完整校验分开运行。真实 SQL 兼容性、官方 Harness 会话、浏览器、CrossDesk、容器、Lean 和数据库见证按所选环境单列结果。默认 `bun run verify:bun` 只运行自包含的单元和 Bun 验收。`bun run acceptance:external` 只运行带有 `@external-acceptance-file` 标记的主机集成测试文件，不负责下载或安装依赖。
+
+Creative Vision Professor 当前没有活动测试文件或运行时实现，不能加入活动验收映射。实现后必须注册 creative-vision.test.ts、creative-vision-http.test.ts、creative-advisory.test.ts、creative-advisory-archive.test.ts 和对应 DevelopmentPage 用例，覆盖 Idea CRUD、domainType routing、advisory epistemic labels、source/assumption/unknown 保留、项目隔离、revision fencing、sync/async parity、Human Lock/QA/Foreman advisory-only 边界及 archive/restore。真实模型验收必须单独运行，记录 provider、model ID/version、prompt digest、sampling 参数、seed（如可用）、输入/输出 digest、事实性复核、重复性、多语言和失败分类。fixture、离线模型替身或提示词单测不能作为真实创意质量或模型稳定性证据。
 
 `backend/tests/web-runtime-settings.test.ts` 检查厂长时间线、事项回执、运行、业务包与交付状态的本地化，以及 Git 身份表单的创建、刷新和撤销。设置 `MAO_TEST_CHROME` 后还检查九语往返切换、提示词独立性、浏览器授权弹窗标题、用户名称、实时调用与历史记录的状态，以及暂停和恢复时的说明。`frontend/tests/foreman-draft.test.ts` 核对引用类型与用户原文的显示。`frontend/tests/i18n.test.ts` 验证九语目录、插值和复数、原始内容与诊断标识，并检查 JSX 正文、标题、占位和无障碍属性中直接写入的中文常量，`backend/tests/business-recycle.test.ts` 将 README 语言列表与删除确认契约对照。
 

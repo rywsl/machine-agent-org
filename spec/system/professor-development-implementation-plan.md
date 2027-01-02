@@ -88,6 +88,7 @@ Foreman 负责一次性判断、生产治理、人工阻塞、付款、登录、
 | G-14 | SSH Core、结构化 SSH CLI、SSH Machine 和 ProjectTransferService 尚未形成共享闭环，现有 Git SSH transport 与远程服务器维护边界需要分离 | 复用 native-free TypeScript SSH session，增加 host-key pin、Vault credential reference、typed operation、lease/generation fencing、unknown effect reconcile、SSH server/Machine/skill/transfer 持久化、sync/async HTTP、CLI contract、归档脱敏和 credential rebind。CLI 与 Operator script 必须调用同一 ProjectTransferService，禁止任意 shell、路径、端口转发和 Agent forwarding | `ssh-core.test.ts`、`ssh-machine.test.ts` 和后续 HTTP/归档验收覆盖 session、skill、transfer、fencing、unknown/reconcile、scope、receipt、archive 和真实 SSH 外部验收边界 |
 | G-15 | Professor prompt 已有基础存储和配置入口，但默认内容、host-owned digest、继承解析和运行 lineage 仍缺少完整证据 | 为每个默认 Professor 从 `prompts/professor/*.yaml` 加载正文，经过 `prompt:index`、`prompt:audit` 和现有 prompt catalog 测试后，seed 稳定 `prompt:<professorId>:1`、`version: 1.0.0`、正文 digest 和 `prompt-audit:<professorId>:1`。所有更新由 host 根据正文重算 digest，按 revision CAS 追加保存并写审计。解析顺序固定为 `global → group → professor → project → repository → work-item`，禁用层不进入结果，同一 scope 只保留最新 enabled revision。run snapshot 保存实际 prompt IDs、revisions、versions 及最终 digest。总 skills 目录只注入 metadata，详细 prompt/skill 按任务懒加载，且默认 identity prompt 必须存在并可审计。Professor Harness 另加载共享运行策略 prompt，host 根据复杂工作或普通委派选择 effort 和 subagents，调用方不能覆盖 | 静态 YAML 的九语、ID、代码依赖和身份约束测试，默认实例的 prompt version/digest/audit 测试、伪造 digest 拒绝、继承优先级与禁用层测试、snapshot lineage/drift 测试、复杂 work-item 与普通 delegation 的 effort/subagent policy 测试、ACP subagents capability gating、sync/async parity、archive/restore 保留历史且不重放 run、lazy catalog 不泄漏 skill 正文 |
 | G-16 | 单独的身份提示词无法建立可信性能基线，也不能授权切换具体实现 | 将性能优化教授、共享测量、预算评审、候选发布、确定性选择、受控降级、SSH 和归档接入同一项目边界 | Phase 11G 至 11I 与第 7.2 节九组场景，分开记录实际测量、协议夹具和未运行的平台 |
+| G-18 | 缺少完整 Creative Vision Professor、Idea 一等对象、Idea-bound creative advisory 和按 domainType 的确定性路由。现有 Research、设计文档或普通评论不能替代创意领域的 epistemic 边界 | 新增 `professor.creative_vision`、`creative_vision` kind、Idea 与 `creative_advisory` 持久化对象、domainType 路由、advisory-only 权限、source/assumption/unknown 标记、同步/异步 HTTP、评论/评审/归档恢复和前端投影。Creative advisory 不得成为事实、QA 通过、Human Lock 解锁、Foreman 批准或 production publication。未知或冲突 domainType 必须进入 `needs_clarification` | 当前为 `partial-code`：seed、prompt、routing、Idea store/HTTP、revision/receipt 和 archive remap 已接入，但 advisory subject contract、epistemic validation、前端和真实模型验收仍缺失。真实模型的创意质量、事实性、重复性、多语言和长时稳定性必须单独外部验收 |
 
 ### 2.4 当前集成状态
 
@@ -112,6 +113,7 @@ Foreman 负责一次性判断、生产治理、人工阻塞、付款、登录、
 | G-15 | closed-code | 九个默认 Professor 的静态 YAML catalog、host-owned digest/revision/audit、提示词继承、snapshot lineage、lazy catalog、共享 execution policy、Harness effort/subagents gating、按 Harness/模型解析的 `noSubagentOptions` capability metadata、profile effort 不能降低复杂或普通委派策略、直接 runtime caller 的 executionIntent 不能覆盖可信任务分类、中文复杂任务和显式简单任务分类、以及禁用 binding escalation 校验已接入 | 真实 Harness/模型会话中的策略回放和跨进程 prompt revision 恢复演练 |
 | G-16 | 分项验收 | 性能教授、测量、评审、实现选择和发布分开核验。用例与运行条件见第 7.2 节 | 硬件兼容性夹具与真实平台数据分列，确认收益须有同工作负载的端到端对照 |
 | G-17 | partial-code | 已接入受治理的 learning records、Reflect/Ruminate/Meditate deterministic engine、项目隔离与归档、blind no-skill/old/new Skill Evaluation、统一 Review/Human Lock 激活门禁、Skill scheduling metadata 与 Foreman snapshot、adversarial review、typed diagnostic envelope、Professor mailbox/Harness 工具和 DevelopmentPage 自我进化视图。外部 Noodle/pstack 能力已审计，未经审核的外部 Skill 仍不能 active | 真实模型/provider 的效果评测、跨项目知识提炼、完整 proposal 到 Operator promotion 的长期闭环、生产调度回放和大规模历史性能仍需外部环境验证 | 当前有 152 项定向测试、实际 Harness subprocess mailbox fixture 和归档/HTTP 证据。它们证明 MAO 受控子集，不能宣称外部模型或生产 Noodle 闭环已完成 |
+| G-18 | partial-code | Creative Vision 默认 seed、静态 prompt、domainType routing、Idea schema/store、Idea sync/async HTTP、Idea revision/receipt 和 archive project remap 已接入；`creative_advisory` 目前只有受控 Professor support tool 投影，尚无完整 Idea-bound advisory subject、epistemic validation、前端时间线和独立 review/lock contract | 需要补齐 Idea↔advisory 稳定关系、advisory source/assumption/unknown 校验、QA/Foreman/Human Lock advisory-only 约束、前端投影、sync/async/archive 验收以及真实模型 provider replay 和外部创意质量验收 |
 
 ### 2.5 外部验收记录
 
@@ -607,6 +609,14 @@ QA/Verification Professor 还必须在开发页展示当前验收状态、publis
 2. candidate 进入 publication 前必须绑定 source/artifact digest、compatibility、evaluation、adversarial review、QA、Human Lock 和 Foreman approval。归档恢复重新验证环境、凭据、Machine 和依赖，不重放已完成实验。
 3. 本阶段的验收必须区分 fixture、真实运行、外部 provider、跨主机和 production replay。没有独立测试和 durable evidence 时保持 `partial` 或 `external-pending`。
 
+### Phase 11N  Creative Vision、Idea 与 advisory 边界
+
+1. 建立 `professor.creative_vision` 默认实例和 `creative_vision` kind。默认 prompt 必须说明它可以提出创意方案和建议，但不能把建议当作事实、批准、QA 结论或生产授权。Professor 的自定义 prompt、订阅和 domainType 绑定都必须通过 host-owned revision、digest、scope 和审计链。
+2. 建立 Idea 与 `creative_advisory` 的同步/异步持久化和 HTTP contract。Idea 具备稳定 ID、project scope、domainType、revision、digest、source refs 和 lineage。advisory 具备独立 advisor fork、criteria digest、epistemic label、evidence/assumption/unknown 集合、recommendation、risk 和 receipt。`observed_fact` 与 `source_claim` 必须有可导航来源，其余标签不能被下游转换成事实。
+3. 由 host 根据 domainType、项目订阅、标签、仓库和工作项事实确定路由。未注册、冲突或缺乏 scope 的 domainType 进入 `needs_clarification`，不得静默路由。advisory 只能影响研究、设计或返工建议，不能改变 Human Lock、QA、Foreman 或 Principal 的最终决策。
+4. 将 Idea、advisory、来源、评论、评审、run snapshot、fork、receipt 和 archive/restore 接入统一归档。恢复保留稳定 ID、revision、digest、epistemic label 和历史，不重放模型调用，不自动重新路由，外部来源失效时创建 reconcile 或 rebind task。
+5. 在真实模型验收前只允许 deterministic fixture 或记录型 provider。外部验收必须记录 provider、model ID/version、prompt digest、sampling 参数、seed（如可用）、输入/输出 digest、人工或 QA 复核和事实性/重复性/多语言结果。没有真实模型证据时，系统状态保持 `partial` 或 `external-pending`。
+
 ### Phase 12  交付编排和回归证据
 
 Phase 12 是发布阶段，不增加新的产品功能。它负责在全部实现阶段完成后闭合证据链。
@@ -618,7 +628,7 @@ Phase 12 是发布阶段，不增加新的产品功能。它负责在全部实�
 5. Run restart, cancel, provider, archive restore and unknown-effect drills. These are required evidence, not optional smoke tests.
 6. Review `git status`, restore unrelated generated artifacts, commit each phase with a Conventional Commit title and push the complete series only after the final validation succeeds.
 
-The release record must list every registered gap from G-01 through G-16 and the Phase 11B–11I integration checks as `closed`, `partial`, `blocked` or `external-pending`. A result of `external-pending` is allowed only for explicitly unavailable CrossDesk, provider, Lean or production infrastructure and must include the exact missing prerequisite and a replay command.
+The release record must list every registered gap from G-01 through G-18 and the Phase 11B–11N integration checks as `closed`, `partial`, `blocked` or `external-pending`. A result of `external-pending` is allowed only for explicitly unavailable CrossDesk, provider, Lean, model or production infrastructure and must include the exact missing prerequisite and a replay command.
 
 ## 7. 验收测试
 
@@ -732,6 +742,7 @@ The release record must list every registered gap from G-01 through G-16 and the
 | G-15 | `professor-domain.test.ts`, `professor-defaults.test.ts`, `professor-runtime.test.ts`, `professor-config-http.test.ts`, `professor-development-http.test.ts` | 默认 prompt `1.0.0`/stable ID/digest/audit、host digest 重算和 revision CAS、global/group/professor/project/repository/work-item precedence、disabled/latest revision、run snapshot prompt lineage、sync/async parity、archive/restore 与 lazy catalog metadata-only contract |
 | G-16 | `performance-benchmark.test.ts`、`performance-review.test.ts`、`performance-release.test.ts`、`performance-store.test.ts` | 见下方九组场景及其外部运行条件 |
 | G-17 | `backend/tests/learning-http.test.ts`, `skill-evaluation.test.ts`, `skill-evaluation-http.test.ts`, `skill-scheduling.test.ts`, `adversarial-review.test.ts`, `diagnostic.test.ts`, `self-evolution-acceptance.test.ts`, `performance-harness.test.ts`, `professor-delegation-mailbox.test.ts` | 受控 learning/evaluation/scheduling/adversarial/diagnostic HTTP、archive、Human Lock、sync/async parity 和实际 Harness mailbox fixture。真实模型效果、provider、生产调度和长期知识质量仍需单独验收 |
+| G-18 | `backend/tests/idea-http.test.ts`, `backend/tests/development-domain-routing.test.ts`, `backend/tests/prompt-catalog.test.ts`, `backend/tests/professor-defaults.test.ts`；待实现 `creative-advisory.test.ts`, `creative-advisory-archive.test.ts`, `development-page.test.tsx` 扩展 | 当前 Idea CRUD、domainType routing、Creative Vision prompt/seed、revision、derive、archive remap 的局部证据；待补 advisory epistemic labels、source/assumption/unknown 保留、QA/Foreman/Human Lock advisory-only 边界、sync/async parity、完整 archive/restore、项目隔离和前端投影。真实模型质量、事实性、多语言和 provider 稳定性必须单独外部验收 |
 
 每个测试族都应同时覆盖正常路径和至少一个中断点。涉及外部系统的场景使用可重放 fake provider 或记录型 fixture，并明确标注未执行的真实 provider 验收。
 
@@ -765,7 +776,7 @@ The release record must list every registered gap from G-01 through G-16 and the
 - pstack 导入有 provenance 和 review，个人 skill 可隐藏、回收和恢复，共享 skill 不可被个人删除。
 - Noodle 自我进化只有在 evolution study、Skill evaluation、knowledge provenance、schedule snapshot、adversarial review、diagnostic replay、QA/Human Lock、archive/restore 和 publication evidence 全部通过后，才可标记为 closed。仅有 pstack 导入、skill trial、调度单测或模型总结不得宣称 Noodle 闭环。
 - 看板、仓库、环境、Action、会议和审计可从项目页面互相导航，并显示稳定 ID、revision、digest 和 receipt。
-- Prompt 闭环必须额外满足默认九个 Professor 的 identity prompt 均有 `1.0.0`、稳定 revision ID、host-owned digest 和 seed audit。Foreman 总 catalog 只返回 metadata，详细 prompt/skill 按任务懒加载并记录 digest。任何运行的 snapshot 都必须列出实际生效 prompt layer IDs、revisions、versions，归档恢复保留同一 lineage，旧 snapshot 不得因后续 prompt revision 改写。
+- Prompt 闭环必须额外满足每个已启用默认 Professor（包括 Creative Vision Professor 接入后）的 identity prompt 均有 `1.0.0`、稳定 revision ID、host-owned digest 和 seed audit。Foreman 总 catalog 只返回 metadata，详细 prompt/skill 按任务懒加载并记录 digest。任何运行的 snapshot 都必须列出实际生效 prompt layer IDs、revisions、versions，归档恢复保留同一 lineage，旧 snapshot 不得因后续 prompt revision 改写。
 - 委派读取必须从明确的项目、委派和回复 ID 取回上下文。关键上游过期、权限撤销或租约失效时禁止沿用原结论。
 - 所有可评审 subject 共用评论、评审、返工和人工接管合同。评论正文 append-only，编辑保留 revision 链，评审绑定 subject revision/fork/criteria，三次有效失败后停止自动化并创建 human review blocker，人工或专家组修改必须产生新 revision 并重新开启 review cycle。
 - 归档不含 secret，恢复要求重新绑定外部凭据，旧 run 不会重复执行。

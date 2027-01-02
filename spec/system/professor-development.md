@@ -37,6 +37,10 @@ Professor 负责持续研究、开发、验证、文档和技能维护。Operato
 - 实现：`backend/src/pstack-importer.ts#importPstack`
 - 实现：`backend/src/development-work-items.ts#validateDevelopmentWorkItemGraph`
 - 实现：`backend/src/development-work-items.ts#matchesProfessorSubscription`
+- 实现：`backend/src/development-domain-routing.ts#domainRoutingDecision`
+- 实现：`backend/src/idea-store.ts#validateIdeaRecord`
+- 实现：`backend/src/idea-store.ts#saveIdea`
+- 实现：`backend/src/idea-http.ts#handleIdeaHttp`
 - 实现：`backend/src/project-repositories.ts#validateProjectRepository`
 - 实现：`backend/src/project-repositories.ts#createGitOAuthPkceStart`
 - 实现：`backend/src/development-environments.ts#createProjectEnvironments`
@@ -93,6 +97,14 @@ Professor 身份包含稳定 ID、kind、scope、状态和治理 grant。默认 
 
 项目看板采用 `epic → feature → user_story → task → sub_task` 层级。工作项默认 `suspend`。Professor 生成的下一阶段文档或任务也默认 `suspend`，只有批准的专家会议或用户/Foreman 手动 override 才能转为 `todo`。subscription 按项目、类型、状态、标签、仓库和事件匹配，claim 使用稳定幂等键和有界 lease。
 
+Creative Vision Professor 使用稳定 ID `professor.creative_vision` 和 kind `creative_vision`。它负责把用户目标、研究证据和领域约束转化为可追踪的 Idea、创意方向和创作方案，覆盖产品概念、品牌、视觉、叙事、视频、交互和其他由项目声明的创作领域。它可以提出多条互相竞争的方案、比较取舍、请求 Research 或其他 Professor 提供资料，也可以通过 `creative_advisory` 给出针对 Idea 或其他 subject 的独立建议。它不能代替 Foreman 进行生产治理，不能代替 QA 或人类 Principal 批准，不能把建议直接变成 accepted、published、production 配置或脚本晋升。
+
+Idea 是一等持久化对象。每个 Idea 至少保存 `ideaId`、`projectId`、`domainType`、`title`、`premise`、`constraints`、`sourceRefs`、`authorPrincipalId`、`authorKind`、`revision`、`digest`、`status`、`createdAt`、`updatedAt` 和 lineage。Idea 的正文和派生 artifact 追加保存，修改必须生成新 revision。`domainType` 由 host 根据项目范围和工作项事实解析，不能信任调用方提交的 Professor 或路由字段。未知、冲突或未注册的 domainType 进入 `needs_clarification`，不得猜测为默认领域。
+
+Creative advisory 是 advisory-only 的评审记录。每条记录至少保存 `advisoryId`、`ideaId` 或 subject 引用、`projectId`、`domainType`、`advisorPrincipalId`、`advisorProfessorId`、`epistemicLabel`、`recommendation`、`risk`、`evidenceRefs`、`assumptions`、`unknowns`、`criteriaDigest`、`subjectRevision`、`revision`、`digest` 和 durable receipt。`epistemicLabel` 必须是 `observed_fact`、`source_claim`、`inference`、`proposal`、`speculation`、`risk`、`question` 或 `unknown` 之一。没有来源的创意内容必须标为 `proposal` 或 `speculation`，不能写成事实。advisory 可以影响后续研究、设计或返工，但不会改变最终审批权，也不能覆盖 Human Lock、QA、Foreman 或 Principal 的决策。
+
+Creative routing 按 `domainType → project subscription → Professor binding` 的顺序确定目标。订阅可以匹配精确 domainType、domainType 集合、标签、仓库或项目，并保存匹配规则、版本和 digest 到 run snapshot。一个 Idea 可以同时得到多个 advisory，但每个 advisory 必须绑定独立 Professor fork 和 criteria digest。无法路由时由 Foreman 处理澄清或指定专家，系统不能静默转交给任意 Professor。
+
 Professor skill 具有 scope、版本、digest、来源、状态和 binding。版本不可变。Professor 可以隐藏自己的 binding，也可以把自己拥有的 skill 移入回收站并恢复。共享 skill 不能被个人删除。pstack 只允许从 `D:\Desktop\pstack-reference\pstack` 读取，排除 `.git`、`node_modules`、scripts 和 assets，并记录 provenance、digest 与外部依赖。
 
 每个 skill version 的 provenance 至少包含 `sourceKind`、`sourceRef`、`sourceDigest`、`originalPath`、`fileDigest`、`manifestVersion`、`excludedPaths`、`externalDependencies`、`importer` 和 `importedAt`。review 或批准后补充 `reviewedBy`、`reviewedAt` 与 `reviewReceiptId`。pstack 导入只能创建 `draft`，重复的 source digest 与原始路径必须幂等复用已有版本。存在 active binding、run snapshot 或专家会议 fork 引用时，trash 必须拒绝并返回可审计的引用冲突。
@@ -123,9 +135,9 @@ Professor 的 host-owned execution policy 将复杂实现、看板任务以及 E
 
 提示词配置是 host-owned 的不可变版本链。每个默认 Professor 从 `1.0.0` 开始，具有稳定 prompt revision ID、`version`、host 计算的 `digest` 和 `auditReceiptId`。用户或 Foreman 修改提示词时必须通过 revision CAS 生成新 revision，调用方提交的 digest 不可信。解析顺序固定为 `global → group → professor → project → repository → work-item`，同一 scope 只保留最新启用 revision，形成实际生效的 prompt body 和 digest。运行 snapshot 必须保存实际层级的 prompt IDs、revisions 和 versions，并与最终 prompt digest 一起参与 snapshot digest。默认 seed 幂等且不得覆盖已有自定义 prompt，同时为每个默认 prompt 写入可追溯的 seed audit event。
 
-九个默认 Professor 的正文唯一静态源是 `prompts/professor/*.yaml`。这些记录通过 `bun run prompt:index` 进入 `backend/src/prompt-resources.ts`，并由 `prompt:audit` 与现有提示词测试体系校验九种 locale、稳定 ID、代码依赖和身份约束。数据库中的 `professor_prompt_revisions` 只保存静态正文的版本化投影、覆盖 revision、digest 和审计记录，运行时仍从该投影解析层级，不再维护第二份内置正文。
+当前九个默认 Professor 的正文唯一静态源是 `prompts/professor/*.yaml`。Creative Vision Professor 加入默认目录后，目录将扩展为十个或更多实例。所有记录通过 `bun run prompt:index` 进入 `backend/src/prompt-resources.ts`，并由 `prompt:audit` 与现有提示词测试体系校验九种 locale、稳定 ID、代码依赖和身份约束。数据库中的 `professor_prompt_revisions` 只保存静态正文的版本化投影、覆盖 revision、digest 和审计记录，运行时仍从该投影解析层级，不再维护第二份内置正文。
 
-平台默认实例至少包括 `professor.chief_architect`、`professor.research`、`professor.factory_systems`、`professor.qa_verification`、`professor.frontend_developer`、`professor.backend_developer`、`professor.devops_release`、`professor.product_documentation` 和 `professor.perf`。每个实例必须带默认 identity prompt。identity prompt 说明职责、权限边界和不得伪造的证据。Professor 如何组织工作、沟通或委派由其自身运行时决策和平台治理约束决定，不再通过默认 prompt 注入固定的委派话术。默认 prompt 可以被用户或 Foreman 以 global、group、project、repository 和 work-item 层覆盖，但覆盖不能扩大平台安全约束。
+平台默认实例当前包括 `professor.chief_architect`、`professor.research`、`professor.factory_systems`、`professor.qa_verification`、`professor.frontend_developer`、`professor.backend_developer`、`professor.devops_release`、`professor.product_documentation` 和 `professor.perf`，目标新增 `professor.creative_vision`。每个实例必须带默认 identity prompt。identity prompt 说明职责、权限边界和不得伪造的证据。Professor 如何组织工作、沟通或委派由其自身运行时决策和平台治理约束决定，不再通过默认 prompt 注入固定的委派话术。默认 prompt 可以被用户或 Foreman 以 global、group、project、repository 和 work-item 层覆盖，但覆盖不能扩大平台安全约束。
 
 Foreman 只接收共享总 skills 与 prompt catalog 的 metadata，包括稳定 ID、名称、摘要、适用范围、版本、digest、来源、是否可委派和推荐 Professor。详细 prompt、skill 正文和工具 schema 必须按当前任务懒加载，加载时记录 version、digest 和 run snapshot lineage。Professor capability catalog 的列表响应不得泄露正文，只有显式详情读取并通过项目、Professor 和 binding scope 检查后才返回完整内容。运行时解析出的 prompt 层和 lazy skill 版本必须能从 snapshot、audit 和 archive 反向导航。
 
@@ -139,13 +151,15 @@ QA/Verification Professor 的稳定平台实例为 `professor.qa_verification`�
 
 ## 6. 错误
 
-Professor 允许读取大部分 MAO、项目和生产状态，修改项目代码、文档、skills、development/test 环境和任务。Professor 不能修改生产配置或生产数据，不能绕过发布流程，不能泄露 Git secret，不能将未验证产物标记为完成。
+Professor 允许读取大部分 MAO、项目和生产状态，修改项目代码、文档、skills、development/test 环境和任务。Professor 不能修改生产配置或生产数据，不能绕过发布流程，不能泄露 Git secret，不能将未验证产物标记为完成。Creative Vision Professor 产生的 Idea 和 creative advisory 默认是非事实性的设计输入，必须保留 epistemic label、source refs、assumptions 和 unknowns。任何下游服务都不得把 advisory 文本当作事实、测试证据、用户批准或发布授权。
 
 Foreman 介入新外部 Git、生产发布、生产变更、人工阻塞、权限争议和用户选择。Operator 只执行已批准的生产脚本。resource_required、unknown_effect、schema_drift、provider 不可用、Action failed 和 receipt 缺失都必须保留当前状态并生成可对账的责任路径。未知副作用在证据不足时不能重试。
 
 ### 平台行为与前端集成
 
 前端开发页面应展示看板层级、项目仓库、环境与 MAO Action、Professor 与组、skill registry、专家会议和审计记录。支持用户配置默认提示词、组提示词、个体提示词、订阅和屏蔽自己的 skill。生产配置和数据在界面中只读，离线和空状态必须明确显示。
+
+前端还应展示 Idea 列表、domainType 路由、Idea revision、source refs、Creative advisory 时间线、epistemic label、风险和 unknown。advisory 必须与最终 human/Foreman/QA decision 分栏显示，不能使用 `accepted` 或 `approved` 之类的最终决策标签伪装建议状态。未注册 domainType、来源冲突、未知效果和模型不可用必须显示为 `needs_clarification`、`blocked`、`unknown` 或 `needs_reconcile`。
 
 项目可以绑定多个 GitHub/GitLab 仓库并通过 OAuth2 或 token 完成验证。仓库创建权限、环境 promotion、Action receipt、专家会议决策和脚本晋升证明都应可导航到对应项目、revision、run 和审计事件。GitHub 创建远端前必须解析当前账号，个人仓库使用 `/user/repos`，组织仓库使用 `/orgs/:owner/repos`。GitLab 个人项目省略 namespace，群组项目必须先解析精确 `full_path` 并提交 `namespace_id`。同步 `/api/v1` 与异步 `/api/async` 必须提供等价权限和错误语义。
 Research Professor 的研究 HTTP 入口必须覆盖完整的 host-owned 研究能力。除 `POST /research/tasks/:taskId/search` 外，还提供 `POST /research/tasks/:taskId/fetch`，由 `ForemanResearchGateway` 执行 `research.fetch`，将最终 URL、状态、内容类型、摘要和 source digest 保存为 task-owned `unverified` source，并保存 durable fetch receipt。报告证据校验完成后才可将 source 标记为 verified。fetch 的 URL、方法、headers、body 和 maxBytes 受 gateway 的公开 HTTPS、SSRF、重定向、超时和请求方法策略约束，缺少 gateway、URL 或不完整的 evidence（finalUrl、2xx status、digest）时必须返回明确错误，不得写入 source 或 receipt。Professor principal 只能列出、读取和操作分配给自身 `researchProfessorId` 的 task，Foreman/Admin 可治理全部 task。浏览器链路提供 `POST /research/tasks/:taskId/browser/open|observe|step|close` 和 `GET /research/tasks/:taskId/browser`，fetch 回执提供 `GET /research/tasks/:taskId/fetch-receipts`，每个操作保存 gateway result、request digest、result digest 和 task/session 归属。Research Professor 不直接持有浏览器进程，浏览器 session 只能由同一 task 创建和使用。同步与异步入口必须保持上述路由、权限、错误码、来源和回执语义一致。
@@ -167,6 +181,8 @@ Epic、Feature、User Story、Task、Sub-task、PR、Research report、Factory c
 同步 `/api/v1` 与异步 `/api/async` 必须提供等价的评论创建、回复、编辑 revision、subject 评论分页、review cycle 创建、评审提交、修改建议、history、rework task、resubmit、attempt、human blocker、Foreman takeover、专家组修改和 review receipt 查询接口。Human Lock 的 `rework_requested`、`qa_review_requested`、`expert_review_requested` 和 `expert_modify_requested` 还必须创建唯一、可归档、可领取的 `human_lock_action_requests` durable command，绑定锁、subject revision、review cycle、请求 Principal、目标 Professor 或专家组和 decision receipt。重复动作返回已有 action request，不能重复派发。所有写入都需要 Principal scope、project scope、expected revision、reviewer fork、criteria digest、generation 或 lease、requestId 幂等键、durable receipt 和 audit event。前端对象详情页和 DevelopmentPage 必须展示评论时间线、回复关系、作者 Principal、review cycle、attempt、每轮决策、建议、rework task、当前 Agent、subject revision、fork/criteria digest、review receipt、标准状态标签和三次失败后的人工接管面板。Human Lock 还必须显示锁来源、锁定 Principal、原因、advisory review 与最终 human decision 的区别，且最终批准、拒绝和解除按钮只由 host 投影为 human 的 Principal 显示。
 
 ## 7. 验收测试
+
+Creative Vision 的默认 Professor seed、静态 prompt、domainType routing、Idea store/HTTP 和 Idea archive 基础已经出现，但 `creative_advisory` 的完整领域写入、advisory epistemic validation、Human Lock/QA/Foreman boundary、前端投影和真实模型验收仍未闭环。实现后必须新增同步/异步 Idea CRUD、creative_advisory、项目隔离、revision fencing、archive/restore 和外部模型验收。当前不能把领域设计、提示词 fixture 或离线模型替身报告为真实 Creative Vision 能力。
 
 - 验收：`backend/tests/performance-review.test.ts#budget boundaries are inclusive and missing or invalid metrics cannot create a pass`
 - 验收：`backend/tests/performance-harness.test.ts#ACP grants a literal bound Perf operation once without exposing other commands`
@@ -198,6 +214,10 @@ Epic、Feature、User Story、Task、Sub-task、PR、Research report、Factory c
 - 验收：`backend/tests/development-work-items.test.ts#work item hierarchy accepts Epic to Sub-task and rejects wrong parents, missing parents, and cycles`
 - 验收：`backend/tests/development-work-items.test.ts#new Professor work is suspend and suspend to todo requires review or manual override`
 - 验收：`backend/tests/development-work-items.test.ts#subscriptions match project, type, status, all labels, repositories, and event`
+- 验收：`backend/tests/development-domain-routing.test.ts#domain routing allows business, product and creative only through matching creative vision subscription`
+- 验收：`backend/tests/development-domain-routing.test.ts#technical work never auto claims and mixed work is business-only`
+- 验收：`backend/tests/prompt-catalog.test.ts#Creative Vision prompt keeps identity and write boundaries`
+- 验收：`backend/tests/professor-defaults.test.ts#loads all default Professor prompt bodies from the static prompt catalog`
 - 验收：`backend/tests/development-environments-actions.test.ts#project environments use default tags and allow an optional test environment`
 - 验收：`backend/tests/development-environments-actions.test.ts#MAO Action definitions require typed argv and reject shell execution`
 - 验收：`backend/tests/development-environments-actions.test.ts#production Action permissions require Foreman approval and bound Operator`

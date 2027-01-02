@@ -21,6 +21,28 @@ test("does not infer archive or realtime locks from descriptive names alone", ()
   expect(watch.tags).toEqual(["pure"]);
 });
 
+test("does not treat in-process app.fetch or Request construction as loopback networking", () => {
+  const result = classifyTestSource(
+    "backend/tests/in-process-route.test.ts",
+    "const response = await app.fetch(new Request(\"http://localhost/api\"));\nreturn new Response(\"ok\");",
+  );
+  expect(result.tags).toEqual(["pure"]);
+  expect(result.locks).toEqual([]);
+  expect(result.lane).toBe("fast");
+});
+
+test("classifies global fetch as loopback while keeping global mocks exclusive", () => {
+  const network = classifyTestSource("backend/tests/http-client.test.ts", "await fetch(\"http://127.0.0.1:3000/health\");");
+  expect(network.tags).toEqual(["network"]);
+  expect(network.locks).toEqual(["loopback"]);
+  expect(network.lane).toBe("loopback");
+
+  const mock = classifyTestSource("backend/tests/fetch-mock.test.ts", "const previous = globalThis.fetch; globalThis.fetch = fake;");
+  expect(mock.tags).toEqual(["global-mock"]);
+  expect(mock.locks).toEqual(["global-mock"]);
+  expect(mock.lane).toBe("global-mock");
+});
+
 test("combines archive and SQLite resources and takes the most restrictive capacity", () => {
   const result = classifyTestSource(
     "backend/tests/business-package.test.ts",

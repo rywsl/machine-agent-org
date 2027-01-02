@@ -22,7 +22,7 @@ export type TestResourceLock =
   | "global-mock"
   | "large-io";
 
-export type TestExecutionLane = "fast" | "archive-heavy" | "child-process" | "file-sqlite" | "loopback" | "timed";
+export type TestExecutionLane = "fast" | "archive-heavy" | "child-process" | "file-sqlite" | "loopback" | "timed" | "global-mock";
 /** Kept as a compatibility alias for callers that used the earlier name. */
 export type TestExecutionPool = TestExecutionLane;
 
@@ -59,15 +59,14 @@ const sourcePatterns: Record<Exclude<TestResourceTag, "pure" | "external">, RegE
   ],
   archive: [
     /\b(?:writeBusinessTar|writeBusinessZip|createBusinessPackage|extractBusiness|captureProfessorDevelopmentArchive|restoreProfessorDevelopmentArchive|exportPack|importPack)\b/i,
-    /\bCAS\b/i,
   ],
   process: [
     /\b(?:Bun\.spawn(?:Sync)?|child_process|execDuplex|LocalProvider|startOwnedLocal|runCommand)\b/i,
     /\b(?:\.exited|spawnSync|spawn)\s*\(/i,
   ],
   network: [
-    /\b(?:startServer|startAsyncServer|createApp|createAsyncApp|WebSocket|eventStream|app\.fetch)\b/i,
-    /\b(?:fetch|Request|Response)\s*\(/i,
+    /\b(?:startServer|startAsyncServer|Bun\.serve|WebSocket)\b/i,
+    /(?<![.\w])fetch\s*\(/i,
   ],
   realtime: [
     /\b(?:setTimeout|setInterval|heartbeat|waitForWake|AbortSignal\.timeout|sleep)\b/i,
@@ -106,6 +105,7 @@ const tagLocks: Record<Exclude<TestResourceTag, "pure" | "external">, TestResour
 };
 
 const lanePriority: Array<[TestExecutionLane, TestResourceTag]> = [
+  ["global-mock", "global-mock"],
   ["archive-heavy", "archive"],
   ["archive-heavy", "large-io"],
   ["child-process", "process"],

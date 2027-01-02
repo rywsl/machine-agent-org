@@ -1,13 +1,14 @@
 import type { PersistedEntity, ProfessorDevelopmentRepository } from "./professor-development-store";
 import { randomUuid, SystemClock, type Clock } from "./legacy/foundation";
 import { createHash } from "node:crypto";
-import { validSshFingerprint } from "./git-ssh-policy";
-import { validateSshOperationSchema } from "./ssh-machine";
+import { sshReadOperation, SshCoreError } from "./ssh-core";
+import { registerSshServer, validateSshOperationSchema, type SshHostPin } from "./ssh-machine";
 
 type Principal = { role?: string; principalId?: string; principalKind?: string; projects?: ReadonlySet<string>; scoped?: boolean };
 type Respond = (body: unknown, status?: number) => Response;
 export type SshMachineService = {
-  call?: (machine: Record<string, unknown>, input: Record<string, unknown>, context: { requestId: string; leaseToken?: string; generation: number }) => Promise<unknown>;
+  durableTransfers?: boolean;
+  call?: (machine: Record<string, unknown>, input: Record<string, unknown>, context: { requestId: string; principalId?: string; principalKind?: string; leaseToken?: string; generation: number }) => Promise<unknown>;
   transfer?: (machine: Record<string, unknown>, input: Record<string, unknown>, context: { requestId: string; leaseToken?: string; generation: number }) => Promise<unknown>;
   reconcile?: (transfer: Record<string, unknown>, context: { requestId: string; leaseToken?: string; generation: number }) => Promise<unknown>;
   health?: (machine: Record<string, unknown>, context: { requestId: string }) => Promise<unknown>;
@@ -24,18 +25,15 @@ const entity = (id: string, payload: Record<string, unknown>, status: string, at
 const bodyOf = async (request: Request) => { const value = await request.json().catch(() => ({})); return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {}; };
 const rows = (repository: ProfessorDevelopmentRepository, table: string, where = "1=1", params: unknown[] = []) => repository.list(table, where, params);
 const one = (repository: ProfessorDevelopmentRepository, table: string, id: string) => repository.get(table, id);
-const save = (repository: ProfessorDevelopmentRepository, table: string, value: PersistedEntity) => {
-  const method = ({ ssh_servers: "saveSshServer", ssh_machines: "saveSshMachine", ssh_machine_skills: "saveSshMachineSkill", ssh_transfers: "saveSshTransfer", ssh_call_receipts: "saveSshCallReceipt" } as Record<string, string>)[table];
-  const fn = method && (repository as any)[method];
-  return typeof fn === "function" ? fn.call(repository, value) : repository.save(table, value);
-};
 const vaultRef = (value: unknown) => typeof value === "string" && /^vault:\/\/[A-Za-z0-9._:/-]+$/.test(value) ? value : undefined;
-const requestId = (input: Record<string, unknown>, uuid: () => string) => typeof input.requestId === "string" && /^[\w.:-]{1,128}$/.test(input.requestId) ? input.requestId : `ssh:${uuid()}`;
+const requestId = (input: Record<string, unknown>, uuid: () => string) => typeof input.requestId === "string" && /^[\w.:/-]{1,128}$/.test(input.requestId) ? input.requestId : `ssh:${uuid()}`;
 const redact = (value: unknown): unknown => {
+  if (typeof value === "string" && /vault:\/\/|-----BEGIN .*PRIVATE KEY-----|(?:token|password|cookie|secret|authorization)\s*[:=]/i.test(value)) return "[REDACTED]";
   if (Array.isArray(value)) return value.map(redact);
   if (!value || typeof value !== "object") return value;
   const result: Record<string, unknown> = {};
   for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+    if (key === "leaseUntil" || key === "leaseToken" || key === "credentialRef") continue;
     if (key === "hostKeyPin" && item && typeof item === "object" && !Array.isArray(item)) {
       const fingerprint = (item as Record<string, unknown>).fingerprint;
       result[key] = typeof fingerprint === "string" ? { fingerprint } : { fingerprint: "[REDACTED]" };
@@ -49,7 +47,8 @@ const publicPayload = (row: PersistedEntity) => projectPayload(row);
 async function writeReceipt(repository: ProfessorDevelopmentRepository, p: Principal, input: Record<string, unknown>, at: string, uuid: () => string) {
   const safeInput = redact(input) as Record<string, unknown>;
   const value = { ...safeInput, receiptId: `ssh-receipt:${uuid()}`, actor: actor(p), createdAt: at, digest: digest(safeInput) };
-  await save(repository, "ssh_call_receipts", entity(String(value.receiptId), value, String(value.status ?? "completed"), at));
+  await repository.saveSshCallReceipt(entity(String(value.receiptId), value, String(safeInput.status ?? "completed"), at));
+  await writeAudit(repository, p, String(input.operation), String(input.projectId), String(input.machineId ?? input.serverId ?? input.projectId), value.receiptId, at);
   return value;
 }
 async function writeAudit(repository: ProfessorDevelopmentRepository, p: Principal, action: string, projectId: string, target: string, receiptId: string, at: string) {
@@ -57,32 +56,211 @@ async function writeAudit(repository: ProfessorDevelopmentRepository, p: Princip
 }
 
 export async function handleSshMachineHttp(request: Request, pathname: string, principal: Principal, repository: ProfessorDevelopmentRepository, respond: Respond, prefix: "/api/v1" | "/api/async", options: Options = {}): Promise<Response | undefined> {
-  if (!pathname.startsWith(`${prefix}/ssh/`) || !allowed(principal)) return undefined;
-  const relative = pathname.slice(prefix.length); const method = request.method.toUpperCase(); const clock = options.clock ?? new SystemClock(); const at = () => clock.now().toISOString(); const uuid = options.uuid ?? randomUuid;
-  const servers = /^\/ssh\/servers(?:\/([^/]+))?$/.exec(relative); const machines = /^\/ssh\/machines(?:\/([^/]+))?$/.exec(relative); const action = /^\/ssh\/machines\/([^/]+)\/(call|health|inspect|skills|revoke)$/.exec(relative); const transfers = /^\/ssh\/transfers(?:\/([^/]+))?$/.exec(relative); const reconcile = /^\/ssh\/transfers\/([^/]+)\/reconcile$/.exec(relative); const command = /^\/ssh\/commands\/(server\.(?:list|status|inspect|health|upload-bundle|reconcile)|project\.upload)$/.exec(relative);
+  if (!pathname.startsWith(`${prefix}/ssh/`)) return undefined;
+  const operator = principal.role === "operator" && options.service?.durableTransfers && principal.principalId &&
+    request.method === "POST" && /^\/ssh\/machines\/[^/]+\/call$/.test(pathname.slice(prefix.length));
+  if (!allowed(principal) && !operator) return respond({ code: "FORBIDDEN_ROLE" }, 403);
+  type Json = Record<string, unknown>;
+  const relative = pathname.slice(prefix.length);
+  const method = request.method.toUpperCase();
+  const clock = options.clock ?? new SystemClock();
+  const at = () => clock.now().toISOString();
+  const uuid = options.uuid ?? randomUuid;
+  const collection = /^\/ssh\/(servers|machines|transfers|receipts)(?:\/([^/]+))?$/.exec(relative);
+  const action = /^\/ssh\/machines\/([^/]+)\/(call|health|inspect|skills|revoke)$/.exec(relative);
+  const revoke = /^\/ssh\/servers\/([^/]+)\/(revoke|revoke-credential)$/.exec(relative);
+  const reconcile = /^\/ssh\/transfers\/([^/]+)\/reconcile$/.exec(relative);
+  const command = /^\/ssh\/commands\/(server\.(?:list|status|inspect|health|upload-bundle|reconcile)|project\.upload)$/.exec(relative);
+  const input = method === "POST" ? await bodyOf(request) : {};
+  const rid = requestId(input, uuid);
+  const visible = (row: PersistedEntity) => scope(principal, String(row.payload.projectId));
+  const record = (details: Json) => writeReceipt(repository, principal, { requestId: rid, ...details }, at(), uuid);
+  const issue = (code: string, status = 400) => fail(respond, code, status);
+  const isObject = (value: unknown): value is Json => !!value && typeof value === "object" && !Array.isArray(value);
+  const service = options.service;
+  let audit: Json | undefined;
   try {
-    if (servers) {
-      const id = servers[1] ? decodeURIComponent(servers[1]) : undefined;
-      if (method === "GET") { const list = id ? [await one(repository, "ssh_servers", id)] : await rows(repository, "ssh_servers"); const visible = list.filter(Boolean).filter(row => scope(principal, String((row!.payload as any).projectId ?? ""))).map(row => publicPayload(row!)); return json(respond, id ? { server: visible[0] } : { servers: visible }); }
-      if (method !== "POST") return fail(respond, "METHOD_NOT_ALLOWED", 405);
-      const input = await bodyOf(request); const projectId = String(input.projectId ?? ""); const host = String(input.host ?? ""); const port = Number(input.port ?? 22); const user = String(input.user ?? ""); const pin = input.hostKeyPin && typeof input.hostKeyPin === "object" ? input.hostKeyPin as Record<string, unknown> : undefined; if (!projectId || !scope(principal, projectId)) return fail(respond, "FORBIDDEN_SCOPE", 403); if (!/^[A-Za-z0-9._:-]{1,255}$/.test(host) || !Number.isInteger(port) || port < 1 || port > 65535 || !/^[A-Za-z0-9._@-]{1,128}$/.test(user) || !pin || pin.host !== host || Number(pin.port) !== port || (pin.algorithm !== "ssh-ed25519" && pin.algorithm !== "ssh-rsa") || typeof pin.fingerprint !== "string" || !validSshFingerprint(pin.fingerprint)) return fail(respond, "SSH_SERVER_INPUT_INVALID", 400); const credentialRef = vaultRef(input.credentialRef); if (!credentialRef) return fail(respond, "SSH_CREDENTIAL_REF_INVALID", 400); const serverId = id ?? `ssh-server:${uuid()}`; const payload = { serverId, projectId, host, port, user, credentialRef, hostKeyPin: pin, status: "active", revision: 1 }; await save(repository, "ssh_servers", entity(serverId, payload, "active", at())); const safe = { ...payload, credentialRef: undefined, hostKeyPin: { fingerprint: pin.fingerprint } }; const rec = await writeReceipt(repository, principal, { requestId: requestId(input, uuid), operation: "ssh.server.register", projectId, serverId, status: "completed", result: safe }, at(), uuid); return json(respond, { server: safe, receipt: rec }, 201);
+    if (collection && method === "GET") {
+      const resource = collection[1]!;
+      const table = resource === "receipts" ? "ssh_call_receipts" : "ssh_" + resource;
+      if (collection[2]) {
+        const row = await one(repository, table, decodeURIComponent(collection[2]));
+        if (!row || !visible(row)) return issue("SSH_RESOURCE_NOT_FOUND", 404);
+        return json(respond, { [resource.slice(0, -1)]: publicPayload(row) });
+      }
+      const project = new URL(request.url).searchParams.get("projectId");
+      const list = (await rows(repository, table)).filter(visible).filter(row => !project || row.payload.projectId === project);
+      return json(respond, { [resource]: list.map(publicPayload) });
     }
-    if (machines && !action) {
-      const id = machines[1] ? decodeURIComponent(machines[1]) : undefined;
-      if (method === "GET") { const list = id ? [await one(repository, "ssh_machines", id)] : await rows(repository, "ssh_machines"); const visible = list.filter(Boolean).filter(row => scope(principal, String((row!.payload as any).projectId ?? ""))).map(row => publicPayload(row!)); return json(respond, id ? { machine: visible[0] } : { machines: visible }); }
-      if (method !== "POST") return fail(respond, "METHOD_NOT_ALLOWED", 405);
-      const input = await bodyOf(request); const projectId = String(input.projectId ?? ""); const serverId = String(input.serverId ?? ""); if (!projectId || !scope(principal, projectId) || !serverId) return fail(respond, "FORBIDDEN_SCOPE", 403); const server = await one(repository, "ssh_servers", serverId); if (!server || String((server.payload as any).projectId) !== projectId) return fail(respond, "SSH_SERVER_NOT_FOUND", 404); const machineId = id ?? `ssh-machine:${uuid()}`; const payload = { machineId, projectId, serverId, host: server.payload.host, port: server.payload.port, user: server.payload.user, credentialRef: server.payload.credentialRef, hostKeyPin: server.payload.hostKeyPin, transportKind: "ssh", transportRevision: 1, skillPackRevision: 1, status: "ready", generation: 1, capabilityProfile: { transport: "ssh" } }; await save(repository, "ssh_machines", entity(machineId, payload, "ready", at())); const safe = { ...payload, credentialRef: undefined, hostKeyPin: { fingerprint: (server.payload.hostKeyPin as any)?.fingerprint } }; const rec = await writeReceipt(repository, principal, { requestId: requestId(input, uuid), operation: "ssh.machine.register", projectId, machineId, serverId, status: "completed", result: safe }, at(), uuid); return json(respond, { machine: safe, receipt: rec }, 201);
+    if (action?.[2] === "skills" && method === "GET") {
+      const machineId = decodeURIComponent(action[1]!);
+      const row = await one(repository, "ssh_machines", machineId);
+      if (!row || !visible(row)) return issue("SSH_MACHINE_NOT_FOUND", 404);
+      return json(respond, { skills: (await rows(repository, "ssh_machine_skills", "machine_id=?", [machineId])).map(publicPayload) });
     }
-    if (action) {
-      const machineId = decodeURIComponent(action[1]!); const row = await one(repository, "ssh_machines", machineId); if (!row) return fail(respond, "SSH_MACHINE_NOT_FOUND", 404); const machine = row.payload as Record<string, unknown>; const projectId = String(machine.projectId ?? ""); if (!scope(principal, projectId)) return fail(respond, "FORBIDDEN_SCOPE", 403); const op = action[2]!;
-      if (op === "skills") { if (method === "GET") return json(respond, { skills: (await rows(repository, "ssh_machine_skills", "machine_id=?", [machineId])).map(item => redact(item.payload)) }); if (method !== "POST") return fail(respond, "METHOD_NOT_ALLOWED", 405); const input = await bodyOf(request); if (typeof input.skillId !== "string" || typeof input.skillVersion !== "string" || typeof input.operation !== "string" || !/^[A-Za-z0-9_.:-]{1,128}$/.test(input.operation) || input.operation.toLowerCase().includes("shell") || input.operation.toLowerCase().includes("command")) return fail(respond, "SSH_ARBITRARY_SHELL_FORBIDDEN", 400); const binding = { machineId, skillId: input.skillId, skillVersion: input.skillVersion, operation: input.operation, inputSchema: input.inputSchema && typeof input.inputSchema === "object" && !Array.isArray(input.inputSchema) ? input.inputSchema : {}, outputSchema: input.outputSchema && typeof input.outputSchema === "object" && !Array.isArray(input.outputSchema) ? input.outputSchema : {}, effect: input.effect === "write" ? "write" : "read", supportedPlatforms: Array.isArray(input.supportedPlatforms) ? input.supportedPlatforms.filter(item => typeof item === "string") : [], timeoutMs: Number.isSafeInteger(input.timeoutMs) && Number(input.timeoutMs) > 0 ? Number(input.timeoutMs) : 30000, requiredCapability: typeof input.requiredCapability === "string" ? input.requiredCapability : undefined, failureMapping: input.failureMapping && typeof input.failureMapping === "object" && !Array.isArray(input.failureMapping) ? input.failureMapping : {}, idempotentQuery: input.idempotentQuery === true, writeAllowed: input.writeAllowed === true, revision: 1 }; await save(repository, "ssh_machine_skills", entity(`ssh-skill:${machineId}:${input.skillId}:${input.skillVersion}`, binding, "active", at())); return json(respond, { skill: redact(binding) }, 201); }
-      if (method !== "POST") return fail(respond, "METHOD_NOT_ALLOWED", 405); const input = await bodyOf(request); const rid = requestId(input, uuid); if (op === "revoke") { const next = { ...machine, status: "revoked", revokedAt: at() }; await save(repository, "ssh_machines", entity(machineId, next, "revoked", at())); const safe = publicPayload(entity(machineId, next, "revoked", at())); const rec = await writeReceipt(repository, principal, { requestId: rid, operation: "ssh.machine.revoke", projectId, machineId, status: "completed", result: safe }, at(), uuid); return json(respond, { machine: safe, receipt: rec }); }
-      if (op === "call") { if (typeof input.operation !== "string" || !/^[A-Za-z0-9_.:-]{1,128}$/.test(input.operation)) return fail(respond, "SSH_OPERATION_INVALID", 400); const skill = (await rows(repository, "ssh_machine_skills", "machine_id=? AND skill_id=?", [machineId, String(input.skillId ?? "")]))[0]; if (!skill) return fail(respond, "SSH_SKILL_UNAVAILABLE", 409); const skillPayload = skill.payload as Record<string, unknown>; if (String(input.skillVersion ?? "") !== String(skillPayload.skillVersion ?? "") || String(input.operation) !== String(skillPayload.operation ?? "")) return fail(respond, "SSH_SKILL_BINDING_INVALID", 409); if (typeof input.scriptVersionId !== "string" || typeof input.leaseToken !== "string" || !input.leaseToken || !Number.isSafeInteger(Number(input.generation)) || Number(input.generation) < 1 || Number(input.generation) !== Number(machine.generation ?? 1)) return fail(respond, "SSH_MACHINE_CALL_FENCE_REQUIRED", 409); if (skillPayload.effect === "write" && skillPayload.writeAllowed !== true) return fail(respond, "SSH_SKILL_WRITE_FORBIDDEN", 403); try { validateSshOperationSchema(input.args ?? {}, skillPayload.inputSchema && typeof skillPayload.inputSchema === "object" && !Array.isArray(skillPayload.inputSchema) ? skillPayload.inputSchema as Record<string, unknown> : {}, "SSH_SKILL_INPUT_SCHEMA_INVALID"); } catch (error) { return fail(respond, error instanceof Error ? error.message : "SSH_SKILL_INPUT_SCHEMA_INVALID", 400); } const trustedInput = { ...input, args: input.args ?? {}, inputSchema: skillPayload.inputSchema, outputSchema: skillPayload.outputSchema, effect: skillPayload.effect, writeAllowed: skillPayload.writeAllowed === true, bindingRevision: skill.revision }; const result = options.service?.call ? await options.service.call(machine, trustedInput, { requestId: rid, leaseToken: input.leaseToken, generation: Number(input.generation) }) : undefined; let safeResult = redact(result); if (result !== undefined && skillPayload.outputSchema && typeof skillPayload.outputSchema === "object" && !Array.isArray(skillPayload.outputSchema)) { try { validateSshOperationSchema(result, skillPayload.outputSchema as Record<string, unknown>, "SSH_SKILL_OUTPUT_SCHEMA_INVALID"); } catch (error) { const message = error instanceof Error ? error.message : "SSH_SKILL_OUTPUT_SCHEMA_INVALID"; const effectState = skillPayload.effect === "write" ? "unknown" : "none"; const rec = await writeReceipt(repository, principal, { requestId: rid, operation: "ssh.machine.call", projectId, machineId, serverId: machine.serverId, status: effectState === "unknown" ? "unknown" : "failed", effectState, generation: Number(input.generation), result: { error: message } }, at(), uuid); return json(respond, { code: message, receipt: rec }, effectState === "unknown" ? 503 : 502); } } const rec = await writeReceipt(repository, principal, { requestId: rid, operation: "ssh.machine.call", projectId, machineId, serverId: machine.serverId, status: result === undefined ? "unknown" : "completed", effectState: result === undefined ? "unknown" : "applied", generation: Number(input.generation), leaseToken: input.leaseToken, result: safeResult }, at(), uuid); return json(respond, { result: safeResult, receipt: rec }, result === undefined ? 503 : 201); }
-      const result = op === "health" ? options.service?.health && await options.service.health(machine, { requestId: rid }) : options.service?.inspect && await options.service.inspect(machine, { requestId: rid }); return result === undefined ? fail(respond, "SSH_SERVICE_UNAVAILABLE", 503) : json(respond, { result: redact(result) }, 200);
+    if (method !== "POST") return issue("METHOD_NOT_ALLOWED", 405);
+    if (input.requestId !== undefined && input.requestId !== rid) return issue("SSH_REQUEST_ID_INVALID");
+    if (Object.keys(input).some(key => /^(?:command|shell|env|environment|sudo|agentForwarding|portForwarding|password|privateKey|sshAgent)$/i.test(key))) return issue("SSH_ARBITRARY_SHELL_FORBIDDEN");
+    if (principal.role === "professor" && (collection || revoke || action?.[2] === "skills" || action?.[2] === "revoke" || /upload/.test(command?.[1] ?? ""))) return issue("FORBIDDEN_SCOPE", 403);
+    if (collection && (collection[1] === "servers" || collection[1] === "machines")) {
+      const projectId = String(input.projectId ?? "");
+      if (!projectId || !scope(principal, projectId)) return issue("FORBIDDEN_SCOPE", 403);
+      const id = collection[2] && decodeURIComponent(collection[2]);
+      if (collection[1] === "servers") {
+        const host = String(input.host ?? ""), user = String(input.user ?? ""), port = Number(input.port ?? 22);
+        if (!/^[A-Za-z0-9._:-]{1,255}$/.test(host) || !/^[A-Za-z0-9._@-]{1,128}$/.test(user) || user === "root") return issue("SSH_SERVER_INPUT_INVALID");
+        const credentialRef = vaultRef(input.credentialRef);
+        if (!credentialRef) return issue("SSH_CREDENTIAL_REF_INVALID");
+        const serverId = id ?? "ssh-server:" + uuid();
+        if (await one(repository, "ssh_servers", serverId)) return issue("SSH_SERVER_EXISTS", 409);
+        const server = registerSshServer({ serverId, projectId, host, user, port, credentialRef, hostKeyPin: input.hostKeyPin as SshHostPin });
+        await repository.saveSshServer(entity(serverId, server, server.status, at()));
+        const safe = redact(server);
+        const receipt = await record({ operation: "ssh.server.register", projectId, serverId, revision: 1, status: "completed", result: safe });
+        return json(respond, { server: safe, receipt }, 201);
+      }
+      const machineId = id ?? "ssh-machine:" + uuid(), serverId = String(input.serverId ?? "");
+      const server = await one(repository, "ssh_servers", serverId);
+      if (!server || server.payload.projectId !== projectId) return issue("SSH_SERVER_NOT_FOUND", 404);
+      if (server.status !== "active") return issue("SSH_SERVER_REVOKED", 409);
+      if (await one(repository, "ssh_machines", machineId)
+        || (await rows(repository, "ssh_machines", "server_id=?", [serverId])).some(row => row.status !== "revoked")) return issue("SSH_MACHINE_EXISTS", 409);
+      const { host, port, user, credentialRef, hostKeyPin } = server.payload;
+      const machine = { machineId, projectId, serverId, host, port, user, credentialRef, hostKeyPin, transportKind: "ssh",
+        transportRevision: 1, skillPackRevision: 1, status: "ready", generation: 1, revision: 1, capabilityProfile: { transport: "ssh" } };
+      await repository.saveSshMachine(entity(machineId, machine, "ready", at()));
+      const safe = redact(machine);
+      const receipt = await record({ operation: "ssh.machine.register", projectId, machineId, serverId, revision: 1, status: "completed", result: safe });
+      return json(respond, { machine: safe, receipt }, 201);
     }
-    if (transfers && method === "GET") { const id = transfers[1] ? decodeURIComponent(transfers[1]) : undefined; const list = id ? [await one(repository, "ssh_transfers", id)] : await rows(repository, "ssh_transfers"); const visible = list.filter(Boolean).filter(row => scope(principal, String((row!.payload as any).projectId ?? ""))).map(row => redact(projectPayload(row!))); return json(respond, id ? { transfer: visible[0] } : { transfers: visible }); }
-    if (reconcile && method === "POST") { const transfer = await one(repository, "ssh_transfers", decodeURIComponent(reconcile[1]!)); if (!transfer) return fail(respond, "SSH_TRANSFER_NOT_FOUND", 404); const payload = transfer.payload as Record<string, unknown>; if (!scope(principal, String(payload.projectId ?? ""))) return fail(respond, "FORBIDDEN_SCOPE", 403); const input = await bodyOf(request); const rid = requestId(input, uuid); const result = options.service?.reconcile ? await options.service.reconcile(payload, { requestId: rid, leaseToken: typeof input.leaseToken === "string" ? input.leaseToken : undefined, generation: Number(input.generation ?? payload.connectionGeneration ?? 1) }) : undefined; const status = result === undefined ? "needs_reconcile" : "verified"; const next = { ...payload, status, reconcileReceiptId: result ? `ssh-reconcile:${uuid()}` : undefined }; await save(repository, "ssh_transfers", entity(transfer.id, next, status, at())); return json(respond, { transfer: redact(next), result: redact(result) }, result === undefined ? 503 : 200); }
-    if (command && method === "POST") { const input = await bodyOf(request); const projectId = String(input.projectId ?? ""); if (!projectId || !scope(principal, projectId)) return fail(respond, "FORBIDDEN_SCOPE", 403); const rid = requestId(input, uuid); const op = command[1]!; let result: unknown; if (op === "server.list") result = (await rows(repository, "ssh_servers", "project_id=?", [projectId])).map(row => publicPayload(row)); else { const targetId = String(input.machineId ?? ""); const machineRow = await one(repository, "ssh_machines", targetId); const serverRow = machineRow ? undefined : await one(repository, "ssh_servers", targetId); const row = machineRow ?? serverRow; if (!row || String((row.payload as any).projectId) !== projectId) return fail(respond, "SSH_MACHINE_NOT_FOUND", 404); const machine = row.payload as Record<string, unknown>; if (op === "server.status") result = publicPayload(row); else if (op === "server.health") result = options.service?.health ? redact(await options.service.health(machine, { requestId: rid })) : undefined; else if (op === "server.inspect") result = options.service?.inspect ? redact(await options.service.inspect(machine, { requestId: rid })) : undefined; else if (op === "server.reconcile") { const transfer = await one(repository, "ssh_transfers", String(input.transferId ?? "")); result = transfer && options.service?.reconcile ? redact(await options.service.reconcile(transfer.payload as Record<string, unknown>, { requestId: rid })) : undefined; } else result = options.service?.transfer ? redact(await options.service.transfer(machine, input, { requestId: rid, generation: Number(input.generation ?? machine.generation ?? 1) })) : undefined; } const safeResult = redact(result); if (safeResult && typeof safeResult === "object" && !Array.isArray(safeResult) && typeof (safeResult as Record<string, unknown>).transferId === "string") { const transfer = safeResult as Record<string, unknown>; const transferId = String(transfer.transferId); const transferProjectId = String(transfer.projectId ?? projectId); if (transferProjectId === projectId) await save(repository, "ssh_transfers", entity(transferId, transfer, String(transfer.status ?? "unknown"), at())); } const rec = await writeReceipt(repository, principal, { requestId: rid, operation: `ssh.${op}`, projectId, status: result === undefined ? "unknown" : "completed", result: safeResult }, at(), uuid); return json(respond, { result: safeResult, receipt: rec }, result === undefined ? 503 : 201); }
-    return undefined;
-  } catch (error) { return fail(respond, error instanceof Error ? error.message : "SSH_REQUEST_INVALID", 400); }
+    const revokeMachine = async (row: PersistedEntity) => {
+      const next: Json = { ...row.payload, status: "revoked", revokedAt: at(), revision: (row.revision ?? 1) + 1, generation: Number(row.payload.generation) + 1 };
+      delete next.leaseToken;
+      delete next.leaseUntil;
+      await repository.saveSshMachine(entity(row.id, next, "revoked", at()));
+      return redact(next);
+    };
+    if (revoke) {
+      const serverId = decodeURIComponent(revoke[1]!);
+      const row = await one(repository, "ssh_servers", serverId);
+      if (!row || !visible(row)) return issue("SSH_SERVER_NOT_FOUND", 404);
+      const credential = revoke[2] === "revoke-credential";
+      const server = { ...row.payload, status: "revoked", revision: (row.revision ?? 1) + 1, revokedAt: at(),
+        ...(credential ? { credentialRef: "[REVOKED]", credentialRevokedAt: at() } : {}) };
+      await repository.saveSshServer(entity(serverId, server, "revoked", at()));
+      for (const machine of await rows(repository, "ssh_machines", "server_id=?", [serverId])) await revokeMachine(machine);
+      const receipt = await record({ operation: "ssh.server." + revoke[2], projectId: row.payload.projectId, serverId, revision: server.revision, status: "completed" });
+      return json(respond, { server: redact(server), receipt });
+    }
+    const operation = command?.[1] ?? (reconcile ? "server.reconcile" : action?.[2]);
+    if (!operation) return undefined;
+    if (command && (!input.projectId || !scope(principal, String(input.projectId)))) return issue("FORBIDDEN_SCOPE", 403);
+    if (operation === "server.list") {
+      const result = (await rows(repository, "ssh_servers", "project_id=?", [input.projectId])).map(publicPayload);
+      return json(respond, { result, receipt: await record({ projectId: input.projectId, operation: "ssh.server.list", status: "completed", result }) }, 201);
+    }
+    const previous = operation === "server.reconcile" ? await one(repository, "ssh_transfers", reconcile ? decodeURIComponent(reconcile[1]!) : String(input.transferId)) : undefined;
+    if (operation === "server.reconcile" && (!previous || !visible(previous))) return issue("SSH_TRANSFER_NOT_FOUND", 404);
+    const target = action ? decodeURIComponent(action[1]!) : String(input.machineId ?? previous?.payload.machineId ?? "");
+    const row = await one(repository, "ssh_machines", target) ?? (command && (await rows(repository, "ssh_machines", "server_id=?", [target])).find(item => item.status !== "revoked"));
+    if (!row) return issue("SSH_MACHINE_NOT_FOUND", 404);
+    const machine = row.payload;
+    const machineId = row.id, projectId = String(machine.projectId), serverId = String(machine.serverId);
+    if (!visible(row) || input.projectId !== undefined && input.projectId !== projectId || previous && (previous.payload.projectId !== projectId
+      || previous.payload.machineId !== machineId || previous.payload.serverId !== serverId)) return issue("FORBIDDEN_SCOPE", 403);
+    const generation = Number(machine.generation);
+    audit = { operation: "ssh." + (action ? "machine." : "") + operation, projectId, machineId, serverId, revision: row.revision, generation,
+      hostKeyFingerprint: (machine.hostKeyPin as SshHostPin)?.fingerprint };
+    if (operation === "revoke") {
+      const result = await revokeMachine(row);
+      return json(respond, { machine: result, receipt: await record({ ...audit, status: "completed", result }) });
+    }
+    if (operation === "server.status") {
+      const result = publicPayload(row);
+      return json(respond, { result, receipt: await record({ ...audit, status: "completed", result }) }, 201);
+    }
+    const server = await one(repository, "ssh_servers", serverId);
+    if (!server || server.payload.projectId !== projectId || server.status !== "active") throw new Error("SSH_SERVER_REVOKED");
+    if (!["ready", "active"].includes(String(row.status))) throw new Error("SSH_MACHINE_REVOKED");
+    if (input.generation !== undefined && input.generation !== generation || previous && previous.payload.connectionGeneration !== generation) throw new Error("SSH_GENERATION_CONFLICT");
+    if (operation === "skills") {
+      const { skillId, skillVersion, operation: name } = input;
+      if (typeof skillId !== "string" || typeof skillVersion !== "string" || typeof name !== "string" ||
+        ![skillId, skillVersion, name].every(value => /^[A-Za-z0-9_.:-]{1,128}$/.test(value)) || /shell|command/i.test(name)) return issue("SSH_ARBITRARY_SHELL_FORBIDDEN");
+      if (name !== "project.upload") sshReadOperation(name);
+      const write = name === "project.upload";
+      if (write !== (input.effect === "write") || write && input.writeAllowed !== true) return issue("SSH_SKILL_WRITE_FORBIDDEN", 403);
+      const id = "ssh-skill:" + digest([machineId, skillId, skillVersion]);
+      if ((await rows(repository, "ssh_machine_skills", "machine_id=? AND skill_id=? AND skill_version=?", [machineId, skillId, skillVersion])).length) return issue("SSH_SKILL_VERSION_EXISTS", 409);
+      const binding = { machineId, projectId, skillId, skillVersion, operation: name, inputSchema: isObject(input.inputSchema) ? input.inputSchema : {},
+        outputSchema: isObject(input.outputSchema) ? input.outputSchema : {}, effect: write ? "write" : "read",
+        supportedPlatforms: Array.isArray(input.supportedPlatforms) ? input.supportedPlatforms.filter(item => typeof item === "string") : ["linux"],
+        timeoutMs: Number.isSafeInteger(input.timeoutMs) && Number(input.timeoutMs) > 0 ? Number(input.timeoutMs) : 30000,
+        requiredCapability: typeof input.requiredCapability === "string" ? input.requiredCapability : name,
+        failureMapping: isObject(input.failureMapping) ? input.failureMapping : {}, idempotentQuery: input.idempotentQuery === true, writeAllowed: write, revision: 1 };
+      await repository.saveSshMachineSkill(entity(id, binding, "active", at()));
+      return json(respond, { skill: redact(binding), receipt: await record({ ...audit, status: "completed", result: binding }) }, 201);
+    }
+    let result: unknown;
+    const context = { ...actor(principal), requestId: rid, generation, leaseToken: typeof input.leaseToken === "string" ? input.leaseToken : undefined };
+    if (operation === "call") {
+      if (typeof input.operation !== "string" || !/^[A-Za-z0-9_.:-]{1,128}$/.test(input.operation)) return issue("SSH_OPERATION_INVALID");
+      const skill = (await rows(repository, "ssh_machine_skills", "machine_id=? AND skill_id=? AND skill_version=?", [machineId, String(input.skillId), String(input.skillVersion)]))[0];
+      if (!skill || skill.status !== "active") return issue("SSH_SKILL_UNAVAILABLE", 409);
+      const binding = skill.payload;
+      if (input.operation !== binding.operation) return issue("SSH_SKILL_BINDING_INVALID", 409);
+      if (!input.scriptVersionId || !context.leaseToken || input.generation !== generation) return issue("SSH_MACHINE_CALL_FENCE_REQUIRED", 409);
+      if (binding.effect === "write" && !binding.writeAllowed) return issue("SSH_SKILL_WRITE_FORBIDDEN", 403);
+      const args = input.args ?? {};
+      if (!isObject(args)) return issue("SSH_SKILL_INPUT_SCHEMA_INVALID");
+      validateSshOperationSchema(args, binding.inputSchema as Json, "SSH_SKILL_INPUT_SCHEMA_INVALID");
+      if (typeof input.scriptVersionId !== "string" || input.scriptBundleDigest !== undefined && typeof input.scriptBundleDigest !== "string") return issue("SSH_MACHINE_CALL_FENCE_REQUIRED", 409);
+      const script = { scriptVersionId: input.scriptVersionId, scriptBundleDigest: input.scriptBundleDigest };
+      Object.assign(audit, script, { skillId: binding.skillId, skillVersion: binding.skillVersion, skillOperation: binding.operation });
+      result = await service?.call?.(machine, { ...binding, ...script, args, bindingRevision: skill.revision }, context);
+      if (result !== undefined) {
+        try { validateSshOperationSchema(result, binding.outputSchema as Json, "SSH_SKILL_OUTPUT_SCHEMA_INVALID"); }
+        catch {
+          const unknown = binding.effect === "write";
+          const code = "SSH_SKILL_OUTPUT_SCHEMA_INVALID";
+          const receipt = await record({ ...audit, status: unknown ? "unknown" : "failed", effectState: unknown ? "unknown" : "none", result: { error: code } });
+          return json(respond, { code, receipt }, unknown ? 503 : 502);
+        }
+      }
+    } else if (operation.endsWith("health")) result = await service?.health?.(machine, context);
+    else if (operation.endsWith("inspect")) result = await service?.inspect?.(machine, context);
+    else if (previous) {
+      const response = await service?.reconcile?.(previous.payload, context);
+      if (isObject(response) && response.transferId === previous.id && response.requestId === previous.payload.requestId
+        && response.archiveDigest === previous.payload.archiveDigest && response.manifestDigest === previous.payload.manifestDigest
+        && response.remotePath === previous.payload.remotePath && response.hostKeyFingerprint === previous.payload.hostKeyFingerprint) result = response;
+      else result = { ...previous.payload, status: "needs_reconcile", error: "SSH_RECONCILE_REQUIRED" };
+    } else result = await service?.transfer?.(machine, input, context);
+    const transfer = isObject(result) && typeof result.transferId === "string" ? result : undefined;
+    if (transfer) {
+      if (transfer.projectId !== projectId || transfer.machineId !== machineId || transfer.serverId !== serverId
+        || transfer.connectionGeneration !== generation || transfer.hostKeyFingerprint !== audit.hostKeyFingerprint
+        || transfer.requestId !== (previous?.payload.requestId ?? rid)) throw new Error("SSH_TRANSFER_IDENTITY_CHANGED");
+      if (!service?.durableTransfers) {
+        const id = String(transfer.transferId);
+        const existing = await one(repository, "ssh_transfers", id);
+        if (existing && (existing.payload.machineId !== machineId || existing.payload.requestId !== transfer.requestId)) throw new Error("SSH_TRANSFER_IDENTITY_CHANGED");
+        await repository.saveSshTransfer(entity(id, { ...transfer, revision: (existing?.revision ?? 0) + 1 }, String(transfer.status ?? "unknown"), at()));
+      }
+      Object.assign(audit, { sourceDigest: transfer.sourceDigest, archiveDigest: transfer.archiveDigest, transferId: transfer.transferId });
+    }
+    const status = result === undefined || !transfer && /upload|reconcile/.test(operation) ? "unknown" :
+      !transfer || transfer.status === "verified" ? "completed" : transfer.status === "failed" ? "failed" :
+      transfer.status === "needs_reconcile" ? "needs_reconcile" : "unknown";
+    const safe = redact(result);
+    const receipt = await record({ ...audit, status, effectState: status === "completed" ? "applied" : status === "failed" ? "none" : "unknown", result: safe });
+    return json(respond, { result: safe, receipt, ...(previous ? { transfer: safe } : {}),
+      ...(status === "completed" ? {} : { code: transfer?.error ?? "SSH_SERVICE_UNAVAILABLE" }) },
+      status === "completed" ? command || operation === "call" ? 201 : 200 : status === "failed" ? 409 : 503);
+  } catch (error) {
+    const message = error instanceof SshCoreError ? error.code : error instanceof Error ? error.message : "";
+    const code = /^SSH_[A-Z_]+$/.test(message) ? message : "SSH_REQUEST_INVALID";
+    const receipt = audit && await record({ ...audit, status: code === "SSH_RECONCILE_REQUIRED" ? "needs_reconcile" : "failed", effectState: code === "SSH_RECONCILE_REQUIRED" ? "unknown" : "none", result: { error: code } });
+    return json(respond, { code, receipt }, /INVALID/.test(code) ? 400 : /FORBIDDEN|GRANT/.test(code) ? 403 : /OFFLINE|TIMEOUT|CREDENTIAL/.test(code) ? 503 : 409);
+  }
 }

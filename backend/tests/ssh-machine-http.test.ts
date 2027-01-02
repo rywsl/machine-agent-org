@@ -1,12 +1,18 @@
 import { describe, expect, test } from "bun:test";
 import { SqliteStore } from "../src/db";
 import { professorDevelopmentRepository } from "../src/professor-development-store";
-import { handleSshMachineHttp } from "../src/ssh-machine-http";
+import { createSshMachineService } from "../src/ssh-machine-service";
+import { handleSshMachineHttp, type SshMachineService } from "../src/ssh-machine-http";
 
 const principal = { role: "user", principalId: "user:1", principalKind: "human" };
 const open = () => professorDevelopmentRepository(new SqliteStore(":memory:", ":memory:").db);
 const req = (method: string, path: string, body?: unknown) => new Request(`http://localhost/api/v1${path}`, { method, headers: { "content-type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
-const run = (repository: ReturnType<typeof open>, method: string, path: string, body?: unknown, actor = principal, service?: any) => handleSshMachineHttp(req(method, path, body), `/api/v1${path}`, actor, repository, (value, status = 200) => new Response(JSON.stringify(value), { status }), "/api/v1", { uuid: () => "fixed", service });
+const run = async (repository: ReturnType<typeof open>, method: string, path: string, body?: unknown, actor = principal, service?: SshMachineService) => {
+  const response = await handleSshMachineHttp(req(method, path, body), `/api/v1${path}`, actor, repository,
+    (value, status = 200) => Response.json(value, { status }), "/api/v1", { uuid: () => "fixed", service });
+  if (!response) throw new Error(`SSH handler did not match ${method} ${path}`);
+  return response;
+};
 
 describe("SSH Machine HTTP", () => {
   test("registers server and independent SSH Machine with Vault-only credential", async () => {
@@ -83,6 +89,60 @@ describe("SSH Machine HTTP", () => {
     const response = await run(repository, "POST", "/ssh/commands/project.upload", { projectId: "project-1", machineId, requestId: "upload-1" }, principal, service);
     expect(response.status).toBe(201);
     expect(await repository.get("ssh_transfers", "ssh-transfer:one")).toBeTruthy();
+  });
+
+  test("stale grants, cross-scope reconciliation, ambiguous receipts and revocation never become verified", async () => {
+    const repository = open();
+    const projectId = "project-test";
+    const hostKeyFingerprint = "SHA256:" + "A".repeat(43);
+    const target = async (name: string) => {
+      const serverId = "server-" + name, machineId = "machine-" + name;
+      const host = "example.test";
+      const hostKeyPin = { host, port: 22, algorithm: "ssh-ed25519", fingerprint: hostKeyFingerprint };
+      const server = await run(repository, "POST", "/ssh/servers/" + serverId, { projectId, host, user: "mao", credentialRef: "vault://ssh/test", hostKeyPin });
+      expect(server.status).toBe(201);
+      expect((await run(repository, "POST", "/ssh/machines/" + machineId, { projectId, serverId })).status).toBe(201);
+      return { machineId, serverId };
+    };
+    const { machineId, serverId } = await target("one");
+    const other = await target("two");
+    const route = "/ssh/machines/" + machineId;
+    const binding = { skillId: "linux.audit", skillVersion: "1.0.0", operation: "system_version" };
+    expect((await run(repository, "POST", route + "/skills", binding)).status).toBe(201);
+    expect((await run(repository, "POST", route + "/skills", binding)).status).toBe(409);
+    let connections = 0;
+    const real = createSshMachineService(repository, {
+      remoteRoot: () => "/srv/mao", resolveSource: async () => { throw new Error(); },
+      resolveCredential: async () => { connections++; throw new Error("vault://secret"); },
+      authorizeScript: async input => input.scriptVersionId === "script:v2" && input.leaseToken === "current",
+    });
+    const script = { ...binding, scriptBundleDigest: "sha256:" + "c".repeat(64), scriptVersionId: "script:v1", generation: 1, leaseToken: "current" };
+    expect((await run(repository, "POST", route + "/call", script, principal, real)).status).toBe(403);
+    expect((await run(repository, "POST", route + "/call", { ...script, generation: 2 }, principal, real)).status).toBe(409);
+    expect((await run(repository, "POST", route + "/call", { ...script, scriptVersionId: "script:v2", leaseToken: "old" }, principal, real)).status).toBe(403);
+    expect(connections).toBe(0);
+    const failure = await run(repository, "POST", route + "/call", { ...script, scriptVersionId: "script:v2" }, principal, real);
+    expect(await failure.json()).toMatchObject({ code: "SSH_CREDENTIAL_UNAVAILABLE", receipt: { status: "failed", projectId, machineId } });
+    expect(connections).toBe(1);
+    const transfer = { machineId, serverId, transferId: "transfer:one", requestId: "transfer", status: "unknown",
+      hostKeyFingerprint, projectId, sourceRevision: 1, archiveDigest: "sha256:" + "a".repeat(64), manifestDigest: "sha256:" + "b".repeat(64),
+      remotePath: "/srv/mao/app", connectionGeneration: 1, leaseToken: "private-token" };
+    const fixture = { transfer: async () => transfer, reconcile: async () => ({ status: "verified" }) };
+    const upload = await run(repository, "POST", "/ssh/commands/project.upload", { projectId, machineId, requestId: "transfer" }, principal, fixture);
+    expect(upload.status).toBe(503);
+    expect(await upload.text()).not.toContain("private-token");
+    const reconcile = "/ssh/transfers/" + transfer.transferId + "/reconcile";
+    expect((await run(repository, "POST", reconcile, { machineId: other.machineId }, principal, fixture)).status).toBe(403);
+    const uncertain = await run(repository, "POST", reconcile, {}, principal, fixture);
+    expect(uncertain.status).toBe(503);
+    expect((await repository.get("ssh_transfers", transfer.transferId))?.status).toBe("needs_reconcile");
+    expect((await run(repository, "POST", "/ssh/servers/" + serverId + "/revoke-credential", {})).status).toBe(200);
+    expect((await run(repository, "POST", route + "/health", {}, principal, real)).status).toBe(409);
+    expect((await repository.get("ssh_machines", machineId))?.payload.generation).toBe(2);
+    expect((await repository.get("ssh_machines", other.machineId))?.payload.generation).toBe(1);
+    expect(connections).toBe(1);
+    expect(JSON.stringify(await repository.list("ssh_call_receipts"))).not.toMatch(/vault:\/\/|private-token/);
+    expect((await repository.list("professor_audit_events", "project_id=?", [projectId])).length).toBeGreaterThan(4);
   });
 
   test("sync and async prefixes expose the same route contract", async () => {

@@ -47,6 +47,32 @@ test("Git provider adapter fails closed when provider returns a different namesp
   expect(await adapter.verifyRepository(repository)).toEqual({ verified: false, reason: "PROJECT_REPOSITORY_PROVIDER_SCOPE_MISMATCH" });
 });
 
+test("Git provider refuses an empty identity, redirected credential or unexpected clone URL", async () => {
+  let reply = {};
+  const adapter = createGitProviderAdapter({
+    readCredential: async () => "opaque",
+    fetch: async (_url, init) => {
+      expect(init?.redirect).toBe("error");
+      return Response.json(reply);
+    },
+  });
+  expect(await adapter.verifyRepository(repository)).toMatchObject({ verified: false });
+  reply = { full_name: "acme/video", private: true, clone_url: "https://other.example/acme/video.git" };
+  await expect(adapter.reconcileCreateRemote(repository, repository, "request")).rejects.toThrow("PROJECT_REPOSITORY_PROVIDER_SCOPE_MISMATCH");
+});
+
+test("Git provider POST with a truncated response or upstream error has unknown effect", async () => {
+  for (const status of [201, 503]) {
+    const adapter = createGitProviderAdapter({
+      readCredential: async () => "opaque",
+      fetch: async (_url, init) => init?.method === "POST"
+        ? new Response("not-json", { status })
+        : Response.json({ login: "acme" }),
+    });
+    await expect(adapter.createRemote(repository, repository, "request")).rejects.toBeInstanceOf(GitProviderTransportError);
+  }
+});
+
 test("Git provider adapter reconciles a lost create response with a read and never posts again", async () => {
   const calls: string[] = [];
   const adapter = createGitProviderAdapter({

@@ -18,6 +18,8 @@ export type SshCoreConnection = {
   user: string;
   credentialRef: string;
   hostKeyPin: SshCoreHostKeyPin;
+  /** Host-selected deployment directory. No caller-provided paths escape it. */
+  remoteRoot?: string;
   algorithms?: readonly string[];
   timeoutMs?: number;
   maxOutputBytes?: number;
@@ -67,25 +69,73 @@ function validRef(value: string): boolean {
   return /^vault:\/\/[A-Za-z0-9._:/-]+$/.test(value);
 }
 
-function validPath(value: string): boolean {
-  return /^\/[A-Za-z0-9._/-]+$/.test(value) && !value.split("/").some(part => part === "." || part === ".." || part.startsWith("-"));
+export function validSshRoot(path: string): boolean {
+  return path.length <= 1024 && /^\/(?:[A-Za-z0-9_.][A-Za-z0-9_.-]*\/)*[A-Za-z0-9_.][A-Za-z0-9_.-]*$/.test(path)
+    && !path.split("/").some(part => part === "." || part === "..");
+}
+function checkedPath(root: string, path: string): string {
+  if (!validSshRoot(root) || typeof path !== "string" || !path.startsWith(root + "/") || !validSshRoot(path)) {
+    throw new SshCoreError("SSH_PATH_INVALID", "SSH path is outside the deployment directory");
+  }
+  // The host provisions root privately. Grant at most one release directory
+  // and its two immutable objects. Never follow a symlink out of that directory.
+  const relative = path.slice(root.length + 1);
+  if (!/^[A-Za-z0-9][A-Za-z0-9_.-]{0,239}(?:\/(?:bundle|manifest))?$/.test(relative)) {
+    throw new SshCoreError("SSH_PATH_INVALID", "SSH path is invalid");
+  }
+  return `'${path}'`;
+}
+function pathGuard(root: string, path: string): string {
+  const parent = path.slice(0, path.lastIndexOf("/"));
+  return `[ ! -L '${root}' ] && [ ! -L '${parent}' ] && [ ! -L ${checkedPath(root, path)} ]`;
 }
 
-function quote(value: string): string {
-  return `'${value.replace(/'/g, `'"'"'`)}'`;
+// SSH exec carries a command string on the wire. Only these exact templates
+// are admitted. Merely allowlisting an executable would permit e.g. find -exec.
+const checks = {
+  health: ["uname", "-s"],
+  inspect: ["uname", "-srmo"],
+  system_version: ["uname", "-sr"],
+  disk_usage: ["df", "-Pk", "/"],
+  check_ssh_config: ["sha256sum", "/etc/ssh/sshd_config"],
+  file_permissions: ["stat", "-c", "%a", "/etc/ssh/sshd_config"],
+  memory: ["free", "-b"],
+} as const;
+export function sshReadOperation(operation: string): SshTypedOperation {
+  if (!Object.hasOwn(checks, operation)) throw new SshCoreError("SSH_SKILL_UNAVAILABLE", "SSH_SKILL_UNAVAILABLE");
+  const [executable, ...args] = checks[operation as keyof typeof checks];
+  return { operation, executable, args, effect: "read" };
 }
 
-function commandFor(operation: SshTypedOperation): string {
-  if (!/^[A-Za-z0-9_.:-]{1,128}$/.test(operation.operation)) throw new SshCoreError(sshErrorCodes.commandInvalid, "SSH operation identifier is invalid");
-  const executable = operation.executable.split("/").at(-1) ?? operation.executable;
-  const allowedExecutables = new Set(["cat", "df", "find", "free", "git", "hostname", "journalctl", "mkdir", "mv", "openssl", "sha256sum", "ss", "stat", "systemctl", "uname"]);
-  if (!allowedExecutables.has(executable) || !/^[A-Za-z0-9._/-]+$/.test(operation.executable) || operation.executable.includes("..")) {
-    throw new SshCoreError(sshErrorCodes.commandInvalid, "SSH operation executable is invalid");
+function commandFor(op: SshTypedOperation, root: string): string {
+  if (Object.hasOwn(checks, op.operation)) {
+    const expected = sshReadOperation(op.operation);
+    if (op.effect === "read" && op.executable === expected.executable && JSON.stringify(op.args) === JSON.stringify(expected.args)) {
+      return [expected.executable, ...expected.args.map(value => `'${value}'`)].join(" ");
+    }
   }
-  if (operation.args.some(arg => typeof arg !== "string" || arg.includes("\0"))) {
-    throw new SshCoreError(sshErrorCodes.commandInvalid, "SSH operation argument is invalid");
+  const [path, to] = op.args;
+  if (path && op.args.length === 1) {
+    if (op.operation === "download" && op.effect === "read" && op.executable === "cat") return `${pathGuard(root, path)} && cat -- ${checkedPath(root, path)}`;
+    if (op.operation === "stage" && op.effect === "write" && op.executable === "mkdir" && path.includes(".mao-stage-")) {
+      return `${pathGuard(root, path)} && mkdir -m 700 -- ${checkedPath(root, path)}`;
+    }
+    if (op.operation === "digest" && op.effect === "read" && op.executable === "sha256sum") {
+      return `${pathGuard(root, path)} && sha256sum -- ${checkedPath(root, path)}`;
+    }
+    if (op.operation === "size" && op.effect === "read" && op.executable === "stat") {
+      return `${pathGuard(root, path)} && stat -c %s -- ${checkedPath(root, path)}`;
+    }
   }
-  return [operation.executable, ...operation.args.map(quote)].join(" ");
+  if (path && to && op.args.length === 2 && op.operation === "publish" && op.effect === "write"
+    && op.executable === "mv" && path.startsWith(to + ".mao-stage-") && !to.slice(root.length + 1).includes("/")) {
+    const staged = checkedPath(root, path);
+    const target = checkedPath(root, to);
+    // GNU mv -n reports success even if the destination exists. Both the
+    // disappearance of our stage and the final evidence are mandatory.
+    return `${pathGuard(root, path)} && ${pathGuard(root, to)} && [ ! -e ${target} ] && mv -nT -- ${staged} ${target} && [ ! -e ${staged} ]`;
+  }
+  throw new SshCoreError(sshErrorCodes.commandInvalid, "SSH operation is not allowed");
 }
 
 function digest(value: Uint8Array): string {
@@ -131,9 +181,13 @@ export class SshCore {
     if (!request.requestId || !request.lease.leaseToken || !Number.isSafeInteger(request.lease.generation) || request.lease.generation < 0) throw new SshCoreError("SSH_REQUEST_INVALID", "SSH request and lease are required");
     if (connection.host !== connection.hostKeyPin.host || connection.port !== connection.hostKeyPin.port) throw new SshCoreError(sshErrorCodes.hostKeyUnknown, "SSH host key pin does not match target");
     await this.options.validateLease?.(request.lease);
-    const signer = await this.options.resolveCredential(connection.credentialRef);
+    let signer: GitSshSigner;
+    try { signer = await this.options.resolveCredential(connection.credentialRef); }
+    catch { throw new SshCoreError("SSH_CREDENTIAL_UNAVAILABLE", "SSH_CREDENTIAL_UNAVAILABLE"); }
     try {
-      const session = await this.factory.connect(remote(connection), signer, makePolicy(connection.hostKeyPin, connection.algorithms), signal);
+      const deadline = AbortSignal.timeout(connection.timeoutMs ?? 15_000);
+      const session = await this.factory.connect(remote(connection), signer, makePolicy(connection.hostKeyPin, connection.algorithms),
+        signal ? AbortSignal.any([signal, deadline]) : deadline);
       return new SshCoreSession(session, signer, connection, request, this.options, this.now);
     } catch (error) {
       await signer.close().catch(() => undefined);
@@ -163,7 +217,8 @@ export class SshCoreSession {
 
   async typedExec(operation: SshTypedOperation, signal?: AbortSignal): Promise<SshCoreResult<Uint8Array>> {
     await this.guard();
-    const command = commandFor(operation);
+    signal?.throwIfAborted();
+    const command = commandFor(operation, this.connection.remoteRoot ?? "/srv/mao");
     const controller = new AbortController();
     this.active.add(controller);
     const forwardAbort = () => controller.abort(signal?.reason);
@@ -174,16 +229,22 @@ export class SshCoreSession {
       const output = result.stdout;
       return { value: output, receipt: this.receipt(operation.operation, "completed", output) };
     } catch (error) {
-      const unknown = error instanceof Error && /closed|disconnect|timeout/i.test(error.message);
-      throw new SshCoreError(unknown ? "SSH_UNKNOWN_EFFECT" : "SSH_OPERATION_FAILED", error instanceof Error ? error.message : "SSH operation failed", unknown);
+      if (error instanceof SshCoreError) throw error;
+      const message = error instanceof Error ? error.message : "";
+      const unknown = operation.effect === "write" && !/^SSH exec exited with status \d+$/.test(message);
+      const code = unknown ? "SSH_UNKNOWN_EFFECT" : /timed out|timeout/i.test(message) ? "SSH_TIMEOUT"
+        : /closed|disconnect/i.test(message) ? "SSH_DISCONNECTED" : "SSH_OPERATION_FAILED";
+      throw new SshCoreError(code, code, unknown);
     } finally { this.active.delete(controller); signal?.removeEventListener("abort", forwardAbort); }
   }
 
   async upload(path: string, bytes: Uint8Array, signal?: AbortSignal): Promise<SshCoreResult<{ bytes: number; digest: string }>> {
     await this.guard();
-    if (!validPath(path)) throw new SshCoreError("SSH_PATH_INVALID", "SSH upload path is invalid");
-    const temp = `${path}.mao-upload-${this.request.requestId.replace(/[^A-Za-z0-9_.-]/g, "_")}`;
-    const command = `cat > ${quote(temp)} && mv -f ${quote(temp)} ${quote(path)}`;
+    signal?.throwIfAborted();
+    const root = this.connection.remoteRoot ?? "/srv/mao";
+    const output = checkedPath(root, path);
+    const temp = `'${path}.mao-upload-${this.request.requestId.replace(/[^A-Za-z0-9_.-]/g, "_").slice(0, 64)}'`;
+    const command = `umask 077 && set -C && ${pathGuard(root, path)} && [ ! -e ${output} ] && cat > ${temp} && mv -nT -- ${temp} ${output} && [ ! -e ${temp} ]`;
     const controller = new AbortController();
     this.active.add(controller);
     const forwardAbort = () => controller.abort(signal?.reason);
@@ -200,7 +261,6 @@ export class SshCoreSession {
   }
 
   async download(path: string, signal?: AbortSignal): Promise<SshCoreResult<Uint8Array>> {
-    if (!validPath(path)) throw new SshCoreError("SSH_PATH_INVALID", "SSH download path is invalid");
     const result = await this.typedExec({ operation: "download", executable: "cat", args: [path], effect: "read", timeoutMs: this.connection.timeoutMs, maxOutputBytes: this.connection.maxOutputBytes }, signal);
     return result;
   }
@@ -214,7 +274,7 @@ export class SshCoreSession {
   async close(): Promise<void> {
     if (this.closed) return;
     this.closed = true;
-    await this.session.close();
-    await this.signer.close().catch(() => undefined);
+    try { await this.session.close(); }
+    finally { await this.signer.close().catch(() => undefined); }
   }
 }

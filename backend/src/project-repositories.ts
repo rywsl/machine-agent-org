@@ -18,6 +18,7 @@ export type ProjectRepository = {
   currentRevision?: string;
   private: boolean;
   identityId?: string;
+  credentialKind?: "token" | "oauth2";
   writeAllowed: boolean;
   verificationStatus: RepositoryVerificationStatus;
   verifiedAt?: string;
@@ -114,24 +115,29 @@ const slug = (value: unknown, name: string): string => {
   return result;
 };
 
+function repositoryOwner(value: unknown, kind: RepositoryProvider): string {
+  const owner = text(value, "owner");
+  return kind === "gitlab" ? owner.split("/").map(part => slug(part, "owner")).join("/") : slug(owner, "owner");
+}
+
 function parseRemote(remoteUrl: string) {
   let parsed: URL;
   try { parsed = new URL(remoteUrl); } catch { return fail("PROJECT_REPOSITORY_REMOTE_INVALID"); }
   if (parsed.protocol !== "https:" || parsed.username || parsed.password || parsed.search || parsed.hash) {
     return fail("PROJECT_REPOSITORY_REMOTE_INVALID");
   }
-  const host = parsed.hostname.toLowerCase();
+  const host = parsed.host.toLowerCase();
   const parts = parsed.pathname.replace(/^\/+|\/+$/g, "").replace(/\.git$/i, "").split("/");
-  if (!host || parts.length !== 2 || parts.some(part => !part || !/^[A-Za-z0-9_.-]+$/.test(part))) {
+  if (!host || parts.length < 2 || parts.some(part => !part || !/^[A-Za-z0-9_.-]+$/.test(part))) {
     return fail("PROJECT_REPOSITORY_REMOTE_INVALID");
   }
-  return { host, owner: parts[0]!, name: parts[1]! };
+  return { host, owner: parts.slice(0, -1).join("/"), name: parts.at(-1)! };
 }
 
 export function repositoryRemote(providerKind: RepositoryProvider, host: string, owner: string, name: string): string {
   const kind = provider(providerKind);
   const normalizedHost = safeHost(host, kind);
-  return `https://${normalizedHost}/${slug(owner, "owner")}/${slug(name, "name")}.git`;
+  return `https://${normalizedHost}/${repositoryOwner(owner, kind)}/${slug(name, "name")}.git`;
 }
 
 export function validateProjectRepository(input: Record<string, unknown>): ProjectRepository {
@@ -140,7 +146,7 @@ export function validateProjectRepository(input: Record<string, unknown>): Proje
   const id = text(input.id, "id");
   const parsedRemote = parseRemote(text(input.remoteUrl, "remote_url", 2048));
   const host = safeHost(input.host ?? parsedRemote.host, kind);
-  const owner = slug(input.owner ?? parsedRemote.owner, "owner");
+  const owner = repositoryOwner(input.owner ?? parsedRemote.owner, kind);
   const name = slug(input.name ?? parsedRemote.name, "name");
   if (parsedRemote.host !== host || parsedRemote.owner.toLowerCase() !== owner.toLowerCase() || parsedRemote.name.toLowerCase() !== name.toLowerCase()) {
     return fail("PROJECT_REPOSITORY_REMOTE_MISMATCH");
@@ -206,7 +212,9 @@ export function createGitOAuthPkceStart(input: {
   let authorization: URL;
   let redirect: URL;
   try { authorization = new URL(input.authorizationUrl); redirect = new URL(input.redirectUri); } catch { return fail("PROJECT_REPOSITORY_OAUTH_URL_INVALID"); }
-  if (authorization.protocol !== "https:" || redirect.protocol !== "https:" && !["localhost", "127.0.0.1", "[::1]"].includes(redirect.hostname)) {
+  if (authorization.protocol !== "https:" || authorization.username || authorization.password || authorization.hash ||
+    redirect.username || redirect.password || redirect.hash ||
+    (redirect.protocol !== "https:" && !(redirect.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(redirect.hostname)))) {
     return fail("PROJECT_REPOSITORY_OAUTH_URL_INVALID");
   }
   if (!Number.isSafeInteger(input.now) || input.now < 0) return fail("PROJECT_REPOSITORY_OAUTH_TIME_INVALID");
@@ -214,7 +222,7 @@ export function createGitOAuthPkceStart(input: {
   const state = base64Url(random(32));
   const verifier = base64Url(random(48));
   const cookieValue = base64Url(random(32));
-  const scopes = [...new Set((input.scopes ?? (kind === "github" ? ["repo", "read:user"] : ["read_user", "read_repository"])).map(scope => text(scope, "scope", 128)))];
+  const scopes = [...new Set((input.scopes ?? (kind === "github" ? ["repo", "read:user"] : ["api"])).map(scope => text(scope, "scope", 128)))];
   const expiresAt = input.now + (input.ttlMs ?? 600_000);
   if (!Number.isSafeInteger(expiresAt) || expiresAt <= input.now) return fail("PROJECT_REPOSITORY_OAUTH_EXPIRY_INVALID");
   authorization.search = new URLSearchParams({ client_id: clientId, response_type: "code", redirect_uri: redirect.href,
@@ -250,7 +258,7 @@ export function parseGitTokenCredential(input: Record<string, unknown>): TokenCr
 export function repositoryCreateRequest(input: Record<string, unknown>): RepositoryCreateRequest {
   const kind = provider(input.provider);
   const host = safeHost(input.host, kind);
-  const owner = slug(input.owner, "owner");
+  const owner = repositoryOwner(input.owner, kind);
   const name = slug(input.name, "name");
   const description = input.description === undefined ? undefined : text(input.description, "description", 2000);
   if (input.private !== undefined && typeof input.private !== "boolean") return fail("PROJECT_REPOSITORY_PRIVATE_INVALID");

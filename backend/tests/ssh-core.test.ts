@@ -35,6 +35,24 @@ describe("SSH Core", () => {
     await expect(session.typedExec({ operation: "unsafe", executable: "sh", args: ["-c", "rm -rf /"], effect: "write" })).rejects.toBeInstanceOf(SshCoreError);
   });
 
+  test("rejects executable lookalikes, shell escapes, arbitrary paths and effect drift before any SSH exec", async () => {
+    const fixture = new FixtureSession();
+    const core = new SshCore({ factory: { connect: async () => fixture }, resolveCredential: async () => signer() });
+    const session = await core.connect(connection, { requestId: "secure", lease: { leaseToken: "lease", generation: 1 } });
+    for (const op of [
+      { operation: "health", executable: "/tmp/uname", args: ["-s"] },
+      { operation: "health", executable: "sudo", args: ["uname"] },
+      { operation: "inspect", executable: "find", args: ["-exec", "sh"] },
+      { operation: "digest", executable: "sha256sum", args: ["/srv/mao/../config"] },
+      { operation: "stage", executable: "mkdir", args: ["/srv/mao/x.mao-stage-test"] },
+      { operation: "download", executable: "cat", args: ["/srv/mao/file' && true"] },
+    ]) await expect(session.typedExec({ ...op, effect: "read" })).rejects.toBeInstanceOf(SshCoreError);
+    await expect(session.upload("/srv/mao1/a", new Uint8Array())).rejects.toBeInstanceOf(SshCoreError);
+    expect(fixture.commands).toEqual([]);
+    await session.cancel();
+    await expect(session.download("/srv/mao/app.tar")).rejects.toThrow("closed");
+  });
+
   test("uploads through a temporary path and applies lease fencing", async () => {
     let calls = 0;
     const fixture = new FixtureSession();

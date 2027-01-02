@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+import { SshCoreError, validSshRoot } from "./ssh-core";
 import { validSshFingerprint } from "./git-ssh-policy";
 import { randomUuid, SystemClock } from "./legacy/foundation";
 
@@ -15,7 +17,7 @@ export type SshServer = { serverId: string; projectId: string; host: string; por
 export type SshMachine = { machineId: string; projectId: string; serverId: string; transport: { kind: "ssh"; host: string; port: number; user: string; credentialRef: string; hostKeyPin: SshHostPin; transportRevision: number; }; skillPackRevision: number; status: "active" | "revoked" | "offline"; capabilityProfile: Record<string, unknown>; revision: number; };
 export type SshSkillOperation = { skillId: string; version: string; operation: string; inputSchema: Record<string, unknown>; outputSchema: Record<string, unknown>; effect: "read" | "write"; supportedPlatforms: string[]; timeoutMs: number; requiredCapability?: string; failureMapping: Record<string, string>; idempotentQuery: boolean; };
 export type SshTransferStatus = "queued" | "uploading" | "verified" | "failed" | "unknown" | "needs_reconcile";
-export type SshTransferReceipt = { transferId: string; projectId: string; machineId: string; serverId: string; sourceRevision: number; archiveDigest: string; remotePath: string; requestId: string; hostKeyFingerprint: string; connectionGeneration: number; leaseToken: string; status: SshTransferStatus; error?: string; reconcileReceiptId?: string; createdAt: string; updatedAt: string; };
+export type SshTransferReceipt = { transferId: string; projectId: string; machineId: string; serverId: string; sourceRevision: number; sourceDigest: string; archiveDigest: string; archiveSize: number; manifestDigest: string; remotePath: string; requestId: string; hostKeyFingerprint: string; connectionGeneration: number; leaseToken: string; status: SshTransferStatus; error?: string; reconcileReceiptId?: string; createdAt: string; updatedAt: string; };
 export type SshLease = { leaseToken: string; generation: number; };
 export type SshMachineCall = { machineId: string; skillId: string; skillVersion: string; operation: string; args: Record<string, unknown>; scriptVersionId: string; requestId: string; lease: SshLease; };
 export type SshCallReceipt = { receiptId: string; requestId: string; machineId: string; serverId: string; operation: string; status: "completed" | "failed" | "unknown" | "needs_reconcile"; effectState: "none" | "applied" | "unknown"; generation: number; leaseToken: string; outputDigest?: string; error?: string; createdAt: string; updatedAt: string; };
@@ -77,25 +79,117 @@ export function validateSkillOperation(operation: SshSkillOperation, call: SshMa
   validateSshOperationSchema(call.args, operation.inputSchema ?? {}, "SSH_SKILL_INPUT_SCHEMA_INVALID");
 }
 
-export type ProjectTransferSource = { projectId: string; sourceRevision: number; archive: Uint8Array; archiveDigest: string; manifestDigest: string; };
-export type ProjectTransferRemote = { mkdir(path: string): Promise<void>; upload(path: string, data: Uint8Array): Promise<void>; digest(path: string): Promise<string>; rename(from: string, to: string): Promise<void>; remove?(path: string): Promise<void>; };
-export type ProjectTransferServiceOptions = { now?: () => string; uuid?: () => string; remote: ProjectTransferRemote; };
+/** An immutable CAS bundle resolved by the host, never bytes or a local path
+ * from an HTTP request. A pre-built archive may be its own source object. */
+export type ProjectTransferSource = {
+  projectId: string; sourceRevision: number; archive: Uint8Array;
+  sourceDigest?: string; archiveDigest?: string; manifestDigest?: string;
+};
+export type ProjectTransferRemote = {
+  mkdir(path: string): Promise<void>;
+  upload(path: string, data: Uint8Array): Promise<void>;
+  size(path: string): Promise<number>;
+  digest(path: string): Promise<string>;
+  /** Same-filesystem atomic move, failing if the destination exists. */
+  rename(from: string, to: string): Promise<void>;
+};
+export type ProjectTransferServiceOptions = {
+  now?: () => string;
+  uuid?: () => string;
+  remote: ProjectTransferRemote;
+  persist?: (receipt: SshTransferReceipt) => Promise<void>;
+};
+export const sshDigest = (bytes: Uint8Array | string) => "sha256:" + createHash("sha256").update(bytes).digest("hex");
+function transferError(error: unknown): string {
+  const msg = error instanceof Error ? error.message : "";
+  if (error instanceof SshCoreError && error.unknownEffect || /disconnect|timed? ?out|unknown|closed|abort/i.test(msg)) return "SSH_UNKNOWN_EFFECT";
+  return /^SSH_[A-Z_]+$/.test(msg) ? msg : "SSH_TRANSFER_FAILED";
+}
 export class ProjectTransferService {
-  private readonly now: () => string; private readonly uuid: () => string;
-  constructor(private readonly options: ProjectTransferServiceOptions) { const clock = new SystemClock(); this.now = options.now ?? (() => clock.now().toISOString()); this.uuid = options.uuid ?? randomUuid; }
-  async upload(input: { machine: SshMachine; server: SshServer; source: ProjectTransferSource; remotePath: string; requestId: string; lease: SshLease; }): Promise<SshTransferReceipt> {
-    if (input.machine.projectId !== input.source.projectId || input.machine.serverId !== input.server.serverId) throw new Error("SSH_PROJECT_SCOPE_FORBIDDEN");
-    if (input.server.status !== "active" || input.machine.status !== "active") throw new Error("SSH_SERVER_OFFLINE");
-    validateSshHostPin(input.server.hostKeyPin, input.server.host, input.server.port);
-    if (!/^\/[A-Za-z0-9._/-]+$/.test(input.remotePath) || input.remotePath.includes("..")) throw new Error("SSH_REMOTE_PATH_INVALID");
-    if (!/^sha256:[a-f0-9]{64}$/i.test(input.source.archiveDigest) || !/^sha256:[a-f0-9]{64}$/i.test(input.source.manifestDigest)) throw new Error("SSH_TRANSFER_DIGEST_INVALID");
-    if (!input.requestId || !input.lease.leaseToken || input.lease.generation < 1) throw new Error("SSH_TRANSFER_FENCE_REQUIRED");
-    const at = this.now(); const transferId = "ssh-transfer:" + this.uuid(); const stage = input.remotePath + ".mao-stage-" + transferId.slice(-12);
-    const base: SshTransferReceipt = { transferId, projectId: input.source.projectId, machineId: input.machine.machineId, serverId: input.server.serverId, sourceRevision: input.source.sourceRevision, archiveDigest: input.source.archiveDigest, remotePath: input.remotePath, requestId: input.requestId, hostKeyFingerprint: input.server.hostKeyPin.fingerprint, connectionGeneration: input.lease.generation, leaseToken: input.lease.leaseToken, status: "uploading", createdAt: at, updatedAt: at };
-    try { await this.options.remote.mkdir(stage); await this.options.remote.upload(stage + "/bundle", input.source.archive); const remoteDigest = await this.options.remote.digest(stage + "/bundle"); if (remoteDigest.toLowerCase() !== input.source.archiveDigest.toLowerCase()) throw new Error("SSH_TRANSFER_DIGEST_MISMATCH"); const manifest = new TextEncoder().encode(JSON.stringify({ projectId: input.source.projectId, sourceRevision: input.source.sourceRevision, archiveDigest: input.source.archiveDigest, manifestDigest: input.source.manifestDigest })); await this.options.remote.upload(stage + "/manifest", manifest); const remoteManifestDigest = await this.options.remote.digest(stage + "/manifest"); if (remoteManifestDigest.toLowerCase() !== input.source.manifestDigest.toLowerCase()) throw new Error("SSH_TRANSFER_MANIFEST_MISMATCH"); await this.options.remote.rename(stage, input.remotePath); return { ...base, status: "verified", updatedAt: this.now() }; }
-    catch (error) { const message = error instanceof Error ? error.message : "SSH_TRANSFER_UNKNOWN"; const unknown = /disconnect|timeout|unknown/i.test(message); return { ...base, status: unknown ? "unknown" : "failed", error: message, updatedAt: this.now() }; }
+  private readonly now: () => string;
+  private readonly uuid: () => string;
+  constructor(private readonly options: ProjectTransferServiceOptions) {
+    const clock = new SystemClock();
+    this.now = options.now ?? (() => clock.now().toISOString());
+    this.uuid = options.uuid ?? randomUuid;
   }
-  async reconcile(receipt: SshTransferReceipt): Promise<SshTransferReceipt> { if (receipt.status !== "unknown" && receipt.status !== "needs_reconcile") return receipt; const digest = await this.options.remote.digest(receipt.remotePath + "/bundle"); const reconcileReceiptId = "ssh-reconcile:" + this.uuid(); if (digest.toLowerCase() === receipt.archiveDigest.toLowerCase()) return { ...receipt, status: "verified", reconcileReceiptId, updatedAt: this.now() }; return { ...receipt, status: "needs_reconcile", reconcileReceiptId, updatedAt: this.now() }; }
+
+  private async verify(path: string, receipt: SshTransferReceipt): Promise<void> {
+    const remote = this.options.remote;
+    if (await remote.size(path + "/bundle") !== receipt.archiveSize) throw new Error("SSH_TRANSFER_SIZE_MISMATCH");
+    if (await remote.digest(path + "/bundle") !== receipt.archiveDigest) throw new Error("SSH_TRANSFER_DIGEST_MISMATCH");
+    if (await remote.digest(path + "/manifest") !== receipt.manifestDigest) throw new Error("SSH_TRANSFER_MANIFEST_MISMATCH");
+  }
+
+  async upload(input: {
+    machine: SshMachine; server: SshServer; source: ProjectTransferSource;
+    remotePath: string; requestId: string; lease: SshLease;
+  }): Promise<SshTransferReceipt> {
+    const { machine, server, source, remotePath, requestId, lease } = input;
+    if (machine.projectId !== source.projectId || machine.projectId !== server.projectId || machine.serverId !== server.serverId) throw new Error("SSH_PROJECT_SCOPE_FORBIDDEN");
+    if (server.status !== "active" || machine.status !== "active") throw new Error("SSH_SERVER_OFFLINE");
+    const pin = validateSshHostPin(server.hostKeyPin, server.host, server.port);
+    const binding = machine.transport;
+    if (binding.host !== server.host || binding.port !== server.port || binding.user !== server.user || binding.credentialRef !== server.credentialRef
+      || binding.hostKeyPin.algorithm !== pin.algorithm || binding.hostKeyPin.fingerprint !== pin.fingerprint) throw new Error("SSH_SERVER_IDENTITY_CHANGED");
+    if (!validSshRoot(remotePath) || remotePath.includes(".mao-stage-")) throw new Error("SSH_REMOTE_PATH_INVALID");
+    if (!requestId || !lease.leaseToken || !Number.isSafeInteger(lease.generation) || lease.generation < 1) throw new Error("SSH_TRANSFER_FENCE_REQUIRED");
+    if (!Number.isSafeInteger(source.sourceRevision) || source.sourceRevision < 1 || !(source.archive instanceof Uint8Array)) throw new Error("SSH_SOURCE_INVALID");
+    const archive = new Uint8Array(source.archive);
+    const archiveDigest = sshDigest(archive);
+    const sourceDigest = source.sourceDigest ?? archiveDigest;
+    if (!/^sha256:[a-f0-9]{64}$/.test(sourceDigest) || (source.archiveDigest !== undefined && source.archiveDigest !== archiveDigest)) throw new Error("SSH_TRANSFER_DIGEST_INVALID");
+    const transferId = "ssh-transfer:" + this.uuid();
+    const stage = remotePath + ".mao-stage-" + sshDigest(transferId).slice(7, 39);
+    const identity = {
+      transferId, requestId, projectId: source.projectId, machineId: machine.machineId, serverId: server.serverId,
+      sourceRevision: source.sourceRevision, sourceDigest, archiveDigest, archiveSize: archive.byteLength,
+    };
+    // The detached digest covers precisely the transmitted bytes. Including
+    // transfer identity prevents adoption of a different upload of equal bytes.
+    const manifest = new TextEncoder().encode(JSON.stringify({ schema: "mao.ssh-bundle/1", ...identity }));
+    const manifestDigest = sshDigest(manifest);
+    if (source.manifestDigest !== undefined && source.manifestDigest !== manifestDigest) throw new Error("SSH_TRANSFER_MANIFEST_MISMATCH");
+    const at = this.now();
+    const receipt: SshTransferReceipt = {
+      ...identity, manifestDigest, remotePath, hostKeyFingerprint: pin.fingerprint, connectionGeneration: lease.generation,
+      leaseToken: lease.leaseToken, status: "uploading", createdAt: at, updatedAt: at,
+    };
+    await this.options.persist?.(receipt);
+    const remote = this.options.remote;
+    let moved = false;
+    try {
+      await remote.mkdir(stage);
+      await remote.upload(stage + "/manifest", manifest);
+      await remote.upload(stage + "/bundle", archive);
+      await this.verify(stage, receipt);
+      await remote.rename(stage, remotePath);
+      moved = true;
+      await this.verify(remotePath, receipt);
+      receipt.status = "verified";
+    } catch (error) {
+      receipt.error = transferError(error);
+      receipt.status = receipt.error === "SSH_UNKNOWN_EFFECT" ? "unknown" : moved ? "needs_reconcile" : "failed";
+    }
+    receipt.updatedAt = this.now();
+    await this.options.persist?.(receipt);
+    return receipt;
+  }
+
+  async reconcile(receipt: SshTransferReceipt): Promise<SshTransferReceipt> {
+    if (!["uploading", "unknown", "needs_reconcile"].includes(receipt.status)) return receipt;
+    const next = { ...receipt, reconcileReceiptId: "ssh-reconcile:" + this.uuid(), updatedAt: this.now() };
+    try {
+      await this.verify(receipt.remotePath, receipt);
+      next.status = "verified";
+      delete next.error;
+    } catch (error) {
+      next.status = "needs_reconcile";
+      next.error = transferError(error);
+    }
+    await this.options.persist?.(next);
+    return next;
+  }
 }
 
 export function archiveSshMachine(value: SshMachine): Record<string, unknown> { return { ...value, transport: { ...value.transport, credentialRef: "[REDACTED_CREDENTIAL_REF]" } }; }

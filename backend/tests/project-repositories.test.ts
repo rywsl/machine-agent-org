@@ -11,6 +11,7 @@ import {
   validateProjectRepositories,
   validateProjectRepository,
   ProjectRepositoryError,
+  type ExternalGitGrant,
   type ProjectRepository,
 } from "../src/project-repositories";
 
@@ -37,6 +38,15 @@ test("repository validation canonicalizes remotes and defaults private", () => {
   expect(repositoryRemote("github", "github.com", "Acme", "Video")).toBe("https://github.com/Acme/Video.git");
   expect(validateProjectRepository({ ...repo(), remoteUrl: "https://github.com/acme/video.git", private: undefined })).toMatchObject({ private: true });
   expect(() => validateProjectRepository({ ...repo(), remoteUrl: "https://github.com/other/video.git" })).toThrow("PROJECT_REPOSITORY_REMOTE_MISMATCH");
+});
+
+test("self-hosted GitLab retains its HTTPS port and subgroup scope", () => {
+  const group = { provider: "gitlab", host: "gitlab.example:8443", owner: "org/acme", name: "video" };
+  const remoteUrl = "https://gitlab.example:8443/org/acme/video.git";
+  expect(validateProjectRepository({ ...repo(), ...group, remoteUrl })).toMatchObject({ ...group, remoteUrl });
+  expect(repositoryCreateRequest(group)).toMatchObject({ ...group, private: true });
+  expect(() => repositoryCreateRequest({ ...group, owner: "org/../acme" })).toThrow("PROJECT_REPOSITORY_OWNER_INVALID");
+  expect(() => repositoryCreateRequest({ provider: "github", owner: group.owner, name: group.name })).toThrow("PROJECT_REPOSITORY_OWNER_INVALID");
 });
 
 test("GitHub OAuth PKCE state, cookie and expiry are validated", () => {
@@ -66,8 +76,8 @@ test("repository creation is private by default and rejects malformed visibility
 
 test("external Git access requires a matching Foreman grant and action", () => {
   const repository = repo();
-  const grant = { id: "grant-1", projectId: "project-1", provider: "github" as const, host: "github.com", owner: "acme", repository: "video",
-    actions: ["read", "write"] as const, revision: "r1", grantedBy: "foreman-1" };
+  const grant: ExternalGitGrant = { id: "grant-1", projectId: "project-1", provider: "github", host: "github.com", owner: "acme", repository: "video",
+    actions: ["read", "write"], revision: "r1", grantedBy: "foreman-1" };
   expect(assertExternalGitGrant({ grant, repository, action: "write", now: 100 })).toBe(grant);
   expect(() => assertExternalGitGrant({ grant: { ...grant, projectId: "other" }, repository, action: "read", now: 100 }))
     .toThrow("PROJECT_REPOSITORY_FOREMAN_GRANT_REQUIRED");

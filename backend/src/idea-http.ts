@@ -57,10 +57,10 @@ export async function handleIdeaHttp(request: Request, pathname: string, princip
       const derived = newIdea({ id, projectId, requestId, title: text(body.title ?? sourceIdea.title, "title"), body: text(body.body ?? sourceIdea.body, "body"),
         subjectType: text(body.subjectType ?? sourceIdea.subjectType, "subjectType"), subjectId: text(body.subjectId ?? sourceIdea.subjectId, "subjectId"), kind: typeof body.kind === "string" ? body.kind : sourceIdea.kind, status: String(body.status ?? "draft"),
         sourceType: typeof body.sourceType === "string" ? body.sourceType : sourceIdea.sourceType, sourcePrincipalId: actorId(principal), sourcePrincipalKind: principal.principalKind ?? principal.role,
-        source: body.source ?? sourceIdea.source, evidence: body.evidence ?? sourceIdea.evidence, assumptions: body.assumptions ?? sourceIdea.assumptions, assumption: body.assumption ?? sourceIdea.assumption, confidence: body.confidence ?? sourceIdea.confidence,
+        source: body.source ?? sourceIdea.source, evidence: body.evidence ?? sourceIdea.evidence, assumptions: body.assumptions ?? sourceIdea.assumptions, assumption: body.assumption ?? sourceIdea.assumption, confidence: body.confidence !== undefined ? Number(body.confidence) : sourceIdea.confidence,
         evidenceRefs: Array.isArray(body.evidenceRefs) ? body.evidenceRefs as string[] : sourceIdea.evidenceRefs, counterEvidenceRefs: Array.isArray(body.counterEvidenceRefs) ? body.counterEvidenceRefs as string[] : sourceIdea.counterEvidenceRefs,
         relatedIdeaIds: Array.isArray(body.relatedIdeaIds) ? body.relatedIdeaIds as string[] : sourceIdea.relatedIdeaIds, generatedByProfessor: principal.role === "professor" ? actorId(principal) : sourceIdea.generatedByProfessor, sourceRunId: typeof body.sourceRunId === "string" ? body.sourceRunId : sourceIdea.sourceRunId,
-        parentIdeaId: body.parentIdeaId ?? sourceId, derivedFromIdeaId: sourceId, derivedFromRevision: sourceIdea.revision, now: now() });
+        parentIdeaId: typeof body.parentIdeaId === "string" ? body.parentIdeaId : sourceId, derivedFromIdeaId: sourceId, derivedFromRevision: sourceIdea.revision, now: now() });
       return await writeIdea(repository, derived, projectId, principal, respond, now, "idea.derive");
     }
     const id = idOf(detail?.[1]) || (typeof body.id === "string" && body.id ? body.id : `idea:${uuid()}`);

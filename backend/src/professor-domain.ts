@@ -334,7 +334,10 @@ export function normalizeProfessorAgentPayload(
       ? { localizedNames: Object.fromEntries(Object.entries(input.localizedNames).filter(([key, value]) => typeof key === "string" && typeof value === "string")) }
       : existing?.localizedNames ? { localizedNames: existing.localizedNames } : {}),
     ...(input.modelConfig && typeof input.modelConfig === "object" && !Array.isArray(input.modelConfig)
-      ? { modelConfig: { ...input.modelConfig as ProfessorAgent["modelConfig"] } }
+      ? { modelConfig: {
+        ...input.modelConfig as NonNullable<ProfessorAgent["modelConfig"]>,
+        profile: nonEmpty((input.modelConfig as Record<string, unknown>).profile ?? existing?.modelConfig?.profile ?? `professor:${id}`, "model_profile", 128),
+      } }
       : existing?.modelConfig ? { modelConfig: existing.modelConfig } : {}),
     effort: nonEmpty(input.effort ?? existing?.effort ?? "high", "effort", 128),
     subagentsEnabled: typeof input.subagentsEnabled === "boolean" ? input.subagentsEnabled : existing?.subagentsEnabled ?? true,

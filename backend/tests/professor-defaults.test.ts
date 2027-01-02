@@ -206,6 +206,19 @@ describe("default Professor catalog seed", () => {
     expect(store.db.query<{ revision: number; payload: string }>("SELECT revision,payload FROM professor_agents WHERE id=?").get(id)).toMatchObject({ revision: before + 4, payload: JSON.stringify({ id, kind: "developer", name: "User override", effort: "xhigh" }) });
   });
 
+  test("sync seed tolerates a legacy skill-version id with the same semantic key", () => {
+    const store = new SqliteStore(":memory:", ":memory:");
+    seedDefaultProfessorsSync(store.db, fixedClock);
+    const version = store.db.query<{ skill_id: string; version: string; content_digest: string; source_digest: string | null; status: string; revision: number; payload: string; created_at: string; updated_at: string }>(
+      "SELECT skill_id,version,content_digest,source_digest,status,revision,payload,created_at,updated_at FROM professor_skill_versions LIMIT 1",
+    ).get()!;
+    store.db.query("DELETE FROM professor_skill_versions WHERE skill_id=? AND version=?").run(version.skill_id, version.version);
+    store.db.query("INSERT INTO professor_skill_versions (id,skill_id,version,content_digest,source_digest,status,revision,payload,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)")
+      .run(`legacy:${version.skill_id}:${version.version}`, version.skill_id, version.version, version.content_digest, version.source_digest, version.status, version.revision, version.payload, version.created_at, version.updated_at);
+    expect(() => seedDefaultProfessorsSync(store.db, fixedClock)).not.toThrow();
+    expect(store.db.query<{ count: number }>("SELECT COUNT(*) AS count FROM professor_skill_versions WHERE skill_id=? AND version=?").get(version.skill_id, version.version)?.count).toBe(1);
+  });
+
   test("seed refresh never overwrites edited prompt, skill, tool, or grant records", () => {
     const store = new SqliteStore(":memory:", ":memory:");
     seedDefaultProfessorsSync(store.db, fixedClock);

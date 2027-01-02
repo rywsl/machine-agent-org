@@ -192,7 +192,7 @@ function professorPayload(definition: typeof defaultProfessorCatalog[number], no
 function insertIfMissingSync(db: StateDatabase, table: string, _columns: string[], values: unknown[], _keys: string[]) {
   switch (table) {
     case "professor_skills": return db.query("INSERT INTO professor_skills (id,scope,owner_id,status,revision,payload,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?) ON CONFLICT(id) DO NOTHING").run(...values);
-    case "professor_skill_versions": return db.query("INSERT INTO professor_skill_versions (id,skill_id,version,content_digest,source_digest,status,revision,payload,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO NOTHING").run(...values);
+    case "professor_skill_versions": return db.query("INSERT INTO professor_skill_versions (id,skill_id,version,content_digest,source_digest,status,revision,payload,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?) ON CONFLICT(skill_id,version) DO NOTHING").run(...values);
     case "professor_groups": return db.query("INSERT INTO professor_groups (id,scope,project_id,status,revision,payload,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?) ON CONFLICT(id) DO NOTHING").run(...values);
     case "professor_subscriptions": return db.query("INSERT INTO professor_subscriptions (id,professor_id,group_id,project_id,status,revision,payload,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO NOTHING").run(...values);
     case "professor_skill_bindings": return db.query("INSERT INTO professor_skill_bindings (professor_id,skill_id,status,revision,payload,created_at,updated_at) VALUES (?,?,?,?,?,?,?) ON CONFLICT(professor_id,skill_id) DO NOTHING").run(...values);
@@ -208,7 +208,7 @@ function insertIfMissingSync(db: StateDatabase, table: string, _columns: string[
 async function insertIfMissingAsync(db: AsyncStateDatabase, table: string, _columns: string[], values: unknown[], _keys: string[]) {
   switch (table) {
     case "professor_skills": return db.query("INSERT INTO professor_skills (id,scope,owner_id,status,revision,payload,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?) ON CONFLICT(id) DO NOTHING").run(...values);
-    case "professor_skill_versions": return db.query("INSERT INTO professor_skill_versions (id,skill_id,version,content_digest,source_digest,status,revision,payload,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO NOTHING").run(...values);
+    case "professor_skill_versions": return db.query("INSERT INTO professor_skill_versions (id,skill_id,version,content_digest,source_digest,status,revision,payload,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?) ON CONFLICT(skill_id,version) DO NOTHING").run(...values);
     case "professor_groups": return db.query("INSERT INTO professor_groups (id,scope,project_id,status,revision,payload,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?) ON CONFLICT(id) DO NOTHING").run(...values);
     case "professor_subscriptions": return db.query("INSERT INTO professor_subscriptions (id,professor_id,group_id,project_id,status,revision,payload,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO NOTHING").run(...values);
     case "professor_skill_bindings": return db.query("INSERT INTO professor_skill_bindings (professor_id,skill_id,status,revision,payload,created_at,updated_at) VALUES (?,?,?,?,?,?,?) ON CONFLICT(professor_id,skill_id) DO NOTHING").run(...values);

@@ -86,6 +86,9 @@ async function runAcceptanceShard(files: string[], report: string, json: boolean
     "test",
     "--preload",
     join(root, "tools/test-windows.ts"),
+    // Acceptance files are selected explicitly above. Ignore generated output
+    // copies so stale evidence cannot be discovered as a second test source.
+    "--path-ignore-patterns=output/**",
     // Leave room for concurrent archive and restore I/O. Explicit test timeouts still take precedence.
     "--timeout=30000",
     // Keep files within one shard serial. Bun's default file-level

@@ -1,6 +1,7 @@
-import { withReviewTransaction } from "./human-lock-context";
+import { resolveStoredHumanLock, withReviewTransaction } from "./human-lock-context";
+import { assertDevelopmentWorkItemGraph, createDevelopmentWorkItem, type DevelopmentWorkItemType, type DevelopmentDomainType } from "./development-work-items";
 import { ideaReceiptId, listIdeaRevisions, listIdeas, newIdea, saveIdea, type IdeaRecord } from "./idea-store";
-import type { ProfessorDevelopmentRepository } from "./professor-development-store";
+import type { PersistedEntity, ProfessorDevelopmentRepository } from "./professor-development-store";
 import { canonicalBytes, digestBytes, randomUuid, SystemClock, type Clock } from "./legacy/foundation";
 
 type Principal = { role?: string; principalId?: string; principalKind?: string; professorId?: string; projects?: ReadonlySet<string>; scoped?: boolean };
@@ -24,7 +25,8 @@ export async function handleIdeaHttp(request: Request, pathname: string, princip
   const detail = /^\/([^/]+)$/.exec(suffix);
   const revisions = /^\/([^/]+)\/revisions$/.exec(suffix);
   const derive = /^\/([^/]+)\/derive$/.exec(suffix);
-  if (suffix && !detail && !revisions && !derive) return undefined;
+  const materialize = /^\/([^/]+)\/materialize$/.exec(suffix);
+  if (suffix && !detail && !revisions && !derive && !materialize) return undefined;
   const method = request.method.toUpperCase(); const clock = options.clock ?? new SystemClock(); const uuid = options.uuid ?? randomUuid; const now = () => clock.now().toISOString();
   try {
     const query = new URL(request.url).searchParams;
@@ -41,6 +43,50 @@ export async function handleIdeaHttp(request: Request, pathname: string, princip
     }
     if (!["POST", "PUT"].includes(method)) return respond({ code: "METHOD_NOT_ALLOWED" }, 405);
     const body = await bodyOf(request); const projectId = text(body.projectId, "projectId"); if (!scoped(principal, projectId)) return respond({ code: "FORBIDDEN_SCOPE" }, 403);
+    if (materialize) {
+      if (method !== "POST") return respond({ code: "METHOD_NOT_ALLOWED" }, 405);
+      if (principal.role === "professor" || (principal.role !== "user" && principal.role !== "admin")) return respond({ code: "IDEA_MATERIALIZE_HUMAN_REQUIRED" }, 403);
+      const ideaId = idOf(materialize[1]); const current = await repository.get("ideas", ideaId);
+      if (!current || String(current.payload.projectId) !== projectId) return respond({ code: "IDEA_NOT_FOUND" }, 404);
+      const idea = current.payload as IdeaRecord;
+      const requestId = text(body.requestId ?? uuid(), "requestId");
+      const prior = (await repository.list("idea_receipts", "project_id=? AND request_id=?", [projectId, requestId]))[0];
+      if (prior) return respond(prior.payload, 200);
+      const domain = String(body.domainType ?? (idea.source && typeof idea.source === "object" && !Array.isArray(idea.source) ? (idea.source as Record<string, unknown>).domainType : undefined) ?? "business").toLowerCase() as DevelopmentDomainType;
+      if (domain === "technical") return respond({ code: "IDEA_MATERIALIZE_TECHNICAL_FORBIDDEN" }, 409);
+      if (domain === "unknown") return respond({ code: "IDEA_MATERIALIZE_NEEDS_CLARIFICATION" }, 409);
+      const lock = await resolveStoredHumanLock(repository, { projectId, subjectType: idea.subjectType, subjectId: idea.subjectId, subjectRevision: idea.revision }, now());
+      if (lock.locked && !lock.approved) return respond({ code: "HUMAN_LOCK_FINAL_DECISION_REQUIRED", lockId: lock.lock?.lockId, snapshotDigest: lock.snapshotDigest }, 409);
+      const rawItems = Array.isArray(body.items) ? body.items : [{ type: idea.subjectType, title: idea.title, description: idea.body }];
+      if (!rawItems.length || rawItems.length > 64) return respond({ code: "IDEA_MATERIALIZE_ITEMS_INVALID" }, 400);
+      const ids = rawItems.map((_, index) => `work-item:${idea.id}:${idea.revision}:${index + 1}`);
+      const workItems = rawItems.map((raw, index) => {
+        if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new Error("IDEA_MATERIALIZE_ITEM_INVALID");
+        const value = raw as Record<string, unknown>; const type = String(value.type ?? value.itemType ?? (index === 0 ? idea.subjectType : "task")).toLowerCase().replaceAll("-", "_") as DevelopmentWorkItemType;
+        if (!["epic", "feature", "user_story", "task", "sub_task"].includes(type)) throw new Error("IDEA_MATERIALIZE_ITEM_TYPE_INVALID");
+        const parentIndex = value.parentIndex === undefined ? undefined : Number(value.parentIndex);
+        const parentId = typeof value.parentId === "string" ? value.parentId : parentIndex !== undefined && Number.isInteger(parentIndex) && parentIndex >= 0 && parentIndex < ids.length ? ids[parentIndex] : undefined;
+        return createDevelopmentWorkItem({ id: ids[index], projectId, ...(parentId ? { parentId } : {}), type, title: text(value.title ?? (index === 0 ? idea.title : `${idea.title} ${index + 1}`), "materialize_title"), description: typeof value.description === "string" ? value.description : idea.body,
+          labels: Array.isArray(value.labels) ? value.labels.filter((item): item is string => typeof item === "string") : [], repositoryIds: Array.isArray(value.repositoryIds) ? value.repositoryIds.filter((item): item is string => typeof item === "string") : [], priority: Number(value.priority ?? 0), domainType: domain === "mixed" ? "business" : domain, createdBy: actorId(principal), at: now() });
+      });
+      assertDevelopmentWorkItemGraph(workItems);
+      const result = await withReviewTransaction(repository, async tx => {
+        const saved: PersistedEntity[] = [];
+        for (const item of workItems) {
+          const payload = { ...item, sourceIdeaId: idea.id, sourceIdeaRevision: idea.revision, sourceIdeaDigest: idea.digest, sourceRunId: idea.sourceRunId, sourceDelegationId: body.sourceDelegationId, materializedByPrincipalId: actorId(principal), materializedByPrincipalKind: principal.principalKind ?? "human", materializeRequestId: requestId };
+          const record = { id: item.id, status: item.status, revision: item.revision, payload, createdAt: item.createdAt, updatedAt: item.updatedAt };
+          await tx.saveWorkItem(record); saved.push(record);
+          await tx.saveWorkItemEvent({ id: `${item.id}:materialized:${requestId}`, status: "completed", revision: 1, payload: { workItemId: item.id, eventType: "idea.materialized", sourceIdeaId: idea.id, sourceIdeaRevision: idea.revision, actorId: actorId(principal), actorKind: principal.principalKind ?? "human", requestId }, createdAt: now(), updatedAt: now() });
+        }
+        const next = { ...idea, status: "materialized", revision: idea.revision + 1, requestId: idea.requestId, updatedAt: now() };
+        const savedIdea = await saveIdea(tx, next);
+        const receipt = { receiptId: ideaReceiptId({ requestId, ideaId: idea.id, revision: savedIdea.revision, operation: "idea.materialize" }), operation: "idea.materialize", requestId, projectId, ideaId: idea.id, sourceIdeaRevision: idea.revision, sourceIdeaDigest: idea.digest, workItemIds: saved.map(item => item.id), actorId: actorId(principal), actorKind: principal.principalKind ?? "human", createdAt: now() };
+        const receiptPayload = { ...receipt, receiptDigest: digest(receipt) };
+        await tx.saveIdeaReceipt({ id: receipt.receiptId, status: "completed", revision: 1, payload: receiptPayload, createdAt: now(), updatedAt: now() });
+        return { idea: savedIdea, workItems: saved, receipt: receiptPayload };
+      });
+      return respond(result, 201);
+    }
     if (derive) {
       if (method !== "POST") return respond({ code: "METHOD_NOT_ALLOWED" }, 405);
       const requestId = text(body.requestId ?? uuid(), "requestId");

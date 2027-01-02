@@ -239,6 +239,11 @@ const roleSkills: Record<string, readonly [string, string, string][]> = {
     ["mao.skill.product.board", "Board states and subscriptions", "Use todo, suspend, blocked, and done semantics with explicit subscription rules."],
   ],
   creative_vision: [
+    ["mao.skill.creative.vision-framing", "Creative vision framing", "Frame a product or business vision with audience, intent, constraints, opportunities, and a reviewable rationale."],
+    ["mao.skill.creative.ideation", "Creative ideation", "Generate and compare bounded concepts using divergent exploration followed by explicit convergence criteria."],
+    ["mao.skill.creative.expression", "Expression and narrative", "Shape concepts into clear language, narratives, references, and artifacts that communicate the intended experience."],
+    ["mao.skill.creative.heuristics", "Heuristic thinking", "Use structured heuristics to expose assumptions, edge cases, unmet needs, and alternative interpretations without claiming certainty."],
+    ["mao.skill.creative.business-scenarios", "Business-scenario exploration", "Connect creative proposals to business scenarios, user outcomes, operational constraints, and measurable acceptance signals."],
     ["mao.skill.creative.visual-direction", "Visual direction", "Turn a product goal into a coherent visual direction with references, constraints, and acceptance evidence."],
     ["mao.skill.creative.design-systems", "Visual design systems", "Define reusable visual tokens, layout rules, component states, and accessibility constraints without changing source code."],
     ["mao.skill.creative.storyboards", "Storyboards and prototypes", "Create bounded storyboards, interaction prototypes, and reviewable visual artifacts linked to the originating requirement."],

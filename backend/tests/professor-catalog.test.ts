@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { addProfessorSkillVersion, transitionProfessorSkillStatus } from "../src/professor-skills";
-import { bindBuiltinProfessorSkills, builtinProfessorSkills, createProfessorToolPack, defaultProfessorToolBindings, professorSkillDigests, professorSkillPackRevision, updateProfessorToolBinding } from "../src/professor-catalog";
+import { bindBuiltinProfessorSkills, builtinProfessorSkills, builtinSkillIdsForProfessorKind, createProfessorToolPack, defaultProfessorToolBindings, professorSkillDigests, professorSkillPackRevision, updateProfessorToolBinding } from "../src/professor-catalog";
 import { assertSkillDetailIntegrity, loadProfessorSkillDetails, professorLoadedSkillDigest, summarizeProfessorSkills, summarizeProfessorTools } from "../src/professor-capability-pack";
 import { professorDelegationToolIds, professorLearningToolIds, professorPerfEngineeringToolIds, professorPerfToolIds, professorToolPermission, validateProfessorToolBinding } from "../src/professor-catalog";
 import { perfOperations } from "../src/performance-contract";
@@ -60,6 +60,9 @@ describe("Professor builtin catalog", () => {
       expect(ids).not.toContain(forbidden);
     expect(ids).not.toContain("production.read");
     expect(bindings.every(binding => binding.permission !== "write" || ["docs.write", "board.write"].includes(binding.toolId))).toBe(true);
+    const skills = builtinSkillIdsForProfessorKind("creative_vision");
+    for (const skill of ["mao.skill.creative.vision-framing", "mao.skill.creative.ideation", "mao.skill.creative.expression", "mao.skill.creative.heuristics", "mao.skill.creative.business-scenarios"])
+      expect(skills).toContain(skill);
   });
 
   test("creates stable active builtin skills and role bindings", () => {

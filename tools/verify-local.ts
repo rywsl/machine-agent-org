@@ -3,7 +3,7 @@ import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, rmSync, symli
 import { delimiter, dirname, join, resolve } from "node:path";
 import { freemem, tmpdir } from "node:os";
 import { strict as assert } from "node:assert";
-import { resolveChrome } from "../backend/src/chrome-install";
+import { resolveChrome } from "../backend/src/chrome-install";`r`nimport { testTimeoutArg } from "./test-timeout";
 
 const root = resolve(import.meta.dir, "..");
 const temp = mkdtempSync(join(tmpdir(), "mao local acceptance "));
@@ -132,7 +132,7 @@ try {
     const PATH = browserPath();
     await checkIsolation(PATH);
     const cwd = process.argv.includes("--install") ? checkout : root;
-    const live = Bun.spawn([bun, "test", "--no-env-file", "./backend/tests/managed-browser.test.ts",
+    const live = Bun.spawn([bun, "test", "--no-env-file", testTimeoutArg(), "./backend/tests/managed-browser.test.ts",
       "--test-name-pattern", "real local Chrome probes its version"], {
       windowsHide: true,
       cwd, env: { ...env, PATH, MAO_TEST_CHROME: executable }, stdout: "inherit", stderr: "inherit",
@@ -148,7 +148,7 @@ try {
     console.log("macOS worker memory (MiB)", { free: Math.floor(freemem()/1048576), estimated: await darwinMemorySnapshot() });
   }
   if (!chromeOnly) {
-  await run("test", "--no-env-file", "./backend/tests/local-runtime.test.ts", "./backend/tests/local-business-matrix.test.ts",
+  await run("test", "--no-env-file", testTimeoutArg(), "./backend/tests/local-runtime.test.ts", "./backend/tests/local-business-matrix.test.ts",
     "./backend/tests/execution-plane.test.ts", "./backend/tests/execution-capacity-backoff.test.ts", "./backend/tests/remote-harness.test.ts",
     "./backend/tests/backup.test.ts", "./backend/tests/async-kernel.test.ts", "./backend/tests/legacy-scheduler.test.ts",
     "./backend/tests/async-db.test.ts", "./backend/tests/bun-runtime.test.ts", "./backend/tests/deepseek-ptc.test.ts",

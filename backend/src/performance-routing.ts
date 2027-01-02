@@ -104,6 +104,10 @@ export async function performanceRoute(repo: ProfessorDevelopmentRepository, op:
       disqualified.push({ implementationId: v.implementationId, revision: v.revision, reason: "publication_stale" });
       continue;
     }
+    if (row.environmentRevision && row.environmentRevision !== runtime.environmentRevision) {
+      disqualified.push({ implementationId: v.implementationId, revision: v.revision, reason: "binding_stale" });
+      continue;
+    }
     if (archivedNeedsValidation) {
       disqualified.push({ implementationId: v.implementationId, revision: v.revision, reason: "unverified" });
       continue;
@@ -137,7 +141,8 @@ export async function performanceRoute(repo: ProfessorDevelopmentRepository, op:
   const policies = (await rows(repo, projectId, "policy")).filter(p => p.capabilityId === capabilityId)
     .sort((a,b) => Number(b.revision) - Number(a.revision));
   const policy = policyFor(reference, policies[0]);
-  const previous = (await rows(repo, projectId, "selection")).map(row => row.selection as PerformanceSelectionReceipt)
+  const previous = (await rows(repo, projectId, "selection")).filter(row => row.status !== "needs_revalidation")
+    .map(row => row.selection as PerformanceSelectionReceipt)
     .filter(s => s?.status === "selected" && s.capabilityId === capabilityId && s.environment === environment
       && s.hostId === runtime.host.hostId && s.selectedAtMs <= nowMs)
     .sort((a,b) => b.selectedAtMs - a.selectedAtMs)[0];

@@ -358,7 +358,7 @@ function choose(request: PerformanceSelectionInput, excluded: Set<string>, fallb
   const primary = candidates.find(d => d.implementationId === policy.primaryImplementationId);
   const preferred = candidates.find(d => d.implementationId === policy.preferredImplementationId);
   const explicitFallback = candidates.find(d => d.implementationId === fallback);
-  const prior = previous?.status === "selected" && previous.hostId === host.hostId && previous.hostDigest === hostDigest
+  const prior = previous?.status === "selected" && previous.hostDigest === hostDigest
     && previous.policyDigest === policyDigest
     ? candidates.find(d => d.implementationId === previous.implementationId && d.revision === previous.revision
       && d.machineId === previous.machineId && previous.variantDigest === digest(variants[decisions.indexOf(d)])) : undefined;
@@ -366,7 +366,7 @@ function choose(request: PerformanceSelectionInput, excluded: Set<string>, fallb
   const preferredUnavailable = !!policy.preferredImplementationId && !preferred;
   let winner = policy.autoSwitch === false ? primary : preferred ?? candidates[0];
   let reason = policy.autoSwitch === false ? "policy_pinned" : preferred ? "user_preference" : "lowest_score";
-  if (excluded.size || unavailable || preferredUnavailable || previous?.status === "selected" && previous.hostId === host.hostId && !prior
+  if (excluded.size || unavailable || preferredUnavailable || previous?.status === "selected" && !prior
       && previous.policyDigest === policyDigest) {
     reason = excluded.size ? "fallback_after_failure" : "fallback_unavailable";
     winner = policy.allowFallback === false ? undefined : explicitFallback ?? winner ?? candidates[0];
@@ -383,7 +383,7 @@ function choose(request: PerformanceSelectionInput, excluded: Set<string>, fallb
     reason: candidates.length ? "fallback_forbidden" : "no_eligible_implementation" });
   const variant = variants[decisions.indexOf(winner)]!;
   const binding = host.bindings.find(row => row.machineId === variant.machineId)!;
-  return signed({ ...base, status: "selected" as const, reason, implementationId: variant.implementationId,
+  return signed({ ...base, status: "selected" as const, hostId: (binding.target ?? host).hostId, reason, implementationId: variant.implementationId,
     qualification: variant.approvalStatus === "verified" ? "verified_experiment" as const : "approved" as const,
     revision: variant.revision, machineId: variant.machineId, generation: binding.generation,
     artifactDigest: variant.artifactDigest, sourceDigest: variant.sourceDigest, variantDigest: digest(variant),
@@ -430,7 +430,8 @@ export function bindPerformanceMachine(operations: PerformanceOperation[]): Perf
       digest(call.input) !== call.inputDigest) return blocked("PERFORMANCE_BINDING_STALE");
     const live = op.binding();
     if (live.machineId !== call.machineId || !live.authorized || live.generation !== call.generation ||
-      !live.leaseToken || live.leaseToken !== call.leaseToken || live.leaseUntilMs <= call.nowMs || live.health === "revoked") {
+      !live.leaseToken || live.leaseToken === "[redacted]" || call.leaseToken === "[redacted]"
+      || live.leaseToken !== call.leaseToken || live.leaseUntilMs <= call.nowMs || live.health === "revoked") {
       return blocked("PERFORMANCE_MACHINE_FENCED");
     }
     if (call.signal.aborted) return blocked("PERFORMANCE_CANCELLED");
@@ -502,7 +503,6 @@ async function invokeMachine(request: ExecutionRequest, machine: PerformanceMach
   if (binding.leaseToken === "[redacted]" || !binding.authorized || binding.generation !== selection.generation ||
     binding.leaseUntilMs <= request.nowMs) return localReceipt(call, "PERFORMANCE_MACHINE_FENCED", priorReceiptId ? "needs_reconcile" : "failed");
   const timeout = Math.min(variant.resources.timeoutMs, binding.leaseUntilMs - request.nowMs);
-  const started = performance.now();
   const timer = setTimeout(() => controller.abort("PERFORMANCE_TIMEOUT"), timeout);
   request.signal?.addEventListener("abort", cancelled, { once: true });
   const stopped = new Promise<never>((_, reject) => controller.signal.addEventListener("abort", () => reject(controller.signal.reason), { once: true }));
@@ -510,7 +510,6 @@ async function invokeMachine(request: ExecutionRequest, machine: PerformanceMach
     const response = priorReceiptId ? machine.reconcile?.(call) : machine.execute(call);
     if (!response) return localReceipt(call, "PERFORMANCE_RECONCILE_REQUIRED", "needs_reconcile");
     const raw = await Promise.race([response, stopped]);
-    if (performance.now() - started >= timeout) throw "PERFORMANCE_TIMEOUT";
     controller.signal.throwIfAborted();
     return validateResult(call, raw, variant.effectContract);
   } catch (error) {

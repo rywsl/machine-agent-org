@@ -27,6 +27,7 @@ export type SshMachineServiceOptions = {
   timeoutMs?: number;
   leaseMs?: number;
   now?: () => string;
+  monotonic?: () => number;
 };
 
 function sourceSelector(input: Json) {
@@ -232,7 +233,7 @@ export function createSshMachineService(repo: ProfessorDevelopmentRepository, op
           if (source.projectId !== machine.projectId || source.sourceRevision !== transfer.sourceRevision ||
             sshDigest(source.archive) !== transfer.archiveDigest) throw new Error("SSH_PROJECT_SOURCE_MISMATCH");
           frameDeltaReference(source.archive);
-          const start = performance.now();
+          const start = options.monotonic?.() ?? 0;
           if (await remote.digest(transfer.remotePath + "/manifest") !== transfer.manifestDigest) throw new Error("SSH_TRANSFER_MANIFEST_MISMATCH");
           const result = await read("perf.benchmark", { path: transfer.remotePath + "/bundle", digest: transfer.archiveDigest });
           const comparison = verifyFrameDelta(String(result.output), source.archive);
@@ -240,7 +241,7 @@ export function createSshMachineService(repo: ProfessorDevelopmentRepository, op
           const current = await assertSshBenchmarkEnvironment(repo, machine.projectId, options.performance?.environment(machine.projectId, machine.machineId));
           if (current.environmentId !== environment.environmentId || current.kind !== environment.kind || current.revision !== environment.revision) throw new Error("SSH_PERF_ENVIRONMENT_FORBIDDEN");
           return { ...comparison, operation: input.operation, sourceTransferId: id, archiveDigest: transfer.archiveDigest, sourceRevision: transfer.sourceRevision,
-            environment, outputDigest: result.outputDigest, remoteRoundTripMs: performance.now() - start };
+            environment, outputDigest: result.outputDigest, remoteRoundTripMs: options.monotonic ? options.monotonic() - start : undefined };
         });
       }
       if (input.operation === "project.upload") {

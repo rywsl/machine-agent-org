@@ -12,6 +12,7 @@ import { misplacedExternalAcceptanceMarkers, unmarkedExternalCommandTests } from
 import { withoutExternalTestEnvironment } from "./test-environment";
 import { nativeGitPolicyProblems } from "./native-git-policy";
 import { classifyTestSource, type TestExecutionLane, type TestManifestEntry } from "./test-manifest";
+import { assertExactShardCoverage, runLockAwareShards } from "./test-scheduler";
 import { testTimeoutArg } from "./test-timeout";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
@@ -159,30 +160,6 @@ async function runAcceptanceShard(shard: AcceptanceShard, report: string, json: 
   return { ...shard, count: shard.files.length, durationMs: Math.round(performance.now() - started) };
 }
 
-async function runAcceptanceShards(
-  shards: AcceptanceShard[],
-  reports: string[],
-  json: boolean,
-  env: NodeJS.ProcessEnv,
-  maxConcurrent: number,
-): Promise<PromiseSettledResult<AcceptanceShardResult>[]> {
-  const results: PromiseSettledResult<AcceptanceShardResult>[] = Array.from({ length: shards.length });
-  let next = 0;
-  async function worker(): Promise<void> {
-    while (true) {
-      const index = next++;
-      if (index >= shards.length) return;
-      try {
-        results[index] = { status: "fulfilled", value: await runAcceptanceShard(shards[index], reports[index], json, index, env) };
-      } catch (reason) {
-        results[index] = { status: "rejected", reason };
-      }
-    }
-  }
-  await Promise.all(Array.from({ length: Math.min(maxConcurrent, shards.length) }, () => worker()));
-  return results;
-}
-
 async function acceptance(spec: Awaited<ReturnType<typeof inspectSpecifications>>, json: boolean) {
   const directory = mkdtempSync(join(tmpdir(), "mao-acceptance-"));
   try {
@@ -195,7 +172,23 @@ async function acceptance(spec: Awaited<ReturnType<typeof inspectSpecifications>
     const workers = workerCount();
     const shards = acceptanceShards(files, workers);
     const reports = shards.map((_, index) => join(directory, `bun-${index + 1}.junit.xml`));
-    const shardResults = await runAcceptanceShards(shards, reports, json, env, workers);
+    const schedulerShards = shards.map((shard, index) => ({
+      id: index.toString().padStart(4, "0"),
+      entries: shard.files.map(file => file.manifest),
+      locks: shard.locks,
+    }));
+    assertExactShardCoverage(schedulerShards, files.map(file => file.manifest));
+    const scheduledResults = await runLockAwareShards(
+      schedulerShards,
+      current => {
+        const index = Number.parseInt(current.id, 10);
+        return runAcceptanceShard(shards[index], reports[index], json, index, env);
+      },
+      { workers },
+    );
+    const shardResults: PromiseSettledResult<AcceptanceShardResult>[] = scheduledResults.map(result => result.status === "fulfilled"
+      ? { status: "fulfilled", value: result.value! }
+      : { status: "rejected", reason: result.reason });
     const shardFailure = shardResults.find((result): result is PromiseRejectedResult => result.status === "rejected");
     if (shardFailure) throw shardFailure.reason;
     const cases = reports.flatMap((report) => parseAcceptanceReport(root, readFileSync(report, "utf8")));

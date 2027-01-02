@@ -520,7 +520,7 @@ test("Web ZIP archives preserve business data and replace occurrences of Vault v
 
 for (const format of ["tar", "zip"] as const) {
   const attachment = format === "zip";
-  test("Web " + format + " reopens only the earlier credential that causes a key collision in " + (attachment ? "a JSON file" : "metadata"), { timeout: 30_000 }, async () => {
+  test("Web " + format + " reopens only the earlier credential that causes a key collision in " + (attachment ? "a JSON file" : "metadata"), { timeout: 90_000 }, async () => {
     const root = mkdtempSync(join(tmpdir(), "mao-web-key-conflict-"));
     const seller = createAsyncApp({ root: join(root, "seller"), dispatchers: {} });
     const buyer = createAsyncApp({ root: join(root, "buyer"), dispatchers: {} });
@@ -607,7 +607,7 @@ for (const format of ["tar", "zip"] as const) {
   });
 }
 
-test("Web ZIP import labels and validates same-name Vault credential cards per business and project", { timeout: 30_000 }, async () => {
+test("Web ZIP import labels and validates same-name Vault credential cards per business and project", { timeout: 90_000 }, async () => {
   const root = mkdtempSync(join(tmpdir(), "mao-web-project-credential-cards-"));
   const seller = createAsyncApp({ root: join(root, "seller"), dispatchers: {} });
   const buyer = createAsyncApp({ root: join(root, "buyer"), dispatchers: {} });

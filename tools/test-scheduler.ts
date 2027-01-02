@@ -26,7 +26,7 @@ type PreparedShard = TestShard & { entries: TestManifestEntry[]; locks: string[]
 function normalizeShard(shard: TestShard, includeExternal: boolean): PreparedShard | undefined {
   const entries = includeExternal ? [...shard.entries] : shard.entries.filter(entry => !entry.tags.includes("external"));
   if (!entries.length) return undefined;
-  const locks = [...new Set((shard.locks ?? entries.flatMap(entry => entry.locks)).map(String))].sort();
+  const locks = [...new Set([...entries.flatMap(entry => entry.locks), ...(shard.locks ?? [])].map(String))].sort();
   return { ...shard, entries, locks };
 }
 
@@ -145,3 +145,4 @@ export function assertExactShardCoverage(shards: readonly TestShard[], entries: 
 }
 
 export type { TestManifestEntry, TestResourceLock };
+

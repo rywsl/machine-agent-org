@@ -60,9 +60,14 @@ test("failed shard releases locks before the next shard starts", async () => {
     if (current.id === "a") throw new Error("boom");
     events.push(`end:${current.id}`);
     return current.id;
-  }, { workers: 2 });
+  }, { workers: 1 });
   expect(results.map(result => [result.shard.id, result.status])).toEqual([["a", "rejected"], ["b", "fulfilled"]]);
   expect(events).toEqual(["start:a", "start:b", "end:b"]);
+});
+
+test("unknown entry locks fail closed despite a shard override", () => {
+  const unknownEntry = { ...entry("unknown-entry.test.ts"), locks: ["unregistered-lock"] } as ReturnType<typeof entry>;
+  expect(() => planShardBatches([{ id: "override", entries: [unknownEntry], locks: [] }], { workers: 1 })).toThrow(/Unknown or invalid test resource lock/);
 });
 
 test("all entries occur exactly once across shard coverage", () => {

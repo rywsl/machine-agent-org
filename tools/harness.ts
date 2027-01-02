@@ -1,6 +1,6 @@
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { API } from "../frontend/typescript-api";
@@ -11,6 +11,7 @@ import { listFiles } from "../backend/mrl/factory/paths";
 import { misplacedExternalAcceptanceMarkers, unmarkedExternalCommandTests } from "./external-acceptance-paths";
 import { withoutExternalTestEnvironment } from "./test-environment";
 import { nativeGitPolicyProblems } from "./native-git-policy";
+import { classifyTestSource, type TestExecutionLane, type TestManifestEntry } from "./test-manifest";
 import { testTimeoutArg } from "./test-timeout";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
@@ -35,53 +36,86 @@ function reportProblems(problems: string[]): void {
   if (problems.length) throw new Error(problems.join("\n"));
 }
 
-function acceptanceFiles(root: string): string[] {
+type AcceptanceFile = {
+  absolutePath: string;
+  bunPath: string;
+  manifest: TestManifestEntry;
+};
+
+type AcceptanceShard = {
+  files: AcceptanceFile[];
+  lane: TestExecutionLane;
+  locks: string[];
+};
+
+type AcceptanceShardResult = AcceptanceShard & {
+  count: number;
+  durationMs: number;
+};
+
+function acceptanceFiles(root: string): AcceptanceFile[] {
   return acceptanceRoots.flatMap((directory) => listFiles(join(root, directory)))
     .filter((file) => file.endsWith(".test.ts"))
     .filter((file) => !/^\/\/\s*@external-acceptance-file\b/m.test(readFileSync(file, "utf8")))
-    .map((file) => exactBunTestPath(root, file, acceptanceRoots))
-    .sort();
+    .map((file) => ({
+      absolutePath: file,
+      bunPath: exactBunTestPath(root, file, acceptanceRoots),
+      manifest: classifyTestSource(relative(root, file).replaceAll("\\", "/"), readFileSync(file, "utf8")),
+    }))
+    .sort((left, right) => left.bunPath.localeCompare(right.bunPath));
 }
 
 function workerCount(): number {
-  // Windows archive and process fixtures share slower host I/O. Keep the
-  // default conservative there, while retaining an explicit override for CI
-  // hosts with enough isolated capacity.
-  const defaultWorkers = process.platform === "win32" ? 1 : 4;
+  // The scheduler limits archive, process, clock and file-backed SQLite lanes
+  // independently. This value primarily controls the fast and bounded lanes.
+  const defaultWorkers = 4;
   const configured = Number.parseInt(process.env.MAO_VERIFY_WORKERS ?? String(defaultWorkers), 10);
   return Number.isFinite(configured) ? Math.max(1, Math.min(15, configured)) : 12;
 }
 
-function estimatedTestWeight(file: string): number {
-  const name = file.replaceAll("\\", "/");
-  if (name.endsWith("/harness-matrix.test.ts")) return 100;
-  if (name.endsWith("/backup.test.ts")) return 80;
-  if (name.endsWith("/m17-witness.test.ts")) return 45;
-  if (name.endsWith("/objective-authority.test.ts")) return 35;
-  if (name.endsWith("/changesets.test.ts")) return 30;
-  if (name.endsWith("/foreman.test.ts")) return 25;
-  if (name.endsWith("/business-package.test.ts")) return 18;
-  if (name.endsWith("/business-runtime.test.ts")) return 15;
-  if (name.includes("/legacy-")) return 8;
-  return 3;
+function laneCapacity(lane: TestExecutionLane, workers: number): number {
+  if (lane === "fast") return workers;
+  if (lane === "file-sqlite" || lane === "loopback") return Math.min(2, workers);
+  return 1;
 }
 
-function splitAcceptanceFiles(files: string[], count: number): string[][] {
-  const shards = Array.from({ length: Math.min(count, files.length) }, () => [] as string[]);
+function splitAcceptanceFiles(files: AcceptanceFile[], count: number): AcceptanceFile[][] {
+  const shards = Array.from({ length: Math.min(count, files.length) }, () => [] as AcceptanceFile[]);
   const weights = shards.map(() => 0);
-  const ordered = [...files].sort((left, right) => estimatedTestWeight(right) - estimatedTestWeight(left));
+  const ordered = [...files].sort((left, right) => right.manifest.weight - left.manifest.weight);
   for (const file of ordered) {
     let target = 0;
     for (let index = 1; index < weights.length; index += 1) {
       if (weights[index] < weights[target]) target = index;
     }
     shards[target].push(file);
-    weights[target] += estimatedTestWeight(file);
+    weights[target] += file.manifest.weight;
   }
   return shards.filter((shard) => shard.length > 0);
 }
 
-async function runAcceptanceShard(files: string[], report: string, json: boolean, index: number, env: NodeJS.ProcessEnv): Promise<number> {
+function acceptanceShards(files: AcceptanceFile[], workers: number): AcceptanceShard[] {
+  const byLane = new Map<TestExecutionLane, AcceptanceFile[]>();
+  for (const file of files) {
+    const group = byLane.get(file.manifest.lane) ?? [];
+    group.push(file);
+    byLane.set(file.manifest.lane, group);
+  }
+  const shards: AcceptanceShard[] = [];
+  for (const [lane, entries] of byLane) {
+    for (const shard of splitAcceptanceFiles(entries, laneCapacity(lane, workers))) {
+      shards.push({
+        files: shard,
+        lane,
+        locks: [...new Set(shard.flatMap(file => file.manifest.locks))].sort(),
+      });
+    }
+  }
+  return shards;
+}
+
+async function runAcceptanceShard(shard: AcceptanceShard, report: string, json: boolean, index: number, env: NodeJS.ProcessEnv): Promise<AcceptanceShardResult> {
+  const started = performance.now();
   const args = [
     process.execPath,
     "test",
@@ -99,12 +133,17 @@ async function runAcceptanceShard(files: string[], report: string, json: boolean
     "--reporter=junit",
     `--reporter-outfile=${report}`,
     // The ./ prefix makes Bun run these exact files instead of treating bare paths as filename filters.
-    ...files,
+    ...shard.files.map(file => file.bunPath),
   ];
   const quiet = json;
+  const shardEnv = {
+    ...env,
+    MAO_TEST_LANE: shard.lane,
+    MAO_TEST_LOCKS: shard.locks.join(","),
+  };
   const child = Bun.spawn(args, {
     cwd: root,
-    env,
+    env: shardEnv,
     stdout: quiet ? "pipe" : "inherit",
     stderr: quiet ? "pipe" : "inherit",
     ...(process.platform === "win32" ? { windowsHide: true } : {}),
@@ -116,8 +155,32 @@ async function runAcceptanceShard(files: string[], report: string, json: boolean
     process.stdout.write(out);
     process.stderr.write(err);
   }
-  if (exitCode !== 0) throw new Error(`Bun 验收分片 ${index + 1} exit=${exitCode}`);
-  return files.length;
+  if (exitCode !== 0) throw new Error(`Bun 验收分片 ${index + 1} (${shard.lane}) exit=${exitCode}`);
+  return { ...shard, count: shard.files.length, durationMs: Math.round(performance.now() - started) };
+}
+
+async function runAcceptanceShards(
+  shards: AcceptanceShard[],
+  reports: string[],
+  json: boolean,
+  env: NodeJS.ProcessEnv,
+  maxConcurrent: number,
+): Promise<PromiseSettledResult<AcceptanceShardResult>[]> {
+  const results: PromiseSettledResult<AcceptanceShardResult>[] = Array.from({ length: shards.length });
+  let next = 0;
+  async function worker(): Promise<void> {
+    while (true) {
+      const index = next++;
+      if (index >= shards.length) return;
+      try {
+        results[index] = { status: "fulfilled", value: await runAcceptanceShard(shards[index], reports[index], json, index, env) };
+      } catch (reason) {
+        results[index] = { status: "rejected", reason };
+      }
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(maxConcurrent, shards.length) }, () => worker()));
+  return results;
 }
 
 async function acceptance(spec: Awaited<ReturnType<typeof inspectSpecifications>>, json: boolean) {
@@ -129,14 +192,23 @@ async function acceptance(spec: Awaited<ReturnType<typeof inspectSpecifications>
     // CrossDesk, Git, database-server and other host integrations are registered
     // separately and never enter these shards.
     const files = acceptanceFiles(root);
-    const shards = splitAcceptanceFiles(files, workerCount());
+    const workers = workerCount();
+    const shards = acceptanceShards(files, workers);
     const reports = shards.map((_, index) => join(directory, `bun-${index + 1}.junit.xml`));
-    const shardResults = await Promise.allSettled(shards.map((shard, index) => runAcceptanceShard(shard, reports[index], json, index, env)));
+    const shardResults = await runAcceptanceShards(shards, reports, json, env, workers);
     const shardFailure = shardResults.find((result): result is PromiseRejectedResult => result.status === "rejected");
     if (shardFailure) throw shardFailure.reason;
     const cases = reports.flatMap((report) => parseAcceptanceReport(root, readFileSync(report, "utf8")));
     reportProblems(acceptanceProblems(spec, cases));
-    if (!json) console.error(`✔ Bun 验收全部通过（${cases.length} 项、${spec.mappedFiles.size} 个文件、${shards.length} 个并行分片）`);
+    if (!json) {
+      const results = shardResults
+        .filter((result): result is PromiseFulfilledResult<AcceptanceShardResult> => result.status === "fulfilled")
+        .map(result => result.value)
+        .sort((left, right) => right.durationMs - left.durationMs);
+      const summary = results.map(result => `${result.lane}:${result.count} files/${result.durationMs}ms/locks=${result.locks.join("+") || "none"}`).join("; ");
+      console.error(`✔ Bun 验收全部通过（${cases.length} 项、${spec.mappedFiles.size} 个文件、${shards.length} 个资源分片）`);
+      console.error(`验收调度 ${summary}`);
+    }
     return cases.length;
   } finally {
     rmSync(directory, { recursive: true, force: true });

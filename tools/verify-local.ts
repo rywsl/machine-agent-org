@@ -98,6 +98,8 @@ async function startup(asyncSql: boolean) {
 }
 
 try {
+  const chromeOnly = process.argv.includes("--chrome-only");
+  if (chromeOnly && !process.argv.includes("--chrome")) throw new Error("--chrome-only requires --chrome");
   for (const dir of [home, env.APPDATA, env.LOCALAPPDATA, bin, checkout]) mkdirSync(dir, { recursive: true });
   copyFileSync(process.execPath, bun);
   await checkIsolation(env.PATH);
@@ -122,7 +124,7 @@ try {
     assert(!existsSync(join(checkout,"node_modules")), "worker installed dependencies");
     console.log("Bun-only execution node startup OK");
   }
-  if (process.argv.includes("--chrome")) {
+  if (process.argv.includes("--chrome") || chromeOnly) {
     const { executable } = await resolveChrome({ chromeExecutable: process.env.MAO_TEST_CHROME }, {
       signal: AbortSignal.timeout(300_000), progress() {},
     });
@@ -145,6 +147,7 @@ try {
     const { darwinMemorySnapshot } = await import("../backend/src/execution-worker");
     console.log("macOS worker memory (MiB)", { free: Math.floor(freemem()/1048576), estimated: await darwinMemorySnapshot() });
   }
+  if (!chromeOnly) {
   await run("test", "--no-env-file", "./backend/tests/local-runtime.test.ts", "./backend/tests/local-business-matrix.test.ts",
     "./backend/tests/execution-plane.test.ts", "./backend/tests/execution-capacity-backoff.test.ts", "./backend/tests/remote-harness.test.ts",
     "./backend/tests/backup.test.ts", "./backend/tests/async-kernel.test.ts", "./backend/tests/legacy-scheduler.test.ts",
@@ -168,6 +171,8 @@ try {
       "runs portable ZCode CLI", "binds the DeepSeek Bun resolver", "DeepSeek PTC", "uses a private local Antigravity home",
       "confines native Operator permission", "inherits the current local ACP model", "starts the native Objective Worker MCP",
     ].join("|"));
+  }
 } finally {
   rmSync(temp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 }
+

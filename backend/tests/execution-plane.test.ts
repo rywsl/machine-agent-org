@@ -927,7 +927,8 @@ test("a restarted worker cannot acknowledge cancellation until the allocated pro
     const work=join(root,"machine-"+hash(owner.allocationId).slice(7));
     await mkdir(work);
     child=startOwnedLocal({directory:join(work,"supervisor"),generation:hash(owner),cwd:root,env:{},
-      command:[process.execPath,"--no-env-file","-e","await Bun.sleep(10000)"]});
+      // The test explicitly stops this child below. Keep it alive without a timer.
+      command:[process.execPath,"--no-env-file","-e","await new Promise(() => {})"]});
     await child.ready();
     await ledger.transition(owner,"failed","stop_unconfirmed");
     const worker=new ExecutionWorker(root,{
@@ -960,7 +961,7 @@ test("a witnessed Machine exit fails once while loss of the running worker requi
   try {
     const {hostId}=await addNode("external-runner");
     const sourceRef="cas://"+await blob.put(await createZip(new Map([["entry.ts",new TextEncoder().encode(
-      "export default async ({input})=>{ if (input.fail) throw Error('failure'); await Bun.sleep(20000); return {output:42,state:null}; };")]])));
+       "export default async ({input})=>{ if (input.fail) throw Error('failure'); await new Promise(() => {}); return {output:42,state:null}; };")]])));
     const run=(fail:boolean)=>plane.runMachine({sourceRef,callId:fail?"failed":"disconnected",releaseId:"release",hostId,
       entrypoint:"entry.ts",request:{caller:{businessSystemId:"business"},input:{fail},state:null}});
     await expect(run(true)).rejects.toHaveProperty("code","AUTHORED_MACHINE_FAILED");

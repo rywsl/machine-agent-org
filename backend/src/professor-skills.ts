@@ -32,6 +32,19 @@ export type ProfessorSkillProvenance = {
   reviewedBy?: string;
   reviewedAt?: string;
   reviewReceiptId?: string;
+  /** Stable source details retained for review and archive restore. */
+  originalUrl?: string;
+  sourceCommit?: string;
+  license?: string;
+  importHistory?: ProfessorSkillImportHistory[];
+};
+
+export type ProfessorSkillImportHistory = {
+  importedAt: string;
+  importer: string;
+  action: "created" | "migrated" | "reimported" | "reviewed";
+  sourceRef: string;
+  sourceDigest: string;
 };
 
 export type ProfessorSkill = {
@@ -122,7 +135,7 @@ export function validateProfessorSkillVersion(version: ProfessorSkillVersion): P
 
 export function validateProfessorSkillProvenance(provenance: ProfessorSkillProvenance): ProfessorSkillProvenance {
   if (!sourceSet.has(provenance.sourceKind)) throw new Error("PROFESSOR_SKILL_PROVENANCE_SOURCE_INVALID");
-  for (const key of ["sourceRef", "sourceDigest", "originalPath", "fileDigest", "manifestVersion", "importer", "importedAt", "reviewedBy", "reviewedAt", "reviewReceiptId"] as const) {
+  for (const key of ["sourceRef", "sourceDigest", "originalPath", "fileDigest", "manifestVersion", "importer", "importedAt", "reviewedBy", "reviewedAt", "reviewReceiptId", "originalUrl", "sourceCommit", "license"] as const) {
     if (provenance[key] !== undefined) nonEmpty(provenance[key], key, 4096);
   }
   for (const key of ["excludedPaths", "externalDependencies"] as const) {
@@ -130,6 +143,12 @@ export function validateProfessorSkillProvenance(provenance: ProfessorSkillProve
       throw new Error("PROFESSOR_SKILL_PROVENANCE_LIST_INVALID");
     }
   }
+  if (provenance.importHistory !== undefined && (!Array.isArray(provenance.importHistory) || provenance.importHistory.some(item => {
+    if (!item || typeof item !== "object" || Array.isArray(item)) return true;
+    const entry = item as ProfessorSkillImportHistory;
+    return ![entry.importedAt, entry.importer, entry.sourceRef, entry.sourceDigest].every(value => typeof value === "string" && value.trim())
+      || !["created", "migrated", "reimported", "reviewed"].includes(entry.action);
+  }))) throw new Error("PROFESSOR_SKILL_PROVENANCE_HISTORY_INVALID");
   return provenance;
 }
 
@@ -236,6 +255,21 @@ export type ProfessorSkillReference = { kind: string; id: string; active?: boole
 export function assertProfessorSkillCanTrash(skill: ProfessorSkill, actorProfessorId: string, references: readonly ProfessorSkillReference[] = []): void {
   assertProfessorSkillCanDelete(skill, actorProfessorId);
   if (references.some(reference => reference.active !== false)) throw new Error("PROFESSOR_SKILL_REFERENCES_ACTIVE");
+}
+
+/** External packs remain data until every declared dependency is reviewed by
+ * the host. This blocks an imported script from acquiring execution or
+ * production capabilities through a generic skill review alone. */
+export function assertExternalProfessorSkillDependenciesVerified(
+  skill: ProfessorSkill,
+  dependencies: readonly { dependency?: unknown; status?: unknown }[],
+): void {
+  if (skill.sourceKind !== "pstack" && skill.provenance?.sourceKind !== "pstack") return;
+  const declared = new Set((skill.provenance?.externalDependencies ?? []).filter(value => typeof value === "string" && value.trim()));
+  const seen = new Set(dependencies.map(item => String(item.dependency ?? "")));
+  if (declared.size !== seen.size || [...declared].some(dependency => !seen.has(dependency) || dependencies.find(item => String(item.dependency) === dependency)?.status !== "verified")) {
+    throw new Error("PROFESSOR_SKILL_EXTERNAL_DEPENDENCY_REVIEW_REQUIRED");
+  }
 }
 
 export function createProfessorSkillFromPstackCandidate(input: {

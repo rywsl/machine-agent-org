@@ -1,6 +1,8 @@
 import type { ProfessorDevelopmentRepository, PersistedEntity } from "./professor-development-store";
 import { handleDelegationHttp, handleProfessorMessageHttp } from "./delegation-http";
 import { handlePerformanceHttp } from "./performance-http";
+import { handleDiagnosticHttp } from "./diagnostic-http";
+import { handleLearningHttp } from "./learning-http";
 import { provisionPerfProfessor } from "./professor-defaults";
 import { resolveProfessorPromptLayers, type ProfessorRuntime, type ProfessorRunInput } from "./professor-runtime";
 import type { ProfessorRuntimeWorker } from "./professor-runtime";
@@ -28,7 +30,7 @@ import { replyMeetingDelegation, requestMeetingDelegation, saveMeetingAdvisory, 
 import { assertEnvironmentPromotionOrder, transitionEnvironment, type EnvironmentKind, type ProjectEnvironment } from "./development-environments";
 import { assertActionPermission, transitionActionRun, validateActionDefinition, type ActionRun } from "./mao-actions";
 import { randomUuid, SystemClock, type Clock } from "./legacy/foundation";
-import { addProfessorSkillVersion, assertProfessorSkillCanTrash, createProfessorSkill, createProfessorSkillFromPstackCandidate, hideProfessorSkill, restoreProfessorSkill, transitionProfessorSkillStatus, validateProfessorSkill, type ProfessorSkill, type ProfessorSkillReview } from "./professor-skills";
+import { addProfessorSkillVersion, assertExternalProfessorSkillDependenciesVerified, assertProfessorSkillCanTrash, createProfessorSkill, createProfessorSkillFromPstackCandidate, hideProfessorSkill, restoreProfessorSkill, transitionProfessorSkillStatus, validateProfessorSkill, type ProfessorSkill, type ProfessorSkillReview } from "./professor-skills";
 import { defaultProfessorToolBindings, professorDelegationGrant, professorSkillDigests, professorToolBindingDigest, updateProfessorToolBinding, validateProfessorToolBinding, type ProfessorToolBinding } from "./professor-catalog";
 import { loadProfessorSkillDetails, summarizeProfessorSkills, summarizeProfessorTools } from "./professor-capability-pack";
 import { normalizeProfessorAgentPayload, resolveProfessorPrompt, transitionProfessorStatus, validateProfessorAgent, type ProfessorAgent } from "./professor-domain";
@@ -167,6 +169,10 @@ export async function handleProfessorDevelopmentHttp(
     return handlePerformanceHttp(request, relative, principal, repository, respond,
       runtime && worker ? id => runtime.dispatchDelegation(id, worker) : undefined);
   }
+  const diagnosticRoute = await handleDiagnosticHttp(request, pathname, principal, repository, respond, prefix);
+  if (diagnosticRoute) return diagnosticRoute;
+  const learningRoute = await handleLearningHttp(request, pathname, principal, repository, respond, prefix, options);
+  if (learningRoute) return learningRoute;
   const delegationRoute = await handleDelegationHttp(request, relative, principal, repository, respond, runtime, options.runtimeWorker);
   if (delegationRoute) return delegationRoute;
   const perceptionRoute = await handleOperatorPerceptionHttp(request, pathname, principal, repository, respond, prefix, options.perception);
@@ -865,6 +871,10 @@ export async function handleProfessorDevelopmentHttp(
       const reviews = action === "activate"
         ? (await repository.list("professor_skill_reviews", "skill_id=?", [skillId])).map(row => row.payload as unknown as ProfessorSkillReview)
         : [];
+      if (action === "activate") {
+        const dependencies = await repository.list("professor_skill_dependencies", "skill_id=?", [skillId]);
+        assertExternalProfessorSkillDependenciesVerified(skill, dependencies.map(row => row.payload as { dependency?: unknown; status?: unknown }));
+      }
       next = transitionProfessorSkillStatus(skill, action === "trial" ? "trial" : action === "activate" ? "active" : "trash", principal.professorId, reviews);
       current.payload = next as unknown as Record<string, unknown>; current.status = next.status; current.revision = Number(current.revision ?? 0) + 1; current.updatedAt = now(); await repository.saveProfessorSkill(current);
       if (action === "trash") await repository.saveProfessorSkillTrash(entity(`${skillId}:${current.revision}`, { skillId, actorId: principalActorId(principal), reason: body.reason ?? "trashed", restoreStatus: "draft" }));

@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { addProfessorSkillVersion, assertProfessorSkillCanDelete, assertProfessorSkillCanTrash, bindProfessorSkill, createProfessorSkill, createProfessorSkillFromPstackCandidate, hideProfessorSkill, restoreProfessorSkill, transitionProfessorSkillStatus, validateProfessorSkillVersion } from "../src/professor-skills";
+import { addProfessorSkillVersion, assertExternalProfessorSkillDependenciesVerified, assertProfessorSkillCanDelete, assertProfessorSkillCanTrash, bindProfessorSkill, createProfessorSkill, createProfessorSkillFromPstackCandidate, hideProfessorSkill, restoreProfessorSkill, transitionProfessorSkillStatus, validateProfessorSkillVersion } from "../src/professor-skills";
 import { importPstack, pstackImportSummary, pstackSkillCandidates } from "../src/pstack-importer";
 
 const base = () => createProfessorSkill({ id: "skill-1", name: "Review", scope: "personal", ownerProfessorId: "prof-1", sourceKind: "professor", status: "draft", createdBy: "prof-1", createdAt: "2027-01-01T00:00:00Z", version: "1", content: "# Review" });
@@ -70,4 +70,17 @@ test("pstack importer records provenance, excludes node_modules and marks extern
   expect(skill.status).toBe("draft");
   expect(skill.versions[0]?.provenance).toMatchObject({ sourceKind: "pstack", manifestVersion: "0.15.51", originalPath: "skills/example/SKILL.md" });
   expect(() => assertProfessorSkillCanTrash(base(), "prof-1", [{ kind: "binding", id: "b1" }])).toThrow("PROFESSOR_SKILL_REFERENCES_ACTIVE");
+});
+
+test("external pstack dependencies stay non-executable until host verification", () => {
+  const skill = createProfessorSkill({
+    id: "pstack-external", name: "External", scope: "platform", sourceKind: "pstack", status: "trial",
+    createdBy: "admin", createdAt: "2027-01-01T00:00:00Z", version: "1",
+    content: "# External", provenance: { sourceKind: "pstack", externalDependencies: ["cursor-team-kit"] },
+  });
+  expect(() => assertExternalProfessorSkillDependenciesVerified(skill, [{ dependency: "cursor-team-kit", status: "unverified" }]))
+    .toThrow("PROFESSOR_SKILL_EXTERNAL_DEPENDENCY_REVIEW_REQUIRED");
+  expect(() => assertExternalProfessorSkillDependenciesVerified(skill, []))
+    .toThrow("PROFESSOR_SKILL_EXTERNAL_DEPENDENCY_REVIEW_REQUIRED");
+  expect(() => assertExternalProfessorSkillDependenciesVerified(skill, [{ dependency: "cursor-team-kit", status: "verified" }])).not.toThrow();
 });

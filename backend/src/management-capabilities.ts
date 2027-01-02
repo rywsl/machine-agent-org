@@ -9,7 +9,7 @@ import { professorDelegationToolIds } from "./professor-catalog";
 export const foremanSkillOperations = ["foreman.skills.catalog", "foreman.skills.load"] as const;
 export const foremanSchedulingOperations = ["foreman.scheduling.list", "foreman.scheduling.snapshot"] as const;
 export const foremanDevelopmentOperations = new Set<string>([
-  ...professorDelegationToolIds, "creative_advisory", ...foremanSkillOperations, ...foremanSchedulingOperations, ...Object.keys(perfOperations), ...Object.keys(engineeringOperations),
+  ...professorDelegationToolIds, "creative.advisory", ...foremanSkillOperations, ...foremanSchedulingOperations, ...Object.keys(perfOperations), ...Object.keys(engineeringOperations),
 ]);
 
 type Scope = "platform" | "factory" | "system" | "project" | "unit" | "run" | "signal" | "authorization" | "turn" | "workspace" | "maintenance" | "experience" | "arbitration";
@@ -110,7 +110,7 @@ function capabilityEntries(locale: PlatformLocale, library = prompts): Capabilit
       "projectId delegationId", "replyId cursor limit")),
     capability("delegation.lineage", "read", "project", "projectId delegationId", "direction depth cursor limit"),
     capability("delegation.receipt", "read", "project", "projectId receiptId"),
-    capability("creative_advisory", "write", "project", "projectId question", "context subjectId requestId"),
+    capability("creative.advisory", "write", "project", "projectId question", "context subjectId requestId"),
     capability("research.fetch", "read", "turn", "url", "method headers body maxBytes outputPath"),
     capability("research.search", "read", "turn", "query", "maxResults"),
     {

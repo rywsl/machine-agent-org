@@ -140,7 +140,7 @@ export async function foremanDelegationTurn(input: {
         dispatch: id => dispatch?.(id),
       }));
     }
-    if (op === "creative_advisory") {
+    if (op === "creative.advisory" || op === "creative_advisory") {
       return professorSupportCommand(repo, actor as Parameters<typeof professorSupportCommand>[1], "creative_advisory", { ...args, requestId });
     }
     if (Object.hasOwn(engineeringOperations, op)) {

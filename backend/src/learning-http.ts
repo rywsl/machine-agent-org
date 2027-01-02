@@ -43,10 +43,13 @@ export async function handleLearningHttp(request: Request, pathname: string, pri
     if (action) {
       const sourceIds = Array.isArray(body.sourceIds) ? body.sourceIds.map(value => text(value, "sourceId")) : undefined;
       const input = { id, projectId, subjectType, subjectId, requestId, sourceIds, content: body.content, createdAt: now(), generation: Number(body.generation ?? 0) };
-      const saved = await withReviewTransaction(repository, tx => action[1] === "reflect" ? reflect(tx, input) : action[1] === "ruminate" ? ruminate(tx, input) : meditate(tx, input));
-      const receipt = { receiptId: "learning-write:" + digest({ requestId, id, revision: saved.revision }), requestId, id, revision: saved.revision, digest: saved.digest, actorId: actorId(principal), operation: action[1] };
-      await repository.saveProfessorAuditEvent({ id: "learning-audit:" + receipt.receiptId, status: "completed", revision: 1, payload: { ...receipt, projectId, action: "learning." + action[1], target: id, digest: digest(receipt) }, createdAt: now(), updatedAt: now() });
-      return respond({ record: saved, receipt }, 201);
+      const result = await withReviewTransaction(repository, async tx => {
+        const saved = await (action[1] === "reflect" ? reflect(tx, input) : action[1] === "ruminate" ? ruminate(tx, input) : meditate(tx, input));
+        const receipt = { receiptId: "learning-write:" + digest({ requestId, id, revision: saved.revision }), requestId, id, revision: saved.revision, digest: saved.digest, actorId: actorId(principal), operation: action[1] };
+        await tx.saveProfessorAuditEvent({ id: "learning-audit:" + receipt.receiptId, status: "completed", revision: 1, payload: { ...receipt, projectId, action: "learning." + action[1], target: id, digest: digest(receipt) }, createdAt: now(), updatedAt: now() });
+        return { saved, receipt };
+      });
+      return respond({ record: result.saved, receipt: result.receipt }, 201);
     }
     const existing = await repository.get("learning_records", id); if (existing && String(existing.payload.projectId) !== projectId) return respond({ code: "FORBIDDEN_SCOPE" }, 403);
     if (existing && request.method.toUpperCase() === "POST" && existing.payload.requestId === requestId) {
@@ -63,10 +66,13 @@ export async function handleLearningHttp(request: Request, pathname: string, pri
       ...(body.sourceRefs !== undefined ? { sourceRefs: body.sourceRefs as string[] } : prior?.sourceRefs ? { sourceRefs: prior.sourceRefs } : {}),
       ...(body.parentId !== undefined ? { parentId: String(body.parentId) } : prior?.parentId ? { parentId: prior.parentId } : {}),
       ...(body.tags !== undefined ? { tags: body.tags as string[] } : prior?.tags ? { tags: prior.tags } : {}), createdAt: prior?.createdAt ?? now(), updatedAt: now() };
-    const saved = await withReviewTransaction(repository, tx => saveLearningRecord(tx, record));
-    const receipt = { receiptId, requestId, id, revision, digest: saved.digest, actorId: actorId(principal) };
-    await repository.saveProfessorAuditEvent({ id: "learning-audit:" + receiptId, status: "completed", revision: 1,
-      payload: { ...receipt, projectId, action: "learning.record.write", target: id, digest: digest(receipt) }, createdAt: now(), updatedAt: now() });
-    return respond({ record: saved, receipt }, existing ? 200 : 201);
+    const result = await withReviewTransaction(repository, async tx => {
+      const saved = await saveLearningRecord(tx, record);
+      const receipt = { receiptId, requestId, id, revision, digest: saved.digest, actorId: actorId(principal) };
+      await tx.saveProfessorAuditEvent({ id: "learning-audit:" + receiptId, status: "completed", revision: 1,
+        payload: { ...receipt, projectId, action: "learning.record.write", target: id, digest: digest(receipt) }, createdAt: now(), updatedAt: now() });
+      return { saved, receipt };
+    });
+    return respond({ record: result.saved, receipt: result.receipt }, existing ? 200 : 201);
   } catch (error) { const code = error instanceof Error ? error.message : "LEARNING_REQUEST_INVALID"; return respond({ code }, code.endsWith("FORBIDDEN") ? 403 : code.endsWith("NOT_FOUND") ? 404 : code.endsWith("CONFLICT") ? 409 : 400); }
 }

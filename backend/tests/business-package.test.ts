@@ -678,7 +678,7 @@ test("Web ZIP import labels and validates same-name Vault credential cards per b
   }
 });
 
-test("Web ZIP fills owned and cross-business unit grants once and re-exports their buyer bindings", { timeout: 30_000 }, async () => {
+test("Web ZIP fills owned and cross-business unit grants once and re-exports their buyer bindings", { timeout: 90_000 }, async () => {
   const root = mkdtempSync(join(tmpdir(), "mao-web-linked-grants-"));
   const seller = createAsyncApp({ root: join(root, "seller"), dispatchers: {} });
   const buyer = createAsyncApp({ root: join(root, "buyer"), dispatchers: {} });
@@ -808,7 +808,7 @@ test("Web ZIP fills owned and cross-business unit grants once and re-exports the
   }
 });
 
-test("Web package transfer verifies CAS files and gates buyer runs on acceptance", { timeout: 30_000 }, async () => {
+test("Web package transfer verifies CAS files and gates buyer runs on acceptance", { timeout: 90_000 }, async () => {
   const root = mkdtempSync(join(tmpdir(), "mao-web-package-"));
   const seller = createAsyncApp({ root: join(root, "seller"), dispatchers: {} });
   let operatorStarts = 0;

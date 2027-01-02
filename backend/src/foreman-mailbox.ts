@@ -181,6 +181,10 @@ type Scope = {
   research?: ForemanResearchGateway;
   delegation?: import("./foreman-delegations").ForemanDelegationCommand;
   professorConsultation?: boolean;
+  scheduling?: {
+    list: (projectId: string, args: Record<string, unknown>) => Promise<unknown>;
+    snapshot: (projectId: string, args: Record<string, unknown>) => Promise<unknown>;
+  };
 };
 type Operation = { method: "GET" | "POST" | "PATCH" | "PUT"; path: string; body?: Record<string, unknown>; preview?: boolean };
 
@@ -1121,7 +1125,8 @@ export function openForemanMailbox(scope: Scope, fetchBusiness: FetchBusiness, r
             if (!entry.execution.identities.includes("foreman")) return false;
             if (scope.arbitration) return entry.scope === "arbitration" || entry.op.startsWith("management.");
             if (entry.scope === "arbitration") return false;
-            if (foremanDevelopmentOperations.has(entry.op)) return developmentAvailable(entry.op);
+            if (foremanDevelopmentOperations.has(entry.op)) return developmentAvailable(entry.op)
+              && (!entry.op.startsWith("foreman.scheduling.") || Boolean(scope.scheduling));
             if (scope.professorConsultation) return entry.op.startsWith("management.");
             if (scope.handlingExecutionFault && executionCardOperations.has(entry.op)) return false;
             if (entry.op === "business.question.answer") return Boolean(!scope.readOnly && scope.onQuestionAnswer && scope.canWrite?.());
@@ -1172,6 +1177,14 @@ export function openForemanMailbox(scope: Scope, fetchBusiness: FetchBusiness, r
             return denied(id, "FORBIDDEN_SCOPE", renderPrompt("foreman.feedback-result-scope", locale));
           }
           const parameters: Record<string, unknown> = { ...args, projectId };
+          if (op === "foreman.scheduling.list" || op === "foreman.scheduling.snapshot") {
+            if (!scope.scheduling || !projectInScope(projectId, operations)) return denied(id, "FORBIDDEN_SCOPE", renderPrompt("foreman.feedback-result-scope", locale));
+            const result = op.endsWith(".list")
+              ? await scope.scheduling.list(projectId, parameters)
+              : await scope.scheduling.snapshot(projectId, parameters);
+            recordEffect("read");
+            return { id, ok: true, result, error: null };
+          }
           const allowed = new Set([...entry.parameters.required, ...entry.parameters.optional]);
           if (Object.keys(parameters).some(key => !allowed.has(key)) || entry.parameters.required.some(key => parameters[key] == null)
             || args.requestId !== undefined && !identifier(args.requestId)) {

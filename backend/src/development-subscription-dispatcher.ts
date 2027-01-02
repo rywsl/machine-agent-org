@@ -12,6 +12,8 @@ import type { Clock } from "./legacy/foundation";
 import { persistedDevelopmentWorkItem, resolveStoredHumanLock, withReviewTransaction } from "./human-lock-context";
 export { persistedDevelopmentWorkItem } from "./human-lock-context";
 import type { ProfessorClaimWorker } from "./professor-claim-worker";
+import { createForemanSchedulingSnapshot, saveForemanSchedulingSnapshot } from "./scheduling-snapshot";
+import { subscriptionSkillSchedulingMetadata, skillSchedulingMetadataDigest } from "./skill-scheduling-metadata";
 
 export type SubscriptionDispatchEvent = {
   type: string;
@@ -92,6 +94,9 @@ export class DevelopmentSubscriptionDispatcher {
         && sub.professorId === row.professorId && sub.groupId === row.groupId));
     const matching = all.filter(subscription => matchesProfessorSubscription(item, subscription, event.type))
       .sort((left, right) => right.priority - left.priority || left.id.localeCompare(right.id));
+    const snapshot = createForemanSchedulingSnapshot({ id: `schedule:${item.id}:${item.revision}:${event.type}`,
+      item, eventType: event.type, subscriptions: matching, generatedAt: at });
+    await saveForemanSchedulingSnapshot(this.repository, snapshot);
     const claims: DevelopmentWorkItemClaim[] = [];
     const existing: DevelopmentWorkItemClaim[] = [];
     const skipped: Array<{ subscriptionId: string; reason: string }> = [];
@@ -130,7 +135,7 @@ export class DevelopmentSubscriptionDispatcher {
         continue;
       }
       try {
-        claims.push(await this.persistClaim(undefined, item, subscription, event.type, at, gate.snapshotDigest, 1));
+        claims.push(await this.persistClaim(undefined, item, subscription, event.type, at, gate.snapshotDigest, 1, undefined, snapshot.digest));
       } catch (error) {
         skipped.push({ subscriptionId: subscription.id, reason: error instanceof Error ? error.message : String(error) });
       }
@@ -204,11 +209,13 @@ export class DevelopmentSubscriptionDispatcher {
     humanLockSnapshotDigest: string,
     revision: number,
     id = this.options.uuid(),
+    schedulingSnapshotDigest?: string,
   ): Promise<DevelopmentWorkItemClaim> {
     const leaseSeconds = this.options.leaseSeconds ?? 900;
     if (!Number.isSafeInteger(leaseSeconds) || leaseSeconds <= 0 || leaseSeconds > 86_400) throw new Error("DEVELOPMENT_CLAIM_LEASE_INVALID");
     const expiresAt = new Date(Date.parse(claimedAt) + leaseSeconds * 1000).toISOString();
     const claim = createDevelopmentWorkItemClaim({ id, workItemId: item.id, subscription, leaseToken: this.options.uuid(), claimedAt, expiresAt, eventType, workItemRevision: item.revision });
+    const skillScheduling = subscriptionSkillSchedulingMetadata(subscription);
     const entity: PersistedEntity = {
       id: claim.id,
       status: "claimed",
@@ -216,7 +223,9 @@ export class DevelopmentSubscriptionDispatcher {
       createdAt: previous?.createdAt ?? claimedAt,
       updatedAt: claimedAt,
       payload: { ...claim, revision, claimKey: claim.idempotencyKey, status: "claimed", projectId: item.projectId, eventType,
-        workItemRevision: item.revision, humanLockSnapshotDigest, leaseUntil: expiresAt },
+        workItemRevision: item.revision, humanLockSnapshotDigest, leaseUntil: expiresAt,
+        ...(schedulingSnapshotDigest ? { schedulingSnapshotDigest } : {}),
+        ...(skillScheduling ? { skillScheduling, skillSchedulingDigest: skillSchedulingMetadataDigest(skillScheduling) } : {}) },
     };
     await this.repository.saveClaim(entity);
     return claim;

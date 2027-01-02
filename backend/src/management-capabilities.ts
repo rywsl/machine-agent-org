@@ -7,8 +7,9 @@ import { engineeringOperations } from "./performance-engineering-contract";
 import { professorDelegationToolIds } from "./professor-catalog";
 
 export const foremanSkillOperations = ["foreman.skills.catalog", "foreman.skills.load"] as const;
+export const foremanSchedulingOperations = ["foreman.scheduling.list", "foreman.scheduling.snapshot"] as const;
 export const foremanDevelopmentOperations = new Set<string>([
-  ...professorDelegationToolIds, ...foremanSkillOperations, ...Object.keys(perfOperations), ...Object.keys(engineeringOperations),
+  ...professorDelegationToolIds, ...foremanSkillOperations, ...foremanSchedulingOperations, ...Object.keys(perfOperations), ...Object.keys(engineeringOperations),
 ]);
 
 type Scope = "platform" | "factory" | "system" | "project" | "unit" | "run" | "signal" | "authorization" | "turn" | "workspace" | "maintenance" | "experience" | "arbitration";
@@ -91,6 +92,8 @@ function capabilityEntries(locale: PlatformLocale, library = prompts): Capabilit
     capability("foreman.experience.save", "write", "experience", "key appliesWhen guidance", "", "foreman.experience.list"),
     capability("foreman.skills.catalog", "read", "project", "projectId", "professorId cursor limit", "foreman.skills.load"),
     capability("foreman.skills.load", "read", "project", "projectId professorId skillId versionId digest", "requestId"),
+    capability("foreman.scheduling.list", "read", "project", "projectId", "workItemId eventType cursor limit"),
+    capability("foreman.scheduling.snapshot", "read", "project", "projectId", "snapshotId workItemId"),
     ...Object.entries({ ...perfOperations, ...engineeringOperations }).map(([op, contract]) =>
       capability(op, contract.write ? "write" : "read", "project", contract.required.join(" "), contract.optional.join(" "),
         op.startsWith("perf.") && contract.write ? "perf.overview" : "")),

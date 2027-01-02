@@ -19,6 +19,7 @@ import { readFaultRepair } from "./operator-run-rebuild";
 import { foremanOperatorInstructions } from "./foreman-operator-instructions";
 import { configurationFaultTargets, foremanPermissionSignalQuery, foremanQuestionFromSignal, openForemanMailbox, type ForemanPermissionSignal, type ForemanQuestion, type ForemanResearchGateway } from "./foreman-mailbox";
 import { foremanDelegationTurn, inboundProfessorDelegation } from "./foreman-delegations";
+import { schedulingSnapshotMatches } from "./scheduling-snapshot";
 import { foremanDiagnosticQueries, foremanPermissionMode, foremanTurnDiagnostics, harnessForemanToolReceipt } from "./foreman-tool-diagnostics";
 import { foremanTraceCapture, privateA2ATool } from "./foreman-trace-detail";
 import type { MachineDevelopment } from "./machine-development";
@@ -457,6 +458,23 @@ export class ForemanCoordinator {
           operatorInstructions: foremanOperatorInstructions(this.options.store, message),
           faultOperatorId: fault?.unitId,
           readOnly, professorConsultation, delegation: delegation?.command,
+          scheduling: projectId ? {
+            list: async (scopeProjectId, args) => {
+              const rows = await this.options.store.professorDevelopment.list("foreman_scheduling_snapshots", "project_id=?", [scopeProjectId]);
+              return rows.filter(row => (!args.workItemId || row.payload.workItemId === args.workItemId)
+                && (!args.eventType || row.payload.eventType === args.eventType)).slice(0, Math.min(Number(args.limit ?? 50), 100));
+            },
+            snapshot: async (scopeProjectId, args) => {
+              const row = args.snapshotId ? await this.options.store.professorDevelopment.get("foreman_scheduling_snapshots", String(args.snapshotId))
+                : (await this.options.store.professorDevelopment.list("foreman_scheduling_snapshots", "project_id=?", [scopeProjectId]))
+                  .find(item => !args.workItemId || item.payload.workItemId === args.workItemId);
+              if (!row || row.payload.projectId !== scopeProjectId) throw new Error("SCHEDULING_SNAPSHOT_NOT_FOUND");
+              const snapshot = row.payload as any;
+              const item = await this.options.store.professorDevelopment.get("development_work_items", String(snapshot.workItemId));
+              if (item && !schedulingSnapshotMatches(snapshot, item.payload as any, String(snapshot.eventType))) throw new Error("SCHEDULING_SNAPSHOT_STALE");
+              return snapshot;
+            },
+          } : undefined,
           resultRunId: resultNotification?.id,
           resultDiagnosisSystemId: resultNotification && scopedSystem?.id,
           handlingResourceRequest,

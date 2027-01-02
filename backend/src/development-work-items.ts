@@ -155,6 +155,17 @@ export type ProfessorSubscription = {
   enabled: boolean;
   priority: number;
   revision: number;
+  scheduling?: {
+    skillId: string;
+    skillVersion?: string;
+    skillDigest?: string;
+    eventTypes?: string[];
+    priority?: number;
+    cooldownSeconds?: number;
+    maxConcurrent?: number;
+    enabled?: boolean;
+    deferStatuses?: string[];
+  };
 };
 
 export function matchesProfessorSubscription(

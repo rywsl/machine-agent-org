@@ -4,7 +4,7 @@ import { professorDevelopmentRepository } from "../src/professor-development-sto
 import { handleSkillEvaluationHttp } from "../src/skill-evaluation-http";
 import { handleHumanLockHttp } from "../src/human-lock-http";
 
-const principal = { role: "professor", professorId: "professor.research", principalId: "professor.research", principalKind: "professor" };
+const principal = { role: "professor", professorId: "professor.research", principalId: "professor.research", principalKind: "professor", scoped: false, projects: new Set<string>() };
 const call = async (method: string, path: string, body?: unknown, prefix: "/api/v1" | "/api/async" = "/api/v1", p = principal, repo = professorDevelopmentRepository(new SqliteStore(":memory:", ":memory:").db)) => {
   const request = new Request(`http://localhost${path}`, { method, headers: { "content-type": "application/json" }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
   let response: Response | undefined;

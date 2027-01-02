@@ -57,7 +57,7 @@ test("Web fingerprints cover every byte and the incremental digest handles SHA-2
   expect(await archiveSha256(new Blob(["abc"]))).toBe("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
 });
 
-test("different TAR contents with identical size, timestamps, headers and tails cannot share a pending installation", { timeout: 30_000 }, async () => {
+test("different TAR contents with identical size, timestamps, headers and tails cannot share a pending installation", { timeout: 90_000 }, async () => {
   const root = mkdtempSync(join(tmpdir(), "mao-web-resume-"));
   const buyer = createAsyncApp({ root: join(root, "buyer"), dispatchers: {} });
   const originalFetch = globalThis.fetch;

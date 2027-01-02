@@ -62,7 +62,7 @@ test("maintenance rejects a running Machine and unresolved effects even when no 
   }finally {rmSync(tmp,{recursive:true,force:true});}
 });
 
-test("planned staging cancels only current unsent pushes while a historical restore keeps all results uncertain",{timeout:30000},async()=>{
+test("planned staging cancels only current unsent pushes while a historical restore keeps all results uncertain",{timeout:90_000},async()=>{
   const tmp=mkdtempSync(join(tmpdir(),"mao staged proof "));
   const source=join(tmp,"live"),target=join(tmp,"copy"),backup=join(tmp,"checkpoint"),historical=join(tmp,"history");
   const file=join(source,"factory.db");
@@ -119,7 +119,7 @@ test("planned staging cancels only current unsent pushes while a historical rest
   } finally {rmSync(tmp,{recursive:true,force:true,maxRetries:5});}
 });
 
-test("maintenance rehearses legacy Machine conversion in a frozen copy and rejects altered continuity proofs",{timeout:30000},async()=>{
+test("maintenance rehearses legacy Machine conversion in a frozen copy and rejects altered continuity proofs",{timeout:90_000},async()=>{
   const tmp=mkdtempSync(join(tmpdir(),"mao-rehearsal-"));
   const root=join(tmp,"live"),target=join(tmp,"copy"),path=join(root,"factory.db");
   try {

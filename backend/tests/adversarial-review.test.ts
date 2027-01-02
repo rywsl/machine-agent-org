@@ -105,8 +105,7 @@ test("adversarial review archive preserves forks, disagreements and receipts und
       principalId: professor.professorId, principalKind: "professor", requestId: "archive-review",
       findings: [{ perspective: "architect", verdict: "PASS", summary: "portable" }],
     }, at);
-    const archive = captureProfessorDevelopmentArchiveSync(source.db, ["source"], at);
-    if (!archive) throw new Error("archive capture returned no archive");
+    const archive = captureProfessorDevelopmentArchiveSync(source.db, ["source"], at)!;
     expect(archive.rows.some(row => row.table === "adversarial_reviews")).toBe(true);
     const restored = restoreProfessorDevelopmentArchiveSync(target.db, archive, new Map([["source", "destination"]]));
     expect(restored.restored).toBeGreaterThan(0);

@@ -54,7 +54,8 @@ test("skill evaluation HTTP enforces project scope and Human Lock approval", asy
   const repo = professorDevelopmentRepository(store.db);
   const created = await call("POST", "/api/v1/skill-evaluations", input(), "/api/v1", principal, repo);
   const id = created.body.id as string;
-  const denied = await call("GET", `/api/v1/skill-evaluations/${id}`, undefined, "/api/v1", { ...principal, scoped: true, projects: new Set(["other-project"]) }, repo);
+  const deniedPrincipal = { ...principal, scoped: true, projects: new Set<string>(["other-project"]) };
+  const denied = await call("GET", `/api/v1/skill-evaluations/${id}`, undefined, "/api/v1", deniedPrincipal, repo);
   expect(denied.response.status).toBe(403);
   const humanLock = { role: "user", principalId: "user-1", principalKind: "human" };
   const lockRequest = new Request("http://localhost/api/v1/human-locks", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ projectId: "project-1", selectorType: "subject", subjectType: "skill", subjectId: "skill-1", selector: { subjectType: "skill", subjectId: "skill-1" }, reason: "Human review" }) });

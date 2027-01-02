@@ -25,6 +25,7 @@ export type IdeaRecord = {
   counterEvidenceRefs?: string[];
   relatedIdeaIds?: string[];
   assumptions?: unknown;
+  assumption?: unknown;
   confidence?: number;
   generatedByProfessor?: string;
   sourceRunId?: string;
@@ -70,7 +71,7 @@ export function validateIdeaRecord(record: IdeaRecord): void {
   if (!Number.isSafeInteger(record.revision) || record.revision < 1 || !Number.isSafeInteger(record.generation) || record.generation < 0) throw new Error("IDEA_REVISION_INVALID");
   if (!record.createdAt || !Number.isFinite(Date.parse(record.createdAt)) || !record.updatedAt || !Number.isFinite(Date.parse(record.updatedAt))) throw new Error("IDEA_TIMESTAMP_INVALID");
   if (record.confidence !== undefined && (!Number.isFinite(record.confidence) || record.confidence < 0 || record.confidence > 1)) throw new Error("IDEA_CONFIDENCE_INVALID");
-  assertOptionalJson(record.source, "IDEA_SOURCE_INVALID"); assertOptionalJson(record.evidence, "IDEA_EVIDENCE_INVALID"); assertOptionalJson(record.assumptions, "IDEA_ASSUMPTIONS_INVALID");
+  assertOptionalJson(record.source, "IDEA_SOURCE_INVALID"); assertOptionalJson(record.evidence, "IDEA_EVIDENCE_INVALID"); assertOptionalJson(record.assumptions, "IDEA_ASSUMPTIONS_INVALID"); assertOptionalJson(record.assumption, "IDEA_ASSUMPTION_INVALID");
   assertStringList(record.evidenceRefs, "IDEA_EVIDENCE_REFS_INVALID"); assertStringList(record.counterEvidenceRefs, "IDEA_COUNTER_EVIDENCE_REFS_INVALID"); assertStringList(record.relatedIdeaIds, "IDEA_RELATED_IDS_INVALID");
   if (record.parentIdeaId !== undefined) assertText(record.parentIdeaId, "IDEA_PARENT_INVALID", 512);
   if (record.derivedFromIdeaId !== undefined) assertText(record.derivedFromIdeaId, "IDEA_DERIVED_FROM_INVALID", 512);
@@ -140,6 +141,7 @@ export function newIdea(input: Partial<IdeaRecord> & { id?: string; projectId: s
     ...(input.kind ? { kind: input.kind } : {}), requestId: input.requestId, status: input.status ?? "draft", revision: 1, generation: input.generation ?? 0, title: assertText(input.title, "IDEA_TITLE_REQUIRED", 4_000), originalBody: body, body,
     ...(input.sourceType ? { sourceType: input.sourceType } : {}), ...(input.sourcePrincipalId ? { sourcePrincipalId: input.sourcePrincipalId } : {}), ...(input.sourcePrincipalKind ? { sourcePrincipalKind: input.sourcePrincipalKind } : {}),
     ...(input.source !== undefined ? { source: input.source } : {}), ...(input.evidence !== undefined ? { evidence: input.evidence } : {}), ...(input.assumptions !== undefined ? { assumptions: input.assumptions } : {}),
+    ...(input.assumption !== undefined ? { assumption: input.assumption } : {}),
     ...(input.evidenceRefs ? { evidenceRefs: input.evidenceRefs } : {}), ...(input.counterEvidenceRefs ? { counterEvidenceRefs: input.counterEvidenceRefs } : {}), ...(input.relatedIdeaIds ? { relatedIdeaIds: input.relatedIdeaIds } : {}),
     ...(input.confidence !== undefined ? { confidence: input.confidence } : {}), ...(input.parentIdeaId ? { parentIdeaId: input.parentIdeaId } : {}),
     ...(input.generatedByProfessor ? { generatedByProfessor: input.generatedByProfessor } : {}), ...(input.sourceRunId ? { sourceRunId: input.sourceRunId } : {}),

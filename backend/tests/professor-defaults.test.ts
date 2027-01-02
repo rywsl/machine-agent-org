@@ -8,6 +8,9 @@ import { defaultProfessorPromptIds, staticProfessorPromptBody, staticProfessorPr
 import { defaultProfessorToolIds, professorDelegationToolIds, validateProfessorToolBinding, type ProfessorToolBinding } from "../src/professor-catalog";
 import { summarizeProfessorTools } from "../src/professor-capability-pack";
 import { FakeClock } from "../src/legacy/foundation";
+import { locales, type Locale } from "../../shared/locales";
+import { ProfessorRuntime } from "../src/professor-runtime";
+import { ProfessorDevelopmentRepository } from "../src/professor-development-store";
 
 const at = "2027-01-01T00:00:00.000Z";
 const fixedClock = new FakeClock(new Date(at));
@@ -45,6 +48,61 @@ describe("default Professor catalog seed", () => {
   });
 
   for (const provider of ["sync", "async"] as const) {
+    test(`${provider} Perf seed pins localized identities and preserves project governance edits`, async () => {
+      const db = provider === "sync" ? new SqliteStore(":memory:", ":memory:").db
+        : (await AsyncBusinessStore.open(AsyncProviderStateDatabase.from(new BunSqliteStateProvider({ dsn: "sqlite://:memory:" })))).db;
+      const seed = () => provider === "sync"
+        ? seedDefaultProfessorsSync(db as SqliteStore["db"], fixedClock)
+        : seedDefaultProfessorsAsync(db as AsyncBusinessStore["db"], fixedClock);
+      const repository = new ProfessorDevelopmentRepository(db);
+      const professorId = "professor.perf";
+      let locale: Locale = "zh-CN";
+      const runtime = new ProfessorRuntime(db, { promptLocale: () => locale });
+      try {
+        await seed();
+        const agent = (await repository.get("professor_agents", professorId))!;
+        expect(agent.payload).toMatchObject({ kind: "perf", scope: "platform", status: "active", name: "Performance Optimization Professor",
+          localizedNames: { "zh-CN": "性能优化教授" }, groupIds: ["professor-group.perf"], subagentsEnabled: true });
+        const group = (await repository.get("professor_groups", "professor-group.perf"))!;
+        expect(group.payload.professorIds).toEqual([professorId]);
+        const rules = await repository.list("professor_subscriptions", "group_id=?", [group.id]);
+        expect(rules.flatMap(rule => rule.payload.labels).sort()).toEqual(["perf", "performance", "性能优化"].sort());
+        expect(rules.every(rule => rule.payload.enabled === false && rule.status === "disabled")).toBe(true);
+        const audit = (await repository.get("professor_audit_events", "audit:prompt:professor.perf:1"))!;
+        const initial = (await repository.get("professor_prompt_revisions", "prompt:professor.perf:1"))!;
+        expect(audit.payload.promptDigest).toBe(initial.payload.digest);
+        expect(Object.keys(audit.payload.translationDigests as object).sort()).toEqual([...locales].sort());
+        const digests = new Set<string>();
+        const runs = [];
+        for (locale of locales) {
+          const run = await runtime.start({ professorId, task: "Check baseline", permissionDigest: "p", effort: "high" });
+          expect(run.prompt).toBe(staticProfessorPromptBody(professorId, locale));
+          expect(run.snapshot.promptLocale).toBe(locale);
+          expect(run.snapshot.promptLayerIds).toEqual([initial.id]);
+          digests.add(run.snapshot.promptDigest);
+          runs.push(run);
+        }
+        expect(digests.size).toBe(locales.length);
+        const [zh] = runs;
+        expect((await runtime.get(zh.id!))!.prompt).toBe(staticProfessorPromptBody(professorId, "zh-CN"));
+        await repository.saveProfessorAgent({ ...agent, payload: { ...agent.payload, effort: "medium", subagentsEnabled: false } });
+        const grant = (await repository.get("professor_grants", "grant:professor.perf:1"))!;
+        await repository.saveProfessorGrant({ ...grant, payload: { ...grant.payload, capabilities: ["project.read"] } });
+        const tool = (await repository.list("professor_tool_bindings", "professor_id=? AND tool_id=?", [professorId, "perf.execute"]))[0];
+        await repository.saveProfessorToolBinding({ ...tool, status: "disabled", payload: { ...tool.payload, enabled: false } });
+        const skill = (await repository.list("professor_skill_bindings", "professor_id=? AND skill_id=?", [professorId, "mao.skill.perf.cpu"]))[0];
+        await repository.saveProfessorSkillBinding({ ...skill, payload: { ...skill.payload, enabled: false, hiddenByProfessor: true } });
+        await repository.saveSubscription({ ...rules[0], status: "active", payload: { ...rules[0].payload, enabled: true } });
+        await seed();
+        expect((await repository.get("professor_prompt_revisions", initial.id))!.payload).toEqual(initial.payload);
+        expect((await repository.get("professor_agents", professorId))!.payload).toMatchObject({ effort: "medium", subagentsEnabled: false });
+        expect((await repository.get("professor_grants", grant.id))!.payload.capabilities).toEqual(["project.read"]);
+        expect((await repository.get("professor_subscriptions", rules[0].id))!.payload.enabled).toBe(true);
+        expect((await repository.list("professor_tool_bindings", "professor_id=? AND tool_id=?", [professorId, "perf.execute"]))[0].payload.enabled).toBe(false);
+        expect((await repository.list("professor_skill_bindings", "professor_id=? AND skill_id=?", [professorId, "mao.skill.perf.cpu"]))[0].payload.hiddenByProfessor).toBe(true);
+      } finally { await db.close(); }
+    });
+
     test(`${provider} mailbox upgrade preserves disabled tools, revoked grants and edited expert groups`, async () => {
       const db = provider === "sync" ? new SqliteStore(":memory:", ":memory:").db
         : (await AsyncBusinessStore.open(AsyncProviderStateDatabase.from(new BunSqliteStateProvider({ dsn: "sqlite://:memory:" })))).db;
@@ -91,7 +149,7 @@ describe("default Professor catalog seed", () => {
     expect(defaultProfessorCatalog.map(item => item.id)).toEqual([
       "professor.chief_architect", "professor.research", "professor.factory_systems",
       "professor.frontend_developer", "professor.backend_developer", "professor.qa_verification",
-      "professor.devops_release", "professor.product_documentation",
+      "professor.devops_release", "professor.product_documentation", "professor.perf",
     ]);
     for (const [legacy, canonical] of Object.entries(defaultProfessorIdAliases)) expect(canonicalDefaultProfessorId(legacy)).toBe(canonical);
     expect(canonicalDefaultProfessorId("professor.research")).toBe("professor.research");

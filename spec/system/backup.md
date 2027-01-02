@@ -6,6 +6,10 @@
 
 ## 2. 依赖
 
+- 实现：`backend/src/professor-development-archive.ts#captureProfessorDevelopmentArchive`
+- 实现：`backend/src/professor-development-archive.ts#restoreProfessorDevelopmentArchive`
+- 实现：`backend/src/performance-store.ts#performanceRecordDigest`
+
 - 实现：`backend/src/backup.ts#createBackup`
 - 实现：`backend/src/backup.ts#verifyBackup`
 - 实现：`backend/src/backup.ts#restoreBackup`
@@ -69,6 +73,8 @@
 - Web 上传创建参数含 `type、size、sha256`，摘要为完整文件的 64 位小写十六进制值。后续查询、分片和完成请求都要携带同一 `x-mao-upload-sha256` 及上传令牌。旧式无摘要记录仅允许全程都不带摘要。分片偏移按服务端已提交长度核对。
 
 ## 5. 行为
+
+[性能工程](performance.md)记录随 Professor 开发归档按项目导出。保存运行、预算、策略、候选、比较、选择及评审的历史引用。导出前去掉密钥、令牌、凭据和 Vault 引用，保留数值型 Token 用量。恢复时先验摘要，再重写项目关联。原环境的兼容性判断、活动租约和加载状态不能作为新宿主的执行授权。先重新绑定凭据和核验目标制品，再允许选择。已完成实验只供查阅，未确认效果保持待核验。
 
 ### 本地检查点
 
@@ -137,6 +143,10 @@ ZIP 在导入事务中将安装 ID、固定成员集合和状态记录到 `archi
 - 上传不完整返回 `409 ARCHIVE_UPLOAD_INCOMPLETE`，整文件不符为 `400 ARCHIVE_UPLOAD_MISMATCH`。可以重填凭据修复的字段冲突返回 `202 ARCHIVE_CREDENTIAL_KEY_CONFLICT`，不得回显字段名或值。
 
 ## 7. 验收测试
+
+- 验收：`backend/tests/performance-mao.test.ts#sync MAO archive limits SQL materialization without changing a byte`
+- 验收：`backend/tests/performance-mao.test.ts#async MAO archive limits SQL materialization without changing a byte`
+- `backend/tests/performance-store.test.ts` 在两种存储下复验性能归档、项目重写、主机失效和恢复后禁止重放。
 
 工具回归 `tools/management-inventory.test.ts` 中的 `maintenance rejects a running Machine and unresolved effects even when no unit is marked running` 核对数量、脱敏与原厂保持不变。
 同文件的 `maintenance rehearses legacy Machine conversion in a frozen copy and rejects altered continuity proofs` 验证裸仓及 CAS 篡改和缺失，`planned staging cancels only current unsent pushes while a historical restore keeps all results uncertain` 核对 Git 未发授权、历史恢复和命令行激活。

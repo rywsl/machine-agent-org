@@ -131,7 +131,7 @@ export function professorHarnessExecutor(options: ProfessorHarnessExecutorOption
       // negotiate on this turn, even before the capability cache is populated.
       const policyEffort = acp || definition.id === "codex" || definition.id === "claude-code" ? selectEffort() : undefined;
       let effectiveEffort = policyEffort;
-      const executionPolicy = renderPrompt("shared.professor-runtime", options.profile.promptLocale ?? getActivePlatformSettings().promptLocale);
+      const executionPolicy = renderPrompt("shared.professor-runtime", context.snapshot.promptLocale ?? options.profile.promptLocale ?? getActivePlatformSettings().promptLocale);
       mailbox = await openProfessorDelegationMailbox(context, { factoryRoot: options.factoryRoot, containerImage: image,
         mailboxMcp: !acp && definition.id === "codex" && !image && process.platform === "win32" });
       const request: HarnessSessionRequest = {
@@ -141,6 +141,7 @@ export function professorHarnessExecutor(options: ProfessorHarnessExecutorOption
         operatorMailbox: mailbox.root,
         professorMailbox: !!mailbox.root,
         professorMailboxMcp: mailbox.mcp,
+        professorMailboxOperations: mailbox.operations,
         model: options.profile.model ?? "default",
         requireModelSelection: Boolean(options.profile.model),
         thinkingEffort: policyEffort,

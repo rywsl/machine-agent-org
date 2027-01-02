@@ -1,5 +1,7 @@
 import type { ProfessorDevelopmentRepository, PersistedEntity } from "./professor-development-store";
 import { handleDelegationHttp, handleProfessorMessageHttp } from "./delegation-http";
+import { handlePerformanceHttp } from "./performance-http";
+import { provisionPerfProfessor } from "./professor-defaults";
 import { resolveProfessorPromptLayers, type ProfessorRuntime, type ProfessorRunInput } from "./professor-runtime";
 import type { ProfessorRuntimeWorker } from "./professor-runtime";
 import type { ProfessorClaimWorker } from "./professor-claim-worker";
@@ -160,6 +162,11 @@ export async function handleProfessorDevelopmentHttp(
   if (!pathname.startsWith(`${prefix}/`)) return undefined;
   const relative = pathname.slice(prefix.length);
   const method = request.method.toUpperCase();
+  if (relative.startsWith("/performance/")) {
+    const worker = options.runtimeWorker;
+    return handlePerformanceHttp(request, relative, principal, repository, respond,
+      runtime && worker ? id => runtime.dispatchDelegation(id, worker) : undefined);
+  }
   const delegationRoute = await handleDelegationHttp(request, relative, principal, repository, respond, runtime, options.runtimeWorker);
   if (delegationRoute) return delegationRoute;
   const perceptionRoute = await handleOperatorPerceptionHttp(request, pathname, principal, repository, respond, prefix, options.perception);
@@ -1674,6 +1681,7 @@ export async function handleProfessorDevelopmentHttp(
     const executionSource = workItemId || boardWorkItemType ? "work-item" as const
       : principal.role === "professor" ? "professor" as const : "foreman" as const;
     const policy = resolveProfessorExecutionPolicy({
+      professorKind: professorPayload.kind,
       source: executionSource, task: body.task, workItemId, workItemType, configuredEffort,
       professorSubagentsEnabled: professorPayload.subagentsEnabled,
     });
@@ -1791,7 +1799,14 @@ export async function handleProfessorDevelopmentHttp(
           const projects = normalized.projectId ? [normalized.projectId]
             : principal.scoped && principal.role !== "admin" && !principal.projects?.has("*") ? [...(principal.projects ?? [])]
             : normalized.scope === "platform" ? "*" : [];
-          const grant = professorDelegationGrant(id, projects, actor);
+          const profile = normalized.kind === "perf"
+            ? await provisionPerfProfessor(tx, id, normalized.projectId, projects, actor, now())
+            : undefined;
+          const grant = profile?.grant ?? professorDelegationGrant(id, projects, actor);
+          if (profile) {
+            record.payload.defaultPromptRevision = profile.defaultPromptRevision;
+            record.payload.defaultSkillPackRevision = profile.defaultSkillPackRevision;
+          }
           await tx.saveProfessorAgent(record);
           for (const binding of bindings) await saveProfessorTool(entity(`${id}:${binding.toolId}`, binding), tx);
           if (typeof tx.saveProfessorGrant === "function") await tx.saveProfessorGrant(entity(grant.id, grant));

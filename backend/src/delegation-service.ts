@@ -1,5 +1,6 @@
 import { canonicalBytes, digestBytes, randomUuid } from "./legacy/foundation";
 import { withReviewTransaction } from "./human-lock-context";
+import { professorToolPermission } from "./professor-catalog";
 import type { ProfessorDevelopmentRepository as Repo } from "./professor-development-store";
 import type { ProfessorRun, ProfessorRunInput, ProfessorRuntime, ProfessorRuntimeWorker } from "./professor-runtime";
 import { professorCan, type ProfessorGrant } from "./professor-domain";
@@ -332,7 +333,7 @@ async function authorizeProfessor(repo:Repo, professorId:string,projectId:string
     const tool = op === "delegation.stale" ? "delegation.history" : op;
     const binding = (await repo.list("professor_tool_bindings","professor_id=? AND tool_id=?",[professorId,tool]))[0];
     if (binding?.status !== "active" || binding.payload.enabled !== true || binding.payload.professorId !== professorId ||
-        binding.payload.toolId !== tool || binding.payload.permission !== (write ? "execute" : "read")) denied();
+        binding.payload.toolId !== tool || !professorToolPermission(tool) || binding.payload.permission !== professorToolPermission(tool)) denied();
   }
   return grant;
 }

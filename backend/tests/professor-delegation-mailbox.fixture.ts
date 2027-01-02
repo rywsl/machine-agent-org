@@ -75,6 +75,24 @@ async function runTurn(): Promise<string> {
   if (task === "simple") {
     return JSON.stringify({ answer: 42, calls: readdirSync(join(root, "requests")).length });
   }
+  if (task === "performance-trial") {
+    const input = { title: "Video histogram", requestId: "trial-study", capabilityId: "mao.histogram" };
+    const study = await call("perf.study", input);
+    const repeated = await call("perf.study", input);
+    const measurement = await call("perf.benchmark", {
+      requestId: "trial-run", implementationId: "mao.histogram.reference", studyId: study.id, inputSize: 8192,
+      samples: 5, warmup: 1, iterations: 2, environment: "development",
+    });
+    const { profile } = await call("perf.profile", { runId: measurement.runId });
+    const overview = await call("perf.overview");
+    const production = await call("production.read");
+    return JSON.stringify({
+      studyId: study.id, repeatedId: repeated.id, measurementId: measurement.id,
+      runId: measurement.runId, status: measurement.status, sampleCount: profile.samples.length,
+      phases: profile.stages.map((item: any) => item.name), elapsedMs: measurement.metrics.elapsedMs,
+      found: overview.items.some((item: any) => item.id === study.id), production, operations,
+    });
+  }
   if (task === "research") {
     return "\n  " + JSON.stringify({
       report: "# Video\r\n测试源，保留尾随空格  \n", sources: ["https://example.test/video-42"],

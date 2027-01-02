@@ -6,6 +6,7 @@ import type { AsyncStateDatabase, StateDatabase } from "./state-database";
 import { persistedDevelopmentWorkItem, withReviewTransaction } from "./human-lock-context";
 import { workItemAutomationGate } from "./development-subscription-dispatcher";
 import { professorToolBindingDigest, type ProfessorToolBinding } from "./professor-catalog";
+import { getActivePlatformSettings, type PlatformLocale } from "./platform-settings";
 import { deliverProfessorMessage } from "./professor-message-service";
 import { dispatchDelegation, recordRunDelegation, recordRunProgress } from "./delegation-service";
 
@@ -145,6 +146,7 @@ function promptLayerFromEntity(row: PersistedEntity): PromptLayer | undefined {
 export async function resolveProfessorPromptLayers(
   repository: ProfessorDevelopmentRepository,
   input: Pick<ProfessorRunInput, "professorId" | "projectId" | "taskId" | "workItemId" | "repositoryId" | "groupIds" | "promptLayers">,
+  promptLocale?: PlatformLocale,
 ): Promise<PromptLayer[]> {
   const professor = await repository.get("professor_agents", input.professorId);
   const professorPayload = professor?.payload ?? {};
@@ -155,7 +157,21 @@ export async function resolveProfessorPromptLayers(
   ]);
   const workItemId = input.workItemId ?? input.taskId;
   const rows = await repository.list("professor_prompt_revisions");
-  const selected = rows.map(promptLayerFromEntity).filter((layer): layer is PromptLayer => {
+  const selected = rows.map(row => {
+    const layer = promptLayerFromEntity(row);
+    if (!layer || professorPayload.kind !== "perf" || layer.id !== `prompt:${input.professorId}:1` ||
+        layer.scopeId !== input.professorId || layer.revision !== 1) return layer;
+    const localized = asObject(row.payload.translations);
+    const source = asObject(localized["en-US"]);
+    // An edited identity or a legacy prompt has its own body and remains authoritative.
+    if (layer.body !== source.body || layer.digest !== source.digest) return layer;
+    const locale = promptLocale ?? getActivePlatformSettings().promptLocale;
+    const { body, digest } = asObject(localized[locale]);
+    if (typeof body !== "string" || typeof digest !== "string" || digest !== digestBytes(canonicalBytes(["mao.professor-prompt/1", input.professorId, body]))) {
+      throw new Error("PROFESSOR_PROMPT_TRANSLATION_INVALID");
+    }
+    return { ...layer, body, digest };
+  }).filter((layer): layer is PromptLayer => {
     if (!layer) return false;
     if (layer.scope === "global") return true;
     if (layer.scope === "group") return Boolean(layer.scopeId && groups.has(layer.scopeId));
@@ -181,9 +197,11 @@ export class ProfessorRuntime {
   private readonly repository;
   private readonly controllers = new Map<string, AbortController>();
   private readonly now: () => string;
-  constructor(private readonly db: RuntimeDatabase, options: { now?: () => string } = {}) {
+  private readonly promptLocale: () => PlatformLocale;
+  constructor(private readonly db: RuntimeDatabase, options: { now?: () => string; promptLocale?: () => PlatformLocale } = {}) {
     this.repository = professorDevelopmentRepository(db);
     this.now = options.now ?? atNow;
+    this.promptLocale = options.promptLocale ?? (() => getActivePlatformSettings().promptLocale);
   }
 
   async start(input: ProfessorRunInput, options: { parentRunId?: string } = {}): Promise<ProfessorRun> {
@@ -208,6 +226,9 @@ export class ProfessorRuntime {
       const toolPackRevision = tools.length ? professorToolBindingDigest(enabledTools) : input.toolPackRevision;
       const professor = await repo.get("professor_agents", input.professorId);
       const professorPayload = asObject(professor?.payload);
+      if (professorPayload.kind === "perf" && (professor?.status !== "active" || professorPayload.status !== "active")) {
+        throw new Error("PROFESSOR_NOT_ACTIVE");
+      }
       if (professorPayload.scope === "project" && professorPayload.projectId !== scoped.projectId) throw new Error("FORBIDDEN_SCOPE");
       if (options.parentRunId && professorPayload.subagentsEnabled === false) throw new Error("PROFESSOR_SUBAGENTS_DISABLED");
       // `executionIntent` is retained on the input type for compatibility with
@@ -215,6 +236,7 @@ export class ProfessorRuntime {
       // task and work-item facts.  A direct caller must not be able to turn a
       // consultation into complex execution by asserting an intent value.
       const policy = resolveProfessorExecutionPolicy({
+        professorKind: professorPayload.kind,
         source: input.executionSource,
         task: input.task,
         workItemType: scoped.workItemType,
@@ -226,7 +248,8 @@ export class ProfessorRuntime {
           ? professorPayload.subagentsEnabled
           : undefined,
       });
-      const promptLayers = await resolveProfessorPromptLayers(repo, scoped);
+      const promptLocale = professorPayload.kind === "perf" ? this.promptLocale() : undefined;
+      const promptLayers = await resolveProfessorPromptLayers(repo, scoped, promptLocale);
       const resolved = resolveProfessorPrompt(promptLayers, this.now());
       const snapshot = createProfessorRunSnapshot({
         professorId: input.professorId,
@@ -236,6 +259,7 @@ export class ProfessorRuntime {
         humanLockIds: work.humanLockIds,
         humanLockSnapshotDigest: work.humanLockSnapshotDigest,
         promptDigest: resolved.digest,
+        ...(promptLocale ? { promptLocale } : {}),
         skillDigests: input.skillDigests ?? [],
         ...(input.skillVersionIds ? { skillVersionIds: input.skillVersionIds } : {}),
         ...(input.skillProvenanceDigests ? { skillProvenanceDigests: input.skillProvenanceDigests } : {}),
@@ -408,6 +432,11 @@ export class ProfessorRuntime {
     let result: ProfessorTurnResult | undefined;
     let failure: string | undefined;
     try {
+      if (run.snapshot.promptLocale) {
+        const active = await this.repository.get("professor_agents", run.professorId);
+        if (active?.status !== "active" || active.payload.status !== "active") throw new Error("PROFESSOR_NOT_ACTIVE");
+        if (active.payload.scope === "project" && active.payload.projectId !== run.projectId) throw new Error("FORBIDDEN_SCOPE");
+      }
       if (run.snapshot.subagentsEnabled) await this.assertSubagentsBinding(run.professorId);
       if (run.snapshot.claimId) {
         const current = await this.workContext(this.repository, { ...run.snapshot, projectId: run.projectId }, id);

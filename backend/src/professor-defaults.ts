@@ -1,9 +1,10 @@
 import { digestBytes, canonicalBytes, type Clock, SystemClock } from "./legacy/foundation";
 import type { AsyncStateDatabase, StateDatabase } from "./state-database";
-import { professorCapabilities, type ProfessorAgentKind } from "./professor-domain";
+import { professorCapabilities, validateProfessorGrant, type ProfessorGrant } from "./professor-domain";
+import type { ProfessorDevelopmentRepository } from "./professor-development-store";
 import { builtinProfessorSkills, bindBuiltinProfessorSkills, professorSkillPackRevision, createProfessorToolPack, defaultProfessorToolBindings, professorDelegationGrant, professorDelegationToolBindings, professorDelegationToolIds, type ProfessorToolBinding } from "./professor-catalog";
 import type { ProfessorSkill } from "./professor-skills";
-import { staticProfessorPromptBody, staticProfessorPromptVersion } from "./professor-prompt-catalog";
+import { readStaticProfessorPrompt, staticProfessorPromptBody, staticProfessorPromptVersion } from "./professor-prompt-catalog";
 
 /** Legacy identifiers accepted on read while underscore IDs remain canonical for new seeds. */
 export const defaultProfessorIdAliases: Readonly<Record<string, string>> = {
@@ -27,6 +28,7 @@ const defaultProfessorDefinitions = [
   { id: "professor.qa_verification", name: "QA/Verification Professor", kind: "qa" },
   { id: "professor.devops_release", name: "DevOps and Release Professor", kind: "devops" },
   { id: "professor.product_documentation", name: "Product and Documentation Professor", kind: "product" },
+  { id: "professor.perf", name: "Performance Optimization Professor", nameZh: "性能优化教授", kind: "perf" },
 ] as const;
 
 export const defaultProfessorCatalog = defaultProfessorDefinitions.map(definition => ({
@@ -39,8 +41,14 @@ const json = (value: unknown) => JSON.stringify(value);
 const at = (clock?: Clock) => (clock ?? new SystemClock()).now().toISOString();
 const idDigest = (prefix: string, id: string) => digestBytes(canonicalBytes([prefix, id, "1"]));
 
-function promptRevision(professorId: string, body: string, version: string, now: string, actor: string) {
-  const digest = digestBytes(canonicalBytes(["mao.professor-prompt/1", professorId, body]));
+const perfIdentity = readStaticProfessorPrompt("professor.perf");
+function promptRevision(professorId: string, body: string, version: string, now: string, actor: string, identityId = professorId) {
+  const bodyDigest = (text: string) => digestBytes(canonicalBytes(["mao.professor-prompt/1", professorId, text]));
+  const digest = bodyDigest(body);
+  // Preserve the translations of this exact seed revision across upgrades.
+  const translations = identityId === perfIdentity.id
+    ? Object.fromEntries(Object.entries(perfIdentity.content).map(([locale, text]) => [locale, { body: text, digest: bodyDigest(text) }]))
+    : undefined;
   return {
     id: `prompt:${professorId}:1`,
     scope: "professor",
@@ -48,6 +56,7 @@ function promptRevision(professorId: string, body: string, version: string, now:
     revision: 1,
     version,
     digest,
+    ...(translations ? { translations } : {}),
     body,
     text: body,
     enabled: true,
@@ -67,6 +76,7 @@ function promptAuditEvent(professorId: string, prompt: ReturnType<typeof promptR
     version: prompt.version,
     revision: prompt.revision,
     promptDigest: prompt.digest,
+    ...(prompt.translations ? { translationDigests: Object.fromEntries(Object.entries(prompt.translations).map(([locale, item]) => [locale, item.digest])) } : {}),
     auditReceiptId: prompt.auditReceiptId,
     actorId: actor,
     action: "professor.prompt.seed",
@@ -88,6 +98,47 @@ function promptAuditEvent(professorId: string, prompt: ReturnType<typeof promptR
 }
 
 const qaGroupId = "professor-group.qa_verification";
+const perfGroupId = "professor-group.perf";
+const perfGroup = {
+  id: perfGroupId, name: "Performance Optimization", scope: "platform", status: "active", builtin: true,
+  professorIds: ["professor.perf"],
+};
+
+// Subscription labels are conjunctive. Keep three independent opt-in rules so
+// a single label is sufficient, and no installation starts an unsolicited run.
+function* perfDefaults(now: string) {
+  yield { table: "professor_groups", values: [perfGroup.id, "platform", null, "active", 1, json(perfGroup), now, now] };
+  for (const label of ["perf", "performance", "性能优化"]) {
+    const rule = {
+      id: "subscription:perf:" + label, groupId: perfGroupId, enabled: false, priority: 50, revision: 1,
+      eventTypes: ["work_item.created", "work_item.todo", "work_item.updated"], statuses: ["todo"], labels: [label],
+    };
+    yield { table: "professor_subscriptions", values: [rule.id, null, perfGroupId, null, "disabled", 1, json(rule), now, now] };
+  }
+}
+
+/** A newly created project instance gets its own revision and bindings. No
+ * mutable state is copied from another Professor's personal configuration. */
+export async function provisionPerfProfessor(repo: ProfessorDevelopmentRepository, id: string, projectId: string | undefined,
+  projectIds: ProfessorGrant["projectIds"], actor: string, now: string) {
+  const definition = defaultProfessorCatalog.find(item => item.id === "professor.perf")!;
+  const prompt = promptRevision(id, definition.prompt, definition.promptVersion, now, actor, definition.id);
+  const audit = promptAuditEvent(id, prompt, now, actor);
+  const bindings = bindBuiltinProfessorSkills(id, "perf", now, actor);
+  const skills = (await repo.list("professor_skills")).map(row => row.payload as ProfessorSkill);
+  const pack = professorSkillPackRevision(skills, bindings);
+  await repo.saveProfessorPromptRevision({ id: prompt.id, revision: 1, payload: prompt, createdAt: now, updatedAt: now });
+  await repo.saveProfessorAuditEvent({ id: audit.id, payload: { ...audit.payload, projectId, receiptId: audit.receiptId,
+    target: prompt.id, afterRevision: 1, digest: audit.digest }, createdAt: now, updatedAt: now });
+  for (const binding of bindings) await repo.saveProfessorSkillBinding({
+    id: id + ":" + binding.skillId, status: "active", revision: 1, payload: binding, createdAt: now, updatedAt: now,
+  });
+  const grant = { id: `grant:${id}:1`, ...validateProfessorGrant({
+    professorId: id, businessSystemIds: "*", projectIds, capabilities: [...professorCapabilities],
+    productionRead: true, productionWrite: false, externalGit: "bound-only", revision: "1", grantedBy: actor,
+  }) };
+  return { grant, defaultPromptRevision: prompt.id, defaultSkillPackRevision: pack };
+}
 const expertReviewGroup = {
   id: "professor-group.expert_review", name: "Expert Review", scope: "platform", status: "active", builtin: true,
   professorIds: ["professor.chief_architect", "professor.product_documentation", "professor.backend_developer", "professor.qa_verification"],
@@ -126,7 +177,9 @@ const qaSubscriptionDefinitions = [
 ] as const;
 function professorPayload(definition: typeof defaultProfessorCatalog[number], now: string, actor: string, packRevision: string, toolsRevision: string, toolIds: readonly string[]) {
   return {
-    id: definition.id, name: definition.name, ...(typeof (definition as { nameZh?: unknown }).nameZh === "string" ? { localizedNames: { "zh-CN": (definition as { nameZh: string }).nameZh } } : {}), kind: definition.kind, scope: "platform", status: "active", groupIds: definition.id === "professor.qa_verification" ? [qaGroupId] : [],
+    id: definition.id, name: definition.name, ...("nameZh" in definition ? { localizedNames: { "zh-CN": definition.nameZh } } : {}),
+    kind: definition.kind, scope: "platform", status: "active",
+    groupIds: definition.id === "professor.qa_verification" ? [qaGroupId] : definition.id === "professor.perf" ? [perfGroupId] : [],
     defaultPromptRevision: `prompt:${definition.id}:1`, defaultSkillPackRevision: packRevision, toolPackRevision: toolsRevision,
     effort: "high", subagentsEnabled: true, permissionTemplate: "professor.standard", toolBindings: [...toolIds],
     createdBy: actor, createdAt: now, updatedAt: now, builtin: true, catalogRevision: "1",
@@ -183,6 +236,7 @@ export function seedDefaultProfessorsSync(db: StateDatabase, clock?: Clock, acto
   const now = at(clock);
   const existing = db.query<ExistingProfessor>(existingProfessorQuery).all(...professorDelegationToolIds);
   for (const { table, values } of customMailboxDefaults(existing, now, actor)) insertIfMissingSync(db, table, [], values, []);
+  for (const { table, values } of perfDefaults(now)) insertIfMissingSync(db, table, [], values, []);
   insertIfMissingSync(db, "professor_groups", [], [expertReviewGroup.id, "platform", null, "active", 1, json(expertReviewGroup), now, now], []);
   const skills = builtinProfessorSkills(now, actor);
   for (const skill of skills) seedSkillSync(db, skill);
@@ -213,6 +267,7 @@ export async function seedDefaultProfessorsAsync(db: AsyncStateDatabase, clock?:
   const now = at(clock);
   const existing = await db.query<ExistingProfessor>(existingProfessorQuery).all(...professorDelegationToolIds);
   for (const { table, values } of customMailboxDefaults(existing, now, actor)) await insertIfMissingAsync(db, table, [], values, []);
+  for (const { table, values } of perfDefaults(now)) await insertIfMissingAsync(db, table, [], values, []);
   await insertIfMissingAsync(db, "professor_groups", [], [expertReviewGroup.id, "platform", null, "active", 1, json(expertReviewGroup), now, now], []);
   const skills = builtinProfessorSkills(now, actor);
   for (const skill of skills) await seedSkillAsync(db, skill);

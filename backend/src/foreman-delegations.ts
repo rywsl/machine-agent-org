@@ -1,4 +1,7 @@
-import { delegationCommand, finishDelegation, recordForemanReply, recordForemanRoot } from "./delegation-service";
+import { delegationCommand, finishDelegation, recordForemanReply, recordForemanRoot, sanitizeDelegationMetadata } from "./delegation-service";
+import { foremanSkillCommand } from "./foreman-skill-catalog";
+import { perfOperations } from "./performance-contract";
+import { engineeringOperations } from "./performance-engineering-contract";
 import { ProfessorDevelopmentRepository, type PersistedEntity } from "./professor-development-store";
 import type { StateDatabase } from "./state-database";
 import type { ForemanEnvelope } from "./models";
@@ -59,6 +62,7 @@ export async function foremanDelegationTurn(input: {
   if (inbound && (!consultation || consultation.projectId !== input.projectId || consultation.recipientPrincipalKind !== "foreman"
     || !["queued", "running"].includes(String(consultation.status)))) throw new Error("DELEGATION_RUN_FENCED");
   const roots = new Map<string, string>();
+  const loadedSkills = new Map<string, { projectId: string; skillId: string; versionId: string; digest: string; receiptId: string }>();
   const principalId = metadata.foreman_principal_id;
   const messages = repo.stateDatabase().query<{ id: string; body: string; metadata: string }>(
     "SELECT id,body,metadata FROM business_talk_messages WHERE id=?");
@@ -112,13 +116,34 @@ export async function foremanDelegationTurn(input: {
   const command: ForemanDelegationCommand = async (op, args, requestId) => {
     const projectId = String(args.projectId);
     if (input.projectId && projectId !== input.projectId) throw new Error("FORBIDDEN_SCOPE");
-    const delegationId = op === "delegation.create" || op === "delegation.followup"
+    if (inbound && !op.startsWith("delegation.")) throw new Error("FOREMAN_MAILBOX_READ_ONLY");
+    const delegationId = op === "delegation.create" || op === "delegation.followup" || op === "foreman.skills.load"
       ? await root(projectId) : inbound ?? roots.get(projectId);
-    return delegationCommand(repo, {
-      role: "foreman", principalId: foremanId, scoped: true, projects: [projectId],
+    const actor = {
+      role: "foreman", principalId: foremanId, principalKind: "agent", scoped: true, projects: [projectId],
       foremanInboxId: envelope.id, foremanConversationId: conversationId, foremanClaimToken: input.claimToken,
       runId: envelope.id, delegationId, projectId,
-    }, op, { ...args, requestId }, { dispatch });
+    };
+    if (op.startsWith("foreman.skills.")) {
+      const result = await foremanSkillCommand(repo, actor, op, { ...args, requestId });
+      if ("receiptId" in result && typeof result.receiptId === "string") {
+        const { skillId, versionId, digest, receiptId } = result;
+        loadedSkills.set(receiptId, { projectId, skillId, versionId, digest, receiptId });
+      }
+      return result;
+    }
+    if (Object.hasOwn(perfOperations, op)) {
+      if (JSON.stringify(sanitizeDelegationMetadata(args)) !== JSON.stringify(args)) throw new Error("PERF_REQUEST_INVALID");
+      const { performanceCommand } = await import("./performance-service");
+      return sanitizeDelegationMetadata(await performanceCommand(repo, actor, op, args, {
+        dispatch: id => dispatch?.(id),
+      }));
+    }
+    if (Object.hasOwn(engineeringOperations, op)) {
+      const { engineeringCommand } = await import("./performance-engineering");
+      return sanitizeDelegationMetadata(await engineeringCommand(repo, actor, op, args));
+    }
+    return delegationCommand(repo, actor, op, { ...args, requestId }, { dispatch });
   };
   const targets = () => inbound ? [inbound] : [...roots.values()];
   async function settle(tx: ProfessorDevelopmentRepository, body: string, at: string) {
@@ -129,7 +154,8 @@ export async function foremanDelegationTurn(input: {
       if (current.latestReplyId) continue;
       await finishDelegation(tx, id, {
         originalBody: body, runId: envelope.id, generation: Number(current.generation),
-        context: [{ kind: "foreman", inboxId: envelope.id, interactionId: input.interactionId, conversationId }],
+        context: [{ kind: "foreman", inboxId: envelope.id, interactionId: input.interactionId, conversationId,
+          skills: [...loadedSkills.values()].filter(item => item.projectId === current.projectId) }],
       }, at);
     }
   }

@@ -113,7 +113,7 @@ export async function handleFactoryReleasePipelineHttp(request: Request, pathnam
     return respond({ code: "METHOD_NOT_ALLOWED" }, 405);
   } catch (error) {
     const code = error instanceof FactoryError ? error.code
-      : error instanceof Error && /^(?:QA|COMMAND|FACTORY|DELEGATION)_[A-Z_]+$/.test(error.message) ? error.message : "RELEASE_REQUEST_INVALID";
+      : error instanceof Error && /^(?:QA|COMMAND|FACTORY|DELEGATION|PERFORMANCE|HUMAN_LOCK)_[A-Z_]+$/.test(error.message) ? error.message : "RELEASE_REQUEST_INVALID";
     return respond({ code }, code === "HUMAN_LOCK_FINAL_DECISION_REQUIRED" ? 403
       : /STALE|CONFLICT|BLOCKED|RECONCILE|PAUSED|MISMATCH|EXISTS/.test(code) ? 409 : 400);
   }

@@ -31,6 +31,7 @@ export function highestProfessorEffort(options: readonly string[], excludeUltra 
 
 export function classifyProfessorExecution(input: {
   intent?: unknown;
+  professorKind?: unknown;
   source?: unknown;
   task?: unknown;
   workItemType?: unknown;
@@ -43,8 +44,17 @@ export function classifyProfessorExecution(input: {
   if (source === "work-item") return "complex_work";
   const type = typeof input.workItemType === "string" ? input.workItemType.toLowerCase().replaceAll("-", "_") : "";
   if (["epic", "feature", "user_story", "task", "sub_task"].includes(type) || typeof input.workItemId === "string") return "complex_work";
-  if (source === "foreman" || source === "professor" || source === "delegation" || source === "consultation") return "ordinary_delegation";
   const task = typeof input.task === "string" ? input.task.toLowerCase() : "";
+  if (source === "consultation") return "ordinary_delegation";
+  // Only explicit engineering assignments override the ordinary delegation
+  // default. A question about a rewrite remains an independent consultation.
+  if (input.professorKind === "perf") {
+    const consultation = /\b(?:advi[cs]e|explain|consult|opinion|question|review only|should we|is it worth|what do you think)\b|咨询|解释|建议|是否|怎么看|仅评审|只需回答|值得吗|[?？]\s*$/u;
+    const implementation = /\b(?:rewrite|migrate|port .{1,80} to|reimplement|optimi[sz]e|(?:cross[- ]language|stack) migration|performance (?:optimi[sz]ation )?study|multi[- ](?:variant|strategy|implementation) (?:experiment|benchmark)s?)\b|重写|跨语言(?:迁移|重构)|移植|技术栈迁移|性能优化课题|优化(?:性能|热点|瓶颈)|多(?:方案|实现|轮)(?:对比)?(?:实验|基准|测试)|(?:实施|开展|执行|完成).{0,20}性能优化/u;
+    if (consultation.test(task)) return "ordinary_delegation";
+    if (implementation.test(task)) return "complex_work";
+  }
+  if (source === "foreman" || source === "professor" || source === "delegation") return "ordinary_delegation";
   // An explicit request for a small/direct answer is allowed to stay in the
   // configured-effort mode even when the surrounding prose contains a broad
   // implementation verb. Structured work-item facts above remain authoritative
@@ -62,6 +72,7 @@ export function classifyProfessorExecution(input: {
 
 export function resolveProfessorExecutionPolicy(input: {
   intent?: unknown;
+  professorKind?: unknown;
   source?: unknown;
   task?: unknown;
   workItemType?: unknown;
@@ -98,6 +109,6 @@ export function resolveProfessorExecutionPolicy(input: {
     allowAutonomousEscalation: input.professorSubagentsEnabled !== false,
     effortSelection: selection,
     reason,
-    revision: professorExecutionPolicyRevision,
+    revision: input.professorKind === "perf" ? professorExecutionPolicyRevision + "/perf/1" : professorExecutionPolicyRevision,
   };
 }

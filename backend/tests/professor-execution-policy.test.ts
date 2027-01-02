@@ -1,6 +1,21 @@
 import { expect, test } from "bun:test";
 import { classifyProfessorExecution, resolveProfessorExecutionPolicy } from "../src/professor-execution-policy";
 
+test("Perf differentiates explicit rewrites from advice and honors Harness tiers and disabled bindings", () => {
+  const codex = { runtime: "codex", model: "gpt-6.2-astra", base_url: "https://api.openai.com", execution_mode: "native_host" };
+  const base = { professorKind: "perf", source: "delegation", harnessTarget: codex };
+  for (const task of ["重写 Python 热点并对比基线", "实施跨语言迁移", "开展多方案实验", "Rewrite the Bun hotspot in Rust", "Run a multi-variant benchmark"]) {
+    expect(resolveProfessorExecutionPolicy({ ...base, task })).toMatchObject({ intent: "complex_work", effort: "ultra", subagentsEnabled: true });
+    expect(resolveProfessorExecutionPolicy({ ...base, task, professorSubagentsEnabled: false })).toMatchObject({ intent: "complex_work", effort: "max", subagentsEnabled: false, allowAutonomousEscalation: false });
+  }
+  for (const task of ["咨询跨语言迁移", "重写热点是否值得？", "Should we rewrite it?", "Review only", "Check the baseline"]) {
+    expect(resolveProfessorExecutionPolicy({ ...base, task })).toMatchObject({ intent: "ordinary_delegation", effort: "max", subagentsEnabled: false, allowAutonomousEscalation: true });
+  }
+  expect(resolveProfessorExecutionPolicy({ ...base, task: "Port the module to Rust" })).toMatchObject({ intent: "complex_work", subagentsEnabled: true });
+  expect(resolveProfessorExecutionPolicy({ ...base, task: "Rewrite a hotspot", harnessOptions: ["low", "high"] })).toMatchObject({ effort: "high", subagentsEnabled: true });
+  expect(classifyProfessorExecution({ ...base, professorKind: "researcher", task: "Rewrite a hotspot" })).toBe("ordinary_delegation");
+});
+
 test("complex Professor work selects the highest available effort and enables subagents", () => {
   const policy = resolveProfessorExecutionPolicy({
     intent: "complex_work",

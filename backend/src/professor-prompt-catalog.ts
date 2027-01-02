@@ -9,6 +9,7 @@ export const defaultProfessorPromptIds = [
   "professor.qa_verification",
   "professor.devops_release",
   "professor.product_documentation",
+  "professor.perf",
 ] as const;
 
 export type DefaultProfessorPromptId = typeof defaultProfessorPromptIds[number];

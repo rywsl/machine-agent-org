@@ -6,10 +6,14 @@ import type { GitSshSigner } from "./git-credentials";
 import type { ProfessorDevelopmentRepository } from "./professor-development-store";
 import { ProjectTransferService, createSshMachine, sshDigest, type ProjectTransferSource, type ProjectTransferRemote, type SshServer, type SshTransferReceipt } from "./ssh-machine";
 import type { SshMachineService } from "./ssh-machine-http";
+import { frameDeltaReference, verifyFrameDelta } from "./ssh-perf";
+import { assertSshBenchmarkEnvironment, registerPerformanceSsh, type PerformanceSshAccess } from "./ssh-performance-command";
 
 type Json = Record<string, unknown>;
-type Request = { requestId: string; principalId?: string; principalKind?: string; generation?: number; leaseToken?: string };
+type Request = { requestId: string; principalId?: string; principalKind?: string; generation?: number; leaseToken?: string; fence?: () => Promise<void> };
 export type SshMachineServiceOptions = {
+  /** Explicit, host-owned non-production environment binding and Operator grant. */
+  performance?: PerformanceSshAccess;
   /** The resolver must authorize this exact server, user, project and pin. */
   resolveCredential: (ref: string, server: Readonly<SshServer>) => Promise<GitSshSigner>;
   remoteRoot: (server: Readonly<SshServer>) => string;
@@ -82,7 +86,7 @@ export function createSshMachineService(repo: ProfessorDevelopmentRepository, op
 
   async function withMachine<T>(row: Json, context: Request, script: Json | undefined,
     action: (machine: ReturnType<typeof createSshMachine>, server: SshServer, lease: { generation: number; leaseToken: string },
-      root: string, remote: ProjectTransferRemote, read: (operation: string) => Promise<Json>) => Promise<T>): Promise<T> {
+      root: string, remote: ProjectTransferRemote, read: (operation: string, bundle?: { path: string; digest: string }) => Promise<Json>) => Promise<T>): Promise<T> {
     const machineId = String(row.machineId ?? "");
     const current = await repo.get("ssh_machines", machineId);
     if (!current || current.payload.projectId !== row.projectId || current.payload.serverId !== row.serverId) throw new Error("SSH_PROJECT_SCOPE_FORBIDDEN");
@@ -114,7 +118,12 @@ export function createSshMachineService(repo: ProfessorDevelopmentRepository, op
       .run(JSON.stringify(payload), machineId, current.status, JSON.stringify(expected));
     const assertScript = async () => {
       if (!script) return;
+      await context.fence?.();
       const { scriptVersionId, scriptBundleDigest, skillVersion, skillId, operation } = script;
+      if (operation === "perf.benchmark") {
+        const environment = options.performance?.environment(server.projectId, machineId);
+        await assertSshBenchmarkEnvironment(repo, server.projectId, environment);
+      }
       if (typeof scriptVersionId !== "string" || !scriptVersionId || typeof scriptBundleDigest !== "string" || !/^sha256:[a-f0-9]{64}$/.test(scriptBundleDigest)
         || typeof skillId !== "string" || typeof skillVersion !== "string" || typeof operation !== "string" || !context.leaseToken
         || !await options.authorizeScript?.({ principalId: context.principalId, principalKind: context.principalKind, machineId, projectId: server.projectId, generation, leaseToken: context.leaseToken,
@@ -140,8 +149,8 @@ export function createSshMachineService(repo: ProfessorDevelopmentRepository, op
         try { return await run(session); }
         finally { await session.close(); }
       }
-      const read = async (operation: string) => {
-        const op = sshReadOperation(operation);
+      const read = async (operation: string, bundle?: { path: string; digest: string }) => {
+        const op = bundle ? { operation, effect: "read" as const, executable: "/usr/bin/python3", args: [bundle.path, bundle.digest] } : sshReadOperation(operation);
         const result = await channel(session => session.typedExec(op));
         const output = new TextDecoder().decode(result.value).trim();
         return { operation, output, outputDigest: result.receipt.resultDigest };
@@ -191,7 +200,7 @@ export function createSshMachineService(repo: ProfessorDevelopmentRepository, op
     });
   }
 
-  return {
+  const service: SshMachineService = {
     durableTransfers: true,
     health: (row, context) => withMachine(row, context, undefined, (_m, _s, _l, _root, _r, read) => read("health")),
     inspect: (row, context) => withMachine(row, context, undefined, (_m, _s, _l, _root, _r, read) => read("inspect")),
@@ -209,6 +218,31 @@ export function createSshMachineService(repo: ProfessorDevelopmentRepository, op
     },
     async call(row, input, context) {
       const args = input.args as Json;
+      if (input.operation === "perf.benchmark") {
+        if (input.effect !== "read" || Object.keys(args).length !== 1 || typeof args.transferId !== "string") throw new Error("SSH_SKILL_INPUT_SCHEMA_INVALID");
+        const id = args.transferId;
+        return withMachine(row, context, input, async (machine, server, lease, root, remote, read) => {
+          const environment = await assertSshBenchmarkEnvironment(repo, machine.projectId, options.performance?.environment(machine.projectId, machine.machineId));
+          const transfer = (await repo.get("ssh_transfers", id))?.payload as unknown as SshTransferReceipt | undefined;
+          if (!transfer || transfer.projectId !== machine.projectId || transfer.machineId !== machine.machineId || transfer.serverId !== machine.serverId
+            || transfer.hostKeyFingerprint !== server.hostKeyPin.fingerprint || transfer.connectionGeneration !== lease.generation
+            || !transfer.remotePath.startsWith(root + "/")) throw new Error("SSH_TRANSFER_IDENTITY_CHANGED");
+          if (transfer.status !== "verified") throw new Error("SSH_RECONCILE_REQUIRED");
+          const source = await options.resolveSource({ projectId: machine.projectId, sourceRevision: transfer.sourceRevision });
+          if (source.projectId !== machine.projectId || source.sourceRevision !== transfer.sourceRevision ||
+            sshDigest(source.archive) !== transfer.archiveDigest) throw new Error("SSH_PROJECT_SOURCE_MISMATCH");
+          frameDeltaReference(source.archive);
+          const start = performance.now();
+          if (await remote.digest(transfer.remotePath + "/manifest") !== transfer.manifestDigest) throw new Error("SSH_TRANSFER_MANIFEST_MISMATCH");
+          const result = await read("perf.benchmark", { path: transfer.remotePath + "/bundle", digest: transfer.archiveDigest });
+          const comparison = verifyFrameDelta(String(result.output), source.archive);
+          await context.fence?.();
+          const current = await assertSshBenchmarkEnvironment(repo, machine.projectId, options.performance?.environment(machine.projectId, machine.machineId));
+          if (current.environmentId !== environment.environmentId || current.kind !== environment.kind || current.revision !== environment.revision) throw new Error("SSH_PERF_ENVIRONMENT_FORBIDDEN");
+          return { ...comparison, operation: input.operation, sourceTransferId: id, archiveDigest: transfer.archiveDigest, sourceRevision: transfer.sourceRevision,
+            environment, outputDigest: result.outputDigest, remoteRoundTripMs: performance.now() - start };
+        });
+      }
       if (input.operation === "project.upload") {
         if (input.effect !== "write" || input.writeAllowed !== true || Object.keys(args).some(key => !["sourceRevision", "bundleRef"].includes(key))) throw new Error("SSH_SKILL_WRITE_FORBIDDEN");
         return transfer(row, args, context, input);
@@ -217,4 +251,6 @@ export function createSshMachineService(repo: ProfessorDevelopmentRepository, op
       return withMachine(row, context, input, (_m, _s, _l, _root, _r, read) => read(String(input.operation)));
     },
   };
+  if (options.performance) registerPerformanceSsh(repo, service, options.performance);
+  return service;
 }

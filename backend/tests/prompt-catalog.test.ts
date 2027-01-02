@@ -7,11 +7,26 @@ import { managementCapabilityDocument } from "../src/management-capabilities";
 import { locales } from "../../shared/locales";
 
 describe("locale settings and prompt catalog", () => {
+  test("Perf uses localized identities with concise boundaries in all nine languages", () => {
+    const prompt = prompts.get("professor.perf");
+    const terms = ["性能优化教授", "Performance Optimization Professor", "性能最適化教授", "성능 최적화 교수",
+      "professeur en optimisation", "Professor für Leistungsoptimierung", "profesor de optimización", "professor de otimização", "профессор по оптимизации"];
+    expect(new Set(locales.map(locale => prompt.content[locale])).size).toBe(locales.length);
+    for (const [i, locale] of locales.entries()) {
+      const text = prompt.content[locale];
+      expect(text).toContain(terms[i]);
+      expect(text.length).toBeLessThan(1200);
+      expect(text).not.toMatch(/professor\.\w+|delegation\.inbox|委派与沟通|Delegation and communication/);
+    }
+    expect(prompt.content["zh-CN"]).toContain("生产配置和数据只读");
+    expect(prompt.content["en-US"]).toContain("Retaining the original implementation");
+  });
+
   test("ships every default Professor identity as a static prompt record", () => {
     const ids = [
       "professor.chief_architect", "professor.research", "professor.factory_systems",
       "professor.frontend_developer", "professor.backend_developer", "professor.qa_verification",
-      "professor.devops_release", "professor.product_documentation",
+      "professor.devops_release", "professor.product_documentation", "professor.perf",
     ];
     for (const id of ids) {
       const record = prompts.get(id);
@@ -29,7 +44,7 @@ describe("locale settings and prompt catalog", () => {
     const ids = [
       "professor.chief_architect", "professor.research", "professor.factory_systems",
       "professor.frontend_developer", "professor.backend_developer", "professor.qa_verification",
-      "professor.devops_release", "professor.product_documentation",
+      "professor.devops_release", "professor.product_documentation", "professor.perf",
     ];
     for (const id of ids) {
       const path = `prompts/professor/${id.replace("professor.", "")}.yaml`;

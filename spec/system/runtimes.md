@@ -6,6 +6,9 @@
 
 ## 2. 依赖
 
+- 实现：`backend/src/professor-execution-policy.ts#resolveProfessorExecutionPolicy`
+- 实现：`backend/src/performance-contract.ts#perfOperations`
+
 - 实现：`backend/src/harness.ts#officialHarness`
 - 实现：`backend/src/perception-harness.ts#perceptionHarnessCapabilities`
 - 实现：`backend/src/perception-harness.ts#recordPerceptionHarnessEvent`
@@ -88,6 +91,8 @@ Base URL 只接受 HTTP(S)，禁止用户信息、片段及携带凭据的查询
 
 ## 5. 行为
 
+性能优化教授的身份由可读 YAML 提供，详细方法按需加载。热点重写、跨语言迁移和多方案实验按复杂工作处理，使用当前 Harness 和模型的最高可用档位，在绑定允许时开放子代理。普通委派使用最高兼容无子代理档位。升级须产生新的运行快照，直接处理简单任务不要求创建子代理。日常[性能选择](performance.md)由确定性策略完成，选择回执与 Harness 的模型调用统计分开记录。
+
 外部 A2A 厂长会话关闭原生工具直通和全权限自动批准。ACP 只对固定邮箱命令进行单次许可，实际操作仍由[外部委托](a2a.md)范围和本轮判断约束。
 
 设置页通过 `GET /api/web/harnesses/local-status` 查询本机程序和受管安装目录，检测不执行程序、不下载、不涉及模型凭据。管理员可用 `POST /api/v1/harnesses/:runtime/install-adapter` 按需安装并复检。检测与启动复用相同的工厂目录及安装解析逻辑。已有 CLI 时优先补齐 ACP，指定的程序路径无效时提示修正。安装不改变启用开关。
@@ -137,6 +142,12 @@ ACP 提示响应仅 `end_turn` 可进入验收。`cancelled`、`refusal`、缺�
 Codex 在本轮提示发出后通过当前会话的 `session_info_update` 上报 `_meta.codex.threadStatus.type=systemError` 时，即使随后返回 `end_turn` 也判定为执行器故障，禁止接写及交付验收。诊断仅保留 `codex-acp-system-error`。只有同时收到完整的 `OPENAI_API_KEY` 环境变量缺失诊断才细分为 `codex-acp-missing-openai-api-key`。普通正文、其他会话和历史回放不能触发该判断。
 
 ## 7. 验收测试
+
+- 验收：`backend/tests/performance-harness.test.ts#Perf Harness creates a study and measures a host implementation through the scoped command mailbox`
+- 验收：`backend/tests/performance-harness.test.ts#Perf mailbox rechecks lease and binding and rejects forged actors, measurements and releases`
+
+- 验收：`backend/tests/professor-execution-policy.test.ts#ordinary delegation uses explicit Harness no-subagent metadata`
+- 验收：`backend/tests/professor-harness.test.ts#Professor worker follows a Harness-requested escalation exactly once with frozen context at concurrency one`
 
 - 验收：`backend/tests/perception-harness.test.ts#declares turn-boundary wakeups and forbids control-plane model calls`
 - 验收：`backend/tests/perception-harness.test.ts#records DeepSeek replay as estimated cost without claiming actual billing`

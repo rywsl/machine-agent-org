@@ -361,7 +361,9 @@ Use `view.page.frame` or the `frame` from `JSON.parse(view.summary.tail)` with `
 
 In `summary.tail` changes, `sources` identifies the revisions supporting a label. `name` and `purpose` describe the region. Check `active` and `suspended` in the expanded page to distinguish applied revisions from suspended ones. A summary may omit a name to fit the budget. Inspect the full structure before concluding that a label was lost. If the write outcome is uncertain, observe again before taking further action. Do not reuse the earlier plan or resend the correction.
 
-For a missing region use `add` and an original-image `box`. For a false positive use `hallucination` and a current `target`. To undo a correction, use the new observation’s frame and structure revision with `change: {op: "revoke", revision: savedRevision}`. On the original canvas, take `savedRevision` from the earlier correction receipt on this lease. Corrections grant no input rights. Use the existing `desktop.annotate` interface for control experience. See the [region correction contract](../../spec/system/perception-runtime.md#56-桌面区域纠正).
+For a missing region use `add` and an original-image `box`. Use `hallucination` with a current leaf `target` only when the entire box lacks visual support. Skip containers marked `hasChildren: true`. If you receive `PERCEPTION_CORRECTION_NOT_LEAF`, the host rejected the edit before writing. You can still check a displayed leaf while the same frame remains valid.
+
+To undo a correction, use the new observation’s frame and structure revision with `change: {op: "revoke", revision: savedRevision}`. On the original canvas, take `savedRevision` from the earlier correction receipt on this lease. Corrections grant no input rights. Use the existing `desktop.annotate` interface for control experience. See the [region correction contract](../../spec/system/perception-runtime.md#56-桌面区域纠正).
 
 When a trusted host enables `visualExperience` and the lease also grants pixel, experience and persistence access, a correction backed by a trusted icon and its surroundings becomes a project candidate. After explicit host review through `approveExperience`, later authorized sessions for the same account, Operator and desktop can request `includePage: true` and inspect `page.objects[].annotations` for a unique match. Replacing a correction retires its earlier record and requires a new review. Revocation clears the corresponding evidence. A successful correction receipt confirms only the local edit. Project experience excludes raw images, stays out of training and grants no input privileges.
 
@@ -526,3 +528,101 @@ New runs retain each unit's automation settings. When managed programs are avail
 After an incomplete delivery the Operator must correct the code before restarting. For a single delivery, `script.deliver` checks current receipts, calls the primary Machine only for outstanding work and verifies the result. The platform refuses another Agent launch once all required outputs are accepted. The Foreman takes over if the same execution fault persists after two repair turns.
 
 Temporary outages and rate limits trigger scheduled retries. The Operator handles unresolved problems and can repair its program. The Foreman owns unresolved execution faults. Only independent user actions such as an interactive sign-in require user input. Programs should confirm receipts before advancing checkpoints and report progress during lengthy calculations. Five minutes without mailbox activity triggers a check for a stalled process.
+
+## Find a delegation and check the reply
+
+Open **Development → Delegation mailbox** or open the mailbox from a work item to filter by task. Search project history by keyword, task ID, status or Professor. Use Inbox or Outbox for one Professor. A Professor can search authorized project history, but personal inbox and outbox queries are limited to that Professor. A scoped human viewer can inspect permitted projects. Use an authorized Foreman, Professor or administrator for writes.
+
+1. Open the request and the specific reply. Keep `projectId`, `delegationId` and `replyId` together. Lists load metadata first. Read the remaining pages before relying on an excerpt. A record marked `legacy_unlinked` has no established delegation link.
+2. Open **Context** for the business snapshots and **Evidence** for source references. Specifying a reply includes the original request context and the snapshots tied to that reply. These views omit private reasoning, internal prompts and credentials. Check **History** and the receipt for the actual result.
+3. Follow upstream links to the inputs or downstream links to affected work. The page supports one through four levels. The API supports one through eight. If `dependencyStale` is true, inspect the replacement reply and reassess the dependent work before using its result. A follow-up sends a new question to the original recipient and preserves the earlier reply.
+
+### Mailbox commands
+
+Use the helper path issued for the current turn. The Foreman uses `foreman-mailbox.mjs` with `projectId` in the JSON arguments. A Professor uses `professor-mailbox.mjs` with the project bound by the host. Only the operations listed for the turn are available. The examples use placeholder IDs and a Professor's helper.
+
+```sh
+bun "<issued-helper>" delegation.search '{"workItemId":"task-42","limit":10}'
+bun "<issued-helper>" delegation.reply '{"delegationId":"D","replyId":"R"}'
+bun "<issued-helper>" delegation.context '{"delegationId":"D","replyId":"R"}'
+bun "<issued-helper>" delegation.followup '{"delegationId":"D","replyId":"R","question":"Which test covered recovery?","requestId":"task-42-question-1"}'
+```
+
+Check `ok` and read `result` or `error.code`. Keep the same actor, project, query and reply when passing `nextCursor` back as `cursor`. List pages default to 25 records and allow up to 100. Body pages default to 8,192 UTF-16 units and allow a limit up to 32,768. If the cursor is stale, restart at the first page and check the reply ID and digest. For `DELEGATION_PAGE_TOO_LARGE`, reduce the limit. A fenced run requires a current authorized turn.
+
+When a reply sets `structuredResultPaged`, use `structuredResultQuery` with `delegation.reply` to fetch the separate `format=structured` stream. Collect its `body` chunks in order before parsing the JSON. Keep its cursor separate from the original text cursor.
+
+For HTTP use either `/api/v1` or `/api/async` before the paths below. Use `GET /delegations/{operation}` with `projectId` and query fields, for example `lineage` with `delegationId`, `direction=upstream` and `depth=2`. Use `POST /delegations/create` with `projectId`, `recipientPrincipalId`, `body` and `requestId`. Reference prior work in `dependencies` with its `delegationId`, relation such as `research_basis`, and the exact `replyId` used. Use `POST /delegations/followup` with the example fields plus `projectId`. Keep the request ID for retries of the same write. The host supplies the sender, run and lease.
+
+HTTP creation and follow-up queue work by default. Set `dispatch: true` to request execution with a configured worker. A queued receipt only confirms submission. Check `get`, `history` and `reply` for progress and completion. Authorized dispatch or cancellation uses `POST /delegations/dispatch` or `POST /delegations/cancel` with the project ID, delegation ID, current `generation` and a request ID. Check the existing record before retrying after a worker error.
+
+## Decide a Human Lock
+
+Open **Development → Comments and reviews**. As a human Principal, choose a work item or rule, enter a reason and create the lock. Platform rules require platform authority. For a rule matching multiple items, explicitly select the target. Verify the matched rules, inherited lock, subject revision, review cycle and attempt. If the target or snapshot changes, refresh and select the current target again.
+
+QA, Professors, experts and the Foreman can give advice. Only a human Principal can approve, reject, request rework or QA, request expert review or changes, or unlock with a reason. For an inherited lock, a human can allow independent downstream approval. Other matching rules still apply. Check the action request, assigned recipient, comments and human decision receipt. A new revision needs its own decision. After three valid failures, take over the blocked review. The lock remains in force. Human approval clears that gate while independent verification and release checks still apply.
+
+The assigned Professor queries `GET /human-lock-actions?projectId=PROJECT&status=pending` and sends `requestId` and the current `expectedRevision` to `POST /human-lock-actions/{id}/claim`. Read the returned history and use the issued lease for the linked review or revision. Complete the request at `POST /human-lock-actions/{id}/complete` with a new `requestId`, the current `generation`, `leaseToken` and verifiable `reviewReceiptId`. If a lease expires after the result was saved, reclaim using the original result receipt to avoid repeating the work. Never copy lease tokens into comments.
+
+## Publish a factory candidate
+
+The host must supply `releasePipeline`. Construct `FactoryReleasePipeline` with the development repository and `createHttpReleaseAdapter({ endpoint, vault, credentialRef, resolveEvidence, authorizeLease })`. Use HTTPS, a `vault://` credential reference and host callbacks that verify the candidate evidence and live lease. Only literal loopback addresses `127.0.0.1` and `[::1]` may use HTTP for local tests. Redirects are rejected. An unconfigured pipeline returns `503 RELEASE_PIPELINE_UNAVAILABLE`.
+
+Submit the candidate to `POST /development/projects/{projectId}/release/candidates`. Use `POST /development/release/candidates/{id}/verify`, then have the Foreman or administrator call the sibling `approve` endpoint with `requestId` and `leaseToken`. Approval starts publication automatically. Check `GET /development/release/publications/{id}` for the outcome and receipt. For `unknown` or an interrupted attempt, use `POST /development/release/publications/{id}/reconcile` against the original attempt. The adapter queries remote status and checks the request, generation, candidate digest and receipt. For an uncertain emergency action, use `POST /development/release/emergency/{id}/reconcile`. Local tests with an injected endpoint and Vault establish the protocol behavior. Verify the deployment's own endpoint and grants before relying on live delivery.
+
+## Verify a GitHub or GitLab repository
+
+Register the project binding under `/development/projects/{projectId}/repositories` with the provider, host, owner, repository name, purpose and default branch. For the following operations use `/development/repositories/{repositoryId}` as the base. Start OAuth2 PKCE with `POST /oauth/start`, open the returned authorization URL and finish in the same browser. The host must configure the provider, callback and credential store. Alternatively use the authenticated `POST /token` route. Keep secrets out of URLs, comments and task bodies.
+
+Inspect available repositories with `GET /provider-repositories` and run `POST /verify` for the selected remote. A saved identity still needs verification. For a new private remote, enable `writeAllowed` on the binding and obtain the Foreman's grant for `create`. The Foreman or an administrator sends `POST /create-remote` with the matching repository `name`, `private: true` and a unique `requestId`. If the outcome is unknown, send that ID to `POST /create-remote/reconcile` and check the remote owner, name, visibility and receipt before another attempt.
+
+## Transfer a project to an SSH Machine
+
+Register each server at `POST /ssh/servers` with a dedicated low-privilege account, project, host, port, Vault reference and independently verified host key pin. Create its Machine at `POST /ssh/machines` using `projectId` and `serverId`. The host supplies `sshMachineService` or `sshMachine` with credential and source resolvers and an allowed remote root. Check `server health` before uploading.
+
+By default the standalone CLI opens its own local application. To use a running, trusted MAO instance with SSH configured, set `MAO_SSH_CLI_ENDPOINT=http://127.0.0.1:3000/api/v1` in the CLI process environment. Use your actual loopback port and `/api/async` for the asynchronous server. Omitting the path selects `/api/v1`. Supply the existing project-authorized bearer token via `MAO_AUTH_TOKEN` and the matching CSRF token via `MAO_CSRF_TOKEN` in the environment. Keep credentials out of command arguments. The endpoint accepts only loopback HTTP with an explicit port. It sends the structured command to `POST /ssh/commands/{operation}` and never follows redirects or falls back to another application. Unset `MAO_SSH_CLI_ENDPOINT` to resume local mode.
+
+```sh
+bun run factory ssh server list --project-id PROJECT
+bun run factory ssh server status SERVER --project-id PROJECT
+bun run factory ssh server health SERVER --project-id PROJECT
+bun run factory ssh server inspect SERVER --project-id PROJECT
+bun run factory ssh project-upload PROJECT MACHINE --source-revision rev-7 --request-id upload-7
+bun run factory ssh server reconcile SERVER TRANSFER --project-id PROJECT --request-id check-7
+```
+
+Alternatively use `server upload-bundle SERVER --project-id PROJECT --bundle-ref sha256:<digest> --request-id ID` with the archive's 64 lowercase hex digits. The default destination is `release-<revision>` under the configured root. A custom destination must be a direct child of that root. Existing destinations are protected. Check `GET /ssh/transfers/{transferId}` for `verified`, the archive digest and server fingerprint. For `unknown` or `needs_reconcile`, query the original transfer before issuing any new upload. Stop on a changed host key or revoked credential and have the host owner revalidate the binding.
+
+If the CLI reports `SSH_CLI_RESPONSE_UNKNOWN`, look up the request ID in the configured server's receipts or transfers before retrying. For `SSH_SERVICE_UNAVAILABLE`, check that the same application has its SSH service bound. Embedded clients can pass the configured app directly to `runSshCommand(args, app)`.
+
+Recurring Operator scripts call only versioned skills bound to the Machine. The host checks the claim, lease, generation, script version and bundle digest. A write also needs explicit permission. The CLI and Machine share the transfer service. Neither accepts arbitrary shell commands.
+
+## Compare two implementations
+
+Select a project under **Orchestration → Development** and open **Performance optimization**. The Performance Optimization Professor (`professor.perf`) starts active. To route board work automatically, enable the subscription for `perf`, `performance`, or `性能优化`, apply that label and move the item to `todo`. The three subscriptions start disabled. Human Lock still applies.
+
+1. **Start a study.** Describe the business metric, input size and required output quality. Link a work item if applicable. Check which implementations are available in development or an authorized test environment.
+2. **Measure a baseline.** Run the current implementation and save the completed run as the baseline. Inspect stage timings, samples, throughput, P95/P99 latency and memory. Keep the workload, input size and environment fixed for comparison.
+3. **Verify the candidate.** Select the reference and candidate implementations and verify their outputs at the same input size. Measure the candidate, then compare its run to the baseline with the matching verification record. Include startup, copying and transfer costs. Keep the existing implementation if only the kernel is faster or the comparison is `inconclusive`.
+4. **Set a budget.** Set limits per capability. Latency uses milliseconds, throughput uses completed calls per second, and memory uses bytes. A mandatory violation can trigger a change request and rework. Missing required measurements cannot pass. Advisory findings remain available for review.
+5. **Inspect selection and fallback.** Check the host, implementation revision and selection reason. Only approved, compatible implementations are eligible when hardware or load changes. For `unknown` or `needs_reconcile`, retain the original request ID and receipt and reconcile before considering another attempt.
+
+An optimization proposal still requires independent QA, any applicable human decision and release approval. After restoring an archive, rebind credentials and revalidate the target host, dependencies, ABI and artifact before activation.
+
+### Reproduce local and remote experiments
+
+Run these commands from the repository root. The first builds a temporary Rust library and prints JSON on a Windows or Linux x64 development host with Bun, Python and Rust installed. The second measures MAO project archive capture with full scans and project-scoped reads. The base installation has no dependency on these experimental toolchains.
+
+```sh
+bun --no-env-file examples/performance/run.ts
+bun --no-env-file tools/benchmark-mao-archive.ts
+```
+
+For a Windows-to-Ubuntu SSH Machine experiment, use PowerShell with the name of your WSL Ubuntu distribution. The guest needs Python 3 and OpenSSH server. The test uses a disposable SSH service and dedicated authorization to compare two image frames. Include connection and transfer costs when assessing the remote result.
+
+```powershell
+$env:MAO_TEST_WSL = 'Ubuntu-22.04'
+bun --no-env-file test --preload ./tools/test-windows.ts --timeout=90000 ./backend/tests/ssh-performance-external.test.ts
+```
+
+For a managed workflow, pass the `transferId` from `project.upload` to `ssh.machine.call`. Only versioned operations bound to the target Machine are available. See the [performance engineering specification](../../spec/system/performance.md) for execution permissions and extension boundaries.

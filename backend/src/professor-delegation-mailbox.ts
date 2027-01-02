@@ -5,13 +5,16 @@ import mailboxClient from "./foreman-mailbox-client.mjs" with { type: "text" };
 import mailboxBridge from "./objective-worker-mcp-bridge.mjs" with { type: "text" };
 import { CtlServer, type CtlHandler } from "./legacy/factoryctl";
 import { operatorMailboxTarget } from "./platform-contract";
-import { professorDelegationToolIds } from "./professor-catalog";
+import { professorDelegationToolIds, professorPerfEngineeringToolIds, professorPerfToolIds,
+  validateProfessorToolBinding, type ProfessorToolBinding } from "./professor-catalog";
+import { perfOperations } from "./performance-contract";
+import { engineeringOperations, professorEngineeringOperations } from "./performance-engineering-contract";
+import { delegationCommand, sanitizeDelegationMetadata } from "./delegation-service";
 import type { ProfessorDevelopmentRepository } from "./professor-development-store";
 import { professorMailboxHelper } from "./professor-mailbox-permission";
 import type { ProfessorTurnContext } from "./professor-runtime";
 
-type Tool = typeof professorDelegationToolIds[number];
-const inputs: Record<Tool, string> = {
+const inputs: Record<typeof professorDelegationToolIds[number], string> = {
   "delegation.inbox": "", "delegation.outbox": "", "delegation.search": "keyword?,status?,taskId?,workItemId?,professorId?,from?,to?",
   "delegation.get": "delegationId", "delegation.reply": "delegationId,replyId?,format?:structured",
   "delegation.lineage": "delegationId,direction?,depth?", "delegation.context": "delegationId",
@@ -20,14 +23,34 @@ const inputs: Record<Tool, string> = {
   "delegation.create": "recipientPrincipalId,body,dependencies?,requestId",
 };
 
-async function enabledTools(repository: ProfessorDevelopmentRepository, professorId: string) {
-  const bindings = await repository.list("professor_tool_bindings", "professor_id=? AND status=?", [professorId, "active"]);
-  return professorDelegationToolIds.filter(op => bindings.some(({ payload }) => payload.enabled === true
-    && payload.professorId === professorId && payload.toolId === op
-    && payload.permission === (op === "delegation.create" || op === "delegation.followup" ? "execute" : "read")));
+async function enabledTools(repository: ProfessorDevelopmentRepository, professorId: string, frozen?: readonly string[]) {
+  const [professor, bindings] = await Promise.all([
+    repository.get("professor_agents", professorId),
+    repository.list("professor_tool_bindings", "professor_id=? AND status=?", [professorId, "active"]),
+  ]);
+  const enabled = new Set<string>();
+  for (const { payload } of bindings) {
+    if (payload.enabled !== true || payload.professorId !== professorId) continue;
+    const { toolId } = validateProfessorToolBinding(payload as ProfessorToolBinding);
+    if (!frozen || frozen.includes(professorId + ":" + toolId)) enabled.add(toolId);
+  }
+  const tools = new Map<string, string>();
+  for (const op of professorDelegationToolIds) if (enabled.has(op)) tools.set(op, inputs[op]);
+  if (professor?.payload.kind === "perf") {
+    for (const op of [...professorPerfToolIds, ...professorPerfEngineeringToolIds]) {
+      if (!enabled.has(op)) continue;
+      const contract = professorPerfEngineeringToolIds.includes(op as typeof professorPerfEngineeringToolIds[number])
+        ? professorEngineeringOperations[op]
+        : perfOperations[op] ?? engineeringOperations[op];
+      if (!contract) continue;
+      const { required, optional } = contract;
+      tools.set(op, [...required.filter(key => key !== "projectId"), ...optional.map(key => key + "?")].join(","));
+    }
+  }
+  return tools;
 }
 
-type ProfessorMailbox = { root?: string; mcp?: boolean; env: Record<string, string>; contract: string; close(): Promise<void> };
+type ProfessorMailbox = { root?: string; mcp?: boolean; operations?: string[]; env: Record<string, string>; contract: string; close(): Promise<void> };
 
 // Windows' restricted-token Codex sandbox cannot write to a second root.
 // Keep the same CtlServer and typed command contract behind one mailbox tool.
@@ -51,7 +74,7 @@ function mailboxProtocol(commands: CtlHandler): CtlHandler {
     if (!initialized) return invalid();
     if (message.method === "ping") return rpc({ result: {} });
     if (message.method === "tools/list") return rpc({ result: { tools: [{
-      name: "mailbox", description: "Run one Professor delegation command", inputSchema: {
+      name: "mailbox", description: "Run one bound Professor command", inputSchema: {
         type: "object", properties: { op: { type: "string" }, args: { type: "object" } },
         required: ["op", "args"], additionalProperties: false,
       },
@@ -71,10 +94,10 @@ export async function openProfessorDelegationMailbox(context: ProfessorTurnConte
   const { repository, professorId, projectId, leaseToken, runId, generation, signal } = context;
   const empty = { env: {}, contract: "", close: async () => {} };
   if (!repository || !professorId || !projectId || !leaseToken) return empty;
-  const tools = await enabledTools(repository, professorId);
-  if (!tools.length) return empty;
+  const tools = await enabledTools(repository, professorId, context.snapshot.toolBindingIds);
+  if (!tools.size) return empty;
   signal.throwIfAborted();
-  const actor = { role: "professor" as const, professorId, principalId: professorId, projectId, runId, generation, leaseToken };
+  const actor = { role: "professor" as const, professorId, principalId: professorId, principalKind: "agent", projectId, runId, generation, leaseToken };
   let active = true;
   const root = mkdtempSync(join(tmpdir(), "mao-professor-"));
   try {
@@ -89,18 +112,36 @@ export async function openProfessorDelegationMailbox(context: ProfessorTurnConte
       async handle({ id, op, args }) {
         const denied = (code: string) => ({ id, ok: false, result: null, error: { code, message: code } });
         try {
-          if (!active || signal.aborted || !tools.includes(op as Tool) || args.projectId !== undefined && args.projectId !== projectId
+          const perf = op.startsWith("perf.") && Object.hasOwn(perfOperations, op) ? perfOperations[op] : undefined;
+          if (!active || signal.aborted || !tools.has(op) || args.projectId !== undefined && args.projectId !== projectId
             || op !== "delegation.search" && (Object.hasOwn(args, "professorId") || Object.hasOwn(args, "senderPrincipalId"))
-            || ["actor", "senderId", "senderPrincipalKind", "principalId", "principalKind", "runId", "generation", "leaseToken"]
+            || ["runId", "generation"].some(key => Object.hasOwn(args, key) && !perf?.required.includes(key) && !perf?.optional.includes(key))
+            || ["actor", "senderId", "senderPrincipalKind", "principalId", "principalKind", "leaseToken"]
               .some(key => Object.hasOwn(args, key))) return denied("DELEGATION_FORBIDDEN");
-          // delegationCommand rechecks the live grant, binding and run lease on every call.
-          const { delegationCommand } = await import("./delegation-service");
-          const result = await delegationCommand(repository, actor, op, { ...args, projectId, requestId: args.requestId ?? id },
-            { dispatch: context.dispatchDelegation });
+          if (perf) {
+            const allowed = new Set([...perf.required, ...perf.optional]);
+            if (Object.keys(args).some(key => !allowed.has(key))) return denied("PERF_FORBIDDEN");
+            if (perf.required.some(key => key !== "projectId" && (!Object.hasOwn(args, key) || args[key] == null))
+              || JSON.stringify(sanitizeDelegationMetadata(args)) !== JSON.stringify(args)) return denied("PERF_REQUEST_INVALID");
+          }
+          // Each command service rechecks the live binding, grant and host claim.
+          // A benchmark's runId is a measured object, never the caller's identity.
+          let result;
+          if (perf) {
+            const { performanceCommand } = await import("./performance-service");
+            result = sanitizeDelegationMetadata(await performanceCommand(repository, actor, op, { ...args, projectId }));
+          } else if (op.startsWith("delegation.")) {
+            result = await delegationCommand(repository, actor, op, { ...args, projectId, requestId: args.requestId ?? id },
+              { dispatch: context.dispatchDelegation });
+          } else {
+            const { engineeringCommand } = await import("./performance-engineering");
+            result = await engineeringCommand(repository, actor, op, { ...args, projectId });
+          }
           if (Buffer.byteLength(JSON.stringify(result)) > 1024 * 1024) return denied("DELEGATION_PAGE_TOO_LARGE");
           return { id, ok: true, result, error: null };
         } catch (error) {
-          return denied(error instanceof Error && /^DELEGATION_[A-Z_]{1,70}$/.test(error.message) ? error.message : "DELEGATION_REQUEST_FAILED");
+          return denied(error instanceof Error && /^(?:DELEGATION|PERF|PERFORMANCE|ENGINEERING|SSH|GIT|BENCHMARK|HUMAN_LOCK|REVIEW|COMMAND)_[A-Z_]{1,70}$/.test(error.message)
+            ? error.message : "DELEGATION_REQUEST_FAILED");
         }
       },
     };
@@ -109,11 +150,11 @@ export async function openProfessorDelegationMailbox(context: ProfessorTurnConte
     const helper = professorMailboxHelper(root, !!options.containerImage);
     const contract = [
       (mcp ? "mao_professor.mailbox({op,args})" : `bun "${helper}" <operation> '<JSON object>'`) + " → {ok,result,error}; limit?, cursor? ← nextCursor",
-      tools.map(op => `${op}(${inputs[op]})`).join(" "),
+      Array.from(tools, ([op, fields]) => `${op}(${fields})`).join(" "),
     ].join("\n");
     void server.start();
     return {
-      root, mcp, env: { MAO_PROFESSOR_MAILBOX: target }, contract,
+      root, mcp, operations: [...tools.keys()], env: { MAO_PROFESSOR_MAILBOX: target }, contract,
       async close() {
         if (!active) return;
         active = false;

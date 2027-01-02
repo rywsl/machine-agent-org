@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useLocale } from "../locale";
 import { tr } from "../translations";
+import { PerformancePanel } from "./PerformancePanel";
 import { DelegationMailbox } from "./DelegationMailbox";
 import { RepositoryBindingPanel, repositoryOAuthReturn, type RepositoryBindingPanelProps } from "./RepositoryBindingPanel";
 import { decisionContext, humanLockRule, type LockTarget, type LockReceipt, type LockSelector } from "../development-human-lock";
@@ -245,7 +246,7 @@ export type DevelopmentPageProps = {
   onHumanLockUnlock?: (lock: DevelopmentHumanLockSummary, reason: string) => void | Promise<void>;
 };
 
-type Section = "overview" | "work-items" | "repositories" | "environments" | "professors" | "delegations" | "groups" | "prompts" | "skills" | "subscriptions" | "actions" | "meetings" | "proofs" | "blockers" | "audit" | "qa-verification" | "research" | "factory" | "release" | "reviews" | "ssh";
+type Section = "overview" | "work-items" | "repositories" | "environments" | "professors" | "delegations" | "performance" | "groups" | "prompts" | "skills" | "subscriptions" | "actions" | "meetings" | "proofs" | "blockers" | "audit" | "qa-verification" | "research" | "factory" | "release" | "reviews" | "ssh";
 
 const workItemTypeLabel: Record<DevelopmentWorkItemSummary["type"], string> = {
   epic: "Epic",
@@ -561,6 +562,7 @@ export function DevelopmentPage({
     environments: "环境",
     professors: "Professor",
     delegations: tr(locale, "委托信箱"),
+    performance: tr(locale, "性能优化"),
     groups: "Professor 组",
     prompts: "提示词",
     skills: "Skills",
@@ -577,7 +579,7 @@ export function DevelopmentPage({
     reviews: "评论与评审",
     ssh: "SSH Machine",
   };
-  const tabs: Section[] = ["overview", "work-items", "repositories", "environments", "professors", "delegations", "groups", "prompts", "skills", "subscriptions", "actions", "meetings", "proofs", "blockers", "audit", "qa-verification", "research", "factory", "release", "reviews", "ssh"];
+  const tabs: Section[] = ["overview", "work-items", "repositories", "environments", "professors", "delegations", "performance", "groups", "prompts", "skills", "subscriptions", "actions", "meetings", "proofs", "blockers", "audit", "qa-verification", "research", "factory", "release", "reviews", "ssh"];
   const [mailboxTask, setMailboxTask] = useState("");
   const selectSection = (next: Section, taskId = "") => {
     if (next === "delegations") setMailboxTask(taskId);
@@ -892,8 +894,8 @@ export function DevelopmentPage({
     </button>)}</div>;
   };
   const [expandedProfessor, setExpandedProfessor] = useState<string>();
-  const renderProfessors = (limit?: number) => {
-    const items = limit ? professors.slice(0, limit) : professors;
+  const renderProfessors = (limit?: number, source = professors) => {
+    const items = limit ? source.slice(0, limit) : source;
     if (!items.length) return <EmptyBlock>{local("当前项目还没有 Professor 订阅")}</EmptyBlock>;
     return <div className="development-professor-grid">{items.map(professor => {
       const expanded = expandedProfessor === professor.id;
@@ -977,7 +979,7 @@ export function DevelopmentPage({
     {hasOffline && <div className="development-notice development-notice-warning" role="status"><strong>{local("项目数据当前离线或不可用")}</strong><span>{local("以下内容可能已过期，请恢复连接后重新检查状态")}</span></div>}
     {hasStale && <div className="development-notice development-notice-warning" role="status"><strong>{local("项目数据可能已过期")}</strong><span>{local("请重新加载项目投影后再进行决策")}</span></div>}
     <nav className="development-tabs" role="tablist" aria-label={local("项目开发导航")}>
-      {tabs.map(item => <button key={item} type="button" role="tab" aria-selected={section === item} className={section === item ? "active" : ""} onClick={() => selectSection(item)}>{sectionLabel[item]}{item !== "overview" && item !== "delegations" && <span>{sectionCounts[item]}</span>}</button>)}
+      {tabs.map(item => <button key={item} type="button" role="tab" aria-selected={section === item} className={section === item ? "active" : ""} onClick={() => selectSection(item)}>{sectionLabel[item]}{item !== "overview" && item !== "delegations" && item !== "performance" && <span>{sectionCounts[item]}</span>}</button>)}
     </nav>
     {section === "overview" && <div className="development-overview">
       <div className="development-stat-grid">{[
@@ -1014,6 +1016,13 @@ export function DevelopmentPage({
       : <section className="development-panel development-single-panel"><SectionHeader title={local("代码仓库") } count={repositories.length}/>{renderRepositories()}</section>)}
     {section === "environments" && <section className="development-panel development-single-panel"><SectionHeader title={local("环境") } count={environments.length}/>{renderEnvironments()}</section>}
     {section === "professors" && <section className="development-panel development-single-panel"><SectionHeader title={local("Professor") } count={professors.length}/>{renderProfessors()}</section>}
+    {section === "performance" && <section className="development-panel development-single-panel">
+      <SectionHeader title={sectionLabel.performance}/>
+      {data.projectId ? <PerformancePanel key={JSON.stringify([data.projectId, data.principalId, data.principalRole])} projectId={data.projectId}
+        readOnly={readOnly} principalRole={data.principalRole} workItems={workItems}
+        professor={renderProfessors(undefined, professors.filter(p => p.id === "professor.perf" || p.kind === "perf"))}/>
+        : <EmptyBlock>{empty}</EmptyBlock>}
+    </section>}
     {section === "delegations" && <section className="development-panel development-single-panel">
       <SectionHeader title={sectionLabel.delegations}/>
       <DelegationMailbox key={JSON.stringify([data.projectId, data.principalId, data.principalKind, data.principalRole, mailboxTask])}
@@ -1034,7 +1043,7 @@ export function DevelopmentPage({
     {section === "release" && <section className="development-panel development-single-panel"><SectionHeader title={local("自动发布") } count={sectionCounts.release}/>{renderRelease()}</section>}
     {section === "ssh" && <section className="development-panel development-single-panel"><SectionHeader title={local("SSH Machine") } count={sectionCounts.ssh}/>{renderSsh()}</section>}
     {section === "reviews" && <section className="development-panel development-single-panel"><SectionHeader title={local("评论与评审") } count={sectionCounts.reviews}/>{renderReviews()}</section>}
-    {section !== "delegations" && !workItems.length && !repositories.length && !environments.length && !professors.length && !groups.length && !prompts.length && !skills.length && !subscriptions.length && !actions.length && !meetings.length && !promotionProofs.length && !blockers.length && !rebindTasks.length && !audit.length && !researchTasks.length && !factorySandboxes.length && !releaseCandidates.length && !comments.length && !reviewCycles.length && !reviews.length && !reworkReviewTasks.length && !humanReviewBlockers.length && !sectionCounts.reviews && !sshMachines.length && !sshTransfers.length && !sshCalls.length && <div className="development-first-run" role="status"><strong>{local("项目开发视图已准备就绪")}</strong><span>{empty} · {local("连接项目数据后，这里会显示工作项、仓库、环境和 Agent 活动")}</span></div>}
+    {section === "overview" && !workItems.length && !repositories.length && !environments.length && !professors.length && !groups.length && !prompts.length && !skills.length && !subscriptions.length && !actions.length && !meetings.length && !promotionProofs.length && !blockers.length && !rebindTasks.length && !audit.length && !researchTasks.length && !factorySandboxes.length && !releaseCandidates.length && !comments.length && !reviewCycles.length && !reviews.length && !reworkReviewTasks.length && !humanReviewBlockers.length && !sectionCounts.reviews && !sshMachines.length && !sshTransfers.length && !sshCalls.length && <div className="development-first-run" role="status"><strong>{local("项目开发视图已准备就绪")}</strong><span>{empty} · {local("连接项目数据后，这里会显示工作项、仓库、环境和 Agent 活动")}</span></div>}
   </section>;
 }
 

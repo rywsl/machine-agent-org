@@ -5,6 +5,7 @@ import type { ProfessorSkill, ProfessorSkillBinding } from "./professor-skills";
 import { resolveProfessorPromptLayers, type ProfessorRun } from "./professor-runtime";
 import { developmentWorkItemTypes, type DevelopmentWorkItemType } from "./development-work-items";
 import { resolveStoredHumanLock } from "./human-lock-context";
+import { assertNoBlockingPerformanceReview } from "./performance-review";
 import type { PersistedEntity, ProfessorDevelopmentRepository as Repo } from "./professor-development-store";
 import {
   createQaForkSnapshot, createQaReviewerSnapshot, createQaTaskPublication, evaluateQaAcceptance,
@@ -120,6 +121,7 @@ export async function resolveQaEvidence(repo: Repo, task: QaTask, ids: Evidence,
   if (publication.workItemRevision !== workItemRevision || reviewer.workItemRevision !== workItemRevision ||
       publication.descriptionDigest !== task.descriptionDigest || publication.acceptanceCriteriaDigest !== task.acceptanceCriteriaDigest) throw new Error("QA_STALE_WORK_ITEM");
   const head = await qaRepositoryHead(repo, task, reviewer.repositoryId);
+  await assertNoBlockingPerformanceReview(repo, projectId, reviewer.prId, head, taskId);
   const latest = (await repo.list("qa_reviewer_snapshots", "task_id=?", [taskId]))
     .filter(row => row.payload.repositoryId === reviewer.repositoryId && row.payload.prId === reviewer.prId)
     .sort((a,b) => Number(b.revision) - Number(a.revision))[0];

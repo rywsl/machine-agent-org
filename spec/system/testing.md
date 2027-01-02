@@ -284,6 +284,20 @@
 | `backend/tests/foreman-delegations.test.ts` | Foreman 认领、计划权限、原始请求、双向会话及回传 |
 | `backend/tests/human-lock-actions.test.ts` | 人类请求的领取、租约、撤销、独立建议、返工与专家修改 |
 | `backend/tests/factory-release-injection.test.ts` | 真实应用、临时 Vault 和回环发布服务，人工审批、未知效果、对账和批准版本回滚 |
+| `backend/tests/performance-benchmark.test.ts` | 真实基准、等价性、回退和无收益判断 |
+| `backend/tests/performance-selection.test.ts` | 多实现确定性选择、兼容性、滞后、降级和 unknown effect 对账 |
+| `backend/tests/performance-store.test.ts` | 性能记录同步/异步持久化、digest、revision、generation 和项目隔离 |
+| `backend/tests/performance-host.test.ts` | 受管本机实现、宿主绑定和批准实现执行 |
+| `backend/tests/performance-http.test.ts` | 同步/异步性能 HTTP、权限、预算、基线、比较、巡检和幂等回执 |
+| `backend/tests/performance-review.test.ts` | 性能预算、PR 回归、统一评审、返工和 Human Lock |
+| `backend/tests/performance-release.test.ts` | 性能候选经过 QA/评审/发布后激活、扩展加载、回滚和撤销 |
+| `backend/tests/performance-mao.test.ts` | MAO 归档查询热点的真实前后测量和无收益保留基线 |
+| `backend/tests/performance-patrol.test.ts` | 预算巡检节流、回归委派和 PR 风险触发 |
+| `backend/tests/performance-engineering.test.ts` | 受绑定仓库、Action、Git 和 SSH 工程操作 |
+| `backend/tests/performance-harness.test.ts` | Perf Harness 工具发现和实际 subprocess 调用 |
+| `backend/tests/ssh-performance-external.test.ts` | Windows/WSL OpenSSH 的真实远程性能项目传输、运行、测量和对账 |
+| `backend/tests/performance-native-external.test.ts` | Python/Bun 调用 Rust 原生实现的真实跨语言验收 |
+| `frontend/tests/development-performance.test.tsx` | 开发页性能区域桌面/移动端展示和操作 |
 | `backend/tests/ssh-machine-openssh-external.test.ts` | 外部独立验收，在隔离的本机 OpenSSH 上验证上传、远端完整性、对账、撤销和指纹拒绝 |
 | `backend/tests/professor-domain.test.ts` | Professor 身份、生命周期、提示词层级与最新 revision 选择、prompt lineage、生产写入拒绝和不可变运行快照 |
 | `backend/tests/professor-kind-validation.test.ts` | Professor 创建的显式 kind、legacy role 规范化、非法 kind 和 project scope 校验 |

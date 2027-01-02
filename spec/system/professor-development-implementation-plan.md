@@ -87,6 +87,7 @@ Foreman 负责一次性判断、生产治理、人工阻塞、付款、登录、
 | G-13 | 各类对象分别保存 QA question、meeting message、work-item event 或 chat，缺少统一评论、评审、返工和人工接管合同 | 新增 append-only comments、comment revisions、review cycles、review records、rework tasks、human review blockers 和 review receipts。所有对象通过 subjectType/subjectId/projectId/subjectRevision 绑定，Principal、fork、criteria、expected revision、lease 和 requestId 由同步/异步共享 command service 校验。changes_requested/rejected 必须引用 recommendation comment，第三次有效失败后停止自动重试并交给 Foreman。专家组修改必须产生新 revision 和 decision-bound patch/artifact | 任意 subject 可评论、回复、编辑和分页。重复 review 返回原 record/receipt，旧 revision 无法覆盖新 revision。非业务故障不增加 attempt，三次有效失败持久化 human blocker，人工或专家组修改产生新 revision 并自动进入新 review cycle。评论、评审、返工、blocker、receipt 可归档恢复且不重放 run |
 | G-14 | SSH Core、结构化 SSH CLI、SSH Machine 和 ProjectTransferService 尚未形成共享闭环，现有 Git SSH transport 与远程服务器维护边界需要分离 | 复用 native-free TypeScript SSH session，增加 host-key pin、Vault credential reference、typed operation、lease/generation fencing、unknown effect reconcile、SSH server/Machine/skill/transfer 持久化、sync/async HTTP、CLI contract、归档脱敏和 credential rebind。CLI 与 Operator script 必须调用同一 ProjectTransferService，禁止任意 shell、路径、端口转发和 Agent forwarding | `ssh-core.test.ts`、`ssh-machine.test.ts` 和后续 HTTP/归档验收覆盖 session、skill、transfer、fencing、unknown/reconcile、scope、receipt、archive 和真实 SSH 外部验收边界 |
 | G-15 | Professor prompt 已有基础存储和配置入口，但默认内容、host-owned digest、继承解析和运行 lineage 仍缺少完整证据 | 为每个默认 Professor 从 `prompts/professor/*.yaml` 加载正文，经过 `prompt:index`、`prompt:audit` 和现有 prompt catalog 测试后，seed 稳定 `prompt:<professorId>:1`、`version: 1.0.0`、正文 digest 和 `prompt-audit:<professorId>:1`。所有更新由 host 根据正文重算 digest，按 revision CAS 追加保存并写审计。解析顺序固定为 `global → group → professor → project → repository → work-item`，禁用层不进入结果，同一 scope 只保留最新 enabled revision。run snapshot 保存实际 prompt IDs、revisions、versions 及最终 digest。总 skills 目录只注入 metadata，详细 prompt/skill 按任务懒加载，且默认 identity prompt 必须存在并可审计。Professor Harness 另加载共享运行策略 prompt，host 根据复杂工作或普通委派选择 effort 和 subagents，调用方不能覆盖 | 静态 YAML 的九语、ID、代码依赖和身份约束测试，默认实例的 prompt version/digest/audit 测试、伪造 digest 拒绝、继承优先级与禁用层测试、snapshot lineage/drift 测试、复杂 work-item 与普通 delegation 的 effort/subagent policy 测试、ACP subagents capability gating、sync/async parity、archive/restore 保留历史且不重放 run、lazy catalog 不泄漏 skill 正文 |
+| G-16 | 单独的身份提示词无法建立可信性能基线，也不能授权切换具体实现 | 将性能优化教授、共享测量、预算评审、候选发布、确定性选择、受控降级、SSH 和归档接入同一项目边界 | Phase 11G 至 11I 与第 7.2 节九组场景，分开记录实际测量、协议夹具和未运行的平台 |
 
 ### 2.4 当前集成状态
 
@@ -108,7 +109,8 @@ Foreman 负责一次性判断、生产治理、人工阻塞、付款、登录、
 | G-12 | closed-code | `operator-promotion-proof.ts` 生成并独立重算 `mao.operator-promotion-proof/1` artifact，穷举异常全集、动作互斥、责任归属、unknown sink、output contract、MCU binding 和 generation fence。artifact digest 与 scriptVersion、boundaryRevision、author context、trial receipt、bundle、structure 和 output evidence 绑定，并由 promotion gate 运行。production trial restart/replay fixture 与真实 Lean 4.19.0 checker 均已通过 | 真实生产基础设施 publication replay 仍属于发布证据阶段 |
 | G-13 | closed-code | `backend/src/unified-review.ts`、`unified-review-http.ts` 和 Professor development projection 已接入跨对象 subject、append-only comment revisions、reply/edit/status、review cycle/record、recommendation scope、publisher-bound rework、三次有效失败 blocker、Human Lock snapshot、专家组新 revision、sync/async parity、archive/restore 和 DevelopmentPage timeline。项目开发投影现在返回 comments、cycles、reviews、rework、human blockers、receipts 和 `human_lock_action_requests`。Human Lock 的返工、QA、专家评审和专家组修改请求均形成唯一 durable command，重复请求返回原 action request 并推进对应 review cycle 状态。评论列表支持稳定 cursor | 多进程事务故障注入、真实用户/专家组跨对象在线回放和生产接管演练 |
 | G-14 | closed-code | SSH Core、结构化 SSH CLI、SSH Machine、共享 ProjectTransferService、typed skill schema、host-key pin、Vault reference、lease/generation fencing、unknown/reconcile、sync/async HTTP、receipt 脱敏和归档恢复已接入。SSH archive restore 对 required credential/lease 列保留 redacted placeholder，并等待 rebind。真实 WSL OpenSSH/SSHD 与 Windows named-pipe agent 已通过独立验收 | 第 2.5 节记录本机 WSL 的真实传输和公钥撤销。跨物理主机网络仅作部署扩展验证 |
-| G-15 | closed-code | 八个默认 Professor 的静态 YAML catalog、host-owned digest/revision/audit、提示词继承、snapshot lineage、lazy catalog、共享 execution policy、Harness effort/subagents gating、按 Harness/模型解析的 `noSubagentOptions` capability metadata、profile effort 不能降低复杂或普通委派策略、直接 runtime caller 的 executionIntent 不能覆盖可信任务分类、中文复杂任务和显式简单任务分类、以及禁用 binding escalation 校验已接入 | 真实 Harness/模型会话中的策略回放和跨进程 prompt revision 恢复演练 |
+| G-15 | closed-code | 九个默认 Professor 的静态 YAML catalog、host-owned digest/revision/audit、提示词继承、snapshot lineage、lazy catalog、共享 execution policy、Harness effort/subagents gating、按 Harness/模型解析的 `noSubagentOptions` capability metadata、profile effort 不能降低复杂或普通委派策略、直接 runtime caller 的 executionIntent 不能覆盖可信任务分类、中文复杂任务和显式简单任务分类、以及禁用 binding escalation 校验已接入 | 真实 Harness/模型会话中的策略回放和跨进程 prompt revision 恢复演练 |
+| G-16 | 分项验收 | 性能教授、测量、评审、实现选择和发布分开核验。用例与运行条件见第 7.2 节 | 硬件兼容性夹具与真实平台数据分列，确认收益须有同工作负载的端到端对照 |
 
 ### 2.5 外部验收记录
 
@@ -134,6 +136,9 @@ Foreman 负责一次性判断、生产治理、人工阻塞、付款、登录、
 | OpenSSH/SSHD Git transport | wsl.exe -d Ubuntu-22.04 -- bash -lc 'cd /mnt/d/Desktop/machine_agent_org && MAO_TEST_SSHD=/usr/sbin/sshd /usr/local/bin/bun --no-env-file test --preload ./tools/test-windows.ts --timeout=15000 ./backend/tests/git-openssh-external.test.ts' | 1 pass、0 fail、12 expects | 真实 WSL Ubuntu 22.04、OpenSSH server、deploy-key 和 agent-key 传输，SHA-1 和 SHA-256 均通过。SSHD 安装在现有 WSL 环境中 |
 
 仓库当前没有 `playwright.config.*`、Playwright spec 文件或 `@playwright/test` 依赖。`.playwright-cli` 和 `.playwright-mcp` 仅包含录制产物。因此本次没有可执行的 Playwright 测试可运行，浏览器外部证据来自 `rebrowser-puppeteer-core` 标记测试，不能将其表述为 Playwright 通过。
+
+| Python/Bun/Rust 实测 | \`bun --no-env-file examples/performance/run.ts\`；\`$env:MAO_PERF_NATIVE_ACCEPTANCE='1'; bun test --no-env-file --preload ./tools/test-windows.ts ./backend/tests/performance-native-external.test.ts\` | \`examples/performance/motion-evidence.md\` 保存了 2027-01-02 Windows x64 的真实记录。Rust 常驻库与 Python/Bun 通过等价性检查，Python 常驻端到端 P50 由 18.0730 ms 降至 0.7628 ms，Bun 由 1.1049 ms 降至 0.4171 ms。MAO 保守比较器对常驻方案给出估计改善 46.48%，区间下界 4.32% 未达到 15% 门槛，因此保留原实现。逐帧启动的 Rust 方案 P50 101.6829 ms，判定持续退化并拒绝切换。该证据是受管 Windows 开发宿主实测，不是生产发布。 |
+| Windows→WSL 性能 SSH Machine | \`$env:MAO_TEST_WSL='Ubuntu-22.04'; bun --no-env-file test --preload ./tools/test-windows.ts --timeout=90000 ./backend/tests/ssh-performance-external.test.ts\` | WSL Ubuntu 22.04、OpenSSH 和 Python 真实回放通过，31 个断言。Windows 经 SSH Machine 上传定长两帧项目，在远端执行固定 Python 帧差程序并回收七个样本，结果摘要与本地参考一致。远端单次端到端调用约 259.6478 ms，远端计算样本约 17.686721 ms，本机参考中位数约 0.3232 ms。该结果说明当前输入和主机对下不适合自动切换为远程实现。 |
 
 #### 新增验收范围与证据
 
@@ -176,6 +181,22 @@ Foreman 负责一次性判断、生产治理、人工阻塞、付款、登录、
 - 实现：`frontend/src/delegation-mailbox.ts#readMailbox`
 
 委派证据分别由 `backend/tests/delegation-http.test.ts`、`backend/tests/delegation-query.test.ts` 和 `backend/tests/delegation-archive.test.ts` 验证写入、查询与恢复。运行时和授权边界见 `backend/tests/professor-harness.test.ts`、`backend/tests/professor-delegation-mailbox.test.ts`、`backend/tests/human-lock-actions.test.ts` 和 `backend/tests/qa-professor-http.test.ts`。协议注入见 `backend/tests/factory-release-injection.test.ts` 和 `backend/tests/git-provider-inventory.test.ts`。第 7 节列出可执行用例和每组证据的适用范围。
+
+### 2.7 G-16 性能工程实施入口
+
+- 实现：`backend/src/professor-defaults.ts#provisionPerfProfessor`
+- 实现：`backend/src/performance-contract.ts#perfOperations`
+- 实现：`backend/src/performance-http.ts#handlePerformanceHttp`
+- 实现：`backend/src/performance-benchmark.ts#measureBenchmark`
+- 实现：`backend/src/performance-benchmark.ts#verifyImplementations`
+- 实现：`backend/src/performance-benchmark.ts#compareBenchmarks`
+- 实现：`backend/src/performance-review.ts#reviewPerformance`
+- 实现：`backend/src/performance-selection.ts#selectImplementation`
+- 实现：`backend/src/performance-selection.ts#executeImplementation`
+- 实现：`backend/src/performance-release.ts#assertPerformanceRelease`
+- 实现：`backend/src/performance-store.ts#savePerformanceRecord`
+
+[性能工程与多实现选择](performance.md) 规定证据格式、命令、执行安全和 native-free 边界。实现和授权审计覆盖 `tools/native-git-policy.ts`、`tools/verify-native-git-free.ts`、`backend/src/release-runtime.ts` 及实际发行测试。继续禁止基础发行依赖系统 Git、SSH 或业务扩展。受管项目可在指定平台上独立构建及验证原生实现，卸载后基础 MAO 仍可启动与恢复。外部工具链仅作为相应实验的依赖。
 
 ## 3. 接口
 
@@ -521,7 +542,7 @@ QA/Verification Professor 还必须在开发页展示当前验收状态、publis
 
 ### Phase 11C  运行策略与默认目录
 
-1. 八个默认实例由静态身份 YAML 初始化。共享运行策略位于 `prompts/shared/professor-runtime.yaml`。同步和异步 seed 补齐缺失项，保留个人配置、禁用项和撤销记录。默认与自定义 Professor 使用同一套委派工具合同，调用时仍校验绑定和授权。
+1. 九个默认实例由静态身份 YAML 初始化。共享运行策略位于 `prompts/shared/professor-runtime.yaml`。同步和异步 seed 补齐缺失项，保留个人配置、禁用项和撤销记录。默认与自定义 Professor 使用同一套委派工具合同，调用时仍校验绑定和授权。
 2. 从可信看板任务和委派来源选择默认档位。复杂实现及 Epic、Feature、User Story、Task、Sub-task 转换在绑定允许时选择支持子代理的最高可用档位。普通咨询选择当前 Harness 和模型可用的最高无子代理档位。简单问题可以直接完成。禁止用请求体或保存的低档位覆盖可信策略。无兼容档位时显式失败。
 3. 由当前运行提出升级，校验租约、代次和绑定后，保留冻结上下文并启动受控后续运行。验证并发度为一时仍能继续执行，重复升级不会启动第二份工作，旧代次不能取消新运行。ACP 按会话能力协商，缺少 effort 参数的 CLI 采用原生默认值。输出记录实际协商值，档位允许子代理不代表模型实际创建了子代理。
 
@@ -543,6 +564,24 @@ QA/Verification Professor 还必须在开发页展示当前验收状态、publis
 2. 验证绑定时拒绝伪造凭据和已验证状态，默认 private，检查唯一主仓库、提供方、host、owner、name 和 Foreman grant。GitHub 分个人及组织创建，GitLab 保留自托管端口和子组路径。预占回执后再发送创建请求，未确认结果禁止换请求 ID 重发。对账只读并复核命名空间、远端地址和隐私状态。
 3. 各项验收按第 2.5 节分别记录。操作系统窗口、固定录屏、真实 SSH 服务、Git 协议服务及注入发布端点的成功各自独立。任何失败保留原报告和复跑命令。
 
+### Phase 11G  性能优化教授与共享实验
+
+1. 同步和异步 seed 创建平台实例、独立组和三个可选标签订阅。验证项目专属实例、提示词层级、权限、技能版本和自适应 effort。Foreman 可独立使用普通能力或委派给 Perf，Perf 可自行写代码并与其他教授直接沟通。
+2. 由用户、工作项、委派、巡检或评审风险建立课题。以真实环境、仓库、制品和数据集为基线。记录工作负载、冷启动、预热、样本、吞吐、尾延迟、资源成本和分析证据。多条实验路线独立版本化，保留失败及未采用原因。
+3. 先比对输出、误差、业务属性、异常和取消语义，再测热点及端到端收益。比较不同主机、编译器、提交或实现时保留各自上下文。环境不满足可比条件时不准以该对照晋升。跨语言测量包含数据传输，跨主机另列上传和远程调用成本。
+
+### Phase 11H  预算、评审与发布
+
+1. 巡检使用可配置预算与间隔，无显著变化时不唤醒 LLM。普通建议为 advisory，强制预算违规关联 PR、运行和结构化评论并进入返工。必需指标缺失时不能判为通过。以新 revision、重测及独立评审验证修复。
+2. 将验证、测量、基线、比较、提案及不可变实现关联至同一制品。重要技术栈迁移另需架构评审、数据迁移与回滚方案及人类 Principal 审批。禁止 Perf 代签 QA、解除 Human Lock 或调用生产写入、急停与回滚。
+3. 沿用发布流水线校验候选、审批、generation、lease 和最新证据。仅发布确认之后允许激活。由受控 Machine 对原生扩展执行加载与卸载，并保存对应回执。撤销或回滚必须重新确认目标已获批准，未知效果保留原始请求等待核验。
+
+### Phase 11I  自适应执行与恢复
+
+1. 在同一逻辑合同下独立登记普通、环境专用及业务专用实现。对目标主机和每次调用验证兼容性、资源、健康、授权、版本和制品摘要。根据输入规模、负载、实测成本和策略确定选择，记录切换理由、稳定窗口和排除项。不得逐次请求模型。
+2. 执行锁定实现 revision 和代次。实际调用失败后只对可证实无效果的纯计算或同一已验证幂等协议执行降级。外部写入、超时失联及未知结果禁止自动重放。恢复时保留历史，重新核验凭据和主机能力。
+3. 开发页面按项目展示课题、工作项、测量、趋势、基线、预算、回归、候选、实现、兼容性、选择及回执。对照不同实现时区分实测、预测、无收益和证据不充分。检查离线、权限不足和项目切换时的数据隔离。
+
 ### Phase 12  交付编排和回归证据
 
 Phase 12 是发布阶段，不增加新的产品功能。它负责在全部实现阶段完成后闭合证据链。
@@ -554,7 +593,7 @@ Phase 12 是发布阶段，不增加新的产品功能。它负责在全部实�
 5. Run restart, cancel, provider, archive restore and unknown-effect drills. These are required evidence, not optional smoke tests.
 6. Review `git status`, restore unrelated generated artifacts, commit each phase with a Conventional Commit title and push the complete series only after the final validation succeeds.
 
-The release record must list every registered gap from G-01 through G-15 and the Phase 11B–11F integration checks as `closed`, `partial`, `blocked` or `external-pending`. A result of `external-pending` is allowed only for explicitly unavailable CrossDesk, provider, Lean or production infrastructure and must include the exact missing prerequisite and a replay command.
+The release record must list every registered gap from G-01 through G-16 and the Phase 11B–11I integration checks as `closed`, `partial`, `blocked` or `external-pending`. A result of `external-pending` is allowed only for explicitly unavailable CrossDesk, provider, Lean or production infrastructure and must include the exact missing prerequisite and a replay command.
 
 ## 7. 验收测试
 
@@ -666,8 +705,26 @@ The release record must list every registered gap from G-01 through G-15 and the
 | G-13 | `unified-review.test.ts`, `unified-review-http.test.ts`, `professor-development-archive-professor.test.ts`, `professor-review-archive.test.ts`, `unified-review-rework.test.ts`, `development-page.test.tsx` | 任意 subject 的评论/回复/编辑 revision、review cycle 唯一性、recommendation comment、publisher-bound rework、有效失败计数、三次失败人工接管、非业务故障排除、Principal/revision/fork/criteria/lease/idempotency parity、专家组新 revision、归档恢复和前端状态展示 |
 | G-14 | `ssh-core.test.ts`, `ssh-machine.test.ts`, `ssh-machine-http.test.ts`, `ssh-machine-archive.test.ts`, `ssh-machine-openssh-external.test.ts` | native-free SSH Core、host-key pin、Vault reference、typed operation、SSH Machine 独立 server identity、skill/script fencing、ProjectTransferService 暂存校验与原子 rename、unknown effect reconcile、CLI/HTTP parity、归档脱敏和 credential rebind |
 | G-15 | `professor-domain.test.ts`, `professor-defaults.test.ts`, `professor-runtime.test.ts`, `professor-config-http.test.ts`, `professor-development-http.test.ts` | 默认 prompt `1.0.0`/stable ID/digest/audit、host digest 重算和 revision CAS、global/group/professor/project/repository/work-item precedence、disabled/latest revision、run snapshot prompt lineage、sync/async parity、archive/restore 与 lazy catalog metadata-only contract |
+| G-16 | `performance-benchmark.test.ts`、`performance-review.test.ts`、`performance-release.test.ts`、`performance-store.test.ts` | 见下方九组场景及其外部运行条件 |
 
 每个测试族都应同时覆盖正常路径和至少一个中断点。涉及外部系统的场景使用可重放 fake provider 或记录型 fixture，并明确标注未执行的真实 provider 验收。
+
+#### G-16 性能专项验收
+
+| 场景 | 可复验入口 | 判断依据 |
+|---|---|---|
+| 1、2 Python 及 Bun 热点重写 | `backend/tests/performance-native-external.test.ts` 和 `examples/performance/run.ts` | 在有 Python、Bun、Rust 工具链的实际 x64 主机运行。校验相同帧输入、跨语言输出、库摘要和实际开销，分别报告内核与端到端结果 |
+| 3、4 自适应与安全降级 | 检查策略与实际 Machine 调用的选择回执 | 改变硬件、输入规模、资源与依赖，观察稳定窗口、版本锁定、已批准候选之间的降级和未知效果对账。兼容性夹具不证明真实 GPU 加速 |
+| 5 性能回归 | `backend/tests/performance-benchmark.test.ts`、`backend/tests/performance-review.test.ts` | 等价但变慢的 PR 触发强制预算，原作者返工，下一 revision 重测 |
+| 6 无端到端收益 | `backend/tests/performance-benchmark.test.ts` | 局部加速被序列化成本抵消，保留原实现与不采用原因 |
+| 7 MAO 自身优化 | `tools/benchmark-mao-archive.ts`、`backend/tests/performance-mao.test.ts` | 项目归档查询对比扫描与索引，验证完整归档逐字节一致。分别记录 SQL 读取、完整捕获和无收益样本 |
+| 8 跨主机实验 | `backend/tests/ssh-performance-external.test.ts` | Windows 经 SSH Machine 传输帧差项目，在本机 WSL Ubuntu 运行受控 Python 任务并收回七个原始样本。比对本地结果并验证远程不可用与对账 |
+| 9 权限和恢复 | `backend/tests/performance-http.test.ts`、`backend/tests/performance-store.test.ts` | 比较同步和异步权限、错误、幂等、脱敏和归档。恢复后不自动重跑或继承原主机的激活许可 |
+
+- 验收：`backend/tests/performance-review.test.ts#local Git PR with equivalent quadratic code breaches budget, returns to its author and passes a measured replacement revision`
+- 验收：`backend/tests/performance-benchmark.test.ts#case 6 retains the incumbent when a faster kernel introduces expensive end-to-end serialization`
+- 验收：`backend/tests/performance-mao.test.ts#sync MAO archive limits SQL materialization without changing a byte`
+- 验收：`backend/tests/performance-mao.test.ts#async MAO archive limits SQL materialization without changing a byte`
 
 ### 7.3 完成定义
 
@@ -681,7 +738,7 @@ The release record must list every registered gap from G-01 through G-15 and the
 - 重复任务保持 script-primary，Agent 只在后台维护或处理异常。
 - pstack 导入有 provenance 和 review，个人 skill 可隐藏、回收和恢复，共享 skill 不可被个人删除。
 - 看板、仓库、环境、Action、会议和审计可从项目页面互相导航，并显示稳定 ID、revision、digest 和 receipt。
-- Prompt 闭环必须额外满足默认八个 Professor 的 identity prompt 均有 `1.0.0`、稳定 revision ID、host-owned digest 和 seed audit。Foreman 总 catalog 只返回 metadata，详细 prompt/skill 按任务懒加载并记录 digest。任何运行的 snapshot 都必须列出实际生效 prompt layer IDs、revisions、versions，归档恢复保留同一 lineage，旧 snapshot 不得因后续 prompt revision 改写。
+- Prompt 闭环必须额外满足默认九个 Professor 的 identity prompt 均有 `1.0.0`、稳定 revision ID、host-owned digest 和 seed audit。Foreman 总 catalog 只返回 metadata，详细 prompt/skill 按任务懒加载并记录 digest。任何运行的 snapshot 都必须列出实际生效 prompt layer IDs、revisions、versions，归档恢复保留同一 lineage，旧 snapshot 不得因后续 prompt revision 改写。
 - 委派读取必须从明确的项目、委派和回复 ID 取回上下文。关键上游过期、权限撤销或租约失效时禁止沿用原结论。
 - 所有可评审 subject 共用评论、评审、返工和人工接管合同。评论正文 append-only，编辑保留 revision 链，评审绑定 subject revision/fork/criteria，三次有效失败后停止自动化并创建 human review blocker，人工或专家组修改必须产生新 revision 并重新开启 review cycle。
 - 归档不含 secret，恢复要求重新绑定外部凭据，旧 run 不会重复执行。

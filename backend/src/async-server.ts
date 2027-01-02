@@ -88,6 +88,8 @@ import { dispatchDelegation as dispatchProfessorDelegation } from "./delegation-
 import { ProfessorClaimWorker } from "./professor-claim-worker";
 import { professorHarnessExecutor, type ProfessorHarnessExecutorOptions } from "./professor-harness";
 import { MaoActionRuntime } from "./mao-action-runtime";
+import { registerPerformanceEngineering } from "./performance-engineering";
+import { PerformancePatrol } from "./performance-patrol";
 import { foremanContainerNetwork, harnessControlPlaneRoot, harnessEndpointEnv, harnessCatalog, officialHarness } from "./harness";
 import { harnessConfigurationProfileId, harnessProfileDirectory, operatorBindingRequestFailure, operatorBindingView, operatorConfigurationImpact, operatorConfigurationState, operatorConfigurationTasks, operatorContainerNetwork, operatorProfileImpact, parseDeveloperOperator, parseOperatorBinding } from "./operator-binding";
 import { modelCredentialEndpoint, operatorCredentialChange, operatorCredentialKey } from "./operator-credential-delegation";
@@ -368,6 +370,7 @@ export interface AsyncDispatchers {
 }
 
 export type AsyncBusinessAppOptions = AsyncStorageFactoryOptions & Pick<ArchiveReviewContext, "archiveHarnessProfiles" | "archiveHarnessSecretRef"> & {
+  dispatchWork?: boolean;
   sshMachineService?: SshMachineService;
   sshMachine?: SshMachineServiceOptions;
   releasePipeline?: FactoryReleasePipeline;
@@ -605,7 +608,8 @@ export function createAsyncApp(options: AsyncBusinessAppOptions = {}): AsyncBusi
     return store;
   })();
   const sshServicePromise = storePromise.then(store => options.sshMachineService ?? (options.sshMachine ? createSshMachineService(store.professorDevelopment, options.sshMachine) : undefined));
-  const professorRuntimePromise = storePromise.then(store => new ProfessorRuntime(store.db, { now: () => store.timestamp() }));
+  const professorRuntimePromise = storePromise.then(store => new ProfessorRuntime(store.db, { now: () => store.timestamp(),
+    promptLocale: () => (options.professor ?? options.dispatchers?.professor)?.harness?.profile.promptLocale ?? getActivePlatformSettings(env).promptLocale }));
   const professorRuntimeWorkerPromise = professorRuntimePromise.then(runtime => {
     const configured = options.professor ?? options.dispatchers?.professor;
     const executor = configured?.executor ?? (configured?.harness ? professorHarnessExecutor(configured.harness) : undefined);
@@ -618,7 +622,14 @@ export function createAsyncApp(options: AsyncBusinessAppOptions = {}): AsyncBusi
   const professorClaimWorkerPromise = Promise.all([storePromise, professorRuntimePromise, professorRuntimeWorkerPromise]).then(([store, runtime, worker]) => worker
     ? new ProfessorClaimWorker(store.professorDevelopment, runtime, worker, { clock: store.clock, uuid: store.uuid })
     : undefined);
-  const maoActionRuntimePromise = storePromise.then(store => new MaoActionRuntime(store.db, { clock: store.clock, uuid: store.uuid }));
+  const maoActionRuntimePromise = storePromise.then(store => {
+    const actions = new MaoActionRuntime(store.db, { clock: store.clock, uuid: store.uuid });
+    registerPerformanceEngineering(store.professorDevelopment, {
+      git: async () => (await management.start()).git(), actions, research: () => foremanResearch,
+      secret: storage.secret, gitOptions: options.gitConnectionsOptions,
+    }, env);
+    return actions;
+  });
   let machineWeb!:Promise<MachineWebPlatform>;
   const onMachineHostFailure = async (machineId:string, reason:string) => {
     const web = await machineWeb;
@@ -901,6 +912,11 @@ export function createAsyncApp(options: AsyncBusinessAppOptions = {}): AsyncBusi
     }
   }));
   let stopped = false;
+  const performancePatrol = new PerformancePatrol({
+    active: async () => !stopped && options.dispatchWork !== false && (await authority.status()).writer,
+    dispatch: async id => dispatchProfessorDelegation((await storePromise).professorDevelopment, id,
+      await professorRuntimePromise, await professorRuntimeWorkerPromise),
+  });
   let recovery: Promise<void> | undefined;
   let objectiveDiscovery: ObjectiveDiscovery | undefined;
   const dispatch = (kind: "operator" | "foreman", itemId: string, business: AsyncBusinessStore, dispatchers: AsyncDispatchers, retry = false) => {
@@ -1014,6 +1030,11 @@ export function createAsyncApp(options: AsyncBusinessAppOptions = {}): AsyncBusi
     await recoverProfessorWork(business.professorDevelopment, {
       clock: business.clock, uuid: business.uuid, claimWorker: await professorClaimWorkerPromise, runtimeWorker: await professorRuntimeWorkerPromise,
     }).catch(() => { if (!stopped) console.error("Professor work recovery pending"); });
+    if (options.dispatchWork !== false) {
+      await performancePatrol.tick(business.professorDevelopment, business.clock.now().getTime()).then(result => {
+        if (result.failed && !stopped) console.error("Performance patrol failed", result.failed);
+      }).catch(() => { if (!stopped) console.error("Performance patrol unavailable"); });
+    }
     await (await maoActionRuntimePromise).recoverPendingFromStore().catch(() => undefined);
     await (await interactiveInterfaceSupervisor).reconcile();
     await recoverRecycleStops(business, cancelRun);
@@ -1204,6 +1225,7 @@ export function createAsyncApp(options: AsyncBusinessAppOptions = {}): AsyncBusi
             uuid: business.uuid,
             runtimeWorker: await professorRuntimeWorkerPromise,
             claimWorker: await professorClaimWorkerPromise,
+            qa: { onReviewerSnapshot: id => performancePatrol.review(business.professorDevelopment, id) },
             perception: options.perception,
             ...options.gitRepositories,
             gitCredentialVault: options.gitRepositories?.gitCredentialVault ?? {
@@ -4660,6 +4682,7 @@ export function createAsyncApp(options: AsyncBusinessAppOptions = {}): AsyncBusi
     await Promise.allSettled([recovery, packageRecovery]);
     await unsubscribeRegistry.then((unsubscribe) => unsubscribe());
     registryWaiters.clear();
+    await performancePatrol.drain();
     await Promise.allSettled([objectiveWorkers?.close(), objectiveCloseout?.close(), closingObjectiveCycle]);
     (await unsubscribeDelegation)();
     (await professorRuntimeWorkerPromise)?.stop();

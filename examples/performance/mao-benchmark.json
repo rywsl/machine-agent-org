@@ -1,0 +1,4255 @@
+{
+  "createdAt": "2027-01-02T07:46:16.888Z",
+  "baseCommit": "3b821badd18af502f84d31a6cf0432a217b0da35",
+  "sourceDigests": {
+    "backend/src/professor-development-archive.ts": "sha256:e820fe7f47d0642f35a2dca370e02fbf383111fb0579d8f0c4769d4807c7676f",
+    "backend/src/professor-development-store.ts": "sha256:98b659d3e4dcedf5d1b18ef2d66389491f0521c45cc677fdfa8449665b25d353",
+    "backend/src/delegation-service.ts": "sha256:0ea27dfb7170d983610c9169fbd1d2a5910a544df26c9c5640e6f3931bdecc25",
+    "backend/src/performance-benchmark.ts": "sha256:ee1a6325a0f6c5646ed0614dc289b4de0ec3bb9d390b4a90624b618796d6b997",
+    "backend/src/performance-store.ts": "sha256:b8f0b0141d5878382592d7465e172974a8ce73e5c551384409226ad40a94450f",
+    "tools/mao-archive-plan.ts": "sha256:031be46da231fd1ee99cd7c668af8ae079907c4e4c159af35a81bd086d22ff57",
+    "tools/benchmark-mao-archive.ts": "sha256:1b6ecb07489bfd9e9c1c9bf0da579c4ee686d4e9400e28959863e975ef6a5d33"
+  },
+  "results": [
+    {
+      "work": {
+        "name": "single-project",
+        "projects": 1,
+        "rounds": 16,
+        "scope": 1,
+        "replyBytes": 4096
+      },
+      "inputDigest": "sha256:3fc41b7205db43f4ade2a014fe5d1672f6249b54ce953120c03086aa65e8a29a",
+      "archiveDigest": "sha256:85696dbfe681fc76f88d49bbec7eb00c170f709cbf8f6e16227c7eb5175a731c",
+      "exportedRows": 128,
+      "equivalent": true,
+      "queries": {
+        "scan": {
+          "explain": [
+            "SCAN delegation_bodies"
+          ],
+          "rows": 32
+        },
+        "indexed": {
+          "explain": [
+            "SEARCH delegation_bodies USING INTEGER PRIMARY KEY (rowid=?)",
+            "LIST SUBQUERY 1",
+            "SEARCH delegation_bodies USING COVERING INDEX idx_delegation_bodies_scope (project_id=?)"
+          ],
+          "rows": 32
+        }
+      },
+      "bodyTime": {
+        "baseline": {
+          "projectId": "mao",
+          "environmentRevision": "sqlite-memory-v1",
+          "workload": "single-project",
+          "inputDigest": "sha256:0f0631c08d90d2cec21974c5ef0821cca39af45651ba82d3c19fef963746746d",
+          "scope": "micro",
+          "environment": "development",
+          "hostId": "development",
+          "cpu": "12th Gen Intel(R) Core(TM) i7-12700H",
+          "os": "win32-10.0.26300",
+          "arch": "x64",
+          "runtimeVersion": "bun-1.5.0",
+          "totalMemoryBytes": 16777863168,
+          "repositoryId": "machine_agent_org",
+          "concurrency": 1,
+          "iterations": 1,
+          "warmup": 5,
+          "samples": 21,
+          "timeoutMs": 60000,
+          "resourceBudget": {
+            "maxMemoryBytes": 16777863168,
+            "maxCpuMs": 240000
+          },
+          "absoluteTolerance": 0,
+          "relativeTolerance": 0,
+          "workloadDigest": "sha256:790d6f07593c113f31d2c8ac649ba165bc51364d016c32168d20cc109137da91",
+          "createdAt": "2027-01-02T07:46:14.177Z",
+          "runId": "benchmark:9deb42df-d6fd-49a1-a183-e5175d7537ae",
+          "status": "completed",
+          "implementationDigest": "sha256:f25be7633cde5be1a197ba9693b75e25354f219d86f734da92b63eedbe6d6278",
+          "implementationId": "scan",
+          "revision": 1,
+          "sourceDigest": "sha256:63c0dce2721969d63be982b227dfb97155d69d3a260114a74591600b0e0ecd90",
+          "artifactDigest": "sha256:ecc492b5724120776e8bd3814a182ebeb1b571e9481886730c2d4ac79639f023",
+          "capabilityId": "mao.professor.archive.micro",
+          "commit": "3b821badd18af502f84d31a6cf0432a217b0da35",
+          "calls": 21,
+          "sampleCount": 21,
+          "outputDigest": "sha256:dafc5dfd2a3aa7e721f045274e09945b8edc38b8dada3783a128dde731dd64cf",
+          "metrics": {
+            "elapsedMs": 1.7557000000000755,
+            "throughput": 11961.04118015555,
+            "p50Ms": 0.07439999999996871,
+            "p95Ms": 0.10489999999995803,
+            "p99Ms": 0.2611999999999455,
+            "cpuMs": 0,
+            "memoryBytes": 62574592,
+            "peakMemoryBytes": 62574592,
+            "coldStartMs": 0.23150000000001114,
+            "executionCost": 0,
+            "errorRate": 0
+          },
+          "profile": {
+            "stages": [
+              {
+                "name": "input_copy",
+                "calls": 21,
+                "elapsedMs": 0.00810000000006994
+              },
+              {
+                "name": "execute",
+                "calls": 21,
+                "elapsedMs": 1.6924000000001058
+              },
+              {
+                "name": "output_copy",
+                "calls": 21,
+                "elapsedMs": 0.00190000000000623
+              },
+              {
+                "name": "validation",
+                "calls": 21,
+                "elapsedMs": 0.2624999999999602
+              }
+            ],
+            "samples": [
+              {
+                "elapsedMs": 0.03809999999998581,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 60882944,
+                "p95Ms": 0.03130000000001587
+              },
+              {
+                "elapsedMs": 0.041199999999975034,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 60887040,
+                "p95Ms": 0.03950000000003229
+              },
+              {
+                "elapsedMs": 0.08279999999999177,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 60973056,
+                "p95Ms": 0.07990000000003761
+              },
+              {
+                "elapsedMs": 0.08320000000000505,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 61059072,
+                "p95Ms": 0.07990000000003761
+              },
+              {
+                "elapsedMs": 0.09770000000000323,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 61145088,
+                "p95Ms": 0.09360000000003765
+              },
+              {
+                "elapsedMs": 0.0771000000000015,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 61231104,
+                "p95Ms": 0.07319999999998572
+              },
+              {
+                "elapsedMs": 0.07900000000000773,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 61321216,
+                "p95Ms": 0.0771000000000015
+              },
+              {
+                "elapsedMs": 0.07150000000001455,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 61411328,
+                "p95Ms": 0.07030000000003156
+              },
+              {
+                "elapsedMs": 0.07249999999996248,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 61501440,
+                "p95Ms": 0.07079999999996289
+              },
+              {
+                "elapsedMs": 0.05830000000000268,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 61583360,
+                "p95Ms": 0.05690000000004147
+              },
+              {
+                "elapsedMs": 0.07330000000001746,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 61673472,
+                "p95Ms": 0.07220000000003779
+              },
+              {
+                "elapsedMs": 0.07580000000001519,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 61767680,
+                "p95Ms": 0.07459999999997535
+              },
+              {
+                "elapsedMs": 0.0696999999999548,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 61857792,
+                "p95Ms": 0.06840000000002533
+              },
+              {
+                "elapsedMs": 0.07570000000001187,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 61943808,
+                "p95Ms": 0.07439999999996871
+              },
+              {
+                "elapsedMs": 0.06230000000002178,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 62038016,
+                "p95Ms": 0.06090000000003215
+              },
+              {
+                "elapsedMs": 0.2682000000000073,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 62132224,
+                "p95Ms": 0.2611999999999455
+              },
+              {
+                "elapsedMs": 0.10830000000001405,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 62222336,
+                "p95Ms": 0.10489999999995803
+              },
+              {
+                "elapsedMs": 0.0769000000000517,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 62304256,
+                "p95Ms": 0.07570000000001187
+              },
+              {
+                "elapsedMs": 0.07190000000002783,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 62394368,
+                "p95Ms": 0.07080000000004816
+              },
+              {
+                "elapsedMs": 0.09189999999998122,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 62484480,
+                "p95Ms": 0.0882000000000005
+              },
+              {
+                "elapsedMs": 0.08030000000002246,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 62574592,
+                "p95Ms": 0.07859999999999445
+              }
+            ],
+            "baselineMemoryBytes": 60555264,
+            "endMemoryBytes": 62574592,
+            "resourceScope": "process",
+            "costUnit": "cpu_seconds",
+            "wallMs": 3.102199999999982,
+            "digest": "sha256:d1b9be6379a8bca09de681bc929f421702a3e085aff8d0e533074b39af90c2a7"
+          },
+          "digest": "sha256:ba079bf537cee061a491674cead3761c20216e45340bb43f337d9c69c9d59b5c"
+        },
+        "candidate": {
+          "projectId": "mao",
+          "environmentRevision": "sqlite-memory-v1",
+          "workload": "single-project",
+          "inputDigest": "sha256:0f0631c08d90d2cec21974c5ef0821cca39af45651ba82d3c19fef963746746d",
+          "scope": "micro",
+          "environment": "development",
+          "hostId": "development",
+          "cpu": "12th Gen Intel(R) Core(TM) i7-12700H",
+          "os": "win32-10.0.26300",
+          "arch": "x64",
+          "runtimeVersion": "bun-1.5.0",
+          "totalMemoryBytes": 16777863168,
+          "repositoryId": "machine_agent_org",
+          "concurrency": 1,
+          "iterations": 1,
+          "warmup": 5,
+          "samples": 21,
+          "timeoutMs": 60000,
+          "resourceBudget": {
+            "maxMemoryBytes": 16777863168,
+            "maxCpuMs": 240000
+          },
+          "absoluteTolerance": 0,
+          "relativeTolerance": 0,
+          "workloadDigest": "sha256:790d6f07593c113f31d2c8ac649ba165bc51364d016c32168d20cc109137da91",
+          "createdAt": "2027-01-02T07:46:14.182Z",
+          "runId": "benchmark:4039ca84-8a3f-4185-9e11-7b6f4e2cd451",
+          "status": "completed",
+          "implementationDigest": "sha256:df977a42b9225368acdbce86b58a0eaa67d1b4bc7e3e2e060baaba386ed20bf9",
+          "implementationId": "indexed",
+          "revision": 1,
+          "sourceDigest": "sha256:63c0dce2721969d63be982b227dfb97155d69d3a260114a74591600b0e0ecd90",
+          "artifactDigest": "sha256:7a8187a209517f683986608c0e4fa420fb2851e76d5979fe4b2f2c7953cdc91d",
+          "capabilityId": "mao.professor.archive.micro",
+          "commit": "3b821badd18af502f84d31a6cf0432a217b0da35",
+          "calls": 21,
+          "sampleCount": 21,
+          "outputDigest": "sha256:dafc5dfd2a3aa7e721f045274e09945b8edc38b8dada3783a128dde731dd64cf",
+          "metrics": {
+            "elapsedMs": 2.544099999999986,
+            "throughput": 8254.392516017497,
+            "p50Ms": 0.061700000000001864,
+            "p95Ms": 0.1758000000000095,
+            "p99Ms": 1.0893000000000086,
+            "cpuMs": 15.625,
+            "memoryBytes": 64806912,
+            "peakMemoryBytes": 64806912,
+            "coldStartMs": 0.12410000000002697,
+            "executionCost": 0.015625,
+            "errorRate": 0
+          },
+          "profile": {
+            "stages": [
+              {
+                "name": "input_copy",
+                "calls": 21,
+                "elapsedMs": 0.006700000000051887
+              },
+              {
+                "name": "execute",
+                "calls": 21,
+                "elapsedMs": 2.4457999999999913
+              },
+              {
+                "name": "output_copy",
+                "calls": 21,
+                "elapsedMs": 0.0028000000000076852
+              },
+              {
+                "name": "validation",
+                "calls": 21,
+                "elapsedMs": 0.17720000000002756
+              }
+            ],
+            "samples": [
+              {
+                "elapsedMs": 0.0852000000000146,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 63172608,
+                "p95Ms": 0.08249999999998181
+              },
+              {
+                "elapsedMs": 0.06220000000001846,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 63262720,
+                "p95Ms": 0.06050000000001887
+              },
+              {
+                "elapsedMs": 0.06809999999995853,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 63344640,
+                "p95Ms": 0.06720000000004234
+              },
+              {
+                "elapsedMs": 0.05629999999999313,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 63430656,
+                "p95Ms": 0.055399999999963256
+              },
+              {
+                "elapsedMs": 0.05299999999996885,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 63508480,
+                "p95Ms": 0.052199999999999136
+              },
+              {
+                "elapsedMs": 0.05899999999996908,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 63598592,
+                "p95Ms": 0.05660000000000309
+              },
+              {
+                "elapsedMs": 0.05689999999995621,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 63684608,
+                "p95Ms": 0.055899999999979855
+              },
+              {
+                "elapsedMs": 0.05590000000006512,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 63774720,
+                "p95Ms": 0.05510000000003856
+              },
+              {
+                "elapsedMs": 0.07059999999998468,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 63864832,
+                "p95Ms": 0.06970000000001164
+              },
+              {
+                "elapsedMs": 0.057399999999972806,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 63959040,
+                "p95Ms": 0.05649999999999977
+              },
+              {
+                "elapsedMs": 0.07330000000001746,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 64045056,
+                "p95Ms": 0.07200000000003115
+              },
+              {
+                "elapsedMs": 0.06220000000001846,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 64139264,
+                "p95Ms": 0.061299999999988586
+              },
+              {
+                "elapsedMs": 0.054300000000012005,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 64229376,
+                "p95Ms": 0.05359999999998877
+              },
+              {
+                "elapsedMs": 0.07590000000001851,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 64327680,
+                "p95Ms": 0.06220000000001846
+              },
+              {
+                "elapsedMs": 0.18190000000001305,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 64299008,
+                "p95Ms": 0.1758000000000095
+              },
+              {
+                "elapsedMs": 0.09219999999999118,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 64385024,
+                "p95Ms": 0.0796999999999457
+              },
+              {
+                "elapsedMs": 0.06529999999997926,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 64483328,
+                "p95Ms": 0.06379999999998631
+              },
+              {
+                "elapsedMs": 0.0629000000000417,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 64577536,
+                "p95Ms": 0.061700000000001864
+              },
+              {
+                "elapsedMs": 0.06229999999996494,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 64675840,
+                "p95Ms": 0.061499999999995225
+              },
+              {
+                "elapsedMs": 1.1216000000000008,
+                "calls": 1,
+                "cpuMs": 15.625,
+                "memoryBytes": 64806912,
+                "p95Ms": 1.0893000000000086
+              },
+              {
+                "elapsedMs": 0.0676000000000272,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 64806912,
+                "p95Ms": 0.06280000000003838
+              }
+            ],
+            "baselineMemoryBytes": 62599168,
+            "endMemoryBytes": 64806912,
+            "resourceScope": "process",
+            "costUnit": "cpu_seconds",
+            "wallMs": 3.3366000000000042,
+            "digest": "sha256:507dfd012247a3ba8f9c55de52ce8bba190ba263dfe0e61115ffb13bb843a10a"
+          },
+          "digest": "sha256:1c619dfb0ff268863d284e3d3730295e4060a3653e9cef677fbe1006fb74121b"
+        },
+        "verification": {
+          "projectId": "mao",
+          "environmentRevision": "sqlite-memory-v1",
+          "capabilityId": "mao.professor.archive.micro",
+          "createdAt": "2027-01-02T07:46:14.186Z",
+          "status": "completed",
+          "passed": true,
+          "workload": "single-project",
+          "workloadDigest": "sha256:790d6f07593c113f31d2c8ac649ba165bc51364d016c32168d20cc109137da91",
+          "inputDigest": "sha256:0f0631c08d90d2cec21974c5ef0821cca39af45651ba82d3c19fef963746746d",
+          "referenceDigest": "sha256:f25be7633cde5be1a197ba9693b75e25354f219d86f734da92b63eedbe6d6278",
+          "candidateDigest": "sha256:df977a42b9225368acdbce86b58a0eaa67d1b4bc7e3e2e060baaba386ed20bf9",
+          "checks": {
+            "differential": 1,
+            "golden": 0,
+            "boundary": 0,
+            "randomized": 0,
+            "property": 0,
+            "errors": 0,
+            "repeatability": 1,
+            "concurrent": 0,
+            "numeric": 1
+          },
+          "maxAbsoluteError": 0,
+          "maxRelativeError": 0,
+          "absoluteTolerance": 0,
+          "relativeTolerance": 0,
+          "outputDigest": "sha256:dafc5dfd2a3aa7e721f045274e09945b8edc38b8dada3783a128dde731dd64cf",
+          "referenceOutputDigest": "sha256:dafc5dfd2a3aa7e721f045274e09945b8edc38b8dada3783a128dde731dd64cf",
+          "digest": "sha256:368350f2cf98de1792821e37c772a61db8354062a8c131d2ed53b35af55f4436"
+        },
+        "decision": {
+          "outcome": "inconclusive",
+          "improvementPct": 17.018469656953695,
+          "lowerBoundPct": -8.895265423339648,
+          "upperBoundPct": 31.610576923133703,
+          "minimumImprovementPct": 10,
+          "additionalCostMs": 0,
+          "reasons": [
+            "END_TO_END_EVIDENCE_REQUIRED"
+          ],
+          "baselineDigest": "sha256:ba079bf537cee061a491674cead3761c20216e45340bb43f337d9c69c9d59b5c",
+          "candidateDigest": "sha256:1c619dfb0ff268863d284e3d3730295e4060a3653e9cef677fbe1006fb74121b",
+          "verificationDigest": "sha256:368350f2cf98de1792821e37c772a61db8354062a8c131d2ed53b35af55f4436",
+          "digest": "sha256:fcfe7d1f1e768ef4df5dce7ee3d5501b90fe7b22d85cf61b18321c7b99fc5e3e"
+        },
+        "retainBaseline": true
+      },
+      "captureTime": {
+        "baseline": {
+          "projectId": "mao",
+          "environmentRevision": "sqlite-memory-v1",
+          "workload": "single-project",
+          "inputDigest": "sha256:0f0631c08d90d2cec21974c5ef0821cca39af45651ba82d3c19fef963746746d",
+          "scope": "end_to_end",
+          "environment": "development",
+          "hostId": "development",
+          "cpu": "12th Gen Intel(R) Core(TM) i7-12700H",
+          "os": "win32-10.0.26300",
+          "arch": "x64",
+          "runtimeVersion": "bun-1.5.0",
+          "totalMemoryBytes": 16777863168,
+          "repositoryId": "machine_agent_org",
+          "concurrency": 1,
+          "iterations": 1,
+          "warmup": 5,
+          "samples": 21,
+          "timeoutMs": 60000,
+          "resourceBudget": {
+            "maxMemoryBytes": 16777863168,
+            "maxCpuMs": 240000
+          },
+          "absoluteTolerance": 0,
+          "relativeTolerance": 0,
+          "workloadDigest": "sha256:7cba72d922b7b6b4d55358b88b02d846192e6305df05278060f0d7880725c01f",
+          "createdAt": "2027-01-02T07:46:13.989Z",
+          "runId": "benchmark:3ca42433-9293-4536-babe-ec8d058e0db3",
+          "status": "completed",
+          "implementationDigest": "sha256:9711c1a86e2e216082e344fa2efeba2895df17206a1ae951f3352cdfdbfc8be3",
+          "implementationId": "scan",
+          "revision": 1,
+          "sourceDigest": "sha256:63c0dce2721969d63be982b227dfb97155d69d3a260114a74591600b0e0ecd90",
+          "artifactDigest": "sha256:ecc492b5724120776e8bd3814a182ebeb1b571e9481886730c2d4ac79639f023",
+          "capabilityId": "mao.professor.archive.end_to_end",
+          "commit": "3b821badd18af502f84d31a6cf0432a217b0da35",
+          "calls": 21,
+          "sampleCount": 21,
+          "outputDigest": "sha256:89588062edc670293f5716d15b2ea7b3084917d9736af97405933b7f0b2f5d66",
+          "metrics": {
+            "elapsedMs": 61.73309999999998,
+            "throughput": 340.17407193223744,
+            "p50Ms": 2.7563999999999993,
+            "p95Ms": 4.381500000000003,
+            "p99Ms": 6.080600000000004,
+            "cpuMs": 140.625,
+            "memoryBytes": 57905152,
+            "peakMemoryBytes": 57917440,
+            "coldStartMs": 9.258699999999997,
+            "executionCost": 0.140625,
+            "errorRate": 0
+          },
+          "profile": {
+            "stages": [
+              {
+                "name": "input_copy",
+                "calls": 21,
+                "elapsedMs": 0.05100000000000193
+              },
+              {
+                "name": "execute",
+                "calls": 21,
+                "elapsedMs": 60.84800000000003
+              },
+              {
+                "name": "output_copy",
+                "calls": 21,
+                "elapsedMs": 0.07259999999998001
+              },
+              {
+                "name": "validation",
+                "calls": 21,
+                "elapsedMs": 1.091499999999968
+              }
+            ],
+            "samples": [
+              {
+                "elapsedMs": 6.306200000000004,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 51220480,
+                "p95Ms": 6.080600000000004
+              },
+              {
+                "elapsedMs": 2.7835000000000036,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 51478528,
+                "p95Ms": 2.7563999999999993
+              },
+              {
+                "elapsedMs": 2.14909999999999,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 51720192,
+                "p95Ms": 2.1387
+              },
+              {
+                "elapsedMs": 2.1448999999999927,
+                "calls": 1,
+                "cpuMs": 31.25,
+                "memoryBytes": 52719616,
+                "p95Ms": 2.1277000000000044
+              },
+              {
+                "elapsedMs": 2.6291999999999973,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 53813248,
+                "p95Ms": 2.6055999999999955
+              },
+              {
+                "elapsedMs": 4.417100000000005,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 55386112,
+                "p95Ms": 4.381500000000003
+              },
+              {
+                "elapsedMs": 3.062400000000011,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 56016896,
+                "p95Ms": 3.031499999999994
+              },
+              {
+                "elapsedMs": 2.8200999999999965,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 56033280,
+                "p95Ms": 2.8012999999999977
+              },
+              {
+                "elapsedMs": 2.855000000000004,
+                "calls": 1,
+                "cpuMs": 15.625,
+                "memoryBytes": 56131584,
+                "p95Ms": 2.7942000000000036
+              },
+              {
+                "elapsedMs": 2.313699999999997,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 56299520,
+                "p95Ms": 2.29140000000001
+              },
+              {
+                "elapsedMs": 2.8369,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 56610816,
+                "p95Ms": 2.8159000000000134
+              },
+              {
+                "elapsedMs": 2.7438000000000073,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 56963072,
+                "p95Ms": 2.7051999999999907
+              },
+              {
+                "elapsedMs": 2.306600000000003,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 57253888,
+                "p95Ms": 2.288099999999986
+              },
+              {
+                "elapsedMs": 2.871700000000004,
+                "calls": 1,
+                "cpuMs": 15.625,
+                "memoryBytes": 57356288,
+                "p95Ms": 2.8329999999999984
+              },
+              {
+                "elapsedMs": 2.6177999999999884,
+                "calls": 1,
+                "cpuMs": 15.625,
+                "memoryBytes": 57552896,
+                "p95Ms": 2.593199999999996
+              },
+              {
+                "elapsedMs": 3.0800000000000125,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 57712640,
+                "p95Ms": 3.067399999999992
+              },
+              {
+                "elapsedMs": 2.290300000000002,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 57839616,
+                "p95Ms": 2.2646000000000015
+              },
+              {
+                "elapsedMs": 2.5364999999999895,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 57847808,
+                "p95Ms": 2.512900000000002
+              },
+              {
+                "elapsedMs": 2.2561000000000035,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 57917440,
+                "p95Ms": 2.2346000000000004
+              },
+              {
+                "elapsedMs": 2.856299999999976,
+                "calls": 1,
+                "cpuMs": 15.625,
+                "memoryBytes": 57671680,
+                "p95Ms": 2.827300000000008
+              },
+              {
+                "elapsedMs": 3.8558999999999912,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 57782272,
+                "p95Ms": 3.8205000000000098
+              }
+            ],
+            "baselineMemoryBytes": 34099200,
+            "endMemoryBytes": 57905152,
+            "resourceScope": "process",
+            "costUnit": "cpu_seconds",
+            "wallMs": 90.82230000000001,
+            "digest": "sha256:7fb77e2ebbf8d2af8488081eb01134834e64cd8d1422ea1e06025ea71bcf1b6c"
+          },
+          "digest": "sha256:cfbbfe72103f642e72616d6a523458f265d0af046f28de70f0d91355533359ba"
+        },
+        "candidate": {
+          "projectId": "mao",
+          "environmentRevision": "sqlite-memory-v1",
+          "workload": "single-project",
+          "inputDigest": "sha256:0f0631c08d90d2cec21974c5ef0821cca39af45651ba82d3c19fef963746746d",
+          "scope": "end_to_end",
+          "environment": "development",
+          "hostId": "development",
+          "cpu": "12th Gen Intel(R) Core(TM) i7-12700H",
+          "os": "win32-10.0.26300",
+          "arch": "x64",
+          "runtimeVersion": "bun-1.5.0",
+          "totalMemoryBytes": 16777863168,
+          "repositoryId": "machine_agent_org",
+          "concurrency": 1,
+          "iterations": 1,
+          "warmup": 5,
+          "samples": 21,
+          "timeoutMs": 60000,
+          "resourceBudget": {
+            "maxMemoryBytes": 16777863168,
+            "maxCpuMs": 240000
+          },
+          "absoluteTolerance": 0,
+          "relativeTolerance": 0,
+          "workloadDigest": "sha256:7cba72d922b7b6b4d55358b88b02d846192e6305df05278060f0d7880725c01f",
+          "createdAt": "2027-01-02T07:46:14.082Z",
+          "runId": "benchmark:3ae79010-2f50-460f-b14b-5086f75f8b35",
+          "status": "completed",
+          "implementationDigest": "sha256:f78f1cd890d003f028ca19dd28ed786dd9b54fcc32690301c49335f4d5001d75",
+          "implementationId": "indexed",
+          "revision": 1,
+          "sourceDigest": "sha256:63c0dce2721969d63be982b227dfb97155d69d3a260114a74591600b0e0ecd90",
+          "artifactDigest": "sha256:7a8187a209517f683986608c0e4fa420fb2851e76d5979fe4b2f2c7953cdc91d",
+          "capabilityId": "mao.professor.archive.end_to_end",
+          "commit": "3b821badd18af502f84d31a6cf0432a217b0da35",
+          "calls": 21,
+          "sampleCount": 21,
+          "outputDigest": "sha256:89588062edc670293f5716d15b2ea7b3084917d9736af97405933b7f0b2f5d66",
+          "metrics": {
+            "elapsedMs": 58.133799999999894,
+            "throughput": 361.235632282769,
+            "p50Ms": 2.704900000000009,
+            "p95Ms": 3.8806999999999903,
+            "p99Ms": 4.264700000000005,
+            "cpuMs": 109.375,
+            "memoryBytes": 60137472,
+            "peakMemoryBytes": 60137472,
+            "coldStartMs": 2.5134999999999934,
+            "executionCost": 0.109375,
+            "errorRate": 0
+          },
+          "profile": {
+            "stages": [
+              {
+                "name": "input_copy",
+                "calls": 21,
+                "elapsedMs": 0.04470000000003438
+              },
+              {
+                "name": "execute",
+                "calls": 21,
+                "elapsedMs": 57.592400000000055
+              },
+              {
+                "name": "output_copy",
+                "calls": 21,
+                "elapsedMs": 0.058999999999940655
+              },
+              {
+                "name": "validation",
+                "calls": 21,
+                "elapsedMs": 0.7253000000001464
+              }
+            ],
+            "samples": [
+              {
+                "elapsedMs": 3.4682999999999993,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 59011072,
+                "p95Ms": 3.416799999999995
+              },
+              {
+                "elapsedMs": 2.157199999999989,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 59043840,
+                "p95Ms": 2.1340999999999894
+              },
+              {
+                "elapsedMs": 2.1136999999999944,
+                "calls": 1,
+                "cpuMs": 15.625,
+                "memoryBytes": 59076608,
+                "p95Ms": 2.096400000000017
+              },
+              {
+                "elapsedMs": 3.2993999999999915,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 59088896,
+                "p95Ms": 3.2820999999999856
+              },
+              {
+                "elapsedMs": 3.04079999999999,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 59088896,
+                "p95Ms": 3.005599999999987
+              },
+              {
+                "elapsedMs": 2.9402000000000044,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 59101184,
+                "p95Ms": 2.894200000000012
+              },
+              {
+                "elapsedMs": 2.867500000000007,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 59105280,
+                "p95Ms": 2.8426000000000045
+              },
+              {
+                "elapsedMs": 2.719600000000014,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 59105280,
+                "p95Ms": 2.704900000000009
+              },
+              {
+                "elapsedMs": 2.9483999999999924,
+                "calls": 1,
+                "cpuMs": 15.625,
+                "memoryBytes": 59330560,
+                "p95Ms": 2.9353000000000122
+              },
+              {
+                "elapsedMs": 2.399799999999999,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 59617280,
+                "p95Ms": 2.3910000000000196
+              },
+              {
+                "elapsedMs": 2.2443999999999846,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 59629568,
+                "p95Ms": 2.231400000000008
+              },
+              {
+                "elapsedMs": 2.058499999999981,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 59641856,
+                "p95Ms": 2.0486000000000217
+              },
+              {
+                "elapsedMs": 2.0722000000000094,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 59641856,
+                "p95Ms": 2.0597999999999956
+              },
+              {
+                "elapsedMs": 4.288399999999996,
+                "calls": 1,
+                "cpuMs": 15.625,
+                "memoryBytes": 59592704,
+                "p95Ms": 4.264700000000005
+              },
+              {
+                "elapsedMs": 3.9163999999999817,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 59850752,
+                "p95Ms": 3.8806999999999903
+              },
+              {
+                "elapsedMs": 3.009999999999991,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 59932672,
+                "p95Ms": 2.9898000000000025
+              },
+              {
+                "elapsedMs": 2.0369999999999777,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 59944960,
+                "p95Ms": 2.0276000000000067
+              },
+              {
+                "elapsedMs": 1.9559999999999889,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 59981824,
+                "p95Ms": 1.950099999999992
+              },
+              {
+                "elapsedMs": 2.5644000000000062,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 59985920,
+                "p95Ms": 2.550700000000006
+              },
+              {
+                "elapsedMs": 3.6071000000000026,
+                "calls": 1,
+                "cpuMs": 46.875,
+                "memoryBytes": 60121088,
+                "p95Ms": 3.5842999999999847
+              },
+              {
+                "elapsedMs": 2.4244999999999948,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 60137472,
+                "p95Ms": 2.405399999999986
+              }
+            ],
+            "baselineMemoryBytes": 57942016,
+            "endMemoryBytes": 60137472,
+            "resourceScope": "process",
+            "costUnit": "cpu_seconds",
+            "wallMs": 76.35929999999999,
+            "digest": "sha256:3f57d42433503c9b7277ab7ff16cfb784a1d8f1bfe5c5d85902e688fb1d2f1f2"
+          },
+          "digest": "sha256:39b196542069653f7c95ae93761f44d380b613aadf5b3f9d4d6c155e64c642cf"
+        },
+        "verification": {
+          "projectId": "mao",
+          "environmentRevision": "sqlite-memory-v1",
+          "capabilityId": "mao.professor.archive.end_to_end",
+          "createdAt": "2027-01-02T07:46:14.160Z",
+          "status": "completed",
+          "passed": true,
+          "workload": "single-project",
+          "workloadDigest": "sha256:7cba72d922b7b6b4d55358b88b02d846192e6305df05278060f0d7880725c01f",
+          "inputDigest": "sha256:0f0631c08d90d2cec21974c5ef0821cca39af45651ba82d3c19fef963746746d",
+          "referenceDigest": "sha256:9711c1a86e2e216082e344fa2efeba2895df17206a1ae951f3352cdfdbfc8be3",
+          "candidateDigest": "sha256:f78f1cd890d003f028ca19dd28ed786dd9b54fcc32690301c49335f4d5001d75",
+          "checks": {
+            "differential": 1,
+            "golden": 0,
+            "boundary": 0,
+            "randomized": 0,
+            "property": 0,
+            "errors": 0,
+            "repeatability": 1,
+            "concurrent": 0,
+            "numeric": 0
+          },
+          "maxAbsoluteError": 0,
+          "maxRelativeError": 0,
+          "absoluteTolerance": 0,
+          "relativeTolerance": 0,
+          "outputDigest": "sha256:89588062edc670293f5716d15b2ea7b3084917d9736af97405933b7f0b2f5d66",
+          "referenceOutputDigest": "sha256:89588062edc670293f5716d15b2ea7b3084917d9736af97405933b7f0b2f5d66",
+          "digest": "sha256:a4372059bd2fc21bed1936e257751eb9b932bfb4a59cb5a8f1762809bd17bda3"
+        },
+        "decision": {
+          "outcome": "inconclusive",
+          "improvementPct": 2.295670917908732,
+          "lowerBoundPct": -43.04170640769909,
+          "upperBoundPct": 30.978970741902202,
+          "minimumImprovementPct": 10,
+          "additionalCostMs": 0,
+          "reasons": [
+            "MEASUREMENT_VARIATION"
+          ],
+          "baselineDigest": "sha256:cfbbfe72103f642e72616d6a523458f265d0af046f28de70f0d91355533359ba",
+          "candidateDigest": "sha256:39b196542069653f7c95ae93761f44d380b613aadf5b3f9d4d6c155e64c642cf",
+          "verificationDigest": "sha256:a4372059bd2fc21bed1936e257751eb9b932bfb4a59cb5a8f1762809bd17bda3",
+          "digest": "sha256:40cc873b09baa2e3ff13f22867beb62f98ba5766a9509110fce846bab09e7d5d"
+        },
+        "retainBaseline": true
+      }
+    },
+    {
+      "work": {
+        "name": "select-one",
+        "projects": 32,
+        "rounds": 8,
+        "scope": 1,
+        "replyBytes": 16384
+      },
+      "inputDigest": "sha256:92b864fb4db354af9a0313e9a81b704782e5307f673163fdddb4dd5e5c6169e0",
+      "archiveDigest": "sha256:6007c7262fac2377332ea1f33d46aca80ae92f0d7046edfca2fcbe73a2971e49",
+      "exportedRows": 64,
+      "equivalent": true,
+      "queries": {
+        "scan": {
+          "explain": [
+            "SCAN delegation_bodies"
+          ],
+          "rows": 512
+        },
+        "indexed": {
+          "explain": [
+            "SEARCH delegation_bodies USING INTEGER PRIMARY KEY (rowid=?)",
+            "LIST SUBQUERY 1",
+            "SEARCH delegation_bodies USING COVERING INDEX idx_delegation_bodies_scope (project_id=?)"
+          ],
+          "rows": 16
+        }
+      },
+      "bodyTime": {
+        "baseline": {
+          "projectId": "mao",
+          "environmentRevision": "sqlite-memory-v1",
+          "workload": "select-one",
+          "inputDigest": "sha256:d68fbe257c19f620d1acd72dff19f6bd1899ca30445c17b5d3af685f0e35910e",
+          "scope": "micro",
+          "environment": "development",
+          "hostId": "development",
+          "cpu": "12th Gen Intel(R) Core(TM) i7-12700H",
+          "os": "win32-10.0.26300",
+          "arch": "x64",
+          "runtimeVersion": "bun-1.5.0",
+          "totalMemoryBytes": 16777863168,
+          "repositoryId": "machine_agent_org",
+          "concurrency": 1,
+          "iterations": 1,
+          "warmup": 5,
+          "samples": 21,
+          "timeoutMs": 60000,
+          "resourceBudget": {
+            "maxMemoryBytes": 16777863168,
+            "maxCpuMs": 240000
+          },
+          "absoluteTolerance": 0,
+          "relativeTolerance": 0,
+          "workloadDigest": "sha256:6a0a4e8c1fbf8731f626f8d33849ca4e336c16dd44bd3350995cfd86eed8dbd5",
+          "createdAt": "2027-01-02T07:46:14.565Z",
+          "runId": "benchmark:f27374bb-7624-4261-899c-03a0dcc87c14",
+          "status": "completed",
+          "implementationDigest": "sha256:f25be7633cde5be1a197ba9693b75e25354f219d86f734da92b63eedbe6d6278",
+          "implementationId": "scan",
+          "revision": 1,
+          "sourceDigest": "sha256:63c0dce2721969d63be982b227dfb97155d69d3a260114a74591600b0e0ecd90",
+          "artifactDigest": "sha256:ecc492b5724120776e8bd3814a182ebeb1b571e9481886730c2d4ac79639f023",
+          "capabilityId": "mao.professor.archive.micro",
+          "commit": "3b821badd18af502f84d31a6cf0432a217b0da35",
+          "calls": 21,
+          "sampleCount": 21,
+          "outputDigest": "sha256:ac01df5fbf0cb9e7f8f94fd926dde44ab949f34861bd51fd1603d7a4d3613bb3",
+          "metrics": {
+            "elapsedMs": 57.105399999999804,
+            "throughput": 367.7410542610694,
+            "p50Ms": 2.30580000000009,
+            "p95Ms": 4.811400000000049,
+            "p99Ms": 5.166600000000017,
+            "cpuMs": 156.25,
+            "memoryBytes": 101122048,
+            "peakMemoryBytes": 101122048,
+            "coldStartMs": 1.3596000000000004,
+            "executionCost": 0.15625,
+            "errorRate": 0
+          },
+          "profile": {
+            "stages": [
+              {
+                "name": "input_copy",
+                "calls": 21,
+                "elapsedMs": 0.05749999999989086
+              },
+              {
+                "name": "execute",
+                "calls": 21,
+                "elapsedMs": 56.575000000000045
+              },
+              {
+                "name": "output_copy",
+                "calls": 21,
+                "elapsedMs": 0.02729999999996835
+              },
+              {
+                "name": "validation",
+                "calls": 21,
+                "elapsedMs": 1.477200000000039
+              }
+            ],
+            "samples": [
+              {
+                "elapsedMs": 1.1317999999999984,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 97972224,
+                "p95Ms": 1.1237999999999602
+              },
+              {
+                "elapsedMs": 1.8684000000000651,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 97972224,
+                "p95Ms": 1.856899999999996
+              },
+              {
+                "elapsedMs": 1.2248999999999342,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 98627584,
+                "p95Ms": 1.2173999999999978
+              },
+              {
+                "elapsedMs": 3.3988999999999123,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 99794944,
+                "p95Ms": 3.3759999999999764
+              },
+              {
+                "elapsedMs": 2.8578999999999724,
+                "calls": 1,
+                "cpuMs": 15.625,
+                "memoryBytes": 99794944,
+                "p95Ms": 2.8179999999999836
+              },
+              {
+                "elapsedMs": 4.845699999999965,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 99790848,
+                "p95Ms": 4.811400000000049
+              },
+              {
+                "elapsedMs": 3.1224999999999454,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 99811328,
+                "p95Ms": 3.099399999999946
+              },
+              {
+                "elapsedMs": 3.783800000000042,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 99811328,
+                "p95Ms": 3.7659999999999627
+              },
+              {
+                "elapsedMs": 1.9873000000000047,
+                "calls": 1,
+                "cpuMs": 15.625,
+                "memoryBytes": 99811328,
+                "p95Ms": 1.9723000000000184
+              },
+              {
+                "elapsedMs": 2.25630000000001,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 99811328,
+                "p95Ms": 2.242900000000077
+              },
+              {
+                "elapsedMs": 1.2537000000000944,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 99811328,
+                "p95Ms": 1.2440000000000282
+              },
+              {
+                "elapsedMs": 2.2006999999999834,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 99811328,
+                "p95Ms": 2.18629999999996
+              },
+              {
+                "elapsedMs": 2.3251000000000204,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 99811328,
+                "p95Ms": 2.3000999999999294
+              },
+              {
+                "elapsedMs": 5.205699999999979,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 99811328,
+                "p95Ms": 5.166600000000017
+              },
+              {
+                "elapsedMs": 2.0663999999999305,
+                "calls": 1,
+                "cpuMs": 93.75,
+                "memoryBytes": 99811328,
+                "p95Ms": 2.046299999999974
+              },
+              {
+                "elapsedMs": 2.863900000000058,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 99811328,
+                "p95Ms": 2.8518000000000256
+              },
+              {
+                "elapsedMs": 3.3701999999999543,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 99811328,
+                "p95Ms": 3.3483999999999696
+              },
+              {
+                "elapsedMs": 2.32669999999996,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 99811328,
+                "p95Ms": 2.30580000000009
+              },
+              {
+                "elapsedMs": 3.240699999999947,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 99811328,
+                "p95Ms": 3.198199999999929
+              },
+              {
+                "elapsedMs": 1.4857000000000653,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 99811328,
+                "p95Ms": 1.458599999999933
+              },
+              {
+                "elapsedMs": 4.289099999999962,
+                "calls": 1,
+                "cpuMs": 15.625,
+                "memoryBytes": 101122048,
+                "p95Ms": 4.269600000000082
+              }
+            ],
+            "baselineMemoryBytes": 94572544,
+            "endMemoryBytes": 101122048,
+            "resourceScope": "process",
+            "costUnit": "cpu_seconds",
+            "wallMs": 75.49259999999992,
+            "digest": "sha256:862f2015647531f1c8c36d11d7d368101a2688ee0eaa1ea5eb97a171c8834b6e"
+          },
+          "digest": "sha256:9b12d12017c9befa8d20750210519be9ba3029c4ece104ea2ba4e697c2bfc96b"
+        },
+        "candidate": {
+          "projectId": "mao",
+          "environmentRevision": "sqlite-memory-v1",
+          "workload": "select-one",
+          "inputDigest": "sha256:d68fbe257c19f620d1acd72dff19f6bd1899ca30445c17b5d3af685f0e35910e",
+          "scope": "micro",
+          "environment": "development",
+          "hostId": "development",
+          "cpu": "12th Gen Intel(R) Core(TM) i7-12700H",
+          "os": "win32-10.0.26300",
+          "arch": "x64",
+          "runtimeVersion": "bun-1.5.0",
+          "totalMemoryBytes": 16777863168,
+          "repositoryId": "machine_agent_org",
+          "concurrency": 1,
+          "iterations": 1,
+          "warmup": 5,
+          "samples": 21,
+          "timeoutMs": 60000,
+          "resourceBudget": {
+            "maxMemoryBytes": 16777863168,
+            "maxCpuMs": 240000
+          },
+          "absoluteTolerance": 0,
+          "relativeTolerance": 0,
+          "workloadDigest": "sha256:6a0a4e8c1fbf8731f626f8d33849ca4e336c16dd44bd3350995cfd86eed8dbd5",
+          "createdAt": "2027-01-02T07:46:14.642Z",
+          "runId": "benchmark:5959ee94-7b36-4b19-b6c8-14ed2eaead75",
+          "status": "completed",
+          "implementationDigest": "sha256:df977a42b9225368acdbce86b58a0eaa67d1b4bc7e3e2e060baaba386ed20bf9",
+          "implementationId": "indexed",
+          "revision": 1,
+          "sourceDigest": "sha256:63c0dce2721969d63be982b227dfb97155d69d3a260114a74591600b0e0ecd90",
+          "artifactDigest": "sha256:7a8187a209517f683986608c0e4fa420fb2851e76d5979fe4b2f2c7953cdc91d",
+          "capabilityId": "mao.professor.archive.micro",
+          "commit": "3b821badd18af502f84d31a6cf0432a217b0da35",
+          "calls": 21,
+          "sampleCount": 21,
+          "outputDigest": "sha256:ac01df5fbf0cb9e7f8f94fd926dde44ab949f34861bd51fd1603d7a4d3613bb3",
+          "metrics": {
+            "elapsedMs": 2.827199999999948,
+            "throughput": 7427.843803056164,
+            "p50Ms": 0.04079999999999018,
+            "p95Ms": 0.0988999999999578,
+            "p99Ms": 1.8343999999999596,
+            "cpuMs": 0,
+            "memoryBytes": 101683200,
+            "peakMemoryBytes": 101683200,
+            "coldStartMs": 0.0988999999999578,
+            "executionCost": 0,
+            "errorRate": 0
+          },
+          "profile": {
+            "stages": [
+              {
+                "name": "input_copy",
+                "calls": 21,
+                "elapsedMs": 0.009400000000255204
+              },
+              {
+                "name": "execute",
+                "calls": 21,
+                "elapsedMs": 2.7646999999998343
+              },
+              {
+                "name": "output_copy",
+                "calls": 21,
+                "elapsedMs": 0.0036999999999807187
+              },
+              {
+                "name": "validation",
+                "calls": 21,
+                "elapsedMs": 0.15050000000007913
+              }
+            ],
+            "samples": [
+              {
+                "elapsedMs": 0.03480000000001837,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 101130240,
+                "p95Ms": 0.03300000000001546
+              },
+              {
+                "elapsedMs": 0.06209999999998672,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 101130240,
+                "p95Ms": 0.05919999999991887
+              },
+              {
+                "elapsedMs": 0.045600000000035834,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 101130240,
+                "p95Ms": 0.044000000000096406
+              },
+              {
+                "elapsedMs": 0.04320000000006985,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 101130240,
+                "p95Ms": 0.042399999999929605
+              },
+              {
+                "elapsedMs": 0.04139999999995325,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 101130240,
+                "p95Ms": 0.04070000000001528
+              },
+              {
+                "elapsedMs": 0.04200000000003001,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 101130240,
+                "p95Ms": 0.03960000000006403
+              },
+              {
+                "elapsedMs": 0.08630000000005111,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 101130240,
+                "p95Ms": 0.08570000000008804
+              },
+              {
+                "elapsedMs": 0.04210000000000491,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 101130240,
+                "p95Ms": 0.04079999999999018
+              },
+              {
+                "elapsedMs": 0.04619999999999891,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 101130240,
+                "p95Ms": 0.04529999999999745
+              },
+              {
+                "elapsedMs": 0.04179999999996653,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 101130240,
+                "p95Ms": 0.04090000000007876
+              },
+              {
+                "elapsedMs": 0.08129999999994197,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 101130240,
+                "p95Ms": 0.08010000000001583
+              },
+              {
+                "elapsedMs": 0.03480000000001837,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 101130240,
+                "p95Ms": 0.03380000000004202
+              },
+              {
+                "elapsedMs": 0.039700000000038926,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 101134336,
+                "p95Ms": 0.03789999999992233
+              },
+              {
+                "elapsedMs": 0.05349999999998545,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 101134336,
+                "p95Ms": 0.05259999999998399
+              },
+              {
+                "elapsedMs": 0.033999999999991815,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 101134336,
+                "p95Ms": 0.03300000000001546
+              },
+              {
+                "elapsedMs": 1.8472000000000435,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 101634048,
+                "p95Ms": 1.8343999999999596
+              },
+              {
+                "elapsedMs": 0.10669999999993252,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 101646336,
+                "p95Ms": 0.0988999999999578
+              },
+              {
+                "elapsedMs": 0.038300000000049295,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 101646336,
+                "p95Ms": 0.034700000000043474
+              },
+              {
+                "elapsedMs": 0.03469999999992979,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 101646336,
+                "p95Ms": 0.032199999999988904
+              },
+              {
+                "elapsedMs": 0.03609999999991942,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 101646336,
+                "p95Ms": 0.03409999999996671
+              },
+              {
+                "elapsedMs": 0.035399999999981446,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 101675008,
+                "p95Ms": 0.03449999999997999
+              }
+            ],
+            "baselineMemoryBytes": 101130240,
+            "endMemoryBytes": 101683200,
+            "resourceScope": "process",
+            "costUnit": "cpu_seconds",
+            "wallMs": 3.5114000000000942,
+            "digest": "sha256:177e9a5844109c5e4d0f3c10761880000a595d27241d680cc0b8e959f4e8222f"
+          },
+          "digest": "sha256:1f94c1d29df1330cd96fb3c4db9ff8069f7bff918dd86c38fddbacbd57694a26"
+        },
+        "verification": {
+          "projectId": "mao",
+          "environmentRevision": "sqlite-memory-v1",
+          "capabilityId": "mao.professor.archive.micro",
+          "createdAt": "2027-01-02T07:46:14.647Z",
+          "status": "completed",
+          "passed": true,
+          "workload": "select-one",
+          "workloadDigest": "sha256:6a0a4e8c1fbf8731f626f8d33849ca4e336c16dd44bd3350995cfd86eed8dbd5",
+          "inputDigest": "sha256:d68fbe257c19f620d1acd72dff19f6bd1899ca30445c17b5d3af685f0e35910e",
+          "referenceDigest": "sha256:f25be7633cde5be1a197ba9693b75e25354f219d86f734da92b63eedbe6d6278",
+          "candidateDigest": "sha256:df977a42b9225368acdbce86b58a0eaa67d1b4bc7e3e2e060baaba386ed20bf9",
+          "checks": {
+            "differential": 1,
+            "golden": 0,
+            "boundary": 0,
+            "randomized": 0,
+            "property": 0,
+            "errors": 0,
+            "repeatability": 1,
+            "concurrent": 0,
+            "numeric": 1
+          },
+          "maxAbsoluteError": 0,
+          "maxRelativeError": 0,
+          "absoluteTolerance": 0,
+          "relativeTolerance": 0,
+          "outputDigest": "sha256:ac01df5fbf0cb9e7f8f94fd926dde44ab949f34861bd51fd1603d7a4d3613bb3",
+          "referenceOutputDigest": "sha256:ac01df5fbf0cb9e7f8f94fd926dde44ab949f34861bd51fd1603d7a4d3613bb3",
+          "digest": "sha256:b848e851727db2b41d20378151609463d35b8b0ebb0869581e711a102ca1f57d"
+        },
+        "decision": {
+          "outcome": "inconclusive",
+          "improvementPct": 98.1948682683616,
+          "lowerBoundPct": 96.67630057803551,
+          "upperBoundPct": 98.95848656918467,
+          "minimumImprovementPct": 10,
+          "additionalCostMs": 0,
+          "reasons": [
+            "END_TO_END_EVIDENCE_REQUIRED"
+          ],
+          "baselineDigest": "sha256:9b12d12017c9befa8d20750210519be9ba3029c4ece104ea2ba4e697c2bfc96b",
+          "candidateDigest": "sha256:1f94c1d29df1330cd96fb3c4db9ff8069f7bff918dd86c38fddbacbd57694a26",
+          "verificationDigest": "sha256:b848e851727db2b41d20378151609463d35b8b0ebb0869581e711a102ca1f57d",
+          "digest": "sha256:7f6ba62f75dee43c969685a403ddc3329483014a273f83d5c004c08a9d947551"
+        },
+        "retainBaseline": true
+      },
+      "captureTime": {
+        "baseline": {
+          "projectId": "mao",
+          "environmentRevision": "sqlite-memory-v1",
+          "workload": "select-one",
+          "inputDigest": "sha256:d68fbe257c19f620d1acd72dff19f6bd1899ca30445c17b5d3af685f0e35910e",
+          "scope": "end_to_end",
+          "environment": "development",
+          "hostId": "development",
+          "cpu": "12th Gen Intel(R) Core(TM) i7-12700H",
+          "os": "win32-10.0.26300",
+          "arch": "x64",
+          "runtimeVersion": "bun-1.5.0",
+          "totalMemoryBytes": 16777863168,
+          "repositoryId": "machine_agent_org",
+          "concurrency": 1,
+          "iterations": 1,
+          "warmup": 5,
+          "samples": 21,
+          "timeoutMs": 60000,
+          "resourceBudget": {
+            "maxMemoryBytes": 16777863168,
+            "maxCpuMs": 240000
+          },
+          "absoluteTolerance": 0,
+          "relativeTolerance": 0,
+          "workloadDigest": "sha256:c1921745ce0568bbc43fff60350d60ace64f2d5884735ddf0b2c8e428e04cf66",
+          "createdAt": "2027-01-02T07:46:14.285Z",
+          "runId": "benchmark:9e4fc3cb-1da8-450e-9103-d0246d6ce6b8",
+          "status": "completed",
+          "implementationDigest": "sha256:9711c1a86e2e216082e344fa2efeba2895df17206a1ae951f3352cdfdbfc8be3",
+          "implementationId": "scan",
+          "revision": 1,
+          "sourceDigest": "sha256:63c0dce2721969d63be982b227dfb97155d69d3a260114a74591600b0e0ecd90",
+          "artifactDigest": "sha256:ecc492b5724120776e8bd3814a182ebeb1b571e9481886730c2d4ac79639f023",
+          "capabilityId": "mao.professor.archive.end_to_end",
+          "commit": "3b821badd18af502f84d31a6cf0432a217b0da35",
+          "calls": 21,
+          "sampleCount": 21,
+          "outputDigest": "sha256:dd6d63c74a0e687069cae8b044976e44ef7a4afa4619ea3760c3392117b50730",
+          "metrics": {
+            "elapsedMs": 137.68529999999987,
+            "throughput": 152.52172889916366,
+            "p50Ms": 6.178999999999974,
+            "p95Ms": 8.923900000000003,
+            "p99Ms": 9.150300000000016,
+            "cpuMs": 234.375,
+            "memoryBytes": 97599488,
+            "peakMemoryBytes": 97898496,
+            "coldStartMs": 7.7900000000000205,
+            "executionCost": 0.234375,
+            "errorRate": 0
+          },
+          "profile": {
+            "stages": [
+              {
+                "name": "input_copy",
+                "calls": 21,
+                "elapsedMs": 0.04999999999989768
+              },
+              {
+                "name": "execute",
+                "calls": 21,
+                "elapsedMs": 137.0068
+              },
+              {
+                "name": "output_copy",
+                "calls": 21,
+                "elapsedMs": 0.08450000000016189
+              },
+              {
+                "name": "validation",
+                "calls": 21,
+                "elapsedMs": 0.7446000000000481
+              }
+            ],
+            "samples": [
+              {
+                "elapsedMs": 6.19640000000004,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 93134848,
+                "p95Ms": 6.178999999999974
+              },
+              {
+                "elapsedMs": 9.166099999999972,
+                "calls": 1,
+                "cpuMs": 15.625,
+                "memoryBytes": 96169984,
+                "p95Ms": 9.150300000000016
+              },
+              {
+                "elapsedMs": 4.46750000000003,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 96174080,
+                "p95Ms": 4.455800000000011
+              },
+              {
+                "elapsedMs": 8.943100000000015,
+                "calls": 1,
+                "cpuMs": 15.625,
+                "memoryBytes": 97685504,
+                "p95Ms": 8.923900000000003
+              },
+              {
+                "elapsedMs": 6.3215000000000146,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 97755136,
+                "p95Ms": 6.306100000000015
+              },
+              {
+                "elapsedMs": 4.734700000000032,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 97767424,
+                "p95Ms": 4.718299999999999
+              },
+              {
+                "elapsedMs": 4.855699999999956,
+                "calls": 1,
+                "cpuMs": 15.625,
+                "memoryBytes": 97767424,
+                "p95Ms": 4.822999999999979
+              },
+              {
+                "elapsedMs": 7.954499999999996,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 97771520,
+                "p95Ms": 7.905399999999986
+              },
+              {
+                "elapsedMs": 5.614999999999952,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 97894400,
+                "p95Ms": 5.591600000000028
+              },
+              {
+                "elapsedMs": 5.513899999999978,
+                "calls": 1,
+                "cpuMs": 15.625,
+                "memoryBytes": 97890304,
+                "p95Ms": 5.479399999999998
+              },
+              {
+                "elapsedMs": 7.998400000000004,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 97898496,
+                "p95Ms": 7.958100000000002
+              },
+              {
+                "elapsedMs": 7.167500000000018,
+                "calls": 1,
+                "cpuMs": 15.625,
+                "memoryBytes": 97492992,
+                "p95Ms": 7.142599999999959
+              },
+              {
+                "elapsedMs": 6.1404999999999745,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 97492992,
+                "p95Ms": 6.112099999999998
+              },
+              {
+                "elapsedMs": 7.488900000000001,
+                "calls": 1,
+                "cpuMs": 15.625,
+                "memoryBytes": 97497088,
+                "p95Ms": 7.466799999999978
+              },
+              {
+                "elapsedMs": 5.777699999999925,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 97497088,
+                "p95Ms": 5.765500000000088
+              },
+              {
+                "elapsedMs": 7.797999999999945,
+                "calls": 1,
+                "cpuMs": 15.625,
+                "memoryBytes": 97501184,
+                "p95Ms": 7.757699999999943
+              },
+              {
+                "elapsedMs": 6.429299999999955,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 97529856,
+                "p95Ms": 6.384399999999971
+              },
+              {
+                "elapsedMs": 6.107300000000009,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 97546240,
+                "p95Ms": 6.088300000000004
+              },
+              {
+                "elapsedMs": 5.922199999999975,
+                "calls": 1,
+                "cpuMs": 15.625,
+                "memoryBytes": 97546240,
+                "p95Ms": 5.890800000000013
+              },
+              {
+                "elapsedMs": 8.004200000000083,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 97558528,
+                "p95Ms": 7.983400000000074
+              },
+              {
+                "elapsedMs": 5.082899999999995,
+                "calls": 1,
+                "cpuMs": 31.25,
+                "memoryBytes": 97599488,
+                "p95Ms": 5.058800000000019
+              }
+            ],
+            "baselineMemoryBytes": 76722176,
+            "endMemoryBytes": 97599488,
+            "resourceScope": "process",
+            "costUnit": "cpu_seconds",
+            "wallMs": 183.45030000000003,
+            "digest": "sha256:cd84325b68992bc274cbfc7a08094e4feb3c7e84d9003ae4c2739378fb413858"
+          },
+          "digest": "sha256:0c40a95985c6ab0eddaa67258ca4e201fe4be433f98cb6685da49fb552a6b7a7"
+        },
+        "candidate": {
+          "projectId": "mao",
+          "environmentRevision": "sqlite-memory-v1",
+          "workload": "select-one",
+          "inputDigest": "sha256:d68fbe257c19f620d1acd72dff19f6bd1899ca30445c17b5d3af685f0e35910e",
+          "scope": "end_to_end",
+          "environment": "development",
+          "hostId": "development",
+          "cpu": "12th Gen Intel(R) Core(TM) i7-12700H",
+          "os": "win32-10.0.26300",
+          "arch": "x64",
+          "runtimeVersion": "bun-1.5.0",
+          "totalMemoryBytes": 16777863168,
+          "repositoryId": "machine_agent_org",
+          "concurrency": 1,
+          "iterations": 1,
+          "warmup": 5,
+          "samples": 21,
+          "timeoutMs": 60000,
+          "resourceBudget": {
+            "maxMemoryBytes": 16777863168,
+            "maxCpuMs": 240000
+          },
+          "absoluteTolerance": 0,
+          "relativeTolerance": 0,
+          "workloadDigest": "sha256:c1921745ce0568bbc43fff60350d60ace64f2d5884735ddf0b2c8e428e04cf66",
+          "createdAt": "2027-01-02T07:46:14.470Z",
+          "runId": "benchmark:8d8a6967-6bd6-4f54-b913-94998cc0abc3",
+          "status": "completed",
+          "implementationDigest": "sha256:f78f1cd890d003f028ca19dd28ed786dd9b54fcc32690301c49335f4d5001d75",
+          "implementationId": "indexed",
+          "revision": 1,
+          "sourceDigest": "sha256:63c0dce2721969d63be982b227dfb97155d69d3a260114a74591600b0e0ecd90",
+          "artifactDigest": "sha256:7a8187a209517f683986608c0e4fa420fb2851e76d5979fe4b2f2c7953cdc91d",
+          "capabilityId": "mao.professor.archive.end_to_end",
+          "commit": "3b821badd18af502f84d31a6cf0432a217b0da35",
+          "calls": 21,
+          "sampleCount": 21,
+          "outputDigest": "sha256:dd6d63c74a0e687069cae8b044976e44ef7a4afa4619ea3760c3392117b50730",
+          "metrics": {
+            "elapsedMs": 49.65010000000018,
+            "throughput": 422.9598731926003,
+            "p50Ms": 2.1619000000000597,
+            "p95Ms": 3.6523999999999432,
+            "p99Ms": 4.118000000000052,
+            "cpuMs": 109.375,
+            "memoryBytes": 94408704,
+            "peakMemoryBytes": 97771520,
+            "coldStartMs": 2.505899999999997,
+            "executionCost": 0.109375,
+            "errorRate": 0
+          },
+          "profile": {
+            "stages": [
+              {
+                "name": "input_copy",
+                "calls": 21,
+                "elapsedMs": 0.04390000000000782
+              },
+              {
+                "name": "execute",
+                "calls": 21,
+                "elapsedMs": 49.055699999999774
+              },
+              {
+                "name": "output_copy",
+                "calls": 21,
+                "elapsedMs": 0.06070000000045184
+              },
+              {
+                "name": "validation",
+                "calls": 21,
+                "elapsedMs": 0.6782000000002881
+              }
+            ],
+            "samples": [
+              {
+                "elapsedMs": 1.9694999999999254,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 97734656,
+                "p95Ms": 1.9558999999999287
+              },
+              {
+                "elapsedMs": 1.6864000000000487,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 97738752,
+                "p95Ms": 1.6783000000000357
+              },
+              {
+                "elapsedMs": 1.6584000000000287,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 97738752,
+                "p95Ms": 1.65300000000002
+              },
+              {
+                "elapsedMs": 2.5540000000000873,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 97738752,
+                "p95Ms": 2.5346000000000686
+              },
+              {
+                "elapsedMs": 2.5790000000000646,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 97738752,
+                "p95Ms": 2.55499999999995
+              },
+              {
+                "elapsedMs": 4.152699999999982,
+                "calls": 1,
+                "cpuMs": 31.25,
+                "memoryBytes": 97746944,
+                "p95Ms": 4.118000000000052
+              },
+              {
+                "elapsedMs": 2.753600000000006,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 97746944,
+                "p95Ms": 2.72969999999998
+              },
+              {
+                "elapsedMs": 1.7509000000000015,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 97746944,
+                "p95Ms": 1.7425000000000637
+              },
+              {
+                "elapsedMs": 1.5500000000000682,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 97751040,
+                "p95Ms": 1.5452000000000226
+              },
+              {
+                "elapsedMs": 1.9155999999999267,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 97763328,
+                "p95Ms": 1.9048999999999978
+              },
+              {
+                "elapsedMs": 2.8239999999999554,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 97771520,
+                "p95Ms": 2.675100000000043
+              },
+              {
+                "elapsedMs": 3.6663999999999533,
+                "calls": 1,
+                "cpuMs": 31.25,
+                "memoryBytes": 94388224,
+                "p95Ms": 3.6523999999999432
+              },
+              {
+                "elapsedMs": 2.117399999999975,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 94388224,
+                "p95Ms": 2.0972000000000435
+              },
+              {
+                "elapsedMs": 2.870300000000043,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 94388224,
+                "p95Ms": 2.844600000000014
+              },
+              {
+                "elapsedMs": 1.953200000000038,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 94388224,
+                "p95Ms": 1.941000000000031
+              },
+              {
+                "elapsedMs": 1.7445999999999913,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 94404608,
+                "p95Ms": 1.7381000000000313
+              },
+              {
+                "elapsedMs": 1.6598999999999933,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 94408704,
+                "p95Ms": 1.6548999999999978
+              },
+              {
+                "elapsedMs": 3.0652999999999793,
+                "calls": 1,
+                "cpuMs": 15.625,
+                "memoryBytes": 94408704,
+                "p95Ms": 3.0477999999999383
+              },
+              {
+                "elapsedMs": 2.186900000000037,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 94408704,
+                "p95Ms": 2.1619000000000597
+              },
+              {
+                "elapsedMs": 2.374200000000087,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 94408704,
+                "p95Ms": 2.336500000000001
+              },
+              {
+                "elapsedMs": 2.6177999999999884,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 94408704,
+                "p95Ms": 2.5937000000000126
+              }
+            ],
+            "baselineMemoryBytes": 97603584,
+            "endMemoryBytes": 94408704,
+            "resourceScope": "process",
+            "costUnit": "cpu_seconds",
+            "wallMs": 66.6078,
+            "digest": "sha256:39092ee9cca67871fc4dda8a98e86a78e3c777683320cb5f478b0cce1ed8522f"
+          },
+          "digest": "sha256:29adda225b4168f5d527ce18c3608658ddfed2789d94f9a5e617294f1ea98122"
+        },
+        "verification": {
+          "projectId": "mao",
+          "environmentRevision": "sqlite-memory-v1",
+          "capabilityId": "mao.professor.archive.end_to_end",
+          "createdAt": "2027-01-02T07:46:14.538Z",
+          "status": "completed",
+          "passed": true,
+          "workload": "select-one",
+          "workloadDigest": "sha256:c1921745ce0568bbc43fff60350d60ace64f2d5884735ddf0b2c8e428e04cf66",
+          "inputDigest": "sha256:d68fbe257c19f620d1acd72dff19f6bd1899ca30445c17b5d3af685f0e35910e",
+          "referenceDigest": "sha256:9711c1a86e2e216082e344fa2efeba2895df17206a1ae951f3352cdfdbfc8be3",
+          "candidateDigest": "sha256:f78f1cd890d003f028ca19dd28ed786dd9b54fcc32690301c49335f4d5001d75",
+          "checks": {
+            "differential": 1,
+            "golden": 0,
+            "boundary": 0,
+            "randomized": 0,
+            "property": 0,
+            "errors": 0,
+            "repeatability": 1,
+            "concurrent": 0,
+            "numeric": 0
+          },
+          "maxAbsoluteError": 0,
+          "maxRelativeError": 0,
+          "absoluteTolerance": 0,
+          "relativeTolerance": 0,
+          "outputDigest": "sha256:dd6d63c74a0e687069cae8b044976e44ef7a4afa4619ea3760c3392117b50730",
+          "referenceOutputDigest": "sha256:dd6d63c74a0e687069cae8b044976e44ef7a4afa4619ea3760c3392117b50730",
+          "digest": "sha256:81c080fb785d2c567dd2c5da9177e6eaabddd2fa4491a5c8205ab78a65844b9a"
+        },
+        "decision": {
+          "outcome": "confirmed_improvement",
+          "improvementPct": 64.70692660254305,
+          "lowerBoundPct": 48.7839822992806,
+          "upperBoundPct": 78.06776038720231,
+          "minimumImprovementPct": 10,
+          "additionalCostMs": 0,
+          "reasons": [
+            "VERIFIED_END_TO_END_GAIN"
+          ],
+          "baselineDigest": "sha256:0c40a95985c6ab0eddaa67258ca4e201fe4be433f98cb6685da49fb552a6b7a7",
+          "candidateDigest": "sha256:29adda225b4168f5d527ce18c3608658ddfed2789d94f9a5e617294f1ea98122",
+          "verificationDigest": "sha256:81c080fb785d2c567dd2c5da9177e6eaabddd2fa4491a5c8205ab78a65844b9a",
+          "digest": "sha256:943a612762d96896fc431ce50e2ceb581b6410ec835e9c47467df12b85a28908"
+        },
+        "retainBaseline": false
+      }
+    },
+    {
+      "work": {
+        "name": "select-four",
+        "projects": 32,
+        "rounds": 8,
+        "scope": 4,
+        "replyBytes": 16384
+      },
+      "inputDigest": "sha256:7952b4370588dcb79549406a231679fd49e5f7253f082eeda54c1a9563e80da0",
+      "archiveDigest": "sha256:51f71ebc963c930621ddb2d0fee55cbb3009182834a4b6f87cdf076409a55b83",
+      "exportedRows": 256,
+      "equivalent": true,
+      "queries": {
+        "scan": {
+          "explain": [
+            "SCAN delegation_bodies"
+          ],
+          "rows": 512
+        },
+        "indexed": {
+          "explain": [
+            "SEARCH delegation_bodies USING INTEGER PRIMARY KEY (rowid=?)",
+            "LIST SUBQUERY 2",
+            "SEARCH delegation_bodies USING COVERING INDEX idx_delegation_bodies_scope (project_id=?)",
+            "LIST SUBQUERY 1",
+            "SCAN json_each VIRTUAL TABLE INDEX 1:"
+          ],
+          "rows": 64
+        }
+      },
+      "bodyTime": {
+        "baseline": {
+          "projectId": "mao",
+          "environmentRevision": "sqlite-memory-v1",
+          "workload": "select-four",
+          "inputDigest": "sha256:327259a2ed1b02582d514975ff55c5be78051ceb56f1986efc12e09fbadd01cf",
+          "scope": "micro",
+          "environment": "development",
+          "hostId": "development",
+          "cpu": "12th Gen Intel(R) Core(TM) i7-12700H",
+          "os": "win32-10.0.26300",
+          "arch": "x64",
+          "runtimeVersion": "bun-1.5.0",
+          "totalMemoryBytes": 16777863168,
+          "repositoryId": "machine_agent_org",
+          "concurrency": 1,
+          "iterations": 1,
+          "warmup": 5,
+          "samples": 21,
+          "timeoutMs": 60000,
+          "resourceBudget": {
+            "maxMemoryBytes": 16777863168,
+            "maxCpuMs": 240000
+          },
+          "absoluteTolerance": 0,
+          "relativeTolerance": 0,
+          "workloadDigest": "sha256:844d893226653f53a9e37e3c0e68247468e7f02d0e848d17bc0e19e027377a89",
+          "createdAt": "2027-01-02T07:46:15.438Z",
+          "runId": "benchmark:f127e8d1-b785-4aa1-b0f5-d7969d6060b3",
+          "status": "completed",
+          "implementationDigest": "sha256:f25be7633cde5be1a197ba9693b75e25354f219d86f734da92b63eedbe6d6278",
+          "implementationId": "scan",
+          "revision": 1,
+          "sourceDigest": "sha256:63c0dce2721969d63be982b227dfb97155d69d3a260114a74591600b0e0ecd90",
+          "artifactDigest": "sha256:ecc492b5724120776e8bd3814a182ebeb1b571e9481886730c2d4ac79639f023",
+          "capabilityId": "mao.professor.archive.micro",
+          "commit": "3b821badd18af502f84d31a6cf0432a217b0da35",
+          "calls": 21,
+          "sampleCount": 21,
+          "outputDigest": "sha256:eff36d3488d7eb28db3bf39d50bed9c3e6f4b9a9e194d64bef70d45c5e27d040",
+          "metrics": {
+            "elapsedMs": 53.509300000000394,
+            "throughput": 392.4551433115336,
+            "p50Ms": 2.3491999999998825,
+            "p95Ms": 4.051999999999907,
+            "p99Ms": 4.605399999999918,
+            "cpuMs": 187.5,
+            "memoryBytes": 103743488,
+            "peakMemoryBytes": 106024960,
+            "coldStartMs": 3.3566000000000713,
+            "executionCost": 0.1875,
+            "errorRate": 0
+          },
+          "profile": {
+            "stages": [
+              {
+                "name": "input_copy",
+                "calls": 21,
+                "elapsedMs": 0.06659999999897082
+              },
+              {
+                "name": "execute",
+                "calls": 21,
+                "elapsedMs": 53.01909999999975
+              },
+              {
+                "name": "output_copy",
+                "calls": 21,
+                "elapsedMs": 0.029799999999795546
+              },
+              {
+                "name": "validation",
+                "calls": 21,
+                "elapsedMs": 1.280299999998988
+              }
+            ],
+            "samples": [
+              {
+                "elapsedMs": 1.4625999999998385,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 106024960,
+                "p95Ms": 1.4413999999999305
+              },
+              {
+                "elapsedMs": 3.782799999999952,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 106024960,
+                "p95Ms": 3.763200000000097
+              },
+              {
+                "elapsedMs": 1.1906000000001313,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 106024960,
+                "p95Ms": 1.1819000000000415
+              },
+              {
+                "elapsedMs": 2.6342000000001917,
+                "calls": 1,
+                "cpuMs": 46.875,
+                "memoryBytes": 106024960,
+                "p95Ms": 2.6205999999999676
+              },
+              {
+                "elapsedMs": 1.9482000000000426,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 106024960,
+                "p95Ms": 1.9351999999998952
+              },
+              {
+                "elapsedMs": 4.020100000000184,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 106024960,
+                "p95Ms": 3.9791999999999916
+              },
+              {
+                "elapsedMs": 3.444300000000112,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 106024960,
+                "p95Ms": 3.397299999999859
+              },
+              {
+                "elapsedMs": 4.643299999999954,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 106024960,
+                "p95Ms": 4.605399999999918
+              },
+              {
+                "elapsedMs": 1.8267000000000735,
+                "calls": 1,
+                "cpuMs": 15.625,
+                "memoryBytes": 106024960,
+                "p95Ms": 1.8116999999999734
+              },
+              {
+                "elapsedMs": 2.130200000000059,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 106024960,
+                "p95Ms": 2.1171999999999116
+              },
+              {
+                "elapsedMs": 1.5503000000001066,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 106024960,
+                "p95Ms": 1.5385999999998603
+              },
+              {
+                "elapsedMs": 3.187099999999873,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 106024960,
+                "p95Ms": 3.17229999999995
+              },
+              {
+                "elapsedMs": 2.434099999999944,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 106024960,
+                "p95Ms": 2.4215999999998985
+              },
+              {
+                "elapsedMs": 3.490299999999934,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 106024960,
+                "p95Ms": 3.461799999999812
+              },
+              {
+                "elapsedMs": 1.9811000000001968,
+                "calls": 1,
+                "cpuMs": 15.625,
+                "memoryBytes": 106024960,
+                "p95Ms": 1.9594999999999345
+              },
+              {
+                "elapsedMs": 2.7145000000000437,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 106024960,
+                "p95Ms": 2.6949999999999363
+              },
+              {
+                "elapsedMs": 4.065499999999929,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 106024960,
+                "p95Ms": 4.051999999999907
+              },
+              {
+                "elapsedMs": 1.2590999999999894,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 102420480,
+                "p95Ms": 1.2510999999999513
+              },
+              {
+                "elapsedMs": 1.9728999999999814,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 102420480,
+                "p95Ms": 1.963399999999865
+              },
+              {
+                "elapsedMs": 1.4082999999998265,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 102420480,
+                "p95Ms": 1.397899999999936
+              },
+              {
+                "elapsedMs": 2.3631000000000313,
+                "calls": 1,
+                "cpuMs": 93.75,
+                "memoryBytes": 103743488,
+                "p95Ms": 2.3491999999998825
+              }
+            ],
+            "baselineMemoryBytes": 105906176,
+            "endMemoryBytes": 103743488,
+            "resourceScope": "process",
+            "costUnit": "cpu_seconds",
+            "wallMs": 75.84280000000012,
+            "digest": "sha256:46fd73f8d47f00f4c3c6b0f7fe10abdeac9bb61aa4605b8c59f98f85d42ab778"
+          },
+          "digest": "sha256:d9b99a06cd38500c73cf1987d11adf571a7a0b387e955c3226ad9ea5edeba021"
+        },
+        "candidate": {
+          "projectId": "mao",
+          "environmentRevision": "sqlite-memory-v1",
+          "workload": "select-four",
+          "inputDigest": "sha256:327259a2ed1b02582d514975ff55c5be78051ceb56f1986efc12e09fbadd01cf",
+          "scope": "micro",
+          "environment": "development",
+          "hostId": "development",
+          "cpu": "12th Gen Intel(R) Core(TM) i7-12700H",
+          "os": "win32-10.0.26300",
+          "arch": "x64",
+          "runtimeVersion": "bun-1.5.0",
+          "totalMemoryBytes": 16777863168,
+          "repositoryId": "machine_agent_org",
+          "concurrency": 1,
+          "iterations": 1,
+          "warmup": 5,
+          "samples": 21,
+          "timeoutMs": 60000,
+          "resourceBudget": {
+            "maxMemoryBytes": 16777863168,
+            "maxCpuMs": 240000
+          },
+          "absoluteTolerance": 0,
+          "relativeTolerance": 0,
+          "workloadDigest": "sha256:844d893226653f53a9e37e3c0e68247468e7f02d0e848d17bc0e19e027377a89",
+          "createdAt": "2027-01-02T07:46:15.515Z",
+          "runId": "benchmark:5f504c5c-9d59-4672-b61d-acfc95fcc48e",
+          "status": "completed",
+          "implementationDigest": "sha256:df977a42b9225368acdbce86b58a0eaa67d1b4bc7e3e2e060baaba386ed20bf9",
+          "implementationId": "indexed",
+          "revision": 1,
+          "sourceDigest": "sha256:63c0dce2721969d63be982b227dfb97155d69d3a260114a74591600b0e0ecd90",
+          "artifactDigest": "sha256:7a8187a209517f683986608c0e4fa420fb2851e76d5979fe4b2f2c7953cdc91d",
+          "capabilityId": "mao.professor.archive.micro",
+          "commit": "3b821badd18af502f84d31a6cf0432a217b0da35",
+          "calls": 21,
+          "sampleCount": 21,
+          "outputDigest": "sha256:eff36d3488d7eb28db3bf39d50bed9c3e6f4b9a9e194d64bef70d45c5e27d040",
+          "metrics": {
+            "elapsedMs": 4.848399999999856,
+            "throughput": 4331.3257982015975,
+            "p50Ms": 0.17699999999990723,
+            "p95Ms": 0.2804999999998472,
+            "p99Ms": 1.2152000000000953,
+            "cpuMs": 0,
+            "memoryBytes": 103858176,
+            "peakMemoryBytes": 103858176,
+            "coldStartMs": 0.3287000000000262,
+            "executionCost": 0,
+            "errorRate": 0
+          },
+          "profile": {
+            "stages": [
+              {
+                "name": "input_copy",
+                "calls": 21,
+                "elapsedMs": 0.03800000000023829
+              },
+              {
+                "name": "execute",
+                "calls": 21,
+                "elapsedMs": 4.718799999999646
+              },
+              {
+                "name": "output_copy",
+                "calls": 21,
+                "elapsedMs": 0.005599999999958527
+              },
+              {
+                "name": "validation",
+                "calls": 21,
+                "elapsedMs": 0.37320000000045184
+              }
+            ],
+            "samples": [
+              {
+                "elapsedMs": 0.16489999999998872,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 103858176,
+                "p95Ms": 0.15979999999990468
+              },
+              {
+                "elapsedMs": 0.17499999999995453,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 103858176,
+                "p95Ms": 0.17069999999989705
+              },
+              {
+                "elapsedMs": 0.1994999999999436,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 103858176,
+                "p95Ms": 0.1955000000000382
+              },
+              {
+                "elapsedMs": 0.18899999999985084,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 103858176,
+                "p95Ms": 0.18489999999997053
+              },
+              {
+                "elapsedMs": 0.14230000000020482,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 103858176,
+                "p95Ms": 0.1389000000001488
+              },
+              {
+                "elapsedMs": 0.28539999999998145,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 103858176,
+                "p95Ms": 0.2804999999998472
+              },
+              {
+                "elapsedMs": 0.16679999999996653,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 103858176,
+                "p95Ms": 0.16239999999993415
+              },
+              {
+                "elapsedMs": 0.2518999999999778,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 103858176,
+                "p95Ms": 0.24739999999997053
+              },
+              {
+                "elapsedMs": 0.1248000000000502,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 103858176,
+                "p95Ms": 0.12169999999991887
+              },
+              {
+                "elapsedMs": 1.2278999999998632,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 103858176,
+                "p95Ms": 1.2152000000000953
+              },
+              {
+                "elapsedMs": 0.23630000000002838,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 103858176,
+                "p95Ms": 0.23049999999989268
+              },
+              {
+                "elapsedMs": 0.13830000000007203,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 103858176,
+                "p95Ms": 0.13560000000006767
+              },
+              {
+                "elapsedMs": 0.1409000000001015,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 103858176,
+                "p95Ms": 0.13859999999999673
+              },
+              {
+                "elapsedMs": 0.18069999999988795,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 103858176,
+                "p95Ms": 0.17809999999985848
+              },
+              {
+                "elapsedMs": 0.19509999999991123,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 103858176,
+                "p95Ms": 0.19190000000003238
+              },
+              {
+                "elapsedMs": 0.21890000000007603,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 103858176,
+                "p95Ms": 0.2153000000000702
+              },
+              {
+                "elapsedMs": 0.15579999999999927,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 103858176,
+                "p95Ms": 0.15250000000014552
+              },
+              {
+                "elapsedMs": 0.1794999999999618,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 103858176,
+                "p95Ms": 0.17699999999990723
+              },
+              {
+                "elapsedMs": 0.13830000000007203,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 103858176,
+                "p95Ms": 0.13599999999996726
+              },
+              {
+                "elapsedMs": 0.20100000000002183,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 103858176,
+                "p95Ms": 0.19680000000016662
+              },
+              {
+                "elapsedMs": 0.13609999999994216,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 103858176,
+                "p95Ms": 0.1331000000000131
+              }
+            ],
+            "baselineMemoryBytes": 103743488,
+            "endMemoryBytes": 103858176,
+            "resourceScope": "process",
+            "costUnit": "cpu_seconds",
+            "wallMs": 6.760600000000068,
+            "digest": "sha256:a6b138a9b15b435b086d36d80029c46ad9e3b61b42dc87571de24493d4a6041f"
+          },
+          "digest": "sha256:aad3d834e037636b03bf810c5a992f75bd934a652fca697aaae40f56e671d9ce"
+        },
+        "verification": {
+          "projectId": "mao",
+          "environmentRevision": "sqlite-memory-v1",
+          "capabilityId": "mao.professor.archive.micro",
+          "createdAt": "2027-01-02T07:46:15.523Z",
+          "status": "completed",
+          "passed": true,
+          "workload": "select-four",
+          "workloadDigest": "sha256:844d893226653f53a9e37e3c0e68247468e7f02d0e848d17bc0e19e027377a89",
+          "inputDigest": "sha256:327259a2ed1b02582d514975ff55c5be78051ceb56f1986efc12e09fbadd01cf",
+          "referenceDigest": "sha256:f25be7633cde5be1a197ba9693b75e25354f219d86f734da92b63eedbe6d6278",
+          "candidateDigest": "sha256:df977a42b9225368acdbce86b58a0eaa67d1b4bc7e3e2e060baaba386ed20bf9",
+          "checks": {
+            "differential": 1,
+            "golden": 0,
+            "boundary": 0,
+            "randomized": 0,
+            "property": 0,
+            "errors": 0,
+            "repeatability": 1,
+            "concurrent": 0,
+            "numeric": 1
+          },
+          "maxAbsoluteError": 0,
+          "maxRelativeError": 0,
+          "absoluteTolerance": 0,
+          "relativeTolerance": 0,
+          "outputDigest": "sha256:eff36d3488d7eb28db3bf39d50bed9c3e6f4b9a9e194d64bef70d45c5e27d040",
+          "referenceOutputDigest": "sha256:eff36d3488d7eb28db3bf39d50bed9c3e6f4b9a9e194d64bef70d45c5e27d040",
+          "digest": "sha256:f47952c618fd5e5f90ae9b9ae9fd6f91637ab41fbd0e4b4f194542284c065df0"
+        },
+        "decision": {
+          "outcome": "inconclusive",
+          "improvementPct": 92.40404553341122,
+          "lowerBoundPct": 85.88015222859698,
+          "upperBoundPct": 95.96309772798601,
+          "minimumImprovementPct": 10,
+          "additionalCostMs": 0,
+          "reasons": [
+            "END_TO_END_EVIDENCE_REQUIRED"
+          ],
+          "baselineDigest": "sha256:d9b99a06cd38500c73cf1987d11adf571a7a0b387e955c3226ad9ea5edeba021",
+          "candidateDigest": "sha256:aad3d834e037636b03bf810c5a992f75bd934a652fca697aaae40f56e671d9ce",
+          "verificationDigest": "sha256:f47952c618fd5e5f90ae9b9ae9fd6f91637ab41fbd0e4b4f194542284c065df0",
+          "digest": "sha256:1c3dbeca6b0bc3741bafc4378ac85850eaf809e5a448115a0d43bf51d2b4c4f0"
+        },
+        "retainBaseline": true
+      },
+      "captureTime": {
+        "baseline": {
+          "projectId": "mao",
+          "environmentRevision": "sqlite-memory-v1",
+          "workload": "select-four",
+          "inputDigest": "sha256:327259a2ed1b02582d514975ff55c5be78051ceb56f1986efc12e09fbadd01cf",
+          "scope": "end_to_end",
+          "environment": "development",
+          "hostId": "development",
+          "cpu": "12th Gen Intel(R) Core(TM) i7-12700H",
+          "os": "win32-10.0.26300",
+          "arch": "x64",
+          "runtimeVersion": "bun-1.5.0",
+          "totalMemoryBytes": 16777863168,
+          "repositoryId": "machine_agent_org",
+          "concurrency": 1,
+          "iterations": 1,
+          "warmup": 5,
+          "samples": 21,
+          "timeoutMs": 60000,
+          "resourceBudget": {
+            "maxMemoryBytes": 16777863168,
+            "maxCpuMs": 240000
+          },
+          "absoluteTolerance": 0,
+          "relativeTolerance": 0,
+          "workloadDigest": "sha256:f313b7518382d56151b1e3ef4e9cad612804145538d99615986b153f24d81a29",
+          "createdAt": "2027-01-02T07:46:14.746Z",
+          "runId": "benchmark:438a2e9b-c768-4ea4-a32e-461760b90e0b",
+          "status": "completed",
+          "implementationDigest": "sha256:9711c1a86e2e216082e344fa2efeba2895df17206a1ae951f3352cdfdbfc8be3",
+          "implementationId": "scan",
+          "revision": 1,
+          "sourceDigest": "sha256:63c0dce2721969d63be982b227dfb97155d69d3a260114a74591600b0e0ecd90",
+          "artifactDigest": "sha256:ecc492b5724120776e8bd3814a182ebeb1b571e9481886730c2d4ac79639f023",
+          "capabilityId": "mao.professor.archive.end_to_end",
+          "commit": "3b821badd18af502f84d31a6cf0432a217b0da35",
+          "calls": 21,
+          "sampleCount": 21,
+          "outputDigest": "sha256:486f5b0aca12f0f620bb720faa078d473c80d6d1ce46802caeb4a91e88c38a85",
+          "metrics": {
+            "elapsedMs": 286.1036999999998,
+            "throughput": 73.39995952516523,
+            "p50Ms": 13.193899999999985,
+            "p95Ms": 15.990199999999959,
+            "p99Ms": 17.71270000000004,
+            "cpuMs": 500,
+            "memoryBytes": 99057664,
+            "peakMemoryBytes": 102535168,
+            "coldStartMs": 15.958899999999971,
+            "executionCost": 0.5,
+            "errorRate": 0
+          },
+          "profile": {
+            "stages": [
+              {
+                "name": "input_copy",
+                "calls": 21,
+                "elapsedMs": 0.06770000000051368
+              },
+              {
+                "name": "execute",
+                "calls": 21,
+                "elapsedMs": 280.80269999999985
+              },
+              {
+                "name": "output_copy",
+                "calls": 21,
+                "elapsedMs": 0.08619999999962147
+              },
+              {
+                "name": "validation",
+                "calls": 21,
+                "elapsedMs": 3.507900000000177
+              }
+            ],
+            "samples": [
+              {
+                "elapsedMs": 12.01030000000003,
+                "calls": 1,
+                "cpuMs": 15.625,
+                "memoryBytes": 97730560,
+                "p95Ms": 11.992399999999975
+              },
+              {
+                "elapsedMs": 13.577499999999986,
+                "calls": 1,
+                "cpuMs": 15.625,
+                "memoryBytes": 99446784,
+                "p95Ms": 13.558499999999981
+              },
+              {
+                "elapsedMs": 15.401200000000017,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 99446784,
+                "p95Ms": 15.382800000000088
+              },
+              {
+                "elapsedMs": 14.559799999999996,
+                "calls": 1,
+                "cpuMs": 15.625,
+                "memoryBytes": 98136064,
+                "p95Ms": 13.595800000000054
+              },
+              {
+                "elapsedMs": 13.138100000000009,
+                "calls": 1,
+                "cpuMs": 15.625,
+                "memoryBytes": 98140160,
+                "p95Ms": 13.10839999999996
+              },
+              {
+                "elapsedMs": 11.580800000000067,
+                "calls": 1,
+                "cpuMs": 15.625,
+                "memoryBytes": 98140160,
+                "p95Ms": 11.553199999999947
+              },
+              {
+                "elapsedMs": 13.211099999999988,
+                "calls": 1,
+                "cpuMs": 15.625,
+                "memoryBytes": 98148352,
+                "p95Ms": 13.193899999999985
+              },
+              {
+                "elapsedMs": 13.532899999999927,
+                "calls": 1,
+                "cpuMs": 15.625,
+                "memoryBytes": 96681984,
+                "p95Ms": 13.454099999999926
+              },
+              {
+                "elapsedMs": 12.821000000000026,
+                "calls": 1,
+                "cpuMs": 15.625,
+                "memoryBytes": 96305152,
+                "p95Ms": 11.480199999999968
+              },
+              {
+                "elapsedMs": 12.400499999999965,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 96305152,
+                "p95Ms": 12.376299999999901
+              },
+              {
+                "elapsedMs": 11.612499999999955,
+                "calls": 1,
+                "cpuMs": 15.625,
+                "memoryBytes": 96321536,
+                "p95Ms": 11.578100000000177
+              },
+              {
+                "elapsedMs": 12.583799999999883,
+                "calls": 1,
+                "cpuMs": 15.625,
+                "memoryBytes": 96321536,
+                "p95Ms": 12.5625
+              },
+              {
+                "elapsedMs": 15.405099999999948,
+                "calls": 1,
+                "cpuMs": 62.5,
+                "memoryBytes": 96321536,
+                "p95Ms": 15.388900000000149
+              },
+              {
+                "elapsedMs": 13.297600000000102,
+                "calls": 1,
+                "cpuMs": 15.625,
+                "memoryBytes": 94433280,
+                "p95Ms": 12.041200000000117
+              },
+              {
+                "elapsedMs": 12.688799999999901,
+                "calls": 1,
+                "cpuMs": 15.625,
+                "memoryBytes": 94437376,
+                "p95Ms": 11.57549999999992
+              },
+              {
+                "elapsedMs": 17.73149999999987,
+                "calls": 1,
+                "cpuMs": 31.25,
+                "memoryBytes": 94580736,
+                "p95Ms": 17.71270000000004
+              },
+              {
+                "elapsedMs": 16.007500000000164,
+                "calls": 1,
+                "cpuMs": 31.25,
+                "memoryBytes": 94822400,
+                "p95Ms": 15.990199999999959
+              },
+              {
+                "elapsedMs": 12.301699999999983,
+                "calls": 1,
+                "cpuMs": 15.625,
+                "memoryBytes": 96047104,
+                "p95Ms": 12.268000000000029
+              },
+              {
+                "elapsedMs": 13.672599999999875,
+                "calls": 1,
+                "cpuMs": 15.625,
+                "memoryBytes": 99049472,
+                "p95Ms": 13.622899999999845
+              },
+              {
+                "elapsedMs": 13.673500000000104,
+                "calls": 1,
+                "cpuMs": 15.625,
+                "memoryBytes": 99057664,
+                "p95Ms": 13.647199999999884
+              },
+              {
+                "elapsedMs": 14.895899999999983,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 99057664,
+                "p95Ms": 14.873800000000074
+              }
+            ],
+            "baselineMemoryBytes": 102535168,
+            "endMemoryBytes": 99057664,
+            "resourceScope": "process",
+            "costUnit": "cpu_seconds",
+            "wallMs": 375.65459999999996,
+            "digest": "sha256:bb03f392d9bf5891c5ea4ccc81fc0ac4282d670959a99b31d104f43020a2336c"
+          },
+          "digest": "sha256:647bfdab2395c9e594e7c675645607d0c2194bfd2d9706e0aaa10cb93d80da62"
+        },
+        "candidate": {
+          "projectId": "mao",
+          "environmentRevision": "sqlite-memory-v1",
+          "workload": "select-four",
+          "inputDigest": "sha256:327259a2ed1b02582d514975ff55c5be78051ceb56f1986efc12e09fbadd01cf",
+          "scope": "end_to_end",
+          "environment": "development",
+          "hostId": "development",
+          "cpu": "12th Gen Intel(R) Core(TM) i7-12700H",
+          "os": "win32-10.0.26300",
+          "arch": "x64",
+          "runtimeVersion": "bun-1.5.0",
+          "totalMemoryBytes": 16777863168,
+          "repositoryId": "machine_agent_org",
+          "concurrency": 1,
+          "iterations": 1,
+          "warmup": 5,
+          "samples": 21,
+          "timeoutMs": 60000,
+          "resourceBudget": {
+            "maxMemoryBytes": 16777863168,
+            "maxCpuMs": 240000
+          },
+          "absoluteTolerance": 0,
+          "relativeTolerance": 0,
+          "workloadDigest": "sha256:f313b7518382d56151b1e3ef4e9cad612804145538d99615986b153f24d81a29",
+          "createdAt": "2027-01-02T07:46:15.123Z",
+          "runId": "benchmark:f14622b8-f552-4237-83ed-82461669a470",
+          "status": "completed",
+          "implementationDigest": "sha256:f78f1cd890d003f028ca19dd28ed786dd9b54fcc32690301c49335f4d5001d75",
+          "implementationId": "indexed",
+          "revision": 1,
+          "sourceDigest": "sha256:63c0dce2721969d63be982b227dfb97155d69d3a260114a74591600b0e0ecd90",
+          "artifactDigest": "sha256:7a8187a209517f683986608c0e4fa420fb2851e76d5979fe4b2f2c7953cdc91d",
+          "capabilityId": "mao.professor.archive.end_to_end",
+          "commit": "3b821badd18af502f84d31a6cf0432a217b0da35",
+          "calls": 21,
+          "sampleCount": 21,
+          "outputDigest": "sha256:486f5b0aca12f0f620bb720faa078d473c80d6d1ce46802caeb4a91e88c38a85",
+          "metrics": {
+            "elapsedMs": 187.40459999999985,
+            "throughput": 112.05701460903317,
+            "p50Ms": 8.748499999999922,
+            "p95Ms": 10.42509999999993,
+            "p99Ms": 10.428399999999783,
+            "cpuMs": 281.25,
+            "memoryBytes": 102678528,
+            "peakMemoryBytes": 103923712,
+            "coldStartMs": 7.594200000000001,
+            "executionCost": 0.28125,
+            "errorRate": 0
+          },
+          "profile": {
+            "stages": [
+              {
+                "name": "input_copy",
+                "calls": 21,
+                "elapsedMs": 0.06699999999887041
+              },
+              {
+                "name": "execute",
+                "calls": 21,
+                "elapsedMs": 186.60279999999943
+              },
+              {
+                "name": "output_copy",
+                "calls": 21,
+                "elapsedMs": 0.10500000000070031
+              },
+              {
+                "name": "validation",
+                "calls": 21,
+                "elapsedMs": 1.2362000000002809
+              }
+            ],
+            "samples": [
+              {
+                "elapsedMs": 8.444799999999987,
+                "calls": 1,
+                "cpuMs": 15.625,
+                "memoryBytes": 100376576,
+                "p95Ms": 8.417699999999968
+              },
+              {
+                "elapsedMs": 9.41820000000007,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 100798464,
+                "p95Ms": 9.385999999999967
+              },
+              {
+                "elapsedMs": 7.373100000000022,
+                "calls": 1,
+                "cpuMs": 15.625,
+                "memoryBytes": 100806656,
+                "p95Ms": 7.35570000000007
+              },
+              {
+                "elapsedMs": 10.487900000000081,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 100851712,
+                "p95Ms": 10.428399999999783
+              },
+              {
+                "elapsedMs": 8.74630000000002,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 100859904,
+                "p95Ms": 8.726100000000088
+              },
+              {
+                "elapsedMs": 8.341799999999921,
+                "calls": 1,
+                "cpuMs": 62.5,
+                "memoryBytes": 101048320,
+                "p95Ms": 8.313599999999951
+              },
+              {
+                "elapsedMs": 8.779099999999971,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 101048320,
+                "p95Ms": 8.748499999999922
+              },
+              {
+                "elapsedMs": 8.591900000000123,
+                "calls": 1,
+                "cpuMs": 15.625,
+                "memoryBytes": 102895616,
+                "p95Ms": 8.574200000000019
+              },
+              {
+                "elapsedMs": 9.691800000000057,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 102907904,
+                "p95Ms": 9.65689999999995
+              },
+              {
+                "elapsedMs": 7.923900000000003,
+                "calls": 1,
+                "cpuMs": 15.625,
+                "memoryBytes": 103759872,
+                "p95Ms": 7.883499999999913
+              },
+              {
+                "elapsedMs": 9.647400000000061,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 103759872,
+                "p95Ms": 9.618999999999915
+              },
+              {
+                "elapsedMs": 9.544300000000021,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 103759872,
+                "p95Ms": 9.522499999999809
+              },
+              {
+                "elapsedMs": 9.301499999999805,
+                "calls": 1,
+                "cpuMs": 15.625,
+                "memoryBytes": 103923712,
+                "p95Ms": 9.286299999999983
+              },
+              {
+                "elapsedMs": 8.423700000000053,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 103923712,
+                "p95Ms": 8.408599999999979
+              },
+              {
+                "elapsedMs": 8.590999999999894,
+                "calls": 1,
+                "cpuMs": 31.25,
+                "memoryBytes": 103923712,
+                "p95Ms": 8.553199999999833
+              },
+              {
+                "elapsedMs": 9.634900000000016,
+                "calls": 1,
+                "cpuMs": 31.25,
+                "memoryBytes": 102678528,
+                "p95Ms": 9.609099999999899
+              },
+              {
+                "elapsedMs": 8.338599999999815,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 102678528,
+                "p95Ms": 8.324499999999944
+              },
+              {
+                "elapsedMs": 8.986400000000003,
+                "calls": 1,
+                "cpuMs": 15.625,
+                "memoryBytes": 102678528,
+                "p95Ms": 8.948100000000068
+              },
+              {
+                "elapsedMs": 7.8474999999998545,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 102678528,
+                "p95Ms": 7.811100000000124
+              },
+              {
+                "elapsedMs": 10.495499999999993,
+                "calls": 1,
+                "cpuMs": 15.625,
+                "memoryBytes": 102678528,
+                "p95Ms": 10.42509999999993
+              },
+              {
+                "elapsedMs": 8.795000000000073,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 102678528,
+                "p95Ms": 8.776699999999892
+              }
+            ],
+            "baselineMemoryBytes": 99061760,
+            "endMemoryBytes": 102678528,
+            "resourceScope": "process",
+            "costUnit": "cpu_seconds",
+            "wallMs": 248.08579999999984,
+            "digest": "sha256:aa945d90ff73fca16294a2ce5edf49c385489cd35f19f6e25ebbb99e1e84832a"
+          },
+          "digest": "sha256:8fef3d25d1f23e835096dd59c87f7830cca4ed745803c4ddd14a8190598af5ef"
+        },
+        "verification": {
+          "projectId": "mao",
+          "environmentRevision": "sqlite-memory-v1",
+          "capabilityId": "mao.professor.archive.end_to_end",
+          "createdAt": "2027-01-02T07:46:15.372Z",
+          "status": "completed",
+          "passed": true,
+          "workload": "select-four",
+          "workloadDigest": "sha256:f313b7518382d56151b1e3ef4e9cad612804145538d99615986b153f24d81a29",
+          "inputDigest": "sha256:327259a2ed1b02582d514975ff55c5be78051ceb56f1986efc12e09fbadd01cf",
+          "referenceDigest": "sha256:9711c1a86e2e216082e344fa2efeba2895df17206a1ae951f3352cdfdbfc8be3",
+          "candidateDigest": "sha256:f78f1cd890d003f028ca19dd28ed786dd9b54fcc32690301c49335f4d5001d75",
+          "checks": {
+            "differential": 1,
+            "golden": 0,
+            "boundary": 0,
+            "randomized": 0,
+            "property": 0,
+            "errors": 0,
+            "repeatability": 1,
+            "concurrent": 0,
+            "numeric": 0
+          },
+          "maxAbsoluteError": 0,
+          "maxRelativeError": 0,
+          "absoluteTolerance": 0,
+          "relativeTolerance": 0,
+          "outputDigest": "sha256:486f5b0aca12f0f620bb720faa078d473c80d6d1ce46802caeb4a91e88c38a85",
+          "referenceOutputDigest": "sha256:486f5b0aca12f0f620bb720faa078d473c80d6d1ce46802caeb4a91e88c38a85",
+          "digest": "sha256:a4610fdc3bc61b9bebbd391e4f8d4a79478af77ce90a092a48708e52abef8ea5"
+        },
+        "decision": {
+          "outcome": "confirmed_improvement",
+          "improvementPct": 33.97981590663049,
+          "lowerBoundPct": 22.30232651909163,
+          "upperBoundPct": 43.999355527360336,
+          "minimumImprovementPct": 10,
+          "additionalCostMs": 0,
+          "reasons": [
+            "VERIFIED_END_TO_END_GAIN"
+          ],
+          "baselineDigest": "sha256:647bfdab2395c9e594e7c675645607d0c2194bfd2d9706e0aaa10cb93d80da62",
+          "candidateDigest": "sha256:8fef3d25d1f23e835096dd59c87f7830cca4ed745803c4ddd14a8190598af5ef",
+          "verificationDigest": "sha256:a4610fdc3bc61b9bebbd391e4f8d4a79478af77ce90a092a48708e52abef8ea5",
+          "digest": "sha256:22f39a7bfa638df4537f38dd2c16334cd6827f55f9d6a7e3450ea062485f8d6b"
+        },
+        "retainBaseline": false
+      }
+    },
+    {
+      "work": {
+        "name": "large-selected-report",
+        "projects": 32,
+        "rounds": 2,
+        "scope": 1,
+        "replyBytes": 32768,
+        "largeReplyBytes": 1048576
+      },
+      "inputDigest": "sha256:f93323440cf9a44b2e35c59638b9a5916571f05725328000cb51dcbf82d2b22f",
+      "archiveDigest": "sha256:ad158f72dd095d203bec0dbd5cc03b3ba77a6c5841112a0f73432ca313ec1598",
+      "exportedRows": 16,
+      "equivalent": true,
+      "queries": {
+        "scan": {
+          "explain": [
+            "SCAN delegation_bodies"
+          ],
+          "rows": 128
+        },
+        "indexed": {
+          "explain": [
+            "SEARCH delegation_bodies USING INTEGER PRIMARY KEY (rowid=?)",
+            "LIST SUBQUERY 1",
+            "SEARCH delegation_bodies USING COVERING INDEX idx_delegation_bodies_scope (project_id=?)"
+          ],
+          "rows": 4
+        }
+      },
+      "bodyTime": {
+        "baseline": {
+          "projectId": "mao",
+          "environmentRevision": "sqlite-memory-v1",
+          "workload": "large-selected-report",
+          "inputDigest": "sha256:7efdfa30473bcb9b12e72aabf65a57e5d9f8b916149af2e2a2a028adc61ae07b",
+          "scope": "micro",
+          "environment": "development",
+          "hostId": "development",
+          "cpu": "12th Gen Intel(R) Core(TM) i7-12700H",
+          "os": "win32-10.0.26300",
+          "arch": "x64",
+          "runtimeVersion": "bun-1.5.0",
+          "totalMemoryBytes": 16777863168,
+          "repositoryId": "machine_agent_org",
+          "concurrency": 1,
+          "iterations": 1,
+          "warmup": 5,
+          "samples": 21,
+          "timeoutMs": 60000,
+          "resourceBudget": {
+            "maxMemoryBytes": 16777863168,
+            "maxCpuMs": 240000
+          },
+          "absoluteTolerance": 0,
+          "relativeTolerance": 0,
+          "workloadDigest": "sha256:7b99b995ad2611c845ff1bc8818246fe3bcdf92170edd3d88d115fc4eb945922",
+          "createdAt": "2027-01-02T07:46:16.783Z",
+          "runId": "benchmark:1ebd5563-fbd9-497b-83f4-a116d81a31fe",
+          "status": "completed",
+          "implementationDigest": "sha256:f25be7633cde5be1a197ba9693b75e25354f219d86f734da92b63eedbe6d6278",
+          "implementationId": "scan",
+          "revision": 1,
+          "sourceDigest": "sha256:63c0dce2721969d63be982b227dfb97155d69d3a260114a74591600b0e0ecd90",
+          "artifactDigest": "sha256:ecc492b5724120776e8bd3814a182ebeb1b571e9481886730c2d4ac79639f023",
+          "capabilityId": "mao.professor.archive.micro",
+          "commit": "3b821badd18af502f84d31a6cf0432a217b0da35",
+          "calls": 21,
+          "sampleCount": 21,
+          "outputDigest": "sha256:c6d25831a14ec7ee87d0ca774d2569bd1ba310dc34b1914f6424553085962f91",
+          "metrics": {
+            "elapsedMs": 45.23949999999968,
+            "throughput": 464.1961118049525,
+            "p50Ms": 1.7146999999999935,
+            "p95Ms": 3.5925000000002,
+            "p99Ms": 4.978800000000319,
+            "cpuMs": 46.875,
+            "memoryBytes": 158765056,
+            "peakMemoryBytes": 160485376,
+            "coldStartMs": 1.577099999999973,
+            "executionCost": 0.046875,
+            "errorRate": 0
+          },
+          "profile": {
+            "stages": [
+              {
+                "name": "input_copy",
+                "calls": 21,
+                "elapsedMs": 0.05999999999994543
+              },
+              {
+                "name": "execute",
+                "calls": 21,
+                "elapsedMs": 44.71209999999974
+              },
+              {
+                "name": "output_copy",
+                "calls": 21,
+                "elapsedMs": 0.03310000000101354
+              },
+              {
+                "name": "validation",
+                "calls": 21,
+                "elapsedMs": 1.29529999999977
+              }
+            ],
+            "samples": [
+              {
+                "elapsedMs": 1.7319000000002234,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 160419840,
+                "p95Ms": 1.7033000000001266
+              },
+              {
+                "elapsedMs": 3.1478000000001884,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 160419840,
+                "p95Ms": 3.117999999999938
+              },
+              {
+                "elapsedMs": 1.5805999999997766,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 160419840,
+                "p95Ms": 1.5623000000000502
+              },
+              {
+                "elapsedMs": 2.0679999999997563,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 160485376,
+                "p95Ms": 2.0561000000002423
+              },
+              {
+                "elapsedMs": 2.647699999999986,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 160485376,
+                "p95Ms": 2.632999999999811
+              },
+              {
+                "elapsedMs": 1.2609999999999673,
+                "calls": 1,
+                "cpuMs": 15.625,
+                "memoryBytes": 158126080,
+                "p95Ms": 1.2505999999998494
+              },
+              {
+                "elapsedMs": 1.787199999999757,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 158126080,
+                "p95Ms": 1.7760000000002947
+              },
+              {
+                "elapsedMs": 0.8494999999998072,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 158126080,
+                "p95Ms": 0.8362000000001899
+              },
+              {
+                "elapsedMs": 0.913600000000315,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 158498816,
+                "p95Ms": 0.9070999999999003
+              },
+              {
+                "elapsedMs": 5.011899999999969,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 158498816,
+                "p95Ms": 4.978800000000319
+              },
+              {
+                "elapsedMs": 1.7463999999999942,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 158498816,
+                "p95Ms": 1.7146999999999935
+              },
+              {
+                "elapsedMs": 3.3299999999999272,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 158498816,
+                "p95Ms": 3.2893000000003667
+              },
+              {
+                "elapsedMs": 1.572099999999864,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 158498816,
+                "p95Ms": 1.555199999999786
+              },
+              {
+                "elapsedMs": 2.9092000000000553,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 158633984,
+                "p95Ms": 2.8948999999997795
+              },
+              {
+                "elapsedMs": 0.9232999999999265,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 158633984,
+                "p95Ms": 0.9162999999998647
+              },
+              {
+                "elapsedMs": 1.122899999999845,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 158633984,
+                "p95Ms": 1.1113000000000284
+              },
+              {
+                "elapsedMs": 2.499300000000403,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 158633984,
+                "p95Ms": 2.4735999999998057
+              },
+              {
+                "elapsedMs": 1.6653000000001157,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 158633984,
+                "p95Ms": 1.642699999999877
+              },
+              {
+                "elapsedMs": 3.3796000000002095,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 158633984,
+                "p95Ms": 3.354400000000169
+              },
+              {
+                "elapsedMs": 1.4659999999998945,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 158633984,
+                "p95Ms": 1.4389000000001033
+              },
+              {
+                "elapsedMs": 3.6261999999996988,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 158765056,
+                "p95Ms": 3.5925000000002
+              }
+            ],
+            "baselineMemoryBytes": 159891456,
+            "endMemoryBytes": 158765056,
+            "resourceScope": "process",
+            "costUnit": "cpu_seconds",
+            "wallMs": 60.69030000000021,
+            "digest": "sha256:076fbb7af01f83876972a9ece563cb0899a42160ed504877393e26b7afd4e356"
+          },
+          "digest": "sha256:4a5db7293975b9a1e62c8d2c8bcd441410958a1b272bdcf450e6bf27d4c084d1"
+        },
+        "candidate": {
+          "projectId": "mao",
+          "environmentRevision": "sqlite-memory-v1",
+          "workload": "large-selected-report",
+          "inputDigest": "sha256:7efdfa30473bcb9b12e72aabf65a57e5d9f8b916149af2e2a2a028adc61ae07b",
+          "scope": "micro",
+          "environment": "development",
+          "hostId": "development",
+          "cpu": "12th Gen Intel(R) Core(TM) i7-12700H",
+          "os": "win32-10.0.26300",
+          "arch": "x64",
+          "runtimeVersion": "bun-1.5.0",
+          "totalMemoryBytes": 16777863168,
+          "repositoryId": "machine_agent_org",
+          "concurrency": 1,
+          "iterations": 1,
+          "warmup": 5,
+          "samples": 21,
+          "timeoutMs": 60000,
+          "resourceBudget": {
+            "maxMemoryBytes": 16777863168,
+            "maxCpuMs": 240000
+          },
+          "absoluteTolerance": 0,
+          "relativeTolerance": 0,
+          "workloadDigest": "sha256:7b99b995ad2611c845ff1bc8818246fe3bcdf92170edd3d88d115fc4eb945922",
+          "createdAt": "2027-01-02T07:46:16.846Z",
+          "runId": "benchmark:d23e492a-c185-4920-a6f9-5e6a4003b5f5",
+          "status": "completed",
+          "implementationDigest": "sha256:df977a42b9225368acdbce86b58a0eaa67d1b4bc7e3e2e060baaba386ed20bf9",
+          "implementationId": "indexed",
+          "revision": 1,
+          "sourceDigest": "sha256:63c0dce2721969d63be982b227dfb97155d69d3a260114a74591600b0e0ecd90",
+          "artifactDigest": "sha256:7a8187a209517f683986608c0e4fa420fb2851e76d5979fe4b2f2c7953cdc91d",
+          "capabilityId": "mao.professor.archive.micro",
+          "commit": "3b821badd18af502f84d31a6cf0432a217b0da35",
+          "calls": 21,
+          "sampleCount": 21,
+          "outputDigest": "sha256:c6d25831a14ec7ee87d0ca774d2569bd1ba310dc34b1914f6424553085962f91",
+          "metrics": {
+            "elapsedMs": 25.786599999999453,
+            "throughput": 814.3764590911732,
+            "p50Ms": 0.9775999999997111,
+            "p95Ms": 3.979200000000219,
+            "p99Ms": 4.142900000000282,
+            "cpuMs": 46.875,
+            "memoryBytes": 148336640,
+            "peakMemoryBytes": 158769152,
+            "coldStartMs": 3.7495999999996457,
+            "executionCost": 0.046875,
+            "errorRate": 0
+          },
+          "profile": {
+            "stages": [
+              {
+                "name": "input_copy",
+                "calls": 21,
+                "elapsedMs": 0.0522000000000844
+              },
+              {
+                "name": "execute",
+                "calls": 21,
+                "elapsedMs": 25.375999999999294
+              },
+              {
+                "name": "output_copy",
+                "calls": 21,
+                "elapsedMs": 0.023100000001704757
+              },
+              {
+                "name": "validation",
+                "calls": 21,
+                "elapsedMs": 1.3209999999999127
+              }
+            ],
+            "samples": [
+              {
+                "elapsedMs": 0.36799999999993815,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 158765056,
+                "p95Ms": 0.3637000000003354
+              },
+              {
+                "elapsedMs": 0.3636999999998807,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 158765056,
+                "p95Ms": 0.3605999999999767
+              },
+              {
+                "elapsedMs": 1.3119999999998981,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 158765056,
+                "p95Ms": 1.2847999999999047
+              },
+              {
+                "elapsedMs": 1.1943999999998596,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 158765056,
+                "p95Ms": 1.1737000000002809
+              },
+              {
+                "elapsedMs": 1.3141999999998006,
+                "calls": 1,
+                "cpuMs": 15.625,
+                "memoryBytes": 158765056,
+                "p95Ms": 1.2934000000000196
+              },
+              {
+                "elapsedMs": 1.4204999999997199,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 158765056,
+                "p95Ms": 1.3958999999999833
+              },
+              {
+                "elapsedMs": 1.5475999999998749,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 158765056,
+                "p95Ms": 1.5144999999997708
+              },
+              {
+                "elapsedMs": 4.166600000000017,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 158765056,
+                "p95Ms": 4.142900000000282
+              },
+              {
+                "elapsedMs": 0.5223000000000866,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 158765056,
+                "p95Ms": 0.5113000000001193
+              },
+              {
+                "elapsedMs": 0.4873999999999796,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 158765056,
+                "p95Ms": 0.47870000000011714
+              },
+              {
+                "elapsedMs": 0.6882999999997992,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 158765056,
+                "p95Ms": 0.6778000000003885
+              },
+              {
+                "elapsedMs": 1.4181000000003223,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 158769152,
+                "p95Ms": 1.4052000000001499
+              },
+              {
+                "elapsedMs": 0.4855000000002292,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 158769152,
+                "p95Ms": 0.4782999999997628
+              },
+              {
+                "elapsedMs": 0.44669999999996435,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 158769152,
+                "p95Ms": 0.44150000000036016
+              },
+              {
+                "elapsedMs": 0.38499999999976353,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 158769152,
+                "p95Ms": 0.38140000000021246
+              },
+              {
+                "elapsedMs": 0.4940000000001419,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 152870912,
+                "p95Ms": 0.4852000000000771
+              },
+              {
+                "elapsedMs": 4.0043000000000575,
+                "calls": 1,
+                "cpuMs": 31.25,
+                "memoryBytes": 148336640,
+                "p95Ms": 3.979200000000219
+              },
+              {
+                "elapsedMs": 1.1310000000003129,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 148336640,
+                "p95Ms": 1.0950999999995474
+              },
+              {
+                "elapsedMs": 0.9827000000000226,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 148336640,
+                "p95Ms": 0.9646999999999935
+              },
+              {
+                "elapsedMs": 0.9877999999998792,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 148336640,
+                "p95Ms": 0.9775999999997111
+              },
+              {
+                "elapsedMs": 2.0664999999999054,
+                "calls": 1,
+                "cpuMs": 0,
+                "memoryBytes": 148336640,
+                "p95Ms": 2.045799999999872
+              }
+            ],
+            "baselineMemoryBytes": 158765056,
+            "endMemoryBytes": 148336640,
+            "resourceScope": "process",
+            "costUnit": "cpu_seconds",
+            "wallMs": 34.927599999999984,
+            "digest": "sha256:346993d163dccdfa6c783d665fb96903fcc1faa2f6685bf59ec684ac267019a8"
+          },
+          "digest": "sha256:d1e26e98acce9927e9316bb6fb7abde5f6e9f5848a61bcf45ce7a42348aa2714"
+        },
+        "verification": {
+          "projectId": "mao",
+          "environmentRevision": "sqlite-memory-v1",
+          "capabilityId": "mao.professor.archive.micro",
+          "createdAt": "2027-01-02T07:46:16.882Z",
+          "status": "completed",
+          "passed": true,
+          "workload": "large-selected-report",
+          "workloadDigest": "sha256:7b99b995ad2611c845ff1bc8818246fe3bcdf92170edd3d88d115fc4eb945922",
+          "inputDigest": "sha256:7efdfa30473bcb9b12e72aabf65a57e5d9f8b916149af2e2a2a028adc61ae07b",
+          "referenceDigest": "sha256:f25be7633cde5be1a197ba9693b75e25354f219d86f734da92b63eedbe6d6278",
+          "candidateDigest": "sha256:df977a42b9225368acdbce86b58a0eaa67d1b4bc7e3e2e060baaba386ed20bf9",
+          "checks": {
+            "differential": 1,
+            "golden": 0,
+            "boundary": 0,
+            "randomized": 0,
+            "property": 0,
+            "errors": 0,
+            "repeatability": 1,
+            "concurrent": 0,
+            "numeric": 1
+          },
+          "maxAbsoluteError": 0,
+          "maxRelativeError": 0,
+          "absoluteTolerance": 0,
+          "relativeTolerance": 0,
+          "outputDigest": "sha256:c6d25831a14ec7ee87d0ca774d2569bd1ba310dc34b1914f6424553085962f91",
+          "referenceOutputDigest": "sha256:c6d25831a14ec7ee87d0ca774d2569bd1ba310dc34b1914f6424553085962f91",
+          "digest": "sha256:03a126f7564baa65ffb3e9f8484c162a08059c89001a244eda4801bebe706157"
+        },
+        "decision": {
+          "outcome": "inconclusive",
+          "improvementPct": 43.437929454885335,
+          "lowerBoundPct": -12.648691514651599,
+          "upperBoundPct": 84.57652963974203,
+          "minimumImprovementPct": 10,
+          "additionalCostMs": 0,
+          "reasons": [
+            "END_TO_END_EVIDENCE_REQUIRED"
+          ],
+          "baselineDigest": "sha256:4a5db7293975b9a1e62c8d2c8bcd441410958a1b272bdcf450e6bf27d4c084d1",
+          "candidateDigest": "sha256:d1e26e98acce9927e9316bb6fb7abde5f6e9f5848a61bcf45ce7a42348aa2714",
+          "verificationDigest": "sha256:03a126f7564baa65ffb3e9f8484c162a08059c89001a244eda4801bebe706157",
+          "digest": "sha256:5aa64cf027d12d3f7ec783d77f7b179f7547126488035fd26a3fca9c12010b8c"
+        },
+        "retainBaseline": true
+      },
+      "captureTime": {
+        "baseline": {
+          "projectId": "mao",
+          "environmentRevision": "sqlite-memory-v1",
+          "workload": "large-selected-report",
+          "inputDigest": "sha256:7efdfa30473bcb9b12e72aabf65a57e5d9f8b916149af2e2a2a028adc61ae07b",
+          "scope": "end_to_end",
+          "environment": "development",
+          "hostId": "development",
+          "cpu": "12th Gen Intel(R) Core(TM) i7-12700H",
+          "os": "win32-10.0.26300",
+          "arch": "x64",
+          "runtimeVersion": "bun-1.5.0",
+          "totalMemoryBytes": 16777863168,
+          "repositoryId": "machine_agent_org",
+          "concurrency": 1,
+          "iterations": 1,
+          "warmup": 5,
+          "samples": 21,
+          "timeoutMs": 60000,
+          "resourceBudget": {
+            "maxMemoryBytes": 16777863168,
+            "maxCpuMs": 240000
+          },
+          "absoluteTolerance": 0,
+          "relativeTolerance": 0,
+          "workloadDigest": "sha256:7d1e2a66a32a1415f0024e4d735f110782a562c3c20ce75fc3f1153a3e21ead7",
+          "createdAt": "2027-01-02T07:46:15.587Z",
+          "runId": "benchmark:ab709e3b-6a18-4a22-959b-f5f0a85b0959",
+          "status": "completed",
+          "implementationDigest": "sha256:9711c1a86e2e216082e344fa2efeba2895df17206a1ae951f3352cdfdbfc8be3",
+          "implementationId": "scan",
+          "revision": 1,
+          "sourceDigest": "sha256:63c0dce2721969d63be982b227dfb97155d69d3a260114a74591600b0e0ecd90",
+          "artifactDigest": "sha256:ecc492b5724120776e8bd3814a182ebeb1b571e9481886730c2d4ac79639f023",
+          "capabilityId": "mao.professor.archive.end_to_end",
+          "commit": "3b821badd18af502f84d31a6cf0432a217b0da35",
+          "calls": 21,
+          "sampleCount": 21,
+          "outputDigest": "sha256:9382c903442d535b6505acbcbd67181f0d2f3e33e4772fedfe0236e2a9fee521",
+          "metrics": {
+            "elapsedMs": 416.88899999999967,
+            "throughput": 50.37312090268637,
+            "p50Ms": 20.261699999999564,
+            "p95Ms": 22.53740000000016,
+            "p99Ms": 23.74160000000029,
+            "cpuMs": 625,
+            "memoryBytes": 140218368,
+            "peakMemoryBytes": 143142912,
+            "coldStartMs": 22.430799999999863,
+            "executionCost": 0.625,
+            "errorRate": 0
+          },
+          "profile": {
+            "stages": [
+              {
+                "name": "input_copy",
+                "calls": 21,
+                "elapsedMs": 0.03939999999874999
+              },
+              {
+                "name": "execute",
+                "calls": 21,
+                "elapsedMs": 415.4871000000014
+              },
+              {
+                "name": "output_copy",
+                "calls": 21,
+                "elapsedMs": 0.09339999999951942
+              },
+              {
+                "name": "validation",
+                "calls": 21,
+                "elapsedMs": 1.3365000000001146
+              }
+            ],
+            "samples": [
+              {
+                "elapsedMs": 21.362300000000005,
+                "calls": 1,
+                "cpuMs": 15.625,
+                "memoryBytes": 142237696,
+                "p95Ms": 21.33809999999994
+              },
+              {
+                "elapsedMs": 21.15409999999997,
+                "calls": 1,
+                "cpuMs": 93.75,
+                "memoryBytes": 142696448,
+                "p95Ms": 20.41059999999993
+              },
+              {
+                "elapsedMs": 17.486400000000003,
+                "calls": 1,
+                "cpuMs": 15.625,
+                "memoryBytes": 142696448,
+                "p95Ms": 17.46609999999987
+              },
+              {
+                "elapsedMs": 21.17750000000001,
+                "calls": 1,
+                "cpuMs": 15.625,
+                "memoryBytes": 142696448,
+                "p95Ms": 21.161200000000008
+              },
+              {
+                "elapsedMs": 17.472999999999956,
+                "calls": 1,
+                "cpuMs": 31.25,
+                "memoryBytes": 143142912,
+                "p95Ms": 17.455400000000054
+              },
+              {
+                "elapsedMs": 20.813300000000027,
+                "calls": 1,
+                "cpuMs": 15.625,
+                "memoryBytes": 141443072,
+                "p95Ms": 20.796299999999974
+              },
+              {
+                "elapsedMs": 16.801999999999907,
+                "calls": 1,
+                "cpuMs": 31.25,
+                "memoryBytes": 141574144,
+                "p95Ms": 16.769500000000107
+              },
+              {
+                "elapsedMs": 18.48960000000011,
+                "calls": 1,
+                "cpuMs": 15.625,
+                "memoryBytes": 142426112,
+                "p95Ms": 18.45360000000005
+              },
+              {
+                "elapsedMs": 22.085600000000113,
+                "calls": 1,
+                "cpuMs": 15.625,
+                "memoryBytes": 141377536,
+                "p95Ms": 22.050300000000107
+              },
+              {
+                "elapsedMs": 17.488000000000056,
+                "calls": 1,
+                "cpuMs": 15.625,
+                "memoryBytes": 141381632,
+                "p95Ms": 17.46180000000004
+              },
+              {
+                "elapsedMs": 22.558699999999817,
+                "calls": 1,
+                "cpuMs": 31.25,
+                "memoryBytes": 141381632,
+                "p95Ms": 22.53740000000016
+              },
+              {
+                "elapsedMs": 17.90059999999994,
+                "calls": 1,
+                "cpuMs": 15.625,
+                "memoryBytes": 141381632,
+                "p95Ms": 17.87610000000018
+              },
+              {
+                "elapsedMs": 20.523000000000366,
+                "calls": 1,
+                "cpuMs": 15.625,
+                "memoryBytes": 141496320,
+                "p95Ms": 20.494699999999966
+              },
+              {
+                "elapsedMs": 21.22309999999993,
+                "calls": 1,
+                "cpuMs": 15.625,
+                "memoryBytes": 141508608,
+                "p95Ms": 21.187199999999848
+              },
+              {
+                "elapsedMs": 19.072499999999764,
+                "calls": 1,
+                "cpuMs": 15.625,
+                "memoryBytes": 142041088,
+                "p95Ms": 19.049999999999727
+              },
+              {
+                "elapsedMs": 17.5003999999999,
+                "calls": 1,
+                "cpuMs": 15.625,
+                "memoryBytes": 141586432,
+                "p95Ms": 17.480399999999918
+              },
+              {
+                "elapsedMs": 19.02430000000004,
+                "calls": 1,
+                "cpuMs": 15.625,
+                "memoryBytes": 141586432,
+                "p95Ms": 18.997800000000097
+              },
+              {
+                "elapsedMs": 20.670799999999872,
+                "calls": 1,
+                "cpuMs": 15.625,
+                "memoryBytes": 141594624,
+                "p95Ms": 20.64300000000003
+              },
+              {
+                "elapsedMs": 20.02669999999989,
+                "calls": 1,
+                "cpuMs": 15.625,
+                "memoryBytes": 139034624,
+                "p95Ms": 19.987099999999828
+              },
+              {
+                "elapsedMs": 20.284200000000055,
+                "calls": 1,
+                "cpuMs": 15.625,
+                "memoryBytes": 140214272,
+                "p95Ms": 20.261699999999564
+              },
+              {
+                "elapsedMs": 23.772899999999936,
+                "calls": 1,
+                "cpuMs": 31.25,
+                "memoryBytes": 140218368,
+                "p95Ms": 23.74160000000029
+              }
+            ],
+            "baselineMemoryBytes": 109277184,
+            "endMemoryBytes": 140218368,
+            "resourceScope": "process",
+            "costUnit": "cpu_seconds",
+            "wallMs": 536.1878000000002,
+            "digest": "sha256:f5744cfa9cc555e646f9a91d9005383d9d862f072162b5cf7b91dc3a20ece040"
+          },
+          "digest": "sha256:83cd7d12758d07f1fc24513142c1222a2092b4773d8c620d61c1f1570c35c8c7"
+        },
+        "candidate": {
+          "projectId": "mao",
+          "environmentRevision": "sqlite-memory-v1",
+          "workload": "large-selected-report",
+          "inputDigest": "sha256:7efdfa30473bcb9b12e72aabf65a57e5d9f8b916149af2e2a2a028adc61ae07b",
+          "scope": "end_to_end",
+          "environment": "development",
+          "hostId": "development",
+          "cpu": "12th Gen Intel(R) Core(TM) i7-12700H",
+          "os": "win32-10.0.26300",
+          "arch": "x64",
+          "runtimeVersion": "bun-1.5.0",
+          "totalMemoryBytes": 16777863168,
+          "repositoryId": "machine_agent_org",
+          "concurrency": 1,
+          "iterations": 1,
+          "warmup": 5,
+          "samples": 21,
+          "timeoutMs": 60000,
+          "resourceBudget": {
+            "maxMemoryBytes": 16777863168,
+            "maxCpuMs": 240000
+          },
+          "absoluteTolerance": 0,
+          "relativeTolerance": 0,
+          "workloadDigest": "sha256:7d1e2a66a32a1415f0024e4d735f110782a562c3c20ce75fc3f1153a3e21ead7",
+          "createdAt": "2027-01-02T07:46:16.124Z",
+          "runId": "benchmark:b58a86a2-8651-4787-9974-574fe0ea8ac6",
+          "status": "completed",
+          "implementationDigest": "sha256:f78f1cd890d003f028ca19dd28ed786dd9b54fcc32690301c49335f4d5001d75",
+          "implementationId": "indexed",
+          "revision": 1,
+          "sourceDigest": "sha256:63c0dce2721969d63be982b227dfb97155d69d3a260114a74591600b0e0ecd90",
+          "artifactDigest": "sha256:7a8187a209517f683986608c0e4fa420fb2851e76d5979fe4b2f2c7953cdc91d",
+          "capabilityId": "mao.professor.archive.end_to_end",
+          "commit": "3b821badd18af502f84d31a6cf0432a217b0da35",
+          "calls": 21,
+          "sampleCount": 21,
+          "outputDigest": "sha256:9382c903442d535b6505acbcbd67181f0d2f3e33e4772fedfe0236e2a9fee521",
+          "metrics": {
+            "elapsedMs": 421.4180000000001,
+            "throughput": 49.83175849156893,
+            "p50Ms": 19.664000000000215,
+            "p95Ms": 21.745499999999993,
+            "p99Ms": 23.02930000000015,
+            "cpuMs": 531.25,
+            "memoryBytes": 167022592,
+            "peakMemoryBytes": 169271296,
+            "coldStartMs": 16.720800000000054,
+            "executionCost": 0.53125,
+            "errorRate": 0
+          },
+          "profile": {
+            "stages": [
+              {
+                "name": "input_copy",
+                "calls": 21,
+                "elapsedMs": 0.05420000000003711
+              },
+              {
+                "name": "execute",
+                "calls": 21,
+                "elapsedMs": 420.58570000000054
+              },
+              {
+                "name": "output_copy",
+                "calls": 21,
+                "elapsedMs": 0.1137999999996282
+              },
+              {
+                "name": "validation",
+                "calls": 21,
+                "elapsedMs": 1.4123000000008687
+              }
+            ],
+            "samples": [
+              {
+                "elapsedMs": 19.125299999999697,
+                "calls": 1,
+                "cpuMs": 15.625,
+                "memoryBytes": 163364864,
+                "p95Ms": 19.08329999999978
+              },
+              {
+                "elapsedMs": 23.057600000000093,
+                "calls": 1,
+                "cpuMs": 31.25,
+                "memoryBytes": 165855232,
+                "p95Ms": 23.02930000000015
+              },
+              {
+                "elapsedMs": 19.695600000000013,
+                "calls": 1,
+                "cpuMs": 15.625,
+                "memoryBytes": 166838272,
+                "p95Ms": 19.646400000000085
+              },
+              {
+                "elapsedMs": 19.621599999999944,
+                "calls": 1,
+                "cpuMs": 15.625,
+                "memoryBytes": 166776832,
+                "p95Ms": 19.580799999999726
+              },
+              {
+                "elapsedMs": 18.578899999999976,
+                "calls": 1,
+                "cpuMs": 31.25,
+                "memoryBytes": 169271296,
+                "p95Ms": 18.517199999999775
+              },
+              {
+                "elapsedMs": 19.456900000000132,
+                "calls": 1,
+                "cpuMs": 15.625,
+                "memoryBytes": 169271296,
+                "p95Ms": 19.41419999999971
+              },
+              {
+                "elapsedMs": 19.56790000000001,
+                "calls": 1,
+                "cpuMs": 15.625,
+                "memoryBytes": 168222720,
+                "p95Ms": 19.520300000000134
+              },
+              {
+                "elapsedMs": 21.64240000000018,
+                "calls": 1,
+                "cpuMs": 31.25,
+                "memoryBytes": 168222720,
+                "p95Ms": 21.61720000000014
+              },
+              {
+                "elapsedMs": 20.365600000000086,
+                "calls": 1,
+                "cpuMs": 15.625,
+                "memoryBytes": 168239104,
+                "p95Ms": 20.32420000000002
+              },
+              {
+                "elapsedMs": 21.773999999999887,
+                "calls": 1,
+                "cpuMs": 15.625,
+                "memoryBytes": 161837056,
+                "p95Ms": 21.745499999999993
+              },
+              {
+                "elapsedMs": 20.68060000000014,
+                "calls": 1,
+                "cpuMs": 31.25,
+                "memoryBytes": 163147776,
+                "p95Ms": 20.66060000000016
+              },
+              {
+                "elapsedMs": 19.926400000000285,
+                "calls": 1,
+                "cpuMs": 15.625,
+                "memoryBytes": 165507072,
+                "p95Ms": 19.908200000000306
+              },
+              {
+                "elapsedMs": 20.139700000000175,
+                "calls": 1,
+                "cpuMs": 15.625,
+                "memoryBytes": 165371904,
+                "p95Ms": 20.123699999999644
+              },
+              {
+                "elapsedMs": 20.510299999999916,
+                "calls": 1,
+                "cpuMs": 15.625,
+                "memoryBytes": 165371904,
+                "p95Ms": 20.484300000000076
+              },
+              {
+                "elapsedMs": 19.58129999999983,
+                "calls": 1,
+                "cpuMs": 31.25,
+                "memoryBytes": 167215104,
+                "p95Ms": 19.564000000000306
+              },
+              {
+                "elapsedMs": 18.217799999999897,
+                "calls": 1,
+                "cpuMs": 15.625,
+                "memoryBytes": 167149568,
+                "p95Ms": 18.181100000000242
+              },
+              {
+                "elapsedMs": 21.429000000000087,
+                "calls": 1,
+                "cpuMs": 15.625,
+                "memoryBytes": 168329216,
+                "p95Ms": 21.4059000000002
+              },
+              {
+                "elapsedMs": 20.066600000000108,
+                "calls": 1,
+                "cpuMs": 31.25,
+                "memoryBytes": 168329216,
+                "p95Ms": 20.044999999999618
+              },
+              {
+                "elapsedMs": 19.68259999999964,
+                "calls": 1,
+                "cpuMs": 15.625,
+                "memoryBytes": 167018496,
+                "p95Ms": 19.664000000000215
+              },
+              {
+                "elapsedMs": 18.78060000000005,
+                "calls": 1,
+                "cpuMs": 15.625,
+                "memoryBytes": 167022592,
+                "p95Ms": 18.76389999999992
+              },
+              {
+                "elapsedMs": 19.517299999999977,
+                "calls": 1,
+                "cpuMs": 15.625,
+                "memoryBytes": 167022592,
+                "p95Ms": 19.47460000000001
+              }
+            ],
+            "baselineMemoryBytes": 140218368,
+            "endMemoryBytes": 167022592,
+            "resourceScope": "process",
+            "costUnit": "cpu_seconds",
+            "wallMs": 541.0756999999999,
+            "digest": "sha256:7ef1101943bf62d431a931ce705f761d410475b42924f22bbe85d91e86c5c929"
+          },
+          "digest": "sha256:397d0f6c57fe3706d716392aa51d5bbdec3bb5b660d63cdb4dda2382d0c17386"
+        },
+        "verification": {
+          "projectId": "mao",
+          "environmentRevision": "sqlite-memory-v1",
+          "capabilityId": "mao.professor.archive.end_to_end",
+          "createdAt": "2027-01-02T07:46:16.666Z",
+          "status": "completed",
+          "passed": true,
+          "workload": "large-selected-report",
+          "workloadDigest": "sha256:7d1e2a66a32a1415f0024e4d735f110782a562c3c20ce75fc3f1153a3e21ead7",
+          "inputDigest": "sha256:7efdfa30473bcb9b12e72aabf65a57e5d9f8b916149af2e2a2a028adc61ae07b",
+          "referenceDigest": "sha256:9711c1a86e2e216082e344fa2efeba2895df17206a1ae951f3352cdfdbfc8be3",
+          "candidateDigest": "sha256:f78f1cd890d003f028ca19dd28ed786dd9b54fcc32690301c49335f4d5001d75",
+          "checks": {
+            "differential": 1,
+            "golden": 0,
+            "boundary": 0,
+            "randomized": 0,
+            "property": 0,
+            "errors": 0,
+            "repeatability": 1,
+            "concurrent": 0,
+            "numeric": 0
+          },
+          "maxAbsoluteError": 0,
+          "maxRelativeError": 0,
+          "absoluteTolerance": 0,
+          "relativeTolerance": 0,
+          "outputDigest": "sha256:9382c903442d535b6505acbcbd67181f0d2f3e33e4772fedfe0236e2a9fee521",
+          "referenceOutputDigest": "sha256:9382c903442d535b6505acbcbd67181f0d2f3e33e4772fedfe0236e2a9fee521",
+          "digest": "sha256:b72ebed4ed1895d7ae5f19b00acf34f5bf4658868acc60d8c07721fc6a5a9e3f"
+        },
+        "decision": {
+          "outcome": "inconclusive",
+          "improvementPct": 2.901765906469278,
+          "lowerBoundPct": -18.17215606500571,
+          "upperBoundPct": 8.322064165931486,
+          "minimumImprovementPct": 10,
+          "additionalCostMs": 0,
+          "reasons": [
+            "MEASUREMENT_VARIATION"
+          ],
+          "baselineDigest": "sha256:83cd7d12758d07f1fc24513142c1222a2092b4773d8c620d61c1f1570c35c8c7",
+          "candidateDigest": "sha256:397d0f6c57fe3706d716392aa51d5bbdec3bb5b660d63cdb4dda2382d0c17386",
+          "verificationDigest": "sha256:b72ebed4ed1895d7ae5f19b00acf34f5bf4658868acc60d8c07721fc6a5a9e3f",
+          "digest": "sha256:d95adc3e76710e3221a76d615bbb97f27dfde9a05519303c84e90ad2450ade7c"
+        },
+        "retainBaseline": true
+      }
+    }
+  ],
+  "reportDigest": "sha256:12e8feb49554dfa0894323c899e866978d1dd3926627e6ee9c2c05d41bab6679"
+}

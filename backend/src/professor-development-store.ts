@@ -5,6 +5,14 @@ import { sshMachineSchema } from "./ssh-machine";
 /** Additive persistence schema for Professor and development orchestration. */
 export const professorDevelopmentSchema = `
   ${sshMachineSchema}
+  CREATE TABLE IF NOT EXISTS performance_records (
+    id TEXT PRIMARY KEY, project_id TEXT NOT NULL, kind TEXT NOT NULL, subject_id TEXT NOT NULL,
+    request_id TEXT NOT NULL, status TEXT NOT NULL, revision INTEGER NOT NULL, generation INTEGER NOT NULL,
+    digest TEXT NOT NULL, payload TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS performance_records_scope ON performance_records(project_id,kind,subject_id,updated_at);
+  CREATE INDEX IF NOT EXISTS performance_records_request ON performance_records(project_id,request_id,kind);
+  CREATE INDEX IF NOT EXISTS performance_records_patrol ON performance_records(kind,project_id,id);
   CREATE TABLE IF NOT EXISTS delegations (id TEXT PRIMARY KEY, project_id TEXT NOT NULL, sender_id TEXT NOT NULL, recipient_id TEXT NOT NULL, request_id TEXT NOT NULL, status TEXT NOT NULL, revision INTEGER NOT NULL, payload TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, UNIQUE(project_id,sender_id,request_id));
   CREATE INDEX IF NOT EXISTS idx_delegations_scope ON delegations(project_id,created_at);
   CREATE TABLE IF NOT EXISTS delegation_bodies (id TEXT PRIMARY KEY, project_id TEXT NOT NULL, delegation_id TEXT NOT NULL, status TEXT NOT NULL, revision INTEGER NOT NULL, payload TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
@@ -121,6 +129,7 @@ const decode = <T>(value: string): T => JSON.parse(value) as T;
 const defaultClock = new SystemClock();
 
 const tableConfigs = {
+  performance_records: { columns: ["id", "project_id", "kind", "subject_id", "request_id", "status", "revision", "generation", "digest", "payload", "created_at", "updated_at"], keys: ["id"], sort: "updated_at" },
   delegations: { columns: ["id", "project_id", "sender_id", "recipient_id", "request_id", "status", "revision", "payload", "created_at", "updated_at"], keys: ["id"], sort: "created_at" },
   delegation_bodies: { columns: ["id", "project_id", "delegation_id", "status", "revision", "payload", "created_at", "updated_at"], keys: ["id"], sort: "created_at" },
   delegation_replies: { columns: ["id", "project_id", "delegation_id", "status", "revision", "payload", "created_at", "updated_at"], keys: ["id"], sort: "created_at" },

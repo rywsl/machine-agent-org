@@ -8,15 +8,26 @@ export const professorDelegationToolIds = [
   "delegation.followup", "delegation.history", "delegation.create", "delegation.receipt",
 ] as const;
 
+export const professorPerfToolIds = [
+  "perf.overview", "perf.study", "perf.budget", "perf.benchmark", "perf.baseline", "perf.compare", "perf.profile",
+  "perf.verify", "perf.select", "perf.propose", "perf.review", "perf.compatibility", "perf.execute",
+  "perf.cancel", "perf.reconcile",
+] as const;
+
+export const professorPerfEngineeringToolIds = [
+  "code.read", "code.edit", "git.status", "git.diff", "git.branch", "git.commit", "git.push", "test.run", "build.run",
+  "mao.action.read", "mao.action.execute", "ssh.machine.call", "project.upload", "production.read", "professor.message", "expert.meeting",
+  "research.read", "research.search", "research.fetch",
+] as const;
+
 /** Stable platform tool identifiers. They describe control-plane capabilities,
  * while the grant and host still decide whether a call is permitted. */
 export const professorToolIds = [
-  ...professorDelegationToolIds,
-  "code.read", "code.edit", "git.status", "git.diff", "git.commit", "git.branch",
-  "test.run", "build.run", "playwright", "docs.read", "docs.write", "board.read", "board.write",
-  "skill.manage", "professor.message", "expert.meeting", "research.read", "research.search", "research.fetch", "mao.action.read",
+  ...professorDelegationToolIds, ...professorPerfToolIds, ...professorPerfEngineeringToolIds,
+  "playwright", "docs.read", "docs.write", "board.read", "board.write",
+  "skill.manage",
   "research.browser.open", "research.browser.observe", "research.browser.step", "research.browser.close",
-  "mao.action.execute", "production.read", "factory.sandbox.manage", "factory.unit.design",
+  "factory.sandbox.manage", "factory.unit.design",
   "factory.line.design", "factory.machine.compose", "factory.operator.compose", "factory.experiment.run",
   "factory.replay.run", "factory.stress.run", "factory.production.project", "factory.candidate.create",
   "factory.risk.analyze", "factory.emergency.stop", "factory.rollback",
@@ -53,7 +64,9 @@ export function validateProfessorToolBinding(binding: ProfessorToolBinding): Pro
   nonEmpty(binding.updatedBy, "updated_by");
   nonEmpty(binding.updatedAt, "updated_at", 64);
   if (binding.toolId === "production.read" && binding.permission !== "read") throw new Error("PROFESSOR_TOOL_PRODUCTION_WRITE_FORBIDDEN");
-  if (binding.toolId.startsWith("delegation.") && binding.permission !== commonToolPermissions[binding.toolId]) throw new Error("PROFESSOR_TOOL_PERMISSION_INVALID");
+  if ((binding.toolId.startsWith("delegation.") || binding.toolId.startsWith("perf.") ||
+    ["git.push", "ssh.machine.call", "project.upload"].includes(binding.toolId)) &&
+    binding.permission !== commonToolPermissions[binding.toolId]) throw new Error("PROFESSOR_TOOL_PERMISSION_INVALID");
   return binding;
 }
 
@@ -63,6 +76,11 @@ export function professorToolBindingDigest(bindings: readonly ProfessorToolBindi
 }
 
 const commonToolPermissions: Record<ProfessorToolId, ProfessorToolBinding["permission"]> = {
+  "perf.overview": "read", "perf.study": "write", "perf.budget": "write", "perf.benchmark": "execute",
+  "perf.baseline": "write", "perf.compare": "write", "perf.profile": "read", "perf.verify": "execute",
+  "perf.select": "execute", "perf.propose": "write", "perf.review": "write", "perf.compatibility": "read", "perf.execute": "execute",
+  "perf.cancel": "execute", "perf.reconcile": "execute",
+  "git.push": "write", "ssh.machine.call": "execute", "project.upload": "execute",
   "delegation.inbox": "read", "delegation.outbox": "read", "delegation.search": "read", "delegation.get": "read",
   "delegation.reply": "read", "delegation.lineage": "read", "delegation.context": "read", "delegation.evidence": "read",
   "delegation.followup": "execute", "delegation.history": "read", "delegation.create": "execute", "delegation.receipt": "read",
@@ -75,12 +93,17 @@ const commonToolPermissions: Record<ProfessorToolId, ProfessorToolBinding["permi
   "factory.risk.analyze": "read", "factory.emergency.stop": "execute", "factory.rollback": "execute",
 };
 
+export function professorToolPermission(toolId: string): ProfessorToolBinding["permission"] | undefined {
+  return toolSet.has(toolId) ? commonToolPermissions[toolId as ProfessorToolId] : undefined;
+}
+
 const roleToolExtras: Record<string, readonly ProfessorToolId[]> = {
   architect: ["research.read", "board.read"], researcher: ["research.read", "research.search", "research.fetch", "research.browser.open", "research.browser.observe", "research.browser.step", "research.browser.close", "docs.write"], developer: ["code.read", "code.edit", "git.status", "git.diff", "git.commit", "git.branch", "test.run", "build.run", "playwright"],
   backend: ["code.read", "code.edit", "git.status", "git.diff", "git.commit", "git.branch", "test.run", "build.run", "mao.action.read", "mao.action.execute"],
   qa: ["code.read", "git.status", "git.diff", "test.run", "build.run", "playwright", "mao.action.read"],
   devops: ["code.read", "git.status", "git.diff", "git.commit", "git.branch", "build.run", "mao.action.read", "mao.action.execute", "production.read"],
   product: ["docs.read", "docs.write", "board.read", "board.write", "research.read"],
+  perf: [...professorPerfToolIds, ...professorPerfEngineeringToolIds],
   specialist: ["factory.sandbox.manage", "factory.unit.design", "factory.line.design", "factory.machine.compose", "factory.operator.compose", "factory.experiment.run", "factory.replay.run", "factory.stress.run", "factory.production.project", "factory.candidate.create", "factory.risk.analyze", "factory.emergency.stop", "factory.rollback"],
 };
 
@@ -201,6 +224,48 @@ const roleSkills: Record<string, readonly [string, string, string][]> = {
     ["mao.skill.product.changelog", "Change notes", "Summarize user impact, migration, compatibility, and verification evidence."],
     ["mao.skill.product.board", "Board states and subscriptions", "Use todo, suspend, blocked, and done semantics with explicit subscription rules."],
   ],
+  perf: [
+    ["mao.skill.perf.baseline", "Reproducible performance baselines",
+      "Pin the workload, revision, environment and resource envelope before measuring.\n\nRecord commit, source and dataset digests, compiler flags, runtime, dependencies, Machine revision, hardware, concurrency and timeout. Keep cold startup and warmed samples separate. Save raw measurements, failures and receipt IDs. Rebuild the baseline after a material environment change."],
+    ["mao.skill.perf.benchmark", "Benchmark design and experimental statistics",
+      "Compare paired trials on equivalent inputs and report uncertainty.\n\nFix work units, output quality, warmup, iteration count and decision limits before running. Alternate baseline and candidate order. Report sample count, median, tail latency, throughput, spread, error rate and peak resources. Recheck noisy or undersampled tails. Measure instrumented and uninstrumented runs separately."],
+    ["mao.skill.perf.cpu", "CPU profiling and flame graphs",
+      "Locate CPU hotspots and distinguish execution from waiting.\n\nCapture a bounded profile in an authorized sandbox. Align symbols to the build. Inspect wide stacks, then distinguish inclusive samples from self time and correlate with wall-clock traces. Reproduce a suspected bottleneck by changing one factor. Retain the profile artifact and sampling overhead."],
+    ["mao.skill.perf.memory", "Memory and lifetime analysis",
+      "Separate allocation churn, retained memory, leaks and collection pauses.\n\nMeasure steady-state RSS, peak working set, allocation rate and GC pauses during repeated load and idle phases. Compare heap snapshots by retention path. Bound caches and buffer pools. Recheck resource release after cancellation, failures and shutdown."],
+    ["mao.skill.perf.algorithms", "Algorithms, data structures and locality",
+      "Compare asymptotic cost and actual memory traffic over the input range.\n\nSweep sizes, skew, duplicates and empty inputs. Estimate work and retained bytes for indexing, incremental updates, batching and cache reuse. Verify invalidation and ordering. Compare packed and pointer-heavy layouts, including conversion cost and worst-case behavior."],
+    ["mao.skill.perf.concurrency", "Concurrency and contention",
+      "Measure queue wait, lock hold time and scheduler overhead independently.\n\nSweep worker counts under the same CPU quota and arrival rate. Inspect blocked stacks, pool saturation and tail latency. Bound queues and apply backpressure. Exercise races, cancellation, ordering and idempotency before increasing parallelism."],
+    ["mao.skill.perf.storage", "Database and storage performance",
+      "Expose expensive query plans, excess round trips and storage contention.\n\nReplay a redacted dataset in development. Compare estimated and actual row counts, index coverage, pool waits, transaction duration and write amplification. Count filesystem calls, CAS and archive reads, serialization passes and bytes copied. Verify consistency and recovery after each change."],
+    ["mao.skill.perf.network", "Network and I/O efficiency",
+      "Measure end-to-end transfer and queueing costs across process and host boundaries.\n\nSeparate handshake, request count, bytes, serialization, compression, congestion and retry time. Compare connection reuse, bounded batching and streaming on both slow and fast links. Check backpressure, cancellation and the effect of partial responses."],
+    ["mao.skill.perf.frontend", "Browser and graphics performance",
+      "Trace user interactions on desktop and mobile with the same dataset.\n\nCompare the network waterfall, bundle size, React commits, long tasks, DOM layout, heap growth and frame times. For Canvas, WebGL and WebGPU include texture uploads, synchronization and readback. Verify interaction latency and rendered quality on the served build."],
+    ["mao.skill.perf.python", "Python hotspot migration",
+      "Isolate a measured Python hotspot behind a small tested boundary.\n\nCompare a better algorithm, batching and a native module or isolated Machine. Preserve Python exceptions, type conversions, ownership and cancellation. Measure import time, argument conversion, GIL contention and return copies. Replay golden cases against the Python implementation before switching."],
+    ["mao.skill.perf.native", "Rust, C/C++ and platform-native implementations",
+      "Select a language and build target from measured constraints and deployment costs.\n\nFor Rust and C/C++ check ownership, memory safety, compiler flags and target features. For Swift or Objective-C check object lifetimes, thread affinity and platform availability. Isolate host-specific binaries in managed extensions or Machines. Verify removal leaves the portable MAO control plane usable."],
+    ["mao.skill.perf.abi", "FFI, ABI and cross-language data transfer",
+      "Measure the complete foreign call including marshaling, copying and synchronization.\n\nSpecify widths, alignment, byte order, buffer ownership, release, version negotiation and error codes. Compare batched FFI, WASM and a Machine boundary against a no-op call at each payload size. Test incompatible ABIs, invalid lengths, resource cleanup and fallback."],
+    ["mao.skill.perf.acceleration", "SIMD and GPU acceleration",
+      "Measure crossover points for scalar, vectorized and accelerator variants.\n\nCheck ISA, driver, device memory, alignment and tail elements. Include kernel setup, transfer in both directions and synchronization. Compare precision and quality against declared tolerances. Keep a verified compatible fallback for unsupported instructions or unavailable devices."],
+    ["mao.skill.perf.compatibility", "Implementation compatibility and fallback",
+      "Map each immutable variant to compatible hosts and a stable logical contract.\n\nCheck OS, architecture, ISA, ABI, dependencies, memory, health, approval and effect scope. Pin the selected revision for each call. Replay decisions under changing load and compare switching cost over a stable window. Reconcile unknown effects before any retry."],
+    ["mao.skill.perf.differential", "Differential and property-based verification",
+      "Verify equivalent behavior on shared inputs, including quality limits and failures.\n\nUse a versioned golden set, seeded random inputs, boundary cases and concurrent repetitions. Compare schemas, exceptions, ordering, cancellation and effects. Set absolute, relative or perceptual tolerances before the experiment. Keep failing examples and prevent promotion when correctness is uncertain."],
+    ["mao.skill.perf.regression", "Performance budgets and regression review",
+      "Compare a proposed change with the pinned baseline and applicable budget.\n\nIdentify the metric, units, direction, limit, scope and budget revision. Attach the affected input, raw samples, qualification evidence and PR head to the review. Only an enabled mandatory budget can turn a performance finding into a blocking concern. Preserve QA and Human Lock authority."],
+    ["mao.skill.perf.remote", "Cross-host scheduling and SSH Machines",
+      "Compare local execution with authorized remote Machines at multiple input sizes.\n\nInclude transfer, startup, queueing, remote computation and result retrieval. Use verified project bundles and bound operations with host identity, lease and generation checks. Track saturated or offline hosts and reconcile uncertain receipts before resubmitting work."],
+    ["mao.skill.perf.factory", "Factory throughput and unit cost",
+      "Find the limiting production stage using a redacted snapshot and sandbox replay.\n\nTrace each Operator, Machine, unit and line by stable ID. Compare service time, idle wait, queue depth, retries, resource use and cost per accepted product. Change one scheduling or batching rule and measure the whole line under the same arrival pattern."],
+    ["mao.skill.perf.agent", "Agent, model and perception cost",
+      "Attribute wall time, tokens, cache hits and compute to individual Harness turns.\n\nSeparate startup, model time, tool latency and repeated work. Trace MCU perception and CrossDesk capture, transport and action delays. Compare bounded deterministic scripts, context reuse, batching and quantization with unchanged output quality. Avoid recurring model calls when metrics are stable."],
+    ["mao.skill.perf.report", "Optimization study and migration report",
+      "Report end-to-end benefit, uncertainty and long-term cost for each candidate.\n\nLink baseline, study, implementation, profile, verification and selection receipts. Preserve regressions, failed trials and inconclusive outcomes. Explain any decision to keep the original. For major migrations include architecture review, compatibility, data protection, rollout, rollback and Principal approval."],
+  ],
   specialist: [
     ["mao.skill.factory.orchestration", "MAO factory orchestration", "Translate a business objective into bounded MAO production units and a production line with explicit ownership and receipts."],
     ["mao.skill.factory.production-unit", "Production Unit design", "Design production units with Machine, Operator, Action, port, retry, and replacement boundaries."],
@@ -233,7 +298,8 @@ export function builtinProfessorSkills(now: string, createdBy = "mao.platform.ca
 
 export function builtinSkillIdsForProfessorKind(kind: string): string[] {
   const skills = Object.hasOwn(roleSkills, kind) ? roleSkills[kind] : [];
-  return [...commonSkills.map(skill => skill[0]), ...skills.map(skill => skill[0])];
+  const methods = kind === "perf" ? ["mao.skill.research.sources", "mao.skill.research.verify", "mao.skill.research.compare"] : [];
+  return [...commonSkills.map(skill => skill[0]), ...skills.map(skill => skill[0]), ...methods];
 }
 
 export function bindBuiltinProfessorSkills(professorId: string, kind: string, now: string, actor = "mao.platform.catalog"): ProfessorSkillBinding[] {

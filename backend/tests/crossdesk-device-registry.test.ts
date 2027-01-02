@@ -6,7 +6,7 @@ import { CrossDeskDeviceRegistry } from "../src/crossdesk-device-registry";
 import { handleCrossDeskDeviceApi } from "../src/crossdesk-device-http";
 import { FakeClock } from "../src/legacy/foundation";
 
-const futureInvite = () => new Date(Date.now() + 3_600_000).toISOString();
+const futureInvite = (clock?: FakeClock) => new Date((clock?.now().getTime() ?? Date.now()) + 3_600_000).toISOString();
 
 test("CrossDesk device invites are one-time, scoped to platform and durable across registry reopen",()=>{
   const root=mkdtempSync(join(tmpdir(),"mao-crossdesk-registry-"));
@@ -255,7 +255,7 @@ test("automatic lease cleanup records lease_revoked for device revoke and projec
   const clock=new FakeClock(new Date("2026-12-26T00:00:00Z"));
   const registry=new CrossDeskDeviceRegistry(":memory:",clock);
   try {
-    const registration=registry.register(registry.issue({clusterId:"cluster-a",expiresAt:futureInvite()}).token,{platform:"linux",arch:"x64"});
+    const registration=registry.register(registry.issue({clusterId:"cluster-a",expiresAt:futureInvite(clock)}).token,{platform:"linux",arch:"x64"});
     const device=registration.device;
     registry.upsertDesktopProjection(device.deviceId,{nodeId:"node-a",machineId:"machine-a",surfaceId:"desktop-a",title:"Linux",platform:"linux",endpoint:"https://node.example.invalid/relay",token:"relay-a"});
     const lease=registry.acquireDesktopLease(device.deviceId,{machineId:"machine-a",surfaceId:"desktop-a",holderId:"agent-a",kind:"agent"});
@@ -278,7 +278,7 @@ test("projection replacement records lease_revoked before publishing the new con
   const clock=new FakeClock(new Date("2026-12-26T00:00:00Z"));
   const registry=new CrossDeskDeviceRegistry(":memory:",clock);
   try {
-    const registration=registry.register(registry.issue({clusterId:"cluster-a",expiresAt:futureInvite()}).token,{platform:"linux",arch:"x64"});
+    const registration=registry.register(registry.issue({clusterId:"cluster-a",expiresAt:futureInvite(clock)}).token,{platform:"linux",arch:"x64"});
     const device=registration.device;
     const projection={nodeId:"node-a",machineId:"machine-a",surfaceId:"desktop-a",title:"Linux",platform:"linux",endpoint:"https://node.example.invalid/relay",token:"relay-a"};
     registry.upsertDesktopProjection(device.deviceId,projection);
@@ -308,7 +308,7 @@ test("sweepExpired is idempotent and records only the first cleanup",()=>{
   const clock=new FakeClock(new Date("2026-12-26T00:00:00Z"));
   const registry=new CrossDeskDeviceRegistry(":memory:",clock);
   try {
-    const registration=registry.register(registry.issue({clusterId:"cluster-a",expiresAt:futureInvite()}).token,{platform:"linux",arch:"x64"});
+    const registration=registry.register(registry.issue({clusterId:"cluster-a",expiresAt:futureInvite(clock)}).token,{platform:"linux",arch:"x64"});
     registry.upsertDesktopProjection(registration.device.deviceId,{nodeId:"node-a",machineId:"machine-a",surfaceId:"desktop-a",title:"Linux",platform:"linux",endpoint:"https://node.example.invalid/relay",token:"relay-secret"});
     registry.acquireDesktopLease(registration.device.deviceId,{machineId:"machine-a",surfaceId:"desktop-a",holderId:"agent-a",kind:"agent",ttlMs:1_000});
     clock.advance(31_000);

@@ -6,6 +6,10 @@ Machine 是由 Operator 控制的受控对象。桌面应用、网页产品、�
 
 ## 2. 依赖
 
+- 实现：`backend/src/performance-selection.ts#validateVariant`
+- 实现：`backend/src/performance-selection.ts#checkCompatibility`
+- 实现：`backend/src/performance-selection.ts#selectImplementation`
+
 - 实现：`backend/src/machine-development-types.ts#MachineRuntimeManifest`
 - 实现：`backend/src/machine-development-types.ts#MachineToolManifest`
 - 实现：`backend/src/operator-machines.ts#operatorMachines`
@@ -28,6 +32,8 @@ Machine 可以返回成功结果，也可以返回一个结构化的人类阻塞
 
 ## 5. 行为
 
+一个稳定的逻辑能力可绑定多个已验证实现。每个版本都必须满足相同输入、输出和效果合同。按[性能选择策略](performance.md)核对批准状态、制品、Machine、环境、ABI、依赖、硬件、资源和租约。远程实现使用目标主机的能力报告。选择前按负载和输入规模估算端到端成本，回执记录排除原因、策略和最终版本。更换硬件或恢复备份后重新验证兼容性。
+
 1. 健康的重复任务只运行已晋升脚本，不为每次重复调用启动 Agent Harness。
 2. 脚本遇到人类阻塞时保存 checkpoint，使用原始 `requestId` 进入 `waiting_resources`，并向 Foreman 发送可去重信号。
 3. Foreman 将阻塞原因、用户动作和交接入口传递给用户。Agent 不替用户付款、登录、扫码或提交高风险同意。
@@ -40,6 +46,9 @@ Machine 可以返回成功结果，也可以返回一个结构化的人类阻塞
 缺少能力、费用或用户动作时进入 `waiting_resources`，并保留原始运行上下文。Machine 返回未知外部效果时进入 `reconcile_required`。过期、拒绝、金额变化、账户变化或能力代次变化时保持阻塞并升级给 Foreman。
 
 ## 7. 验收测试
+
+- 验收：`backend/tests/performance-selection.test.ts#adaptive Machine runs actual TypeScript and WASM implementations against the same byte contract`
+- 验收：`backend/tests/performance-selection.test.ts#GPU, SIMD, native ABI, dependencies, SSH availability, resources, leases and approval are fail-closed`
 
 - 验收：`backend/tests/async-db.test.ts#Machine blockers reuse a Foreman human-action card with a payment handoff and stable idempotency`
 - 验收：`backend/tests/machine-development.test.ts#Machine manifest exposes tools and explicit ownership with Foreman default`

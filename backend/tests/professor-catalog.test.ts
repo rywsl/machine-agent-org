@@ -2,10 +2,46 @@ import { describe, expect, test } from "bun:test";
 import { addProfessorSkillVersion, transitionProfessorSkillStatus } from "../src/professor-skills";
 import { bindBuiltinProfessorSkills, builtinProfessorSkills, createProfessorToolPack, defaultProfessorToolBindings, professorSkillDigests, professorSkillPackRevision, updateProfessorToolBinding } from "../src/professor-catalog";
 import { assertSkillDetailIntegrity, loadProfessorSkillDetails, professorLoadedSkillDigest, summarizeProfessorSkills, summarizeProfessorTools } from "../src/professor-capability-pack";
+import { professorDelegationToolIds, professorPerfEngineeringToolIds, professorPerfToolIds, professorToolPermission } from "../src/professor-catalog";
+import { perfOperations } from "../src/performance-contract";
+import { hideProfessorSkill, restoreProfessorSkill } from "../src/professor-skills";
 
 const at = "2027-01-01T00:00:00Z";
 
 describe("Professor builtin catalog", () => {
+  test("Perf has bounded engineering contracts and immutable on-demand methods", () => {
+    const id = "professor.perf";
+    const tools = summarizeProfessorTools(defaultProfessorToolBindings(id, "perf", at)).entries;
+    const ids = tools.map(entry => entry.toolId);
+    for (const op of [...professorPerfToolIds, ...professorPerfEngineeringToolIds, ...professorDelegationToolIds]) {
+      expect(ids).toContain(op);
+      const entry = tools.find(item => item.toolId === op)!;
+      expect(entry).toMatchObject({ enabled: true, inputContract: "structured-object", outputContract: "structured-result", receiptContract: "durable-receipt" });
+      expect(entry.summary).not.toBe("Authorized Professor capability.");
+      expect(entry.permission).toBe(professorToolPermission(op));
+      if (op.startsWith("perf.")) expect(perfOperations[op].write).toBe(entry.permission !== "read");
+    }
+    for (const forbidden of ["factory.emergency.stop", "factory.rollback", "perf.activate", "perf.revoke", "perf.rollback", "perf.policy", "perf.patrol"]) expect(ids).not.toContain(forbidden);
+    expect(tools.find(item => item.toolId === "production.read")).toMatchObject({ permission: "read", environmentScope: "production-read" });
+    const skills = builtinProfessorSkills(at);
+    const bindings = bindBuiltinProfessorSkills(id, "perf", at);
+    const entries = summarizeProfessorSkills(skills, bindings).entries.filter(entry => entry.skillId.startsWith("mao.skill.perf."));
+    expect(entries).toHaveLength(20);
+    for (const entry of entries) {
+      expect(entry).toMatchObject({ bound: true, enabled: true, currentVersion: "1.0.0", pinnedVersion: "1.0.0", status: "active", sourceKind: "builtin" });
+      expect(entry.provenanceDigest).toMatch(/^sha256:/);
+      expect(entry.summary.length).toBeLessThan(180);
+      const [detail] = loadProfessorSkillDetails(skills, bindings, [entry.skillId]);
+      assertSkillDetailIntegrity(detail);
+      expect(detail.content.length).toBeGreaterThan(300);
+    }
+    const skillId = "mao.skill.perf.abi";
+    const original = bindings.find(binding => binding.skillId === skillId)!;
+    const hidden = hideProfessorSkill(original, id, "not needed", at);
+    expect(() => loadProfessorSkillDetails(skills, [hidden], [skillId])).toThrow("PROFESSOR_SKILL_NOT_BOUND");
+    expect(loadProfessorSkillDetails(skills, [restoreProfessorSkill(hidden, id, at)], [skillId])[0].content).toContain("marshaling");
+  });
+
   test("creates stable active builtin skills and role bindings", () => {
     const first = builtinProfessorSkills(at);
     const second = builtinProfessorSkills(at);

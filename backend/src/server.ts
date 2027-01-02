@@ -89,6 +89,8 @@ import { dispatchDelegation as dispatchProfessorDelegation } from "./delegation-
 import { ProfessorClaimWorker } from "./professor-claim-worker";
 import { professorHarnessExecutor, type ProfessorHarnessExecutorOptions } from "./professor-harness";
 import { MaoActionRuntime } from "./mao-action-runtime";
+import { registerPerformanceEngineering } from "./performance-engineering";
+import { PerformancePatrol } from "./performance-patrol";
 import type { RuntimeHealth } from "../runtime/podman";
 import { selectedContainerProvider } from "../runtime/selected";
 import { LocalSecretProvider, ProviderError, SqliteStateProvider, type StorageProviders } from "./storage";
@@ -731,7 +733,8 @@ export function createApp(options: BackendAppOptions = {}): BackendApp {
   const runtimeRevisions = new RuntimeRevisionStore(store);
   const operatorSkills = new OperatorSkills(store.db, storage.blob, () => store.clock.now().toISOString());
   const sshService = options.sshMachineService ?? (options.sshMachine ? createSshMachineService(store.professorDevelopment, options.sshMachine) : undefined);
-  const professorRuntime = new ProfessorRuntime(store.db, { now: () => store.timestamp() });
+  const professorRuntime = new ProfessorRuntime(store.db, { now: () => store.timestamp(),
+    promptLocale: () => options.professor?.harness?.profile.promptLocale ?? getActivePlatformSettings().promptLocale });
   const professorExecutor = options.professor?.executor
     ?? (options.professor?.harness ? professorHarnessExecutor(options.professor.harness) : undefined);
   // Always install the host-owned worker. Without a configured Harness or
@@ -746,6 +749,10 @@ export function createApp(options: BackendAppOptions = {}): BackendApp {
     ? new ProfessorClaimWorker(store.professorDevelopment, professorRuntime, professorRuntimeWorker, { clock: store.clock, uuid: store.uuid })
     : undefined;
   const maoActionRuntime = new MaoActionRuntime(store.db, { clock: store.clock, uuid: store.uuid });
+  registerPerformanceEngineering(store.professorDevelopment, {
+    git: async () => (await management.start()).git(), actions: maoActionRuntime, research: () => foremanResearch,
+    secret: storage.secret, gitOptions: options.gitConnectionsOptions,
+  }, process.env);
   const readPlatformSettings = () => {
     const saved = store.getPlatformRecord("platform_settings");
     const patch = stripRemovedPlatformSettings(saved?.value);
@@ -864,6 +871,10 @@ export function createApp(options: BackendAppOptions = {}): BackendApp {
     if (!health.available) throw new Error(`${provider} runtime unavailable: ${health.reason ?? "unknown"}`);
   };
   let stopped = false;
+  const performancePatrol = new PerformancePatrol({
+    active: () => !stopped && options.dispatchWork !== false && writable(),
+    dispatch: id => dispatchProfessorDelegation(store.professorDevelopment, id, professorRuntime, professorRuntimeWorker),
+  });
   const managedDefault = (id: string) => upgradedImage(id, store.getPlatformRecord(upgradedImageKey(id))?.value.image);
   let imageRetry: ReturnType<typeof setTimeout> | undefined;
   const imageResolvers = new WeakMap<ContainerProvider, ManagedHarnessImageResolver>();
@@ -1539,6 +1550,9 @@ export function createApp(options: BackendAppOptions = {}): BackendApp {
     runInBackground(maoActionRuntime.recoverPendingFromStore().then(() => undefined).catch(() => undefined));
     runInBackground(interactiveInterfaceSupervisor.reconcile());
     if (options.dispatchWork === false) return;
+    runInBackground(performancePatrol.tick(store.professorDevelopment, store.clock.now().getTime()).then(result => {
+      if (result.failed && !stopped) console.error("Performance patrol failed", result.failed);
+    }));
     if (archiveRoutesAvailable && store.db.query("SELECT 1 FROM archive_bundle_stops LIMIT 1").get()) {
       runInBackground(archiveService().then(app => app.recoverArchiveStops()));
     }
@@ -1628,6 +1642,7 @@ export function createApp(options: BackendAppOptions = {}): BackendApp {
         uuid: store.uuid,
         runtimeWorker: professorRuntimeWorker,
         claimWorker: professorClaimWorker,
+        qa: { onReviewerSnapshot: id => performancePatrol.review(store.professorDevelopment, id) },
         perception: options.perception,
         ...options.gitRepositories,
         gitCredentialVault: options.gitRepositories?.gitCredentialVault ?? {
@@ -4715,6 +4730,7 @@ export function createApp(options: BackendAppOptions = {}): BackendApp {
     await management.close();
     await options.clusterCapabilityTargetDirectory?.close();
     unsubscribeDelegation();
+    await performancePatrol.drain();
     professorRuntimeWorker?.stop();
     await Promise.allSettled([maoActionRuntime.close(), machineWeb.close(), interactiveInterfaceSupervisor.close(), browserWorkbench.close(), researchBrowser.closeAll(), foreman.close(), operator.close(), machineExecutor.close(), archiveApp?.then((app) => app.shutdown()), ...activeKernelMachines.values(), ...activeFactoryContinuations.values()]);
     for (const context of activeKernelContexts.values()) context.close();

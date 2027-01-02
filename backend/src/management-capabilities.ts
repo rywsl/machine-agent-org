@@ -2,6 +2,14 @@ import { getActivePlatformSettings, type PlatformLocale } from "./platform-setti
 import { prompts } from "./prompt-library";
 import { productionExamples } from "./production-arguments";
 import { resourceSchemas } from "./resource-arguments";
+import { perfOperations } from "./performance-contract";
+import { engineeringOperations } from "./performance-engineering-contract";
+import { professorDelegationToolIds } from "./professor-catalog";
+
+export const foremanSkillOperations = ["foreman.skills.catalog", "foreman.skills.load"] as const;
+export const foremanDevelopmentOperations = new Set<string>([
+  ...professorDelegationToolIds, ...foremanSkillOperations, ...Object.keys(perfOperations), ...Object.keys(engineeringOperations),
+]);
 
 type Scope = "platform" | "factory" | "system" | "project" | "unit" | "run" | "signal" | "authorization" | "turn" | "workspace" | "maintenance" | "experience" | "arbitration";
 type Effect = "read" | "write";
@@ -81,6 +89,11 @@ function capabilityEntries(locale: PlatformLocale, library = prompts): Capabilit
     capability("foreman.diagnostics.get", "read", "turn"),
     capability("foreman.experience.list", "read", "experience", "", "key"),
     capability("foreman.experience.save", "write", "experience", "key appliesWhen guidance", "", "foreman.experience.list"),
+    capability("foreman.skills.catalog", "read", "project", "projectId", "professorId cursor limit", "foreman.skills.load"),
+    capability("foreman.skills.load", "read", "project", "projectId professorId skillId versionId digest", "requestId"),
+    ...Object.entries({ ...perfOperations, ...engineeringOperations }).map(([op, contract]) =>
+      capability(op, contract.write ? "write" : "read", "project", contract.required.join(" "), contract.optional.join(" "),
+        op.startsWith("perf.") && contract.write ? "perf.overview" : "")),
     capability("a2a.list", "read", "turn"),
     capability("a2a.send", "write", "turn", "peer text messageId", "contextId taskId", "a2a.get"),
     capability("a2a.get", "read", "turn", "peer taskId"),
@@ -326,8 +339,9 @@ export const managementCapabilities = new Map(localizedEntries("zh-CN").map((ent
 
 export function managementCapabilityDocument(query: { op?: string; prefix?: string }, available?: (entry: Capability) => boolean,
   locale: PlatformLocale = getActivePlatformSettings().promptLocale, library = prompts) {
-  const items = localizedEntries(locale, library).filter(({ op }) => (!query.op || query.op === op) && (!query.prefix || op.startsWith(query.prefix)))
-    .map(entry => ({ ...entry, ...(available && { available: available(entry) }) }));
+  const items = [...new Map(localizedEntries(locale, library)
+    .filter(({ op }) => (!query.op || query.op === op) && (!query.prefix || op.startsWith(query.prefix)))
+    .map(entry => [entry.op, { ...entry, ...(available && { available: available(entry) }) }] as const)).values()];
   return {
     schema: "mao.management-capabilities/1",
     reads: { web: "/api/web/management/capabilities", cli: "factory management discover|help", mailbox: ["management.capabilities", "management.help"] },

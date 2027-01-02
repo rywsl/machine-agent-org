@@ -205,6 +205,7 @@ export interface HarnessSessionRequest {
   /** Private Professor CtlServer using the same requests/responses mount layout. */
   professorMailbox?: boolean;
   professorMailboxMcp?: boolean;
+  professorMailboxOperations?: readonly string[];
   objectiveWorkerMcp?: ObjectiveWorkerMcp;
   /** Additional MCP servers declared for this session. */
   mcpServers?: readonly HarnessMcpServer[];

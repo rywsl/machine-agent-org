@@ -1,7 +1,8 @@
 import { canonicalBytes, canonicalJson, clockTimestamp, digestBytes, SystemClock } from "./legacy/foundation";
 import type { ProfessorExecutionIntent } from "./professor-execution-policy";
+import type { PlatformLocale } from "./platform-settings";
 
-export const professorAgentKinds = ["developer", "researcher", "architect", "backend", "qa", "devops", "product", "specialist", "custom"] as const;
+export const professorAgentKinds = ["developer", "researcher", "architect", "backend", "qa", "devops", "product", "perf", "specialist", "custom"] as const;
 export type ProfessorAgentKind = typeof professorAgentKinds[number];
 export const professorScopes = ["platform", "organization", "project"] as const;
 export type ProfessorScope = typeof professorScopes[number];
@@ -89,6 +90,7 @@ export type PromptLayer = {
 
 export type ProfessorRunSnapshot = {
   professorId: string;
+  promptLocale?: PlatformLocale;
   taskId?: string;
   promptDigest: string;
   /** Exact prompt revisions that produced promptDigest, in effective order. */
@@ -253,6 +255,7 @@ export function createProfessorRunSnapshot(input: Omit<ProfessorRunSnapshot, "sn
     professorId,
     ...(input.taskId ? { taskId: input.taskId } : {}),
     promptDigest,
+    ...(input.promptLocale ? { promptLocale: input.promptLocale } : {}),
     ...(input.promptLayerIds ? { promptLayerIds: orderedStringList(input.promptLayerIds, "prompt_layer_ids") } : {}),
     ...(input.promptLayerRevisions ? { promptLayerRevisions: orderedStringList(input.promptLayerRevisions, "prompt_layer_revisions") } : {}),
     ...(input.promptLayerVersions ? { promptLayerVersions: orderedStringList(input.promptLayerVersions, "prompt_layer_versions") } : {}),

@@ -1,6 +1,7 @@
 import type { AsyncStateDatabase, StateDatabase } from "./state-database";
 import { canonicalBytes, digestBytes } from "./legacy/foundation";
 import { sanitizeDelegationBody } from "./delegation-service";
+import { performanceRecordDigest } from "./performance-store";
 
 export const PROFESSOR_DEVELOPMENT_ARCHIVE_SCHEMA = "mao.professor-development/2" as const;
 export const PROFESSOR_DEVELOPMENT_ARCHIVE_LEGACY_SCHEMA = "mao.professor-development/1" as const;
@@ -21,9 +22,11 @@ const delegationTables = [
   "delegation_context_snapshots", "delegation_evidence_refs", "delegation_receipts",
 ] as const;
 const delegationTableNames = new Set<string>(delegationTables);
+const projectIndexedTables = new Set<string>([...delegationTables, "performance_records"]);
 const tables = [
   "professor_agents", "professor_groups", "professor_grants", "professor_prompt_revisions", "professor_runs", "professor_run_events", "professor_messages",
   ...delegationTables,
+  "performance_records",
   "professor_skills", "professor_skill_versions", "professor_skill_trash", "professor_skill_reviews", "professor_skill_dependencies", "professor_skill_bindings", "professor_tool_bindings", "development_work_items", "development_work_item_events", "professor_subscriptions",
   "development_work_item_claims", "project_repositories", "project_repository_auth", "project_environments", "mao_action_definitions", "mao_action_runs", "mao_action_events", "expert_meetings", "expert_meeting_forks", "expert_meeting_messages", "expert_meeting_decision_receipts",
   "operator_skill_versions", "operator_skill_heads", "operator_skill_attempts", "operator_skill_publications", "operator_skill_promotion_proofs",
@@ -39,6 +42,7 @@ const tables = [
 const secretKey = /(secret|token|password|private[_-]?key|authorization|cookie|credential|vault)/i;
 
 function sanitize(value: unknown, rebinds: Set<string>, path = ""): unknown {
+  const performance = path.startsWith("performance_records.");
   if (Array.isArray(value)) return value.map((item, index) => sanitize(item, rebinds, `${path}[${index}]`));
   if (!value || typeof value !== "object") {
     if (typeof value === "string" && (value.startsWith("vault://") || value.startsWith("secret://"))) {
@@ -47,9 +51,10 @@ function sanitize(value: unknown, rebinds: Set<string>, path = ""): unknown {
     }
     // An older import or the run's source copy may predate write-time
     // screening. Use the same rules so already-safe bodies retain their hash.
-    if (typeof value === "string" && (delegationTableNames.has(path.split(".", 1)[0]!) ||
+    if (typeof value === "string" && (performance || delegationTableNames.has(path.split(".", 1)[0]!) ||
         /^professor_runs\.[^.]+\.payload\.(?:task|output|input|artifacts|error)\b/.test(path))) {
-      const sanitized = sanitizeDelegationBody(value);
+      const sanitized = sanitizeDelegationBody(performance ?
+        value.replace(/\b(?:secret:\/\/|Basic\s+(?=[A-Za-z0-9+/]{12}))[^\s"']+/gi, "[redacted]") : value);
       if (value !== sanitized || value.includes("[redacted]")) rebinds.add(path);
       return sanitized;
     }
@@ -58,7 +63,8 @@ function sanitize(value: unknown, rebinds: Set<string>, path = ""): unknown {
   const result: Json = {};
   for (const [key, item] of Object.entries(value)) {
     const child = path ? `${path}.${key}` : key;
-    if (secretKey.test(key)) {
+    const usageMetric = performance && typeof item === "number" && /^(?:(?:input|output|cached|total|prompt|completion)?tokens|token(?:count|cost|spersecond))$/i.test(key);
+    if (!usageMetric && (secretKey.test(key) || (performance && /^(?:api[_-]?key|passphrase|ssh[_-]?key|access[_-]?key)$/i.test(key)))) {
       rebinds.add(child);
       result[key] = "[REDACTED_CREDENTIAL]";
     } else result[key] = sanitize(item, rebinds, child);
@@ -73,6 +79,13 @@ function parsePayload(value: unknown): Json {
 }
 
 function related(row: Record<string, unknown>, projects: Set<string>, table: string, runIds: Set<string>): boolean {
+  if (table === "performance_records") {
+    const record = parsePayload(row.payload);
+    return typeof row.project_id === "string" && projects.has(row.project_id) && record.projectId === row.project_id
+      && record.id === row.id && record.kind === row.kind && record.subjectId === row.subject_id && record.requestId === row.request_id
+      && record.revision === Number(row.revision) && record.generation === Number(row.generation) && record.status === row.status
+      && record.digest === row.digest && performanceRecordDigest(record) === row.digest;
+  }
   // Run events and lease records have no project column. Their owning run
   // must have been selected before exposing its delegation ID or receipt.
   if (table === "professor_run_events" || table === "professor_run_claims") return runIds.has(String(row.run_id));
@@ -95,9 +108,23 @@ function related(row: Record<string, unknown>, projects: Set<string>, table: str
     || (table === "professor_skill_bindings" && String(payload.professorId ?? "").startsWith("professor."))
     || (table === "professor_skill_versions" && String(payload.skillId ?? "").startsWith("mao.skill."))
     || (table === "professor_tool_bindings" && String(payload.professorId ?? "").startsWith("professor."))
-    || (table === "professor_subscriptions" && id.startsWith("subscription:qa:"))
+    || (table === "professor_subscriptions" && (id.startsWith("subscription:qa:") || id.startsWith("subscription:perf:")))
     || (table === "professor_audit_events" && (id.startsWith("audit:prompt:") || payload.action === "professor.prompt.seed"));
   return !platformCatalog;
+}
+
+/** Bound the materialized SQLite rows before loading long replies. Preserve
+ * the existing rowid scan order for the signed archive, and keep related()
+ * as the independent payload scope check. No query text contains user IDs. */
+function archiveRead(table: typeof tables[number], dialect: StateDatabase["dialect"], projectIds: readonly string[]) {
+  const sql = `SELECT * FROM ${table}`;
+  if (!projectIndexedTables.has(table) || (dialect && dialect !== "sqlite")) return { sql, params: [] };
+  // Sort integer keys in the subquery. Sorting the full payload in a temp
+  // B-tree can be slower than a scan for large Markdown or profiling reports.
+  const one = projectIds.length === 1;
+  const predicate = one ? "project_id=?" : "project_id IN (SELECT value FROM json_each(?))";
+  return { sql: sql + ` WHERE rowid IN (SELECT rowid FROM ${table} WHERE ${predicate}) ORDER BY rowid`,
+    params: [one ? projectIds[0] : JSON.stringify(projectIds)] };
 }
 
 /** Captures only Professor/development metadata. Secret-shaped fields become rebind markers. */
@@ -114,7 +141,8 @@ export async function captureProfessorDevelopmentArchive(
     const safeTable = table;
     let result: Record<string, unknown>[];
     try {
-      result = await db.query<Record<string, unknown>>(`SELECT * FROM ${safeTable}`).all();
+      const { sql, params } = archiveRead(safeTable, db.dialect, projectIds);
+      result = await db.query<Record<string, unknown>>(sql).all(...params);
     } catch {
       // Professor/development tables are additive. A backup made before the
       // migration must remain exportable and simply omit unavailable tables.
@@ -129,6 +157,7 @@ export async function captureProfessorDevelopmentArchive(
         else if ((secretKey.test(key) && value !== null && value !== undefined && value !== "") || (typeof value === "string" && (value.startsWith("vault://") || value.startsWith("secret://")))) { rebinds.add(`${safeTable}.${String(raw.id ?? "")}.${key}`); columns[key] = null; }
         else columns[key] = value;
       }
+      if (table === "performance_records") sealPerformanceArchive(columns);
       rows.push({ table, columns });
     }
   }
@@ -150,7 +179,10 @@ export function captureProfessorDevelopmentArchiveSync(
   for (const table of tables) {
     const safeTable = table;
     let result: Record<string, unknown>[];
-    try { result = db.query<Record<string, unknown>>(`SELECT * FROM ${safeTable}`).all(); }
+    try {
+      const { sql, params } = archiveRead(safeTable, db.dialect, projectIds);
+      result = db.query<Record<string, unknown>>(sql).all(...params);
+    }
     catch { continue; }
     for (const raw of result) {
       if (!related(raw, projects, table, runIds)) continue;
@@ -161,6 +193,7 @@ export function captureProfessorDevelopmentArchiveSync(
         else if ((secretKey.test(key) && value !== null && value !== undefined && value !== "") || (typeof value === "string" && (value.startsWith("vault://") || value.startsWith("secret://")))) { rebinds.add(`${safeTable}.${String(raw.id ?? "")}.${key}`); columns[key] = null; }
         else columns[key] = value;
       }
+      if (table === "performance_records") sealPerformanceArchive(columns);
       rows.push({ table, columns });
     }
   }
@@ -176,9 +209,99 @@ function rewrite(value: unknown, ids: ReadonlyMap<string, string>): unknown {
   return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, rewrite(item, ids)]));
 }
 
+/** Redaction changes the payload. Preserve the digest of the source evidence
+ * separately and calculate a digest for the portable representation. */
+function sealPerformanceArchive(columns: Json) {
+  const record = parsePayload(columns.payload);
+  if (performanceRecordDigest(record) === record.digest) return;
+  record.archiveSourceDigest = record.digest;
+  columns.digest = record.digest = performanceRecordDigest(record);
+  columns.payload = JSON.stringify(record);
+}
+
+/** Check the enclosing scope and the record's own digest before inserting any
+ * rows. A valid package checksum alone does not bind the columns to a row. */
+function validatePerformanceArchive(input: Partial<ProfessorDevelopmentArchive>) {
+  const projects = new Set(input.projectIds ?? []);
+  const seen = new Set<string>();
+  for (const row of input.rows ?? []) {
+    if (row?.table !== "performance_records") continue;
+    const columns = row.columns;
+    const record = parsePayload(columns?.payload);
+    if (!columns || !related(columns, projects, row.table, new Set()) || typeof columns.id !== "string" ||
+        seen.has(columns.id) || !Number.isSafeInteger(record.generation) || !Number.isSafeInteger(record.revision) ||
+        performanceRecordDigest(sanitize(record, new Set(), "performance_records.payload") as Json) !== record.digest) {
+      throw new Error("PERFORMANCE_ARCHIVE_INVALID");
+    }
+    seen.add(columns.id);
+  }
+}
+
+// Project remapping must never replace matching strings in benchmark inputs,
+// immutable implementation IDs, evidence summaries or output artifacts.
+function remapPerformanceScope(value: unknown, ids: ReadonlyMap<string, string>, root = false): unknown {
+  if (Array.isArray(value)) return value.map(child => remapPerformanceScope(child, ids));
+  if (!value || typeof value !== "object") return value;
+  // The original project ID is part of the measurement's provenance and
+  // workload digest. Remap its enclosing record, never the sealed evidence.
+  const evidence = value as Json;
+  if (!root && typeof evidence.digest === "string" && performanceRecordDigest(evidence) === evidence.digest) return evidence;
+  return Object.fromEntries(Object.entries(value).map(([key, child]) => [key,
+    /^(?:projectId|project_id|projectIds|project_ids)$/.test(key) ? rewrite(child, ids) : remapPerformanceScope(child, ids)]));
+}
+
+function restorePerformanceRecord(columns: Json, ids: ReadonlyMap<string, string>, restoredAt?: string) {
+  const original = parsePayload(columns.payload);
+  const record = remapPerformanceScope(original, ids, true) as Json;
+  const status = String(original.status);
+  const kind = String(original.kind);
+  const unfinished = ["queued", "running", "claimed", "in_progress", "scheduled", "dispatched", "retrying"].includes(status);
+  const uncertain = ["unknown", "unknown_effect", "needs_reconcile"].includes(status);
+  const control = ["variant", "implementation", "binding", "compatibility", "activation", "deployment", "policy"].includes(kind);
+  if (control || unfinished || uncertain || original.projectId !== record.projectId) {
+    record.archiveRestore = {
+      originalStatus: status, originalGeneration: original.generation, originalDigest: original.archiveSourceDigest ?? original.digest,
+      replayed: false, ...(restoredAt ? { restoredAt } : {}),
+    };
+  }
+  if (control || unfinished || uncertain) {
+    record.generation = Number(original.generation) + 1;
+    delete record.leaseToken;
+    delete record.leaseUntil;
+    delete record.leaseUntilMs;
+    delete record.claimedBy;
+    if (unfinished) {
+      record.status = kind === "execution" ? "needs_reconcile" : "cancelled";
+      record.error = "ARCHIVE_PERFORMANCE_NOT_REPLAYED";
+    }
+    if (control) {
+      const disable = (value: Json) => {
+        value.approvalStatus = value.approvalStatus === "revoked" ? "revoked" : "draft";
+        value.available = false;
+        value.availability = false;
+        value.compatible = false;
+        value.health = "unknown";
+        value.requiresHostValidation = true;
+      };
+      disable(record);
+      for (const key of ["variant", "implementation", "binding"]) {
+        const nested = record[key];
+        if (nested && typeof nested === "object" && !Array.isArray(nested)) disable(nested as Json);
+      }
+      if (!unfinished && !uncertain && !["revoked", "disabled", "deleted"].includes(status)) record.status = "needs_revalidation";
+    }
+  }
+  columns.project_id = record.projectId;
+  columns.status = record.status;
+  columns.generation = record.generation;
+  columns.digest = record.digest = performanceRecordDigest(record);
+  columns.payload = JSON.stringify(record);
+}
+
 /** A delegation's body and structured result are evidence, even if a string
  * happens to equal the old project ID. Only rewrite the enclosing scope. */
 function restoreScope(table: string, columns: Json, ids: ReadonlyMap<string, string>, restoredAt?: string) {
+  if (table === "performance_records") return restorePerformanceRecord(columns, ids, restoredAt);
   if (typeof columns.project_id === "string") columns.project_id = ids.get(columns.project_id) ?? columns.project_id;
   if (typeof columns.payload !== "string") return;
   const payload = parsePayload(columns.payload);
@@ -208,7 +331,7 @@ function restoreScope(table: string, columns: Json, ids: ReadonlyMap<string, str
 function rebindOwners(input: Partial<ProfessorDevelopmentArchive>, ids: ReadonlyMap<string, string>) {
   const owners = new Map<string, string>();
   for (const row of input.rows ?? []) {
-    if (!delegationTableNames.has(row?.table) || typeof row.columns?.project_id !== "string") continue;
+    if ((!delegationTableNames.has(row?.table) && row?.table !== "performance_records") || typeof row.columns?.project_id !== "string") continue;
     const project = row.columns.project_id;
     owners.set(`${row.table}.${row.columns.id}`, ids.get(project) ?? project);
   }
@@ -235,6 +358,7 @@ export async function restoreProfessorDevelopmentArchive(
   if ((input.schema !== PROFESSOR_DEVELOPMENT_ARCHIVE_SCHEMA && input.schema !== PROFESSOR_DEVELOPMENT_ARCHIVE_LEGACY_SCHEMA) || !Array.isArray(input.rows)) throw new Error("invalid Professor development archive");
   const expected = digestBytes(canonicalBytes({ schema: input.schema, exportedAt: input.exportedAt, projectIds: input.projectIds, rows: input.rows, requiredCredentialRebinds: input.requiredCredentialRebinds }));
   if (input.digest !== expected) throw new Error("Professor development archive digest mismatch");
+  validatePerformanceArchive(input);
   const allowed = new Set(tables);
   let restored = 0;
   for (const row of input.rows) {
@@ -293,6 +417,7 @@ export function restoreProfessorDevelopmentArchiveSync(
   if ((input.schema !== PROFESSOR_DEVELOPMENT_ARCHIVE_SCHEMA && input.schema !== PROFESSOR_DEVELOPMENT_ARCHIVE_LEGACY_SCHEMA) || !Array.isArray(input.rows)) throw new Error("invalid Professor development archive");
   const expected = digestBytes(canonicalBytes({ schema: input.schema, exportedAt: input.exportedAt, projectIds: input.projectIds, rows: input.rows, requiredCredentialRebinds: input.requiredCredentialRebinds }));
   if (input.digest !== expected) throw new Error("Professor development archive digest mismatch");
+  validatePerformanceArchive(input);
   const allowed = new Set(tables);
   let restored = 0;
   for (const row of input.rows) {

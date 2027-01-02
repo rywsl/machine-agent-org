@@ -8,6 +8,12 @@ Professor 负责持续研究、开发、验证、文档和技能维护。Operato
 
 ## 2. 依赖
 
+- 实现：`backend/src/professor-defaults.ts#provisionPerfProfessor`
+- 实现：`backend/src/performance-contract.ts#perfOperations`
+- 实现：`backend/src/performance-http.ts#handlePerformanceHttp`
+- 实现：`backend/src/performance-review.ts#reviewPerformance`
+- 实现：`backend/src/performance-release.ts#assertPerformanceCandidate`
+
 - 实现：`backend/src/delegation-service.ts#delegationCommand`
 - 实现：`backend/src/delegation-service.ts#recordRunProgress`
 - 实现：`backend/src/delegation-query.ts#readDelegation`
@@ -59,6 +65,8 @@ Professor 负责持续研究、开发、验证、文档和技能维护。Operato
 
 ## 3. 接口
 
+性能优化教授使用 [性能工程与多实现选择](performance.md) 的命令合同。`/api/v1/performance/` 和 `/api/async/performance/` 按同一目录核对参数。Benchmark、基线、对照、性能预算、巡检、评审和候选操作受项目限制。评审对象的版本和回执可回溯到原始运行及验证证据。
+
 ### 共享委托信箱
 
 同步与异步入口均挂载 `/delegations/{operation}`。每次访问都按认证主体重新校验项目范围，教授还需有效实例、项目 grant 和对应工具绑定。运行中的调用另验 run、generation 与租约。服务端生成身份与调用边，查询历史不会取得原作者的授权。
@@ -95,11 +103,17 @@ Professor skill 具有 scope、版本、digest、来源、状态和 binding。�
 
 ## 4. 数据格式
 
+性能课题、测量、性能预算、版本化实现、选择策略、兼容性和回执使用 `performance_records`。以能力标识关联逻辑调用合同，以实现标识和 revision 定位制品。保留无收益、失败和待对账记录。归档恢复不继承旧主机的有效执行授权。
+
 Professor、skill、work item、repository、environment、Action、meeting、fork 和 promotion proof 都必须使用稳定 ID、revision、digest、createdAt/updatedAt 与审计事件。跨服务传输只允许结构化 JSON，Git secret 只以 Vault 引用出现，脚本和感知绑定必须保存不可变 digest。
 
 Skill registry 除 `professor_skills` 外必须保留 `professor_skill_versions`、`professor_skill_trash`、`professor_skill_reviews` 和 `professor_skill_dependencies`。版本内容只能追加，状态变化写入 review 或 trash receipt。binding 的 hide/restore 只改变个人 binding，不改变共享 skill 本体。所有引用使用稳定 ID，不能通过时间窗口、相邻序号或内容哈希推断关联。
 
 ## 5. 行为与生命周期
+
+性能优化教授（Performance Optimization Professor）的稳定 ID 为 `professor.perf`，kind 为 `perf`，默认平台实例与 `professor-group.perf` 启用。`perf`、`performance` 和 `性能优化` 是三个独立的可选订阅，初始关闭，开启后匹配带对应标签的 `todo` 工作项。项目专属实例使用独立 prompt revision、skill 绑定和授权。默认身份来自 `prompts/professor/perf.yaml`，技术方法由按需加载的技能提供。
+
+Perf 可自行研究和实施算法、原生或跨语言优化，可直接与其他教授沟通。Factory Systems Professor 负责单元和产线设计，Perf 负责比较执行方案及其工程成本。Foreman 可自行使用普通性能工具或委派。Perf 不获得生产修改、发布、急停或回滚权限。强制预算违规进入统一评审和返工，普通建议保留为 advisory，独立 QA 和适用的 Human Lock 继续约束发布。
 
 Professor 生命周期为 provisioned、active、paused、disabled、retired。每次常驻 turn 都保存 prompt layer 解析结果、skill 版本、权限、代码 revision、effort、subagent 配置和输入输出的 immutable run snapshot。重启后从 durable receipt 恢复，不重复领取已过期或已完成的工作项。Professor 可自主调整 effort 和启用 subagent，但所有运行仍受项目范围、审计和取消边界约束。
 
@@ -107,9 +121,9 @@ Professor 的 host-owned execution policy 将复杂实现、看板任务以及 E
 
 提示词配置是 host-owned 的不可变版本链。每个默认 Professor 从 `1.0.0` 开始，具有稳定 prompt revision ID、`version`、host 计算的 `digest` 和 `auditReceiptId`。用户或 Foreman 修改提示词时必须通过 revision CAS 生成新 revision，调用方提交的 digest 不可信。解析顺序固定为 `global → group → professor → project → repository → work-item`，同一 scope 只保留最新启用 revision，形成实际生效的 prompt body 和 digest。运行 snapshot 必须保存实际层级的 prompt IDs、revisions 和 versions，并与最终 prompt digest 一起参与 snapshot digest。默认 seed 幂等且不得覆盖已有自定义 prompt，同时为每个默认 prompt 写入可追溯的 seed audit event。
 
-八个默认 Professor 的正文唯一静态源是 `prompts/professor/*.yaml`。这些记录通过 `bun run prompt:index` 进入 `backend/src/prompt-resources.ts`，并由 `prompt:audit` 与现有提示词测试体系校验九种 locale、稳定 ID、代码依赖和身份约束。数据库中的 `professor_prompt_revisions` 只保存静态正文的版本化投影、覆盖 revision、digest 和审计记录，运行时仍从该投影解析层级，不再维护第二份内置正文。
+九个默认 Professor 的正文唯一静态源是 `prompts/professor/*.yaml`。这些记录通过 `bun run prompt:index` 进入 `backend/src/prompt-resources.ts`，并由 `prompt:audit` 与现有提示词测试体系校验九种 locale、稳定 ID、代码依赖和身份约束。数据库中的 `professor_prompt_revisions` 只保存静态正文的版本化投影、覆盖 revision、digest 和审计记录，运行时仍从该投影解析层级，不再维护第二份内置正文。
 
-平台默认实例至少包括 `professor.chief_architect`、`professor.research`、`professor.factory_systems`、`professor.qa_verification`、`professor.frontend_developer`、`professor.backend_developer`、`professor.devops_release` 和 `professor.product_documentation`。每个实例必须带默认 identity prompt。identity prompt 说明职责、权限边界和不得伪造的证据。Professor 如何组织工作、沟通或委派由其自身运行时决策和平台治理约束决定，不再通过默认 prompt 注入固定的委派话术。默认 prompt 可以被用户或 Foreman 以 global、group、project、repository 和 work-item 层覆盖，但覆盖不能扩大平台安全约束。
+平台默认实例至少包括 `professor.chief_architect`、`professor.research`、`professor.factory_systems`、`professor.qa_verification`、`professor.frontend_developer`、`professor.backend_developer`、`professor.devops_release`、`professor.product_documentation` 和 `professor.perf`。每个实例必须带默认 identity prompt。identity prompt 说明职责、权限边界和不得伪造的证据。Professor 如何组织工作、沟通或委派由其自身运行时决策和平台治理约束决定，不再通过默认 prompt 注入固定的委派话术。默认 prompt 可以被用户或 Foreman 以 global、group、project、repository 和 work-item 层覆盖，但覆盖不能扩大平台安全约束。
 
 Foreman 只接收共享总 skills 与 prompt catalog 的 metadata，包括稳定 ID、名称、摘要、适用范围、版本、digest、来源、是否可委派和推荐 Professor。详细 prompt、skill 正文和工具 schema 必须按当前任务懒加载，加载时记录 version、digest 和 run snapshot lineage。Professor capability catalog 的列表响应不得泄露正文，只有显式详情读取并通过项目、Professor 和 binding scope 检查后才返回完整内容。运行时解析出的 prompt 层和 lazy skill 版本必须能从 snapshot、audit 和 archive 反向导航。
 
@@ -151,6 +165,13 @@ Epic、Feature、User Story、Task、Sub-task、PR、Research report、Factory c
 同步 `/api/v1` 与异步 `/api/async` 必须提供等价的评论创建、回复、编辑 revision、subject 评论分页、review cycle 创建、评审提交、修改建议、history、rework task、resubmit、attempt、human blocker、Foreman takeover、专家组修改和 review receipt 查询接口。Human Lock 的 `rework_requested`、`qa_review_requested`、`expert_review_requested` 和 `expert_modify_requested` 还必须创建唯一、可归档、可领取的 `human_lock_action_requests` durable command，绑定锁、subject revision、review cycle、请求 Principal、目标 Professor 或专家组和 decision receipt。重复动作返回已有 action request，不能重复派发。所有写入都需要 Principal scope、project scope、expected revision、reviewer fork、criteria digest、generation 或 lease、requestId 幂等键、durable receipt 和 audit event。前端对象详情页和 DevelopmentPage 必须展示评论时间线、回复关系、作者 Principal、review cycle、attempt、每轮决策、建议、rework task、当前 Agent、subject revision、fork/criteria digest、review receipt、标准状态标签和三次失败后的人工接管面板。Human Lock 还必须显示锁来源、锁定 Principal、原因、advisory review 与最终 human decision 的区别，且最终批准、拒绝和解除按钮只由 host 投影为 human 的 Principal 显示。
 
 ## 7. 验收测试
+
+- 验收：`backend/tests/performance-review.test.ts#budget boundaries are inclusive and missing or invalid metrics cannot create a pass`
+- 验收：`backend/tests/performance-harness.test.ts#ACP grants a literal bound Perf operation once without exposing other commands`
+- 运行 `backend/tests/performance-http.test.ts` 校验两种入口的同一权限与错误合同，运行 `frontend/tests/development-performance.test.tsx` 分别检查项目隔离、趋势分组和 Chrome 交互。
+
+- 验收：`backend/tests/performance-benchmark.test.ts#case 5 detects a real quadratic PR regression despite exact functional equivalence`
+- 验收：`backend/tests/performance-benchmark.test.ts#case 6 retains the incumbent when a faster kernel introduces expensive end-to-end serialization`
 
 - 验收：`backend/tests/delegation-failures.test.ts#disk restart preserves three explicit upstream replies and paginated Markdown bytes`
 - 验收：`backend/tests/delegation-failures.test.ts#async delegation writes roll back every child row and converge on one concurrent request`
@@ -254,7 +275,7 @@ ProjectTransferService 是 CLI 和 SSH Machine 共用的上传服务。project.u
 
 实现顺序固定为：同步/异步持久化和事件；Professor principal 与双 HTTP 入口；常驻 runtime 和 durable receipts；skill registry 与 pstack；工作项订阅和 claims；Git OAuth/token 与多仓库；环境和 MAO Action worker；专家会议；MCU/script 晋升接入 Operator；前端开发页面；导出恢复和完整验收。
 
-上述顺序是历史实施顺序。当前代码已经接入对应的数据库、运行时、worker、双 HTTP 入口、前端投影和归档恢复路径。`closed-code` 只表示本地代码和定向验收闭合，真实 provider、跨进程、真实桌面窗口、跨主机 SSH transfer、凭据撤销和生产 publication 仍按实施计划标记为 `external-pending`。WSL OpenSSH/SSHD 和 Windows named-pipe agent 已有独立验收证据。Professor 的高权限必须保持默认可用，同时继续禁止生产写入。Operator 的正常重复业务必须维持 script-primary，Agent 只能在幕后维护和接管异常。
+上述顺序是历史实施顺序。当前代码已经接入对应的数据库、运行时、worker、双 HTTP 入口、前端投影和归档恢复路径。`closed-code` 仅描述已运行的本地验收。授权测试窗口、WSL OpenSSH、Windows named pipe、Git 协议和注入发布端点的证据分别见实现计划。托管服务与真实生产状态需单独验证。Professor 的高权限必须保持默认可用，同时继续禁止生产写入。Operator 的正常重复业务必须维持 script-primary，Agent 只能在幕后维护和接管异常。
 
 
 

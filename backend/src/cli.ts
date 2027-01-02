@@ -10,7 +10,7 @@ import { checkRegistry, type RegistryCheckResult } from "../mrl/factory";
 import { Context } from "./legacy/context";
 import { ConversionStore, conversionDocument } from "./legacy/conversion-requests";
 import { FactoryError } from "./legacy/errors";
-import { RandomIds } from "./legacy/foundation";
+import { RandomIds, randomUuid } from "./legacy/foundation";
 import { Warehouse } from "./legacy/warehouse";
 import { businessPackageBlob, installPortableBlob, publishBusinessDirectory, readBusinessPackage, registerVerifiedArtifactFiles } from "./business-package";
 import { exportBusinessSystemAsync, importBusinessSystem } from "./business-portability";
@@ -371,7 +371,8 @@ async function runMcp2CliCommand(args: string[]): Promise<number> {
   } finally { db.close(); }
 }
 
-async function requestJson(app: ReturnType<typeof createApp>, path: string, init?: RequestInit): Promise<any> {
+type CommandApi = Pick<ReturnType<typeof createApp>, "fetch">;
+async function requestJson(app: CommandApi, path: string, init?: RequestInit): Promise<any> {
   const headers = new Headers(init?.headers);
   const turnId = process.env.MAO_FOREMAN_TURN_ID;
   if (turnId) headers.set("x-mao-foreman-turn", turnId);
@@ -414,7 +415,68 @@ function validateSshFlags(args: string[], allowed: readonly string[]): void {
   }
 }
 
-export async function runSshCommand(args: string[], app: ReturnType<typeof createApp>): Promise<number> {
+/** The standalone process only transmits a typed command to an explicitly
+ * configured local MAO server. SSH identities and project bytes stay there. */
+function sshLoopbackApi(endpoint: string): CommandApi {
+  const target = /^http:\/\/(127\.0\.0\.1|localhost|\[::1\]):([1-9]\d{0,4})(\/api\/(?:v1|async))?\/?$/.exec(endpoint);
+  if (!target || Number(target[2]) > 65535) throw new CliUsageError("SSH_CLI_ENDPOINT_INVALID");
+  const token = process.env.MAO_AUTH_TOKEN?.trim();
+  const csrf = process.env.MAO_CSRF_TOKEN?.trim();
+  if (!token || !csrf || /[\r\n]/.test(token + csrf)) throw new CliUsageError("SSH_CLI_AUTH_REQUIRED");
+  const hostname = target[1] === "[::1]" ? "::1" : "127.0.0.1";
+  const port = Number(target[2]);
+  const base = target[3] ?? "/api/v1";
+  return {
+    async fetch(request) {
+      const path = new URL(request.url).pathname;
+      const operation = /^\/api\/v1\/ssh\/commands\/(server\.(?:list|status|inspect|health|upload-bundle|reconcile)|project\.upload)$/.exec(path)?.[1];
+      if (request.method !== "POST" || !operation) throw new CliUsageError("SSH_CLI_OPERATION_INVALID");
+      const input = await request.json() as Record<string, unknown>;
+      const requestId = input.requestId ?? "ssh:" + randomUuid();
+      if (typeof requestId !== "string" || !/^[\w.:/-]{1,128}$/.test(requestId)) throw new CliUsageError("SSH_REQUEST_ID_INVALID");
+      const headers = new Headers(request.headers);
+      headers.set("authorization", "Bearer " + token);
+      headers.set("x-mao-csrf", csrf);
+      // Bun 1.3 still consults HTTP_PROXY when proxy is false. Explicitly add
+      // loopback to both spellings for this standalone request and restore them.
+      const prior = { NO_PROXY: process.env.NO_PROXY, no_proxy: process.env.no_proxy };
+      const loopback = hostname === "::1" ? "[::1]" : hostname;
+      let body: string;
+      let status: number;
+      try {
+        process.env.NO_PROXY = process.env.no_proxy = [prior.NO_PROXY, prior.no_proxy, loopback, hostname].filter(Boolean).join(",");
+        const response = await fetch(`http://${loopback}:${port}${base}/ssh/commands/${operation}`, {
+          method: "POST", headers, body: JSON.stringify({ ...input, requestId }),
+          redirect: "manual", proxy: false, signal: AbortSignal.timeout(120_000),
+        } as RequestInit);
+        body = await response.text();
+        status = response.status;
+      } catch {
+        // The host might have received the command. Do not retry locally.
+        throw new Error("SSH_CLI_RESPONSE_UNKNOWN requestId=" + requestId);
+      } finally {
+        for (const [key, value] of Object.entries(prior)) {
+          if (value === undefined) delete process.env[key]; else process.env[key] = value;
+        }
+      }
+      const result = (() => { try { return JSON.parse(body); } catch { return undefined; } })();
+      if (status < 200 || status >= 300 || result?.receipt?.status !== "completed" || result.receipt.requestId !== requestId ||
+        result.receipt.projectId !== input.projectId || result.receipt.operation !== "ssh." + operation) {
+        const code = typeof result?.code === "string" && /^[A-Z][A-Z_]{1,64}$/.test(result.code)
+          ? result.code : "SSH_CLI_HTTP_" + status;
+        const transferId = result?.result?.transferId;
+        const transfer = typeof transferId === "string" && /^[\w.:-]{1,128}$/.test(transferId) ? " transferId=" + transferId : "";
+        throw new Error(code + " requestId=" + requestId + transfer);
+      }
+      if (body.includes("vault://") || body.includes("PRIVATE KEY-----") || [token, csrf].some(value => body.includes(JSON.stringify(value)))) {
+        throw new Error("SSH_CLI_SENSITIVE_RESPONSE");
+      }
+      return Response.json(result);
+    },
+  };
+}
+
+export async function runSshCommand(args: string[], app: CommandApi): Promise<number> {
   const operation = args[0];
   if (!operation || operation === "help" || operation === "--help") { console.log(usage("ssh")); return 0; }
   if (operation === "project-upload") {
@@ -742,6 +804,9 @@ async function runCommand(argv: string[]): Promise<number> {
     return 0;
   }
 
+  if (command === "ssh" && process.env.MAO_SSH_CLI_ENDPOINT !== undefined) {
+    return runSshCommand(args, sshLoopbackApi(process.env.MAO_SSH_CLI_ENDPOINT));
+  }
   if (process.env.MAO_STORAGE_MODE === "production") rejectSynchronousRemoteCliControl();
   const projectSecretRequest = command === "project" && args[0] === "secret"
     ? parseProjectSecretRequest(args) : undefined;

@@ -23,6 +23,10 @@ export type QaVerificationEvidence = {
 };
 
 export type ProductionCandidate = {
+  performance?: {
+    proposalId: string; proposalDigest: string; capabilityId: string; implementationId: string;
+    revision: number; machineId: string; artifactDigest: string;
+  };
   workItemId?: string; workItemRevision?: number; factoryCandidateId?: string; factoryCandidateDigest?: string;
   id: string; projectId: string; sourceEnvironment: "development" | "test"; sourceEnvironmentRevision: string;
   repositoryRevision: Record<string, string>; configurationDigest: string; permissionScopeDigest: string;
@@ -35,6 +39,7 @@ export type ProductionCandidate = {
 export type CandidateApproval = { id: string; candidateId: string; projectId: string; approverId: string; approverRole: "foreman" | "admin"; candidateDigest: string; qaReceiptId: string; qaReceiptDigest: string; permissionScopeDigest: string; approvalDigest: string; createdAt: string };
 export type PublicationAttempt = { id: string; candidateId: string; projectId: string; requestId: string; status: PublicationStatus; candidateDigest: string; expectedGeneration: number; leaseToken: string; previousPublicationId?: string; receiptId?: string; receiptDigest?: string; error?: string; reconcileReceiptId?: string; createdAt: string; updatedAt: string;
   humanApprovalReceiptIds?: string[]; humanLockSnapshotDigest?: string; rollbackReceiptId?: string;
+  performanceEvidenceDigest?: string;
 };
 export type EmergencyAction = { id: string; projectId: string; action: EmergencyActionKind; targetId: string; targetGeneration: number; leaseToken: string; actorId: string; actorRole: "foreman" | "admin" | "factory_systems"; reason: string; evidenceDigest: string; status: "requested" | "applied" | "failed" | "unknown" | "reconciled"; receiptId?: string; receiptDigest?: string; createdAt: string; updatedAt: string };
 
@@ -54,7 +59,15 @@ function candidateIdentity(candidate: Omit<ProductionCandidate, "candidateDigest
 
 export function createProductionCandidate(input: Omit<ProductionCandidate, "candidateDigest" | "status" | "immutable" | "generation"> & Partial<Pick<ProductionCandidate, "status" | "generation">>): ProductionCandidate {
   if (input.sourceEnvironment !== "development" && input.sourceEnvironment !== "test") fail("RELEASE_SOURCE_ENVIRONMENT_INVALID", "candidate 只能来自 development 或 test");
+  const perf = input.performance;
+  const invalid = "RELEASE_PERFORMANCE_BINDING_INVALID";
+  if (perf !== undefined && (!perf || !Number.isSafeInteger(perf.revision) || perf.revision < 1)) fail(invalid, "性能实现版本无效");
   const candidate: Omit<ProductionCandidate, "candidateDigest"> = {
+    ...(perf ? { performance: {
+      proposalId: text(perf.proposalId, invalid), proposalDigest: digestField(perf.proposalDigest, invalid),
+      capabilityId: text(perf.capabilityId, invalid), implementationId: text(perf.implementationId, invalid),
+      revision: perf.revision, machineId: text(perf.machineId, invalid), artifactDigest: digestField(perf.artifactDigest, invalid),
+    } } : {}),
     ...(input.workItemId !== undefined ? { workItemId: text(input.workItemId, "RELEASE_WORK_ITEM_REQUIRED"), workItemRevision: input.workItemRevision } : {}),
     ...(input.factoryCandidateId !== undefined ? { factoryCandidateId: text(input.factoryCandidateId, "RELEASE_FACTORY_CANDIDATE_REQUIRED"), factoryCandidateDigest: digestField(input.factoryCandidateDigest, "RELEASE_FACTORY_DIGEST_INVALID") } : {}),
     id: text(input.id, "RELEASE_CANDIDATE_ID_INVALID"), projectId: text(input.projectId, "RELEASE_PROJECT_ID_INVALID"), sourceEnvironment: input.sourceEnvironment,
@@ -196,10 +209,18 @@ export class FactoryReleasePipeline {
     return { table: "factory_emergency_states" as const, value, previous: prior };
   }
 
-  private async assertLocks(candidate: ProductionCandidate, repository: ProfessorDevelopmentRepository) {
+  private static async assertLocks(candidate: ProductionCandidate, repository: ProfessorDevelopmentRepository, at: string):
+    Promise<Pick<PublicationAttempt, "humanLockSnapshotDigest" | "humanApprovalReceiptIds" | "performanceEvidenceDigest">> {
     if (typeof repository.list !== "function") return {}; // Legacy in-memory repository only.
     const { projectId } = candidate;
     const subjects = [{ subjectType: "release_candidate", subjectId: candidate.id, subjectRevision: candidate.generation }];
+    let performanceEvidenceDigest: string | undefined;
+    if (candidate.performance) {
+      const { assertPerformanceCandidate } = await import("./performance-release");
+      const evidence = await assertPerformanceCandidate(repository, candidate, at);
+      performanceEvidenceDigest = evidence.digest;
+      subjects.push({ subjectType: "other", subjectId: candidate.performance.proposalId, subjectRevision: evidence.proposalRevision });
+    }
     if (candidate.factoryCandidateId) {
       const factory = await repository.get("factory_production_candidates", candidate.factoryCandidateId);
       if (!factory || factory.payload.projectId !== projectId || factory.payload.candidateDigest !== candidate.factoryCandidateDigest)
@@ -223,20 +244,20 @@ export class FactoryReleasePipeline {
     const snapshots = [];
     const humanApprovalReceiptIds: string[] = [];
     for (const subject of subjects) {
-      const lock = await resolveStoredHumanLock(repository, { projectId, ...subject }, this.now());
+      const lock = await resolveStoredHumanLock(repository, { projectId, ...subject }, at);
       if (lock.locked && !lock.approved) fail("HUMAN_LOCK_FINAL_DECISION_REQUIRED", "等待人类批准");
       snapshots.push({ ...subject, snapshotDigest: lock.snapshotDigest, approvalReceiptId: lock.approvalReceiptId });
       if (lock.approvalReceiptId) humanApprovalReceiptIds.push(lock.approvalReceiptId);
       if ((await repository.list("human_review_blockers", "project_id=? AND subject_id=? AND subject_type=? AND state=?", [projectId, subject.subjectId, subject.subjectType, "pending"])).length)
         fail("RELEASE_REVIEW_BLOCKED", "仍有人工评审阻塞");
     }
-    return { humanApprovalReceiptIds, humanLockSnapshotDigest: digest(snapshots) };
+    return { humanApprovalReceiptIds, humanLockSnapshotDigest: digest(snapshots), ...(performanceEvidenceDigest ? { performanceEvidenceDigest } : {}) };
   }
 
   private async evidence(candidate: ProductionCandidate, trusted?: QaVerificationEvidence) {
     if (!this.adapter.resolveEvidence) {
       // Only an in-process caller may provide previously validated QA evidence.
-      if (!trusted) fail("RELEASE_EVIDENCE_RESOLVER_REQUIRED", "发布需要主机验证证据");
+      if (!trusted || candidate.performance) fail("RELEASE_EVIDENCE_RESOLVER_REQUIRED", "发布需要主机验证证据");
       return trusted;
     }
     const live = await this.adapter.resolveEvidence(structuredClone(candidate));
@@ -244,11 +265,11 @@ export class FactoryReleasePipeline {
         digest(live.experimentReceiptIds) !== digest(candidate.experimentReceiptIds) || digest(live.testReceiptIds) !== digest(candidate.testReceiptIds))
       fail("RELEASE_EVIDENCE_MISMATCH", "实验、测试回执或候选不匹配");
     if (live.unknownEffects !== 0 || live.unresolvedBlockers !== 0) fail("RELEASE_EFFECT_BLOCKED", "存在阻塞或未确认的效果");
-    await this.assertStoredQa(this.repository, candidate, live);
+    await FactoryReleasePipeline.assertStoredQa(this.repository, candidate, live);
     return live;
   }
 
-  private async assertStoredQa(repository: ProfessorDevelopmentRepository, candidate: ProductionCandidate, live: QaVerificationEvidence) {
+  private static async assertStoredQa(repository: ProfessorDevelopmentRepository, candidate: ProductionCandidate, live: Pick<QaVerificationEvidence, "qaReceiptId" | "qaReceiptDigest">) {
     const qa = await repository.get("qa_verification_receipts", live.qaReceiptId);
     if (!qa && live.qaReceiptId.startsWith("qa-verification:")) fail("RELEASE_QA_RECEIPT_MISMATCH", "独立 QA 回执缺失");
     if (qa) {
@@ -283,8 +304,8 @@ export class FactoryReleasePipeline {
     return verified;
   }
 
-  private async requireApproval(candidate: ProductionCandidate) {
-    const row = await this.repository.get("candidate_approvals", candidate.approvalReceiptId ?? "");
+  private static async requireApproval(candidate: ProductionCandidate, repository: ProfessorDevelopmentRepository) {
+    const row = await repository.get("candidate_approvals", candidate.approvalReceiptId ?? "");
     if (!row) fail("RELEASE_APPROVAL_REQUIRED", "审批回执缺失");
     const { id, approvalDigest, ...body } = row.payload as CandidateApproval;
     if (digest(body) !== approvalDigest || id !== row.id || body.candidateId !== candidate.id || body.projectId !== candidate.projectId ||
@@ -293,6 +314,26 @@ export class FactoryReleasePipeline {
         body.permissionScopeDigest !== candidate.permissionScopeDigest || !["foreman", "admin"].includes(body.approverRole))
       fail("RELEASE_APPROVAL_STALE", "审批回执与候选不匹配");
     return row.payload as CandidateApproval;
+  }
+
+  /** Read-only attestation shared by the production selector and rollback. */
+  static async assertPublished(repository: ProfessorDevelopmentRepository, projectId: string, publicationId: string, at: string) {
+    const publication = (await repository.get("production_publications_pipeline", publicationId))?.payload as PublicationAttempt | undefined;
+    if (!publication || publication.projectId !== projectId || publication.id !== publicationId ||
+        !["published", "reconciled"].includes(publication.status) || !publication.receiptDigest ||
+        !(publication.status === "published" ? publication.receiptId : publication.reconcileReceiptId))
+      fail("RELEASE_PUBLICATION_REQUIRED", "需要已确认发布的回执");
+    const candidate = (await repository.get("production_candidates", publication.candidateId))?.payload as ProductionCandidate | undefined;
+    if (!candidate || candidate.projectId !== projectId || candidate.id !== publication.candidateId || candidate.status !== "published" ||
+        candidate.generation !== publication.expectedGeneration || candidate.candidateDigest !== publication.candidateDigest)
+      fail("RELEASE_CANDIDATE_STALE", "发布候选已失效");
+    assertIntegrity(candidate);
+    const approval = await this.requireApproval(candidate, repository);
+    await this.assertStoredQa(repository, candidate, approval);
+    const locks = await this.assertLocks(candidate, repository, at);
+    if (locks.humanLockSnapshotDigest !== publication.humanLockSnapshotDigest || locks.performanceEvidenceDigest !== publication.performanceEvidenceDigest)
+      fail("RELEASE_EVIDENCE_STALE", "发布后证据或人工批准已变更");
+    return { publication, candidate, approval };
   }
 
   private approvalWrites(previous: ProductionCandidate, candidate: ProductionCandidate, approval: CandidateApproval): ReleaseWrite[] {
@@ -307,7 +348,7 @@ export class FactoryReleasePipeline {
     const current = await this.requireCandidate(candidateId);
     const result = approveProductionCandidate(current, input, await this.evidence(current, trusted));
 
-    await commitRelease(this.repository, this.approvalWrites(current, result.candidate, result.approval), this.now(), async tx => { await this.assertLocks(current, tx); });
+    await commitRelease(this.repository, this.approvalWrites(current, result.candidate, result.approval), this.now(), async tx => { await FactoryReleasePipeline.assertLocks(current, tx, this.now()); });
     return result;
   }
 
@@ -329,7 +370,7 @@ export class FactoryReleasePipeline {
       if (prior.candidateId !== candidateId || prior.candidateDigest !== current.candidateDigest || prior.projectId !== current.projectId ||
           prior.leaseToken !== leaseToken || prior.expectedGeneration !== current.generation)
         fail("RELEASE_REQUEST_CONFLICT", "请求已用于其他发布");
-      const approval = await this.requireApproval(current);
+      const approval = await FactoryReleasePipeline.requireApproval(current, this.repository);
       if (input && (approval.approverId !== input.approverId || approval.approverRole !== input.approverRole))
         fail("RELEASE_REQUEST_CONFLICT", "审批人已变更");
       return { candidate: current, approval, publication: prior };
@@ -342,14 +383,14 @@ export class FactoryReleasePipeline {
       await this.assertLease(current.projectId, current.id, current.generation, leaseToken, "publish");
     const live = await this.evidence(current, trusted);
     const { candidate, approval } = input ? approveProductionCandidate(current, input, live)
-      : { candidate: current, approval: await this.requireApproval(current) };
+      : { candidate: current, approval: await FactoryReleasePipeline.requireApproval(current, this.repository) };
     if (!input) assertCandidateEvidence({ ...current, status: "verified" }, live);
 
     const at = this.now();
     const running: PublicationAttempt = {
       id, candidateId, projectId: candidate.projectId, requestId, status: "running", candidateDigest: candidate.candidateDigest,
       expectedGeneration: candidate.generation, leaseToken, createdAt: at, updatedAt: at,
-      ...await this.assertLocks(candidate, this.repository),
+      ...await FactoryReleasePipeline.assertLocks(candidate, this.repository, at),
       ...(head.value.activePublicationId ? { previousPublicationId: head.value.activePublicationId } : {}),
     };
     head.value.pendingId = id;
@@ -358,10 +399,10 @@ export class FactoryReleasePipeline {
       { table: "production_publications_pipeline", value: running },
       this.audit(candidate.projectId, approval.approverId, "release.running", candidate.id, id, running),
     ], at, async tx => {
-      const locks = await this.assertLocks(candidate, tx);
-      if (locks.humanLockSnapshotDigest !== running.humanLockSnapshotDigest)
+      const locks = await FactoryReleasePipeline.assertLocks(candidate, tx, this.now());
+      if (locks.humanLockSnapshotDigest !== running.humanLockSnapshotDigest || locks.performanceEvidenceDigest !== running.performanceEvidenceDigest)
         fail("RELEASE_LOCK_SNAPSHOT_STALE", "人类审批已变更");
-      await this.assertStoredQa(tx, candidate, live);
+      await FactoryReleasePipeline.assertStoredQa(tx, candidate, live);
       if (typeof tx.list === "function" && (await tx.list("production_publications_pipeline",
         "project_id=? AND status IN ('running','unknown')", [candidate.projectId])).length)
         fail("RELEASE_RECONCILE_REQUIRED", "旧发布仍待对账");
@@ -412,7 +453,7 @@ export class FactoryReleasePipeline {
     if (candidate.projectId !== current.projectId || candidate.candidateDigest !== current.candidateDigest ||
         candidate.generation !== current.expectedGeneration || candidate.status !== "approved")
       fail("RELEASE_RECONCILE_MISMATCH", "待对账候选不匹配");
-    await this.requireApproval(candidate);
+    await FactoryReleasePipeline.requireApproval(candidate, this.repository);
     let result;
     try { result = await this.adapter.reconcile(structuredClone(candidate), structuredClone(current)); }
     catch { fail("RELEASE_RECONCILE_REQUIRED", "无法确认远端状态"); }
@@ -453,7 +494,7 @@ export class FactoryReleasePipeline {
       if (candidate.projectId !== action.projectId || candidate.candidateDigest !== publication.candidateDigest ||
           candidate.generation !== publication.expectedGeneration || candidate.status !== "published")
         fail("RELEASE_ROLLBACK_TARGET_INVALID", "回滚候选失效");
-      await this.requireApproval(candidate);
+      await FactoryReleasePipeline.requireApproval(candidate, this.repository);
     }
     return { current, previous, source, target };
   }

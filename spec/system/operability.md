@@ -6,6 +6,12 @@
 
 ## 2. 依赖
 
+- 实现：`backend/src/release-runtime.ts#runtimePath`
+- 实现：`tools/native-git-policy.ts#nativeGitPolicyProblems`
+- 实现：`tools/verify-native-git-free.ts#nativeFreeEnvironment`
+- 实现：`backend/src/performance-release.ts#assertPerformanceCandidate`
+- 实现：`backend/src/performance-release.ts#assertPerformanceRelease`
+
 - 实现：`tools/verify-local.ts#startup`
 
 - 实现：`backend/src/factory-maintenance.ts#maintenanceRegistration`
@@ -41,6 +47,10 @@
 
 ## 5. 行为
 
+基础 MAO 的发行、安装、启动和控制面保留 native-free 边界。生产输入静态检查、运行时工具清单和清空 PATH 的 Git/SSH 验收继续执行。部署后受管业务可以按[性能工程规范](performance.md)使用独立的 Rust、C/C++、平台专用、WASM 或 GPU 实现，扩展移除后仍须能独立管理和恢复基础系统。外部编译器或驱动不得成为基础启动依赖。
+
+性能候选进入发布时绑定 proposal ID 与 digest、能力、实现及 revision、Machine 和制品摘要。发布前重新计算基线对照并核实质量、环境、源码、独立 QA 和适用的人工批准。激活时复核发布证据。过期、失败或未知效果都不能进入可选集合。按策略选择已批准版本不构成一次新的发布。
+
 1. 维护服务限制可修复的目标与探针。检查自己的操作日志及上次重启结果，避免把一次请求重复执行。
 2. 启动候选前核验清单、目录和文件。切换后核对 `/healthz` 的构建修订及宪法版本、`/readyz` 和代表性只读业务探针。失败回滚后再次核验恢复结果。
 3. 容器诊断使用 `bun run factory runtime doctor`。Harness 版本、ACP 会话、官方 CLI、厂长轮次和真实业务见证分开记录，相关命令见[开发与验证](../../docs/zh-CN/development.md)。
@@ -65,6 +75,11 @@
 旧 `git` 字段或把 Git、SSH 辅助程序填入 `podman` 时返回 `source-release-registration-invalid`。候选仓库与源仓库格式不一致时返回 `candidate-object-format-mismatch`。基线变更时返回 `candidate-base-changed`。候选越过直接发布范围时返回 `candidate-compatibility-receipt-required`，授权在构建期间消失时停止发布。
 
 ## 7. 验收测试
+
+- 验收：`backend/tests/performance-release.test.ts#measured optimization must pass review, current QA and publication before activation, fenced extension load, rollback and revocation`
+
+- 验收：`backend/tests/git-runtime-native-free.test.ts#runs the staged control plane doctor and execution node with no native tools`
+- 验收：`backend/tests/factory-release-pipeline.test.ts#publication unknown requires reconciliation and cannot be retried blindly`
 
 工作流还运行工具用例 `tools/management-inventory.test.ts` 中的 `maintenance rehearses legacy Machine conversion in a frozen copy and rejects altered continuity proofs`。
 

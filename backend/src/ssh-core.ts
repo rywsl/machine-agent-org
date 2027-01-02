@@ -4,6 +4,7 @@ import { TcpSshSessionFactory, type SshExecDuplexResult, type SshSession, type S
 export type { SshSessionFactory } from "./git-core/ssh/client";
 import { sshErrorCodes, SshTransportError } from "./git-core/ssh/errors";
 import { SystemClock } from "./legacy/foundation";
+import { remoteFrameDelta } from "./ssh-perf";
 
 export type SshCoreHostKeyPin = {
   host: string;
@@ -115,6 +116,11 @@ function commandFor(op: SshTypedOperation, root: string): string {
     }
   }
   const [path, to] = op.args;
+  if (op.operation === "perf.benchmark" && op.executable === "/usr/bin/python3" && op.effect === "read"
+    && op.args.length === 2 && path?.endsWith("/bundle") && to && /^sha256:[a-f0-9]{64}$/.test(to)) {
+    const file = checkedPath(root, path);
+    return `${pathGuard(root, path)} && [ -f ${file} ] && /usr/bin/python3 -I -B -S -c '${remoteFrameDelta}' ${file} '${to.slice(7)}'`;
+  }
   if (path && op.args.length === 1) {
     if (op.operation === "download" && op.effect === "read" && op.executable === "cat") return `${pathGuard(root, path)} && cat -- ${checkedPath(root, path)}`;
     if (op.operation === "stage" && op.effect === "write" && op.executable === "mkdir" && path.includes(".mao-stage-")) {

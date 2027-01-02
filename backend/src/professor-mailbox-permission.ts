@@ -27,11 +27,11 @@ export function professorMailboxPermission(request: HarnessSessionRequest) {
       // Single-quoted JSON is literal in POSIX shells and PowerShell. Do not
       // authorize cmd.exe, substitutions, pipelines, redirection or suffixes.
       if (!request.containerImage && process.platform === "win32" && /[%!&|<>^]/.test(line)) return false;
-      const match = /^bun +("[^"]+"|[^ ]+) +(delegation\.[a-z_]+)(?: +'([^']*)')?$/.exec(line);
+      const match = /^bun +("[^"]+"|[^ ]+) +([a-z_]+(?:\.[a-z_]+)+)(?: +'([^']*)')?$/.exec(line);
       if (!match || match[1] !== '"' + helper + '"' && match[1] !== helper) return false;
       [, , op, json] = match;
     }
-    if (!/^delegation\.[a-z_]+$/.test(op)) return false;
+    if (!/^[a-z_]+(?:\.[a-z_]+)+$/.test(op) || !(request.professorMailboxOperations?.includes(op) ?? /^delegation\.[a-z_]+$/.test(op))) return false;
     try {
       const args = JSON.parse(json ?? "{}");
       return !!args && typeof args === "object" && !Array.isArray(args);

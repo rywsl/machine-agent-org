@@ -9,7 +9,7 @@ import type { ProfessorTurnContext } from "../src/professor-runtime";
 
 // Optional protocol replay against an installed Codex executable. The official
 // CLI owns shell execution and tool round trips. No provider or real key.
-export async function replayCodexInbox(context: ProfessorTurnContext) {
+export async function replayCodexInbox(context: ProfessorTurnContext, scenario: "delegation" | "performance" = "delegation") {
   const launcher = Bun.which(process.platform === "win32" ? "codex.cmd" : "codex") ?? Bun.which("codex");
   if (!launcher) throw new Error("Codex CLI required");
   const executable = nativeCodexExecutable(launcher);
@@ -17,6 +17,7 @@ export async function replayCodexInbox(context: ProfessorTurnContext) {
   if (process.platform === "win32") writeFileSync(join(home, "config.toml"), '[windows]\nsandbox = "unelevated"\n');
   const requests: string[] = [];
   let current = "", source = "", replyId = "", raw = "";
+  let studyId = "", benchmarkId = "", measurementId = "", elapsedMs = 0;
   let contextCount = 0;
   let failure: unknown;
   const server = Bun.serve({
@@ -29,7 +30,7 @@ export async function replayCodexInbox(context: ProfessorTurnContext) {
         const text = data.input.flatMap((part: any) => Array.isArray(part.content) ? part.content.map((block: any) => block.text) : []).join("\n");
         const helper = text.match(/bun "([^"]+professor-mailbox\.mjs)" <operation>/)?.[1];
         if (data.tools.some((tool: any) => tool.name?.startsWith("multi_agent"))) throw new Error("unexpected multi-agent tools");
-        const query = (op: string, args: Record<string, string>) => {
+        const query = (op: string, args: Record<string, string | number>) => {
           if (!text.includes(op + "(")) throw new Error("no mailbox contract for " + op);
           const call = { type: "function_call", id: "fc_" + round, call_id: "call_" + round };
           if (!helper) {
@@ -38,7 +39,7 @@ export async function replayCodexInbox(context: ProfessorTurnContext) {
             return { ...call, name: "mailbox", namespace: ns.name, arguments: JSON.stringify({ op, args }) };
           }
           const name = data.tools.find((tool: any) => ["exec_command", "shell_command"].includes(tool.name))?.name;
-          if (!name || /["'$`]/.test(helper) || Object.values(args).some(value => !/^[\w-]+$/.test(value))) throw new Error("invalid CLI contract");
+          if (!name || /["'$`]/.test(helper) || Object.values(args).some(value => !/^[\w.-]+$/.test(String(value)))) throw new Error("invalid CLI contract");
           const command = `bun "${helper}" ${op} '${JSON.stringify(args)}'`;
           return { ...call, name, arguments: JSON.stringify(name === "exec_command" ? { cmd: command, yield_time_ms: 20_000 } : { command, timeout_ms: 20_000 }) };
         };
@@ -50,7 +51,27 @@ export async function replayCodexInbox(context: ProfessorTurnContext) {
           return response.result;
         };
         let item: object;
-        if (round === 1) {
+        if (scenario === "performance") {
+          if (round === 1) {
+            item = query("perf.study", { title: "Histogram", capabilityId: "mao.histogram", requestId: "native-study" });
+          } else if (round === 2) {
+            studyId = readLast().id;
+            item = query("perf.benchmark", { studyId, implementationId: "mao.histogram.typed", requestId: "native-run",
+              samples: 5, inputSize: 8192, iterations: 2, warmup: 1, environment: "development" });
+          } else if (round === 3) {
+            const measurement = readLast();
+            benchmarkId = measurement.runId;
+            measurementId = measurement.id;
+            elapsedMs = measurement.metrics.elapsedMs;
+            item = query("perf.profile", { runId: benchmarkId });
+          } else if (round === 4) {
+            const { profile } = readLast();
+            const answer = { studyId, measurementId, benchmarkId, elapsedMs, samples: profile.samples.length };
+            item = { type: "message", id: "msg_perf", role: "assistant", status: "completed", content: [
+              { type: "output_text", text: JSON.stringify(answer), annotations: [] },
+            ] };
+          } else throw new Error("unexpected performance repeat");
+        } else if (round === 1) {
           current = JSON.parse(text.split("[MAO_PROFESSOR_RUN]\n")[1].split("\n[/MAO_PROFESSOR_RUN]")[0]).delegationId;
           item = query("delegation.inbox", {});
         } else if (round === 2) {

@@ -419,7 +419,9 @@ async function nameRegion(mcu, target, view, ref, name) {
 
 在 `summary.tail` 的变化项中，`sources` 指出支持当前标注的修订，`name` 和 `purpose` 表示名称和用途。展开页的 `active` 和 `suspended` 可用于区分仍有效和暂时挂起的修订。摘要可能因预算省略名称。先核对完整结构，再判断标注有没有丢失。即使写入结果不明也须重新观察，不要沿用旧计划或重发纠正。
 
-漏检用 `add` 和原图的 `box`，误检用 `hallucination` 和当前 `target`。撤销时在新观察的帧号与结构修订下提交 `change: {op: "revoke", revision: savedRevision}`，其中 `savedRevision` 在原画布内取本租约先前签发的纠正修订号。更正不会授予输入权。旧版 `desktop.annotate` 继续用于控件经验。详见[区域纠正字段与限制](../../spec/system/perception-runtime.md#56-桌面区域纠正)。
+漏检用 `add` 和原图的 `box`。确认整个框内都没有视觉依据时，才可用 `hallucination` 和当前叶节点的 `target` 抑制误检。请跳过标有 `hasChildren: true` 的容器。若收到 `PERCEPTION_CORRECTION_NOT_LEAF`，宿主未执行写入，仍可在同一有效帧内核对已展示的叶节点。
+
+撤销时在新观察的帧号与结构修订下提交 `change: {op: "revoke", revision: savedRevision}`，其中 `savedRevision` 在原画布内取本租约先前签发的纠正修订号。更正不会授予输入权。旧版 `desktop.annotate` 继续用于控件经验。详见[区域纠正字段与限制](../../spec/system/perception-runtime.md#56-桌面区域纠正)。
 
 宿主启用 `visualExperience`，且租约另有像素、经验和持久化权限时，系统会把有可信图标和周边证据的纠正登记为本项目的候选。宿主通过 `approveExperience` 独立复核后，同一账号、工位和桌面上的后续会话可用 `includePage: true` 查看唯一匹配的 `page.objects[].annotations`。替换会使旧记录失效，新记录需要重新复核。撤销会清除对应经验。纠正成功只确认当前结构已修改。项目经验不包含原图，不用于训练，不授予输入权限。
 
@@ -592,4 +594,102 @@ Operator 的 `question` 默认等待厂长处理。仅通知时请显式设置 `
 限流、超时或外部服务暂时不可用时，系统先等待并续跑。没有恢复时间时按退避策略重试。脚本无法继续时由工位修复和验证新版本，仍无法处理时交给厂长。无需人工确认限流解除。确实需要用户本人登录时仍使用原授权卡。
 
 暂停或恢复请使用原运行的控制入口，以便继续使用已确认的进度。程序应在产生外部效果后核对回执，再保存进度。长时间计算应定期报告进度，连续五分钟没有邮箱活动会触发诊断。
+
+## 追踪委托和回传
+
+在「开发 → 委托信箱」查看项目历史，也可以从工作项进入并按任务筛选。按关键词、任务 ID、状态或教授查询，需要核对某位教授的来往记录时切换到收件箱或发件箱。教授可以搜索获准访问的项目历史，个人收发件箱仅限本人。具有项目范围的人类查看者可以查阅授权项目。写入委托请使用获授权的厂长、教授或管理员身份。
+
+1. 打开委托原文和指定的回传原文。一起保留 `projectId`、`delegationId` 和 `replyId`。列表先加载摘要字段，请读完后续页再判断。标为 `legacy_unlinked` 的历史消息缺少已确认的委托关系。
+2. 「上下文」提供业务快照。指定某条回传时，会同时返回原始请求的上下文和这条回传关联的快照。「证据来源」列出引用依据。这里不会提供私有推理、内部提示词或凭据。用「历史」和「执行回执」核对实际结果。
+3. 沿上游核对依据，沿下游查看受影响的任务。页面可选一到四层，接口可查一到八层。出现 `dependencyStale` 时，先查看上游的新回传，重新评估依赖旧结果的工作。追问会把新问题交给原收件方，同时保留原来的答复。
+
+### 使用当前轮次的信箱命令
+
+请使用本轮下发的脚本路径。厂长通过 `foreman-mailbox.mjs` 调用，在 JSON 参数中提供 `projectId`。教授通过 `professor-mailbox.mjs` 调用，宿主绑定当前项目。可用操作以本轮命令目录为准。下面用教授的脚本演示，执行前替换路径和示例 ID。
+
+```sh
+bun "<issued-helper>" delegation.search '{"workItemId":"task-42","limit":10}'
+bun "<issued-helper>" delegation.reply '{"delegationId":"D","replyId":"R"}'
+bun "<issued-helper>" delegation.context '{"delegationId":"D","replyId":"R"}'
+bun "<issued-helper>" delegation.followup '{"delegationId":"D","replyId":"R","question":"哪项测试覆盖了故障恢复？","requestId":"task-42-question-1"}'
+```
+
+先检查 `ok`，再读 `result` 或 `error.code`。将 `nextCursor` 原样作为下一页的 `cursor`，保持身份、项目、筛选条件和回传 ID 一致。列表默认每页 25 条，最多 100 条。原文每页默认 8,192 个 UTF-16 单元，`limit` 最大为 32,768。游标失效时从第一页重读，核对回传 ID 和摘要。遇到 `DELEGATION_PAGE_TOO_LARGE` 时调小分页上限。运行租约失效时请在当前获授权的新轮次中查询。
+
+若回传带有 `structuredResultPaged`，用 `structuredResultQuery` 中的参数再次调用 `delegation.reply`，单独读取 `format=structured` 的结果。按页拼接 `body` 后再解析 JSON。结构化结果与原文分别使用自己的游标。
+
+以下接口均使用 `/api/v1` 或 `/api/async` 前缀。查询时用 `GET /delegations/{operation}`，附带 `projectId` 和查询条件。例如 `lineage` 可以传入 `delegationId`、`direction=upstream` 和 `depth=2`。新建委托用 `POST /delegations/create`，提交 `projectId`、`recipientPrincipalId`、`body` 和 `requestId`。若依赖已完成的研究，在 `dependencies` 中明确提供上游 `delegationId`、关系 `relation`（如 `research_basis`）和实际采用的 `replyId`。追问用 `POST /delegations/followup`，在示例参数上补充 `projectId`。重试同一次写入时沿用原请求 ID。发件人、运行和租约由宿主确定。
+
+通过 HTTP 创建或追问默认先入队。配置了执行器时可以用 `dispatch: true` 请求执行。入队回执只证明已受理，请通过 `get`、`history` 和 `reply` 确认进度及最终结果。获授权的调用方可用 `POST /delegations/dispatch` 或 `POST /delegations/cancel`，提交项目 ID、委托 ID、当前 `generation` 和请求 ID。执行器报错后先查原委托再重试。
+
+## 处理 Human Lock 人工审批锁
+
+打开「开发 → 评论与评审」。以人类 Principal 登录后选择单一工作项或一类规则，填写原因并创建锁。平台级规则需要平台管理权限。匹配多个对象时请明确选择目标，核对匹配规则、继承来源、对象修订、评审轮次和尝试次数。目标或快照变化后，请刷新并重新选择当前对象。
+
+QA、教授、专家组和厂长可以给出建议。人工锁下，只有人类 Principal 可以批准、拒绝、要求返工、要求 QA 评审、要求专家组评审或修改，以及说明原因后解锁。对继承的锁，人类还可以允许下游独立审批，其他匹配规则继续生效。查看人工请求、接收方、评论和人工决策回执。新修订需要重新决策。三次有效失败后请接管被阻塞的评审，人工锁仍然生效。人工批准后还需满足独立验收和发布条件。
+
+接收任务的教授用 `GET /human-lock-actions?projectId=PROJECT&status=pending` 查询待办，向 `POST /human-lock-actions/{id}/claim` 提交 `requestId` 和当前 `expectedRevision`。先阅读返回的历史记录，再使用下发的租约完成关联评审或修改。向 `POST /human-lock-actions/{id}/complete` 提交新 `requestId`、当前 `generation`、`leaseToken` 和可验证的 `reviewReceiptId`。若保存结果后租约过期，重新认领时带上原结果回执，避免重复修改。租约令牌不得写入评论。
+
+## 发布工厂候选版本
+
+宿主需要注入 `releasePipeline`。使用开发仓储和 `createHttpReleaseAdapter({ endpoint, vault, credentialRef, resolveEvidence, authorizeLease })` 构建 `FactoryReleasePipeline`。配置 HTTPS 地址、`vault://` 凭据引用，以及核对候选证据和有效租约的宿主回调。本地测试只有 `127.0.0.1` 和 `[::1]` 两个字面地址允许 HTTP。适配器拒绝重定向。未配置发布流水线时返回 `503 RELEASE_PIPELINE_UNAVAILABLE`。
+
+通过 `POST /development/projects/{projectId}/release/candidates` 提交候选，调用 `POST /development/release/candidates/{id}/verify` 验证。厂长或管理员向同一路径下的 `approve` 提交 `requestId` 和 `leaseToken`。批准后自动开始发布。通过 `GET /development/release/publications/{id}` 核对实际状态和回执。出现 `unknown` 或发布中断时，通过 `POST /development/release/publications/{id}/reconcile` 核对原尝试。适配器查询远端状态，并校验请求、代次、候选摘要和回执。紧急操作结果不明时，使用 `POST /development/release/emergency/{id}/reconcile`。本地注入端点和 Vault 的验收覆盖协议行为。正式使用前仍需核对部署环境自己的端点和授权。
+
+## 验证 GitHub 或 GitLab 项目仓库
+
+在 `/development/projects/{projectId}/repositories` 登记项目仓库，提供平台、主机、所有者、仓库名称、用途和默认分支。下面的操作均以 `/development/repositories/{repositoryId}` 为基础路径。通过 `POST /oauth/start` 发起 OAuth2 PKCE 登录，在同一浏览器打开返回的授权地址并完成回调。宿主需配置平台应用、回调和凭据存储。也可通过已认证的 `POST /token` 入口绑定令牌。不要把密钥写入 URL、评论或任务正文。
+
+用 `GET /provider-repositories` 浏览身份可见的远端仓库，用 `POST /verify` 验证选中的远端。保存身份后仍需验证。新建私有仓库需在绑定上启用 `writeAllowed`，取得厂长对 `create` 的授权。厂长或管理员调用 `POST /create-remote`，提交匹配的仓库名称 `name`、`private: true` 和唯一的 `requestId`。结果不明时向 `POST /create-remote/reconcile` 提交原请求 ID，核对远端所有者、仓库名、可见性和回执后再决定下一步。
+
+## 通过 SSH Machine 传输项目
+
+用 `POST /ssh/servers` 逐台登记服务器，提供专用低权限账号、项目、主机、端口、Vault 引用及独立核实的主机密钥指纹。通过 `POST /ssh/machines` 提交 `projectId` 和 `serverId` 建立对应 Machine。宿主需提供 `sshMachineService`，或通过 `sshMachine` 配置凭据解析、项目来源解析和允许的远端根目录。登记完成后先运行 `server health` 确认实际连接，再上传项目。
+
+独立 CLI 默认创建本地应用实例。要复用本机已配置 SSH 的可信 MAO 服务，在 CLI 进程环境中设置 `MAO_SSH_CLI_ENDPOINT=http://127.0.0.1:3000/api/v1`。端口换成本机服务端口，异步服务使用 `/api/async`，省略路径时使用 `/api/v1`。通过环境变量 `MAO_AUTH_TOKEN` 提供具有项目权限的 Bearer 令牌，通过 `MAO_CSRF_TOKEN` 提供对应的 CSRF 令牌。不要把凭据写入命令参数。该入口仅接受明确指定端口的本机回环 HTTP 地址，通过 `POST /ssh/commands/{operation}` 发送结构化命令，不跟随重定向，失败后也不会改用其他应用实例。取消设置 `MAO_SSH_CLI_ENDPOINT` 即可恢复本地模式。
+
+```sh
+bun run factory ssh server list --project-id PROJECT
+bun run factory ssh server status SERVER --project-id PROJECT
+bun run factory ssh server health SERVER --project-id PROJECT
+bun run factory ssh server inspect SERVER --project-id PROJECT
+bun run factory ssh project-upload PROJECT MACHINE --source-revision rev-7 --request-id upload-7
+bun run factory ssh server reconcile SERVER TRANSFER --project-id PROJECT --request-id check-7
+```
+
+也可使用 `server upload-bundle SERVER --project-id PROJECT --bundle-ref sha256:<digest> --request-id ID` 上传指定归档，摘要为 64 位小写十六进制。默认目标是远端根目录下的 `release-<修订号>`，自定义目标仅限该根目录的直接子目录，已有目录受保护。通过 `GET /ssh/transfers/{transferId}` 核对 `verified`、归档摘要和主机指纹。出现 `unknown` 或 `needs_reconcile` 时先对账原传输。若主机密钥变化或凭据被撤销，停止操作并由主机所有者重新核实绑定。
+
+遇到 `SSH_CLI_RESPONSE_UNKNOWN` 时，先按请求 ID 查询已配置服务的回执或传输记录，再决定是否重试。遇到 `SSH_SERVICE_UNAVAILABLE` 时，请先检查这个实例的 SSH 服务绑定。内嵌调用可直接向 `runSshCommand(args, app)` 传入已配置的应用实例。
+
+Operator 周期脚本只能调用绑定到 Machine 的版本化技能。宿主校验认领、租约、代次、脚本版本和脚本包摘要。写操作还需单独授权。CLI 和 Machine 共用传输服务，均不接受任意 shell 命令。
+
+## 比较两种实现的性能
+
+在**编排 → 开发**选择项目，打开**性能优化**。性能优化教授（`professor.perf`）默认启用。要把带标签的看板任务自动交给它，在订阅中单独开启 `perf`、`performance` 或 `性能优化` 规则，再将对应工作项移到 `todo`。默认关闭这三条订阅。人工审批锁仍然生效。
+
+1. **发起课题**。写明需要改善的业务指标、输入规模和质量要求，可关联工作项。先检查项目是否有可用实现，实验使用开发环境或获授权的测试环境。
+2. **测量基线**。选择当前实现和工作负载，完成基准测试后选择该运行并设为基线。查看各阶段耗时、样本、吞吐量、P95/P99 延迟和内存。记录输入规模及环境，下一次对照保持一致。
+3. **验证候选**。选择参考实现和候选实现，用相同输入规模验证输出。再运行候选，选择基线、候选运行和对应的验证记录进行比较。检查端到端耗时是否包含冷启动、复制和传输。仅有局部加速，或结果为 `inconclusive`，应保留原实现并查阅原因。
+4. **配置预算**。按能力填写限值，例如 P95 上限用毫秒，吞吐下限用每秒完成次数，内存用字节。启用强制预算后，违规可触发修改意见和返工，缺少必需指标也不能判为通过。普通建议供评审参考。
+5. **查看选择与降级**。从选择记录核对主机、实现版本和选择原因。设备或负载变化时，运行时只在已批准的兼容实现中选择。遇到 `unknown` 或 `needs_reconcile`，保留原请求和回执，先核验实际结果，避免重复执行。
+
+性能建议不能替代独立 QA、适用的人工审批和发布批准。恢复归档后，先重新绑定所需凭据，确认目标主机的依赖、ABI、硬件及制品兼容，再启用实现。
+
+### 在本地复验跨语言和远程实验
+
+在仓库根目录执行。第一条适用于已安装 Bun、Python 和 Rust 工具链的 Windows 或 Linux x64 开发机，会在临时目录编译 Rust 动态库并输出 JSON。第二条测量 MAO 项目归档，比较扫描与按项目读取。运行基础 MAO 无需安装这些实验专用工具链。
+
+```sh
+bun --no-env-file examples/performance/run.ts
+bun --no-env-file tools/benchmark-mao-archive.ts
+```
+
+要在 Windows 与本机 Ubuntu 间验证 SSH Machine，从 PowerShell 执行下列命令。发行版名称应与已安装的 WSL Ubuntu 一致，需要可用的 Python 3 和 OpenSSH 服务程序。测试使用临时 SSH 服务和专用授权，对两帧图像做差并验证结果。只看远端计算时间会漏掉传输及连接成本。
+
+```powershell
+$env:MAO_TEST_WSL = 'Ubuntu-22.04'
+bun --no-env-file test --preload ./tools/test-windows.ts --timeout=90000 ./backend/tests/ssh-performance-external.test.ts
+```
+
+业务调用使用 `project.upload` 返回的 `transferId` 发起 `ssh.machine.call`。仅支持对应 Machine 已绑定的版本化操作。实验权限和原生实现的加载边界见[性能工程规范](../../spec/system/performance.md)。
 

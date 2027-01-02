@@ -6,6 +6,9 @@ import { AsyncProviderStateDatabase } from "../src/state-database";
 import { BunSqliteStateProvider } from "../src/storage-bun-sql";
 import { ProfessorDevelopmentRepository } from "../src/professor-development-store";
 import { professorDelegationToolIds } from "../src/professor-catalog";
+import { ProfessorRuntime } from "../src/professor-runtime";
+import { staticProfessorPromptBody } from "../src/professor-prompt-catalog";
+import { professorCan, type ProfessorGrant } from "../src/professor-domain";
 
 type Entity = any;
 function repo() {
@@ -31,6 +34,59 @@ const json = async (response: Response) => JSON.parse(await response.text());
 
 describe("Professor configuration HTTP", () => {
   for (const prefix of ["/api/v1", "/api/async"] as const) {
+    test(`${prefix} provisions independent Perf identities and opt-in project subscriptions`, async () => {
+      const db = prefix === "/api/v1" ? new SqliteStore(":memory:", ":memory:").db
+        : (await AsyncBusinessStore.open(AsyncProviderStateDatabase.from(new BunSqliteStateProvider({ dsn: "sqlite://:memory:" })))).db;
+      const repository = new ProfessorDevelopmentRepository(db);
+      const projectId = "optimize";
+      const actor = { role: "foreman", principalId: "foreman", scoped: true, projects: new Set([projectId]) };
+      const id = "perf-local";
+      const runtime = new ProfessorRuntime(db, { promptLocale: () => "ja-JP" });
+      const write = async (path: string, body: Record<string, unknown>, method = "POST") => {
+        const url = prefix + path;
+        const response = await handleProfessorDevelopmentHttp(new Request("http://localhost" + url, {
+          method, body: JSON.stringify(body),
+        }), url, actor, repository, respond, prefix, runtime);
+        return { status: response!.status, body: await json(response!) };
+      };
+      try {
+        const create = { id, kind: "perf", scope: "project", projectId, status: "active", name: "Local performance" };
+        expect((await write("/professors", { ...create, projectId: "outside" })).status).toBe(403);
+        const created = await write("/professors", create);
+        expect(created.status).toBe(201);
+        expect(created.body.payload.defaultPromptRevision).toBe(`prompt:${id}:1`);
+        expect(created.body.payload.defaultSkillPackRevision).toMatch(/^sha256:/);
+        const grant = (await repository.list("professor_grants", "professor_id=?", [id]))[0].payload as ProfessorGrant;
+        expect(grant.productionWrite).toBe(false);
+        expect(grant.externalGit).toBe("bound-only");
+        expect(professorCan(grant, "repository.write", { projectId })).toBe(true);
+        expect(professorCan(grant, "repository.write", { projectId: "outside" })).toBe(false);
+        const run = await write(`/professors/${id}/runs`, { task: "重写视频转换热点", projectId, promptLocale: "ru-RU", subagentsEnabled: false });
+        expect(run.status).toBe(201);
+        expect(run.body.prompt).toBe(staticProfessorPromptBody("professor.perf", "ja-JP"));
+        expect(run.body.snapshot).toMatchObject({ promptLocale: "ja-JP", executionIntent: "complex_work", subagentsEnabled: true,
+          promptLayerIds: [`prompt:${id}:1`], promptLayerVersions: ["1.0.0"] });
+        expect(run.body.snapshot.skillVersionIds.length).toBeGreaterThan(20);
+        expect(run.body.snapshot.toolBindingIds).toContain(id + ":perf.benchmark");
+        expect(run.body.prompt).not.toContain("marshaling");
+        expect((await write(`/professors/${id}/prompts/main`, { expectedRevision: 1, body: "Use the project-specific measurement plan." }, "PUT")).status).toBe(200);
+        const consultation = await write(`/professors/${id}/runs`, { task: "Should we rewrite this?", projectId });
+        expect(consultation.body.prompt).toBe("Use the project-specific measurement plan.");
+        expect(consultation.body.snapshot).toMatchObject({ executionIntent: "ordinary_delegation", subagentsEnabled: false });
+        expect((await runtime.get(run.body.id))!.prompt).toBe(run.body.prompt);
+        const item = { type: "task", title: "Profile CPU latency", labels: ["perf"], status: "todo" };
+        expect((await write(`/projects/${projectId}/work-items`, { ...item, id: "before" })).status).toBe(201);
+        expect(await repository.list("development_work_item_claims")).toHaveLength(0);
+        const subscription = { id: "opt-in-perf", groupId: "professor-group.perf", labels: ["perf"],
+          statuses: ["todo"], eventTypes: ["work_item.todo"], priority: 1, enabled: true };
+        expect((await write(`/projects/${projectId}/subscriptions`, subscription)).status).toBe(201);
+        expect((await write(`/projects/${projectId}/work-items`, { ...item, id: "after" })).status).toBe(201);
+        const claims = await repository.list("development_work_item_claims");
+        expect(claims).toHaveLength(1);
+        expect(claims[0].payload).toMatchObject({ workItemId: "after", subscriptionId: "opt-in-perf", groupId: "professor-group.perf" });
+      } finally { await db.close(); }
+    });
+
     test(`${prefix} provisions a project Professor mailbox and keeps disabled tools unavailable`, async () => {
       const db = prefix === "/api/v1" ? new SqliteStore(":memory:", ":memory:").db
         : (await AsyncBusinessStore.open(AsyncProviderStateDatabase.from(new BunSqliteStateProvider({ dsn: "sqlite://:memory:" })))).db;

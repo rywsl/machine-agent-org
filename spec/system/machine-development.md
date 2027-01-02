@@ -6,6 +6,10 @@
 
 ## 2. 依赖
 
+- 实现：`backend/src/performance-engineering.ts#engineeringCommand`
+- 实现：`backend/src/performance-host.ts#registerPerformanceHost`
+- 实现：`backend/src/ssh-perf.ts#verifyFrameDelta`
+
 - 实现：`backend/src/machine-development.ts#MachineDevelopment`
 - 实现：`backend/src/resource-tree.ts#writeResourceTree`
 - 实现：`backend/src/resource-tree.ts#directoryPatch`
@@ -175,6 +179,10 @@ Git 网关导入普通文件时保留 `100644` 和 `100755`，导出修订及生
 
 ## 5. 行为
 
+[性能优化教授](performance.md)通过已绑定仓库和宿主批准的构建、测试及 Action 配方实施改动。临时实验分支使用 `perf/` 前缀。写入核对分支当前 head 和预期 revision，提交绑定暂存回执，授权推送还需核对远端对象。工程绑定来自宿主的 `MAO_PERF_ENGINEERING_BINDINGS_JSON`，不允许使用请求体替换仓库、环境、配方或脚本。基础发行继续使用内置 TypeScript Git 与 SSH。
+
+跨主机帧差实验通过 `project.upload` 取得传输回执，再用 `ssh.machine.call` 指向同一台 Machine 的 `transferId`。项目内容为带定长帧的声明式数据。远端只运行固定程序，校验制品摘要和两帧差值，记录原始采样及运行时版本。配置须限定 development/test，宿主分别授权性能命令和脚本。禁止由归档下发任意命令、路径或模块。
+
 Git 的 Smart HTTP 拉取按帧读取响应，将 pack 增量解码到隔离对象集合。响应和 pack 分别限制为 128 MiB，展开总计上限 512 MiB，delta 链最多 50 层。取消、截断、越界、对象校验或检出失败时释放读取器，清理本次创建的临时目录，不发布跟踪引用。SSH 与 bundle 使用同一套对象校验和有界缓冲。SSH 在固定主机公钥后先确认服务端接受的公钥与获准签名的公钥一致，再请求签名。
 
 1. 先提交实例期望状态再调整网关。停止时保留已审批的入口并撤下上游，清理未确认时报告 `reconciling`。人工停止跨管理进程重启保持，普通发布、路由调整及恢复轮询不能解除停用。明确启动或重启才会恢复。
@@ -219,6 +227,9 @@ Git 网关按 SQL 引用快照和已核验的 CAS bundle 重建请求专用的�
 每个有生命周期的 Machine 都必须保存由 Foreman 指定的备用责任人。缺少备用责任人时生命周期启动、升级和恢复均保持阻断，并向 Foreman 写入补齐任务。旧的 `localLifecycle` 会在受版本号保护的迁移中合并到唯一的 `runtimeLifecycle(kind=local)`，不再由两个状态记录分别监督。监管器对普通 `failure` 和 `timeout` 自动执行带 epoch/generation 条件的安全兜底迁移，迁移证据写入生命周期回执。无法判断外部实际效果时只派发 Agent 处理任务，同时保留 Foreman 的审批和接管责任。
 
 ## 7. 验收测试
+
+- `backend/tests/performance-engineering.test.ts` 分别使用同步和异步存储，验证工程工具的项目范围、仓库对象、租约和宿主配方。
+- 外部运行 `backend/tests/ssh-performance-external.test.ts` 时配置 `MAO_TEST_WSL`，另见[性能复验条件](performance.md)。
 
 - 验收：`backend/tests/git-http-transport.test.ts#HTTP credentials are bound to the exact HTTPS origin before any request`
 - 验收：`backend/tests/git-protocol-v2.test.ts#v2 permits a single matching HTTP service preamble before the version packet`

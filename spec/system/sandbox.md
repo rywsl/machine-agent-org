@@ -6,6 +6,9 @@
 
 ## 2. 依赖
 
+- 实现：`backend/src/performance-benchmark.ts#measureBenchmark`
+- 实现：`backend/src/development-environments.ts#createProjectEnvironments`
+
 - 实现：`tools/start.ts#prepareFactory`
 - 实现：`backend/src/platform-settings.ts#defaultPlatformSettings`
 - 实现：`backend/runtime/local-mode.ts#isLocalRuntime`
@@ -43,6 +46,8 @@
 
 ## 5. 行为
 
+性能编译与实验限定在 development 或获授权的 test 环境。数据、制品、运行凭据、Machine 绑定和 Action 使用目标环境的版本。生产仅允许已授权脱敏指标和既有快照读取，不能借 Benchmark 发起生产压测、故障注入或高开销采样。本机进程的超时与资源采样不能替代容器隔离。来自项目的原生计算程序由受管执行器加载，基础控制面不接受请求体传入的任意库路径或可执行代码。
+
 1. 新工厂默认选 `local`。`bun start` 优先使用预构建 Web，缺失时按锁文件安装前端依赖并构建。浏览器驱动仅在需要启动浏览器时准备。本机就绪检查读取状态库、核对 Bun 可执行文件并测试临时目录的创建与回收，不探测容器。显式容器配置失败时保留错误。Kiri 在 Linux 支持通过兼容客户端连接绝对 Unix 套接字，也有 Kiri CLI 和命名上下文模式。只为已识别的本机服务套接字尝试托管启动，自定义端点由其管理者启动。镜像检查、启动和挂载能力判断使用同一客户端。
 2. Registry 启动前校验固定摘要、路径和资源，拒绝引擎套接字或不支持的出网条件。挂载使用 `--mount`。受限出网须验证隔离的转发进程。详见 [启动与出网隔离](hardening.md)。
 3. Operator 的容器授权要求固定镜像。可写挂载必须与批准的数量、顺序、目标和读写模式一致，源路径必须存在且已规范化。禁止根目录目标及引擎套接字。项目来源默认只读，工具授权须有平台契约挂载。输入物料只读，指定输出目录可写。带 `materialFiles` 时启动代码不追加 `--read-only`，不能将默认只读描述为所有路径的保证。
@@ -61,6 +66,9 @@
 非法规格或不安全挂载应在启动前失败。无可用受管出网能力时 Registry 报 `EGRESS_UNSUPPORTED`，Harness 可产生待处理的启动网络授权请求。无镜像却携带 Operator 沙箱授权时返回 `SANDBOX_GRANT_UNSUPPORTED`。无法附着已消失的实例时报告 `INSTANCE_LOST`。
 
 ## 7. 验收测试
+
+- 验收：`backend/tests/performance-benchmark.test.ts#bounded host execution rejects effects and production, observes cancellation, caps memory and omits error secrets`
+- 验收：`backend/tests/development-environments-actions.test.ts#MAO Action definitions require typed argv and reject shell execution`
 
 - 验收：`backend/tests/legacy-instances.test.ts#local reattachment requires a live supervisor for the exact generation and stops owned descendants`
 - 验收：`backend/tests/legacy-instances.test.ts#local reaping is scoped to the owned job attempt and is idempotent`

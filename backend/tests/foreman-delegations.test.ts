@@ -6,16 +6,51 @@ import type { OfficialSpawn } from "../src/harness";
 import type { ProfessorExecutor } from "../src/professor-runtime";
 import { openForemanMailbox } from "../src/foreman-mailbox";
 import { request } from "../src/legacy/factoryctl";
-import { professorDelegationToolIds } from "../src/professor-catalog";
+import { professorDelegationToolIds, professorPerfEngineeringToolIds, professorPerfToolIds } from "../src/professor-catalog";
+import { perfOperations } from "../src/performance-contract";
+import { engineeringOperations } from "../src/performance-engineering-contract";
 import { locales } from "../../shared/locales";
 import { platformPromptFiles } from "../src/platform-contract";
 
 test("all mounted Foreman mailbox guides explain dependency references without embedding historical replies", () => {
   for (const locale of locales) {
     const guide = platformPromptFiles("foreman", locale)["contract/foreman/mailbox.md"];
-    for (const term of ["delegation.create", "dependencies", "delegationId", "replyId", "relation", "delegation.lineage", "delegation.reply"])
+    for (const term of ["delegation.create", "dependencies", "delegationId", "replyId", "relation", "delegation.lineage", "delegation.reply",
+      "foreman.skills.catalog", "foreman.skills.load", "professor.perf", "perf.study", "perf.overview", "perf.benchmark"])
       expect(guide).toContain(term);
   }
+});
+
+test("Foreman discovers all Perf and engineering tools while plan mode fences every write", async () => {
+  let execute = false;
+  const mailbox = openForemanMailbox({
+    inboxId: "turn", projectId: "project", systems: new Set(["sys"]), projectSystem: () => "sys",
+    ownsClaim: () => true, canWrite: () => execute, delegation: async () => ({ accepted: true }),
+  }, async () => { throw new Error("no business HTTP needed"); });
+  try {
+    const send = (op: string, args = {}) => request(op, args, { ctl: mailbox.root, timeoutMs: 5000 });
+    const contracts = { ...perfOperations, ...engineeringOperations };
+    for (const mode of [false, true]) {
+      execute = mode;
+      const catalog = (await send("management.capabilities")).result as {
+        items: Array<{ op: string; available: boolean; parameters: { required: string[]; optional: string[] } }>;
+      };
+      for (const op of [...professorPerfToolIds, ...professorPerfEngineeringToolIds]) {
+        expect(catalog.items.filter(entry => entry.op === op).length).toBeGreaterThanOrEqual(1);
+        if (op !== "research.search" && op !== "research.fetch") expect(contracts[op]).toBeDefined();
+      }
+      for (const [op, contract] of Object.entries(contracts)) {
+        if (op.startsWith("research.")) continue;
+        const item = catalog.items.find(entry => entry.op === op);
+        expect(item).toMatchObject({ available: mode || !contract.write || op.startsWith("research."), scope: "project", effect: contract.write ? "write" : "read",
+          parameters: { required: contract.required, optional: contract.optional } });
+      }
+      expect((await send("perf.study", { title: "CPU profile", requestId: "1" })).ok).toBe(mode);
+      expect((await send("perf.profile", { runId: "benchmark-run" })).ok).toBe(true);
+      expect((await send("perf.study", { title: "CPU", requestId: "2", principalKind: "human" })).ok).toBe(false);
+      expect((await send("perf.overview", { projectId: "other" })).ok).toBe(false);
+    }
+  } finally { await mailbox.stop(); mailbox.remove(); }
 });
 
 test("Foreman delegation discovery follows claim, plan and consultation fences and never traces a raw result", async () => {
@@ -47,6 +82,7 @@ async function exerciseMailbox(mode: "sync" | "async") {
   const { createAsyncApp } = await import("../src/async-server");
   const root = await mkdtemp(join(tmpdir(), "mao-foreman-delegation-"));
   const replies: Awaited<ReturnType<typeof request>>[] = [];
+  const performance: Awaited<ReturnType<typeof request>>[] = [];
   const task = "Check external frame formats";
   const original = "# Evidence\n\n  whitespace retained\n";
   let executions = 0;
@@ -66,6 +102,7 @@ async function exerciseMailbox(mode: "sync" | "async") {
       return { stdout: new Response(events.map(event => JSON.stringify(event)).join("\n") + "\n").body!, kill() {} };
     };
     if (consultation) {
+      await ask("perf.overview", {});
       await ask("delegation.inbox", {});
       await ask("delegation.create", { recipientPrincipalId: "professor.research", body: "cannot inherit management authority" });
       await ask("business.run", { systemId: "forbidden" });
@@ -78,6 +115,27 @@ async function exerciseMailbox(mode: "sync" | "async") {
     await ask("delegation.create", args);
     await ask("delegation.create", args);
     await ask("delegation.outbox", {});
+    const command = async (op: string, params: Record<string, unknown>) => {
+      const response = await request(op, params, { ctl: options.foremanMailbox!, timeoutMs: 5000 });
+      performance.push(response);
+      return response.result;
+    };
+    const professorId = "professor.perf";
+    const index = await command("foreman.skills.catalog", { professorId, limit: 50 }) as {
+      entries: Array<{ skillId: string; versionId: string; digest: string }>;
+    };
+    const entry = index?.entries.find(item => item.skillId === "mao.skill.perf.baseline");
+    if (entry) {
+      const pick = { professorId, skillId: entry.skillId, versionId: entry.versionId, digest: entry.digest, requestId: "load-baseline" };
+      await command("foreman.skills.load", { ...pick, digest: "stale" });
+      await command("foreman.skills.load", pick);
+      await command("foreman.skills.load", pick);
+    }
+    const study = { title: "Video pipeline latency", requestId: "perf-study" };
+    await command("perf.study", study);
+    await command("perf.study", study);
+    await command("perf.overview", {});
+    await command("production.read", {});
     return output("delegated", "foreman-1");
   };
   const sync = mode === "sync" ? createApp({
@@ -102,13 +160,28 @@ async function exerciseMailbox(mode: "sync" | "async") {
     expect(response.status).toBe(sync ? 201 : 202);
     const inboxId = (await response.json() as { foremanTurn: {id: string} }).foremanTurn.id;
     if (sync) await sync.foreman.dispatch(inboxId);
-    for (let i = 0; i < 300 && (await store.getForemanMessage(inboxId))?.status !== "done"; i++) await Bun.sleep(20);
+    for (let i = 0; i < 600 && (await store.getForemanMessage(inboxId))?.status !== "done"; i++) await Bun.sleep(20);
     expect(replies[0]).toMatchObject({ ok: true, result: { items: [{ available: true }] } });
     expect(replies[1]?.ok).toBe(false);
     expect(replies[2]?.ok).toBe(false);
     for (const result of replies.slice(3)) expect(result).toMatchObject({ ok: true });
     expect(replies.length).toBe(6);
+    expect(performance[0]).toMatchObject({ ok: true });
+    if (performance[0].ok) expect(JSON.stringify(performance[0])).not.toContain("Record commit, source and dataset digests");
+    expect(performance[1]).toMatchObject({ ok: false, error: { code: "FOREMAN_SKILL_STALE" } });
+    expect(performance[2]).toMatchObject({ ok: true, result: {
+      recommendedProfessorId: "professor.perf", skillId: "mao.skill.perf.baseline", content: expect.stringContaining("Record commit, source and dataset digests"),
+    } });
+    expect(performance[3].result).toEqual(performance[2].result);
+    for (const item of performance.slice(4)) expect(item).toMatchObject({ ok: true });
+    expect(performance).toHaveLength(8);
+    expect(JSON.stringify(performance[6].result)).toContain("Video pipeline latency");
     const repository = store.professorDevelopment;
+    const loaded = await repository.list("professor_audit_events", "action=? AND project_id=?", ["foreman.skill.load", project.id]);
+    expect(loaded).toHaveLength(1);
+    expect(loaded[0].payload).toMatchObject({ runId: inboxId, professorId: "professor.perf", actorId: "foreman", target: "mao.skill.perf.baseline" });
+    const context = await repository.list("delegation_context_snapshots", "project_id=?", [project.id]);
+    expect(context.some(item => JSON.stringify(item.payload.skills ?? []).includes(String(loaded[0].payload.receiptId)))).toBe(true);
     for (let i = 0; i < 150 && (await repository.list("delegation_replies")).length < 2; i++) await Bun.sleep(20);
     const entries = await repository.list("delegations");
     const parent = entries.find(row => row.payload.recipientPrincipalKind === "foreman")!;
@@ -139,6 +212,7 @@ async function exerciseMailbox(mode: "sync" | "async") {
     for (let i = 0; i < 300 && !(await repository.get("delegations", consultationTask.delegationId))?.payload.latestReplyId; i++)
       await Bun.sleep(20);
     expect(replies.slice(6)).toMatchObject([
+      { ok: false, error: { code: "FOREMAN_MAILBOX_READ_ONLY" } },
       { ok: true }, { ok: false }, { ok: false, error: { code: "FOREMAN_MAILBOX_READ_ONLY" } },
     ]);
     const consultationReplies = (await repository.list("delegation_replies")).filter(row => row.payload.delegationId === consultationTask.delegationId);

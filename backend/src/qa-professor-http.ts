@@ -13,7 +13,10 @@ import { qaAudit, qaComment, qaRow, recordQaReview } from "./qa-professor-review
 
 type Principal = { role?: string; principalId?: string; principalKind?: string; professorId?: string; projects?: ReadonlySet<string>; scoped?: boolean };
 type Respond = (body: unknown, status?: number) => Response;
-export type QaProfessorHttpOptions = { clock?: Clock; uuid?: () => string };
+export type QaProfessorHttpOptions = {
+  clock?: Clock; uuid?: () => string;
+  onReviewerSnapshot?: (id: string) => Promise<void>;
+};
 const tables = new Map([["publications", "qa_task_publications"], ["reviewers", "qa_reviewer_snapshots"],
   ["questions", "qa_questions"], ["acceptances", "qa_acceptances"], ["receipts", "qa_verification_receipts"]]);
 
@@ -55,7 +58,8 @@ export async function handleQaProfessorHttp(request: Request, pathname: string, 
     if (!actor.principalId || (!professor && !(human && action === "answer"))) return respond({ code: "FORBIDDEN_ROLE" }, 403);
     const input = await request.json() as Record<string, unknown>;
     if (!input || typeof input !== "object" || Array.isArray(input)) throw new Error("QA_REQUEST_INVALID");
-    return await withReviewTransaction(repository, async repo => {
+    let committedReviewer: string | undefined;
+    const response = await withReviewTransaction(repository, async repo => {
       const prior = id ? await repo.get(table, id) : undefined;
       if (id && !prior) return respond({ code: "QA_NOT_FOUND" }, 404);
       const projectId = String(prior?.payload.projectId ?? input.projectId ?? "");
@@ -140,6 +144,7 @@ export async function handleQaProfessorHttp(request: Request, pathname: string, 
         const row = qaRow(reviewerSnapshotId, { ...snapshot, testRunReceiptId, testDigest, qaRunInput }, at, revision);
         await repo.saveQaReviewerSnapshot(row);
         await qaAudit(repo, task, actor, "qa.review", row.id, at);
+        committedReviewer = row.id;
         return respond(row, 201);
       }
       if (professor !== verificationProfessor) throw new Error("QA_PROFESSOR_FORBIDDEN");
@@ -203,9 +208,15 @@ export async function handleQaProfessorHttp(request: Request, pathname: string, 
       await repo.saveQaVerificationReceipt(qaRow(acceptance.verificationReceiptId!, receipt, at));
       return respond({ acceptance: row, receipt }, 201);
     });
+    if (response.ok && committedReviewer && options.onReviewerSnapshot) {
+      // A post-commit observation cannot retroactively invalidate QA evidence.
+      try { await options.onReviewerSnapshot(committedReviewer); }
+      catch { console.error("Performance review patrol failed"); }
+    }
+    return response;
   } catch (error) {
     const code = error instanceof Error ? error.message : "QA_REQUEST_INVALID";
     return respond({ code }, code.includes("FORBIDDEN") || code.includes("SCOPE_REQUIRED") ? 403 :
-      code.includes("STALE") || code.endsWith("_BLOCKED") || code.endsWith("_CONFLICT") ? 409 : 400);
+      code.includes("STALE") || code.endsWith("_BLOCKED") || code.endsWith("_CONFLICT") || code === "QA_PERFORMANCE_REVIEW_REQUIRED" ? 409 : 400);
   }
 }

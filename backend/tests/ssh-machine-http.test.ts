@@ -2,7 +2,8 @@ import { describe, expect, test } from "bun:test";
 import { SqliteStore } from "../src/db";
 import { professorDevelopmentRepository } from "../src/professor-development-store";
 import { createSshMachineService } from "../src/ssh-machine-service";
-import { handleSshMachineHttp, type SshMachineService } from "../src/ssh-machine-http";
+import { handleSshMachineHttp, performanceSshCommand, type SshMachineService } from "../src/ssh-machine-http";
+import { frameDeltaBundle, frameDeltaReference, verifyFrameDelta } from "../src/ssh-perf";
 
 const principal = { role: "user", principalId: "user:1", principalKind: "human" };
 const open = () => professorDevelopmentRepository(new SqliteStore(":memory:", ":memory:").db);
@@ -15,6 +16,55 @@ const run = async (repository: ReturnType<typeof open>, method: string, path: st
 };
 
 describe("SSH Machine HTTP", () => {
+  test("performance commands require a non-production revision and a separately promoted script", async () => {
+    const repository = open();
+    const projectId = "perf-proj", machineId = "perf-machine", serverId = "perf-server", environmentId = "env";
+    const args = { projectId, machineId, requestId: "perf-read", transferId: "transfer" };
+    const foreman = { principalId: "foreman", role: "foreman" };
+    const machine = (actor = foreman, input = args) => performanceSshCommand(repository, actor, "ssh.machine.call", input);
+    await expect(machine()).rejects.toThrow("SSH_SERVICE_UNAVAILABLE");
+    let connections = 0, revision = 1;
+    createSshMachineService(repository, {
+      remoteRoot: () => "/srv/mao",
+      resolveCredential: async () => { connections++; throw new Error("No open expected"); },
+      resolveSource: async () => { throw new Error("No source expected"); },
+      performance: {
+        environment: () => ({ environmentId, kind: "development", revision }),
+        authorizePerformanceCommand: async () => ({ generation: 1, leaseToken: "grant", skillId: "frame-delta",
+          skillVersion: "1.0.0", scriptVersionId: "script:v1", scriptBundleDigest: "sha256:" + "a".repeat(64) }),
+      },
+      authorizeScript: async () => false,
+    });
+    const server = { projectId, host: "perf.invalid", user: "deploy", credentialRef: "vault://test",
+      hostKeyPin: { host: "perf.invalid", port: 22, algorithm: "ssh-ed25519", fingerprint: "SHA256:" + "A".repeat(43) } };
+    expect((await run(repository, "POST", "/ssh/servers/" + serverId, server)).status).toBe(201);
+    expect((await run(repository, "POST", "/ssh/machines/" + machineId, { projectId, serverId })).status).toBe(201);
+    expect((await run(repository, "POST", "/ssh/machines/" + machineId + "/skills",
+      { skillId: "frame-delta", skillVersion: "1.0.0", operation: "perf.benchmark" })).status).toBe(201);
+    const update = async (kind: string, revision: number) => repository.saveEnvironment({ id: environmentId, status: "ready", revision, payload: { projectId, kind, enabled: true } });
+    await update("production", 1);
+    await expect(machine()).rejects.toThrow("SSH_PERF_ENVIRONMENT_FORBIDDEN");
+    await update("development", 2);
+    await expect(machine()).rejects.toThrow("SSH_PERF_ENVIRONMENT_FORBIDDEN");
+    revision++;
+    await expect(machine({ role: "professor", principalId: "professor.perf" })).rejects.toThrow("SSH_PERF_PRINCIPAL_FORBIDDEN");
+    await expect(performanceSshCommand(repository, foreman, "ssh.machine.call", { ...args, command: "anything" })).rejects.toThrow("SSH_PERF_INPUT_INVALID");
+    await expect(machine()).rejects.toThrow("SSH_SCRIPT_GRANT_REQUIRED");
+    expect(connections).toBe(0);
+    expect(await repository.list("performance_records")).toHaveLength(0);
+    await repository.stateDatabase().close();
+  });
+
+  test("frame benchmark rejects editable code, invalid measurements and non-equivalent results", () => {
+    const frame = new Uint8Array(262144);
+    const project = frameDeltaBundle(frame, frame);
+    const good = { ...frameDeltaReference(project), samplesNs: Array(7).fill(123), python: "3.10.12", arch: "x86_64", system: "Linux", peakKiB: 1000 };
+    expect(verifyFrameDelta(JSON.stringify(good), project).correctness).toBe("equivalent");
+    expect(() => verifyFrameDelta(JSON.stringify({ ...good, samplesNs: [1] }), project)).toThrow("SSH_PERF_RESULT_INVALID");
+    expect(() => verifyFrameDelta(JSON.stringify({ ...good, sad: 1 }), project)).toThrow("SSH_PERF_DIFFERENTIAL_FAILED");
+    project[0] = 0;
+    expect(() => frameDeltaReference(project)).toThrow("SSH_PERF_PROJECT_INVALID");
+  });
   test("registers server and independent SSH Machine with Vault-only credential", async () => {
     const repository = open();
     const server = await run(repository, "POST", "/ssh/servers", { projectId: "project-1", host: "example.test", port: 2222, user: "mao", credentialRef: "vault://ssh/test", hostKeyPin: { host: "example.test", port: 2222, algorithm: "ssh-ed25519", fingerprint: "SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA" } });

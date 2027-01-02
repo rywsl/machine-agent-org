@@ -3,18 +3,21 @@ import { randomUuid, SystemClock, type Clock } from "./legacy/foundation";
 import { createHash } from "node:crypto";
 import { sshReadOperation, SshCoreError } from "./ssh-core";
 import { registerSshServer, validateSshOperationSchema, type SshHostPin } from "./ssh-machine";
+import { withReviewTransaction } from "./human-lock-context";
+import { savePerformanceRecord } from "./performance-store";
+export { performanceSshCommand } from "./ssh-performance-command";
 
 type Principal = { role?: string; principalId?: string; principalKind?: string; projects?: ReadonlySet<string>; scoped?: boolean };
 type Respond = (body: unknown, status?: number) => Response;
 export type SshMachineService = {
   durableTransfers?: boolean;
-  call?: (machine: Record<string, unknown>, input: Record<string, unknown>, context: { requestId: string; principalId?: string; principalKind?: string; leaseToken?: string; generation: number }) => Promise<unknown>;
+  call?: (machine: Record<string, unknown>, input: Record<string, unknown>, context: { requestId: string; principalId?: string; principalKind?: string; leaseToken?: string; generation: number; fence?: () => Promise<void> }) => Promise<unknown>;
   transfer?: (machine: Record<string, unknown>, input: Record<string, unknown>, context: { requestId: string; leaseToken?: string; generation: number }) => Promise<unknown>;
   reconcile?: (transfer: Record<string, unknown>, context: { requestId: string; leaseToken?: string; generation: number }) => Promise<unknown>;
   health?: (machine: Record<string, unknown>, context: { requestId: string }) => Promise<unknown>;
   inspect?: (machine: Record<string, unknown>, context: { requestId: string }) => Promise<unknown>;
 };
-type Options = { clock?: Clock; uuid?: () => string; service?: SshMachineService };
+type Options = { clock?: Clock; uuid?: () => string; service?: SshMachineService; fence?: () => Promise<void>; runId?: string };
 const allowed = (p: Principal) => ["admin", "foreman", "professor", "user"].includes(String(p.role));
 const actor = (p: Principal) => ({ principalId: p.principalId ?? p.role ?? "unknown", principalKind: p.role === "professor" ? "agent" : p.principalKind ?? (p.role === "foreman" ? "foreman" : p.role === "admin" ? "admin" : "human") });
 const scope = (p: Principal, projectId: string) => !p.scoped || p.role === "admin" || Boolean(p.projects?.has("*") || p.projects?.has(projectId));
@@ -187,7 +190,7 @@ export async function handleSshMachineHttp(request: Request, pathname: string, p
       const { skillId, skillVersion, operation: name } = input;
       if (typeof skillId !== "string" || typeof skillVersion !== "string" || typeof name !== "string" ||
         ![skillId, skillVersion, name].every(value => /^[A-Za-z0-9_.:-]{1,128}$/.test(value)) || /shell|command/i.test(name)) return issue("SSH_ARBITRARY_SHELL_FORBIDDEN");
-      if (name !== "project.upload") sshReadOperation(name);
+      if (name !== "project.upload" && name !== "perf.benchmark") sshReadOperation(name);
       const write = name === "project.upload";
       if (write !== (input.effect === "write") || write && input.writeAllowed !== true) return issue("SSH_SKILL_WRITE_FORBIDDEN", 403);
       const id = "ssh-skill:" + digest([machineId, skillId, skillVersion]);
@@ -202,7 +205,7 @@ export async function handleSshMachineHttp(request: Request, pathname: string, p
       return json(respond, { skill: redact(binding), receipt: await record({ ...audit, status: "completed", result: binding }) }, 201);
     }
     let result: unknown;
-    const context = { ...actor(principal), requestId: rid, generation, leaseToken: typeof input.leaseToken === "string" ? input.leaseToken : undefined };
+    const context = { ...actor(principal), requestId: rid, generation, leaseToken: typeof input.leaseToken === "string" ? input.leaseToken : undefined, fence: options.fence };
     if (operation === "call") {
       if (typeof input.operation !== "string" || !/^[A-Za-z0-9_.:-]{1,128}$/.test(input.operation)) return issue("SSH_OPERATION_INVALID");
       const skill = (await rows(repository, "ssh_machine_skills", "machine_id=? AND skill_id=? AND skill_version=?", [machineId, String(input.skillId), String(input.skillVersion)]))[0];
@@ -216,7 +219,7 @@ export async function handleSshMachineHttp(request: Request, pathname: string, p
       validateSshOperationSchema(args, binding.inputSchema as Json, "SSH_SKILL_INPUT_SCHEMA_INVALID");
       if (typeof input.scriptVersionId !== "string" || input.scriptBundleDigest !== undefined && typeof input.scriptBundleDigest !== "string") return issue("SSH_MACHINE_CALL_FENCE_REQUIRED", 409);
       const script = { scriptVersionId: input.scriptVersionId, scriptBundleDigest: input.scriptBundleDigest };
-      Object.assign(audit, script, { skillId: binding.skillId, skillVersion: binding.skillVersion, skillOperation: binding.operation });
+      Object.assign(audit, script, { skillId: binding.skillId, skillVersion: binding.skillVersion, skillOperation: binding.operation, argsDigest: digest(args) });
       result = await service?.call?.(machine, { ...binding, ...script, args, bindingRevision: skill.revision }, context);
       if (result !== undefined) {
         try { validateSshOperationSchema(result, binding.outputSchema as Json, "SSH_SKILL_OUTPUT_SCHEMA_INVALID"); }
@@ -253,7 +256,20 @@ export async function handleSshMachineHttp(request: Request, pathname: string, p
       !transfer || transfer.status === "verified" ? "completed" : transfer.status === "failed" ? "failed" :
       transfer.status === "needs_reconcile" ? "needs_reconcile" : "unknown";
     const safe = redact(result);
-    const receipt = await record({ ...audit, status, effectState: status === "completed" ? "applied" : status === "failed" ? "none" : "unknown", result: safe });
+    const detail = { ...audit, status, effectState: status === "completed" ? "applied" : status === "failed" ? "none" : "unknown", result: safe };
+    const receipt = audit.skillOperation === "perf.benchmark" && status === "completed" && service?.durableTransfers && isObject(safe)
+      ? await withReviewTransaction(repository, async tx => {
+        const stamp = at();
+        const run = options.runId ? (await tx.get("professor_runs", options.runId))?.payload : undefined;
+        const snapshot = run?.snapshot as { snapshotDigest?: string } | undefined;
+        const rec = await writeReceipt(tx, principal, { ...detail, requestId: rid, runId: options.runId }, stamp, uuid);
+        await savePerformanceRecord(tx, {
+          id: "ssh-benchmark:" + rec.receiptId, projectId, subjectId: machineId, requestId: rid, kind: "ssh_benchmark",
+          receiptId: rec.receiptId, actorPrincipalId: rec.actor.principalId, runId: options.runId, runSnapshotDigest: snapshot?.snapshotDigest,
+          serverId, machineRevision: row.revision, measurement: safe, status, generation, revision: 1, createdAt: stamp, updatedAt: stamp,
+        });
+        return rec;
+      }) : await record(detail);
     return json(respond, { result: safe, receipt, ...(previous ? { transfer: safe } : {}),
       ...(status === "completed" ? {} : { code: transfer?.error ?? "SSH_SERVICE_UNAVAILABLE" }) },
       status === "completed" ? command || operation === "call" ? 201 : 200 : status === "failed" ? 409 : 503);

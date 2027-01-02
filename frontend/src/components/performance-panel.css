@@ -1,0 +1,44 @@
+.performance-panel, .perf-list, .performance-panel .perf-record {
+  display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px;
+  min-width: 0; color: var(--text-primary); overflow-wrap: anywhere;
+}
+.performance-panel { font-size: 13px; }
+.perf-pair { display: grid; gap: 10px; grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr)); }
+.performance-panel h3 { margin: 6px 0 0; font-size: 14px; }
+.performance-panel small, .performance-panel dt, .perf-form label { color: var(--text-secondary); font-size: 12px; }
+.performance-panel [role=alert] { color: var(--danger, #b42318); }
+.perf-toolbar { display: flex; flex-wrap: wrap; gap: 6px; }
+.perf-toolbar button, .perf-form input, .perf-form select, .perf-form textarea, .performance-panel > button, .perf-bar {
+  min-width: 0; max-width: 100%; padding: 7px 9px; border: 1px solid var(--border-default);
+  border-radius: 8px; background: var(--surface-raised); color: var(--text-primary); font: inherit;
+}
+.perf-toolbar button, .perf-record summary, button.perf-record, .perf-bar { cursor: pointer; }
+.perf-toolbar button[aria-pressed=true], button.perf-record:hover, .perf-bar:hover {
+  background: var(--surface-hover); border-color: var(--accent-primary);
+}
+.perf-form, .performance-panel .perf-record {
+  gap: 8px; padding: 12px; border: 1px solid var(--border-default); border-radius: 10px;
+  background: var(--surface-sunken); font: inherit; text-align: start;
+}
+.perf-form, .perf-form fieldset, .perf-metrics {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr));
+  gap: 10px; align-items: end;
+}
+.perf-form fieldset { grid-column: 1/-1; margin: 0; padding: 6px; min-width: 0; border: 0; }
+.perf-form label { display: grid; gap: 5px; min-width: 0; }
+.perf-form button { justify-self: start; }
+.perf-form label:has(input[type=checkbox]) { display: flex; align-items: center; }
+.perf-metrics { grid-template-columns: repeat(auto-fit, minmax(95px, 1fr)); }
+.perf-metrics, .perf-details, .perf-metrics dd, .perf-details dd, .perf-details pre { margin: 0; }
+.perf-record pre { white-space: pre-wrap; font-size: 12px; }
+.perf-metrics dd { margin-top: 2px; font-variant-numeric: tabular-nums; }
+.perf-details > div { display: grid; grid-template-columns: minmax(130px, 24%) minmax(0, 1fr); padding: 7px 0; gap: 6px; border-top: 1px solid var(--border-default); }
+.perf-bar { display: grid; grid-template-columns: minmax(130px, 25%) 1fr max-content; align-items: center; gap: 8px; text-align: start; }
+.perf-record meter { width: 100%; min-width: 0; max-width: 100%; }
+@media (max-width: 560px) {
+  .perf-form, .perf-details > div { grid-template-columns: minmax(0, 1fr); }
+  .perf-bar { grid-template-columns: 1fr auto; }
+  .perf-bar span:first-child { grid-column: 1/-1; }
+  .perf-toolbar { flex-wrap: nowrap; overflow-x: auto; padding-bottom: 6px; }
+  .perf-toolbar button { flex: none; }
+}

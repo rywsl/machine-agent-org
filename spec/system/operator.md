@@ -6,6 +6,9 @@
 
 ## 2. 依赖
 
+- 实现：`backend/src/performance-selection.ts#executeImplementation`
+- 实现：`backend/src/performance-selection.ts#reconcileImplementation`
+
 - 实现：`backend/src/operator-perception.ts#perceptionScope`
 - 实现：`backend/src/operator-perception.ts#invokePerception`
 - 实现：`backend/src/operator-perception.ts#withPerceptionTurn`
@@ -143,6 +146,8 @@ Machine 回执的 `products` 每项须有 `kind`、`summary`。`record_type` 可
 
 ## 5. 行为
 
+已晋升脚本使用[多实现能力](performance.md)时，仍经 Operator → Machine。选择器决定使用哪一个已批准版本，Operator 不能直接加载动态库、指定远程命令或改写批准状态。每次尝试固定实现 revision、Machine generation、输入和制品摘要。受控降级保留原选择与失败证据，未知副作用先对账。若没有符合条件的后备实现，阻塞并交由维护者处理，禁止改为逐次调用 LLM。
+
 受审核的应用配方可选 `enable_checkbox`，仅允许把明确受管、未勾选的标准复选框打开。配方必须独立确认目标和漂移原因。受控端按原生控件的代次、边界和状态复查，MAO 在输入前再观察，检查唯一性、权限和当前代次。只要语义证据仍匹配，背景像素变化不阻止该操作。普通键鼠和文本仍需匹配原画面。输入后用新观察与应用身份、MCP 工具合同共同验收。未确认配置的重启核对通过只读观察完成，不能获取临时输入授权。
 
 宿主为本地 Operator 接通运行时后，任务附 `mcu.operations`，Harness 还会收到 `mcu.harness` 声明。只有本地运行器既能恢复原会话又接通了持久等待服务时，`mcu.waitForWake` 才为真。控制面在实际的 Harness 回合之前读取待处理事件，按需将 `perceptionWake` 中的 `pending`、`blocked`、`gap` 传给该次生产任务。该提示不携带画面，也不承诺第三方运行器可以在生成期间接收新输入。
@@ -215,6 +220,8 @@ Agent 在程序负责交付时直调主 Machine 返回 `OPERATOR_SCRIPT_REQUIRED
 数值不合格返回 `quality-number-failed`。缺少、拒绝或失效的独立回执分别对应 `independent-review-required`、`independent-review-rejected`、`independent-review-invalid`。创建运行时如质检配置失效，返回 `BUSINESS_RUN_CONTRACT_INVALID`，连线记录配置故障，不要求补充运行参数。
 
 ## 7. 验收测试
+
+- 验收：`backend/tests/performance-selection.test.ts#hardware, load, observed regressions, network costs and a pin all constrain deterministic selection`
 
 - 验收：`backend/tests/machine-proof.test.ts#Lean and runtime agree on all application guards and reject an unsafe recovery`
 - 验收：`backend/tests/inside-capabilities.test.ts#managed application MCP reconnects, repairs only reviewed drift and blocks after human takeover`

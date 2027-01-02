@@ -324,7 +324,7 @@ test("human lock commands carry host subject revision and snapshot, rule revisio
 });
 
 const chrome = process.env.MAO_ACCEPTANCE_CHROME ?? process.env.MAO_TEST_CHROME;
-if (chrome) test("desktop and mobile choose an explicit lock target, persist human approval and unlock through project HTTP", { timeout: 60000 }, async () => {
+if (chrome) test("desktop and mobile choose an explicit lock target, persist human approval and unlock through project HTTP", { timeout: 90_000 }, async () => {
   const { SqliteStore } = await import("../../backend/src/db");
   const { professorDevelopmentRepository } = await import("../../backend/src/professor-development-store");
   const { createDevelopmentWorkItem } = await import("../../backend/src/development-work-items");

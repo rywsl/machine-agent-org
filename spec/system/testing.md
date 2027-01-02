@@ -534,7 +534,7 @@
 
 ### 7.2 独立验证
 
-工具策略回归和 Web 测试由完整校验分开运行。真实 SQL 兼容性、官方 Harness 会话、浏览器、CrossDesk、容器、Lean 和数据库见证按所选环境单列结果。默认 `bun run verify:bun` 只运行自包含的单元和 Bun 验收。`bun run acceptance:external` 只运行带有 `@external-acceptance-file` 标记的主机集成测试文件，不负责下载或安装依赖。
+工具策略回归和 Web 校验由完整校验分开运行，交互界面测试已包含在同一轮 Bun 验收中，避免在 `verify:bun` 内重复执行；完整校验仍单独运行前端和交互界面 TypeScript 检查及生产构建。真实 SQL 兼容性、官方 Harness 会话、浏览器、CrossDesk、容器、Lean 和数据库见证按所选环境单列结果。默认 `bun run verify:bun` 只运行自包含的单元和 Bun 验收。`bun run acceptance:external` 只运行带有 `@external-acceptance-file` 标记的主机集成测试文件，不负责下载或安装依赖。
 
 Creative Vision Professor 已有默认 seed、静态 prompt、domainType routing、Idea store/HTTP、Idea-bound advisory、`idea` unified review、Idea projection、strict epistemic item validation 和 archive 基础。当前活动测试仍需补充 QA/Foreman/Human Lock advisory-only 专项回放和在线前端交互。真实模型验收必须单独运行，记录 provider、model ID/version、prompt digest、sampling 参数、seed（如可用）、输入/输出 digest、事实性复核、重复性、多语言和失败分类。fixture、离线模型替身或提示词单测不能作为真实创意质量或模型稳定性证据。
 

@@ -15,3 +15,18 @@ test("test timeout policy ignores invalid or unsafe overrides", () => {
   expect(testTimeoutMs({ MAO_TEST_TIMEOUT_MS: "invalid" })).toBe(90_000);
   expect(testTimeoutMs({ MAO_TEST_TIMEOUT_MS: "999" })).toBe(90_000);
 });
+
+test("test timeout policy keeps every explicit test limit at or above ninety seconds", async () => {
+  const roots = ["backend/tests", "frontend/tests", "apps", "tools"];
+  const violations: string[] = [];
+  for (const root of roots) {
+    for await (const file of new Bun.Glob("**/*.{test,spec}.{ts,tsx}").scan({ cwd: root, absolute: true })) {
+      const source = await Bun.file(file).text();
+      const pattern = /\{\s*timeout\s*:\s*([0-9][0-9_]*)\s*\}/g;
+      for (const match of source.matchAll(pattern)) {
+        if (Number.parseInt(match[1].replaceAll("_", ""), 10) < 90_000) violations.push(file);
+      }
+    }
+  }
+  expect(violations).toEqual([]);
+});

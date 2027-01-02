@@ -308,6 +308,7 @@
 | `backend/tests/professor-skills.test.ts` | skill 版本 digest、个人 hide/restore、共享 skill 删除边界与指定 pstack 导入 |
 | `backend/tests/development-domain-routing.test.ts` | business/product/creative domainType 的订阅路由、Creative Vision 绑定、technical no-auto-claim、mixed business-only 和 unknown clarification |
 | `backend/tests/idea-http.test.ts` | Idea 的同步/异步 HTTP 创建、幂等、append-only revision、derive、项目隔离、归档项目重写和来源 secret 脱敏 |
+| `backend/tests/idea-materialize.test.ts` | Idea 到 Epic/Feature/User Story 的受控 materialize、source lineage、draft/suspend 状态、Human/Professor/technical 权限和幂等重放 |
 | `backend/tests/creative-vision-idea.acceptance.test.ts` | Creative domain routing、Human Lock Principal 边界和 Creative Vision work-item fixture 的人工状态转换 |
 | `backend/tests/adversarial-review.test.ts` | 对抗评审的独立 fork、冲突结论、Human Lock advisory、返工和归档项目重映射 |
 | `backend/tests/diagnostic.test.ts` | unknown effect 分类、禁止盲目重试、诊断 HTTP scope、幂等和归档恢复 |

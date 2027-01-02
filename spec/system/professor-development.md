@@ -182,7 +182,7 @@ Epic、Feature、User Story、Task、Sub-task、PR、Research report、Factory c
 
 ## 7. 验收测试
 
-Creative Vision 的默认 Professor seed、静态 prompt、domainType routing、Idea store/HTTP 和 Idea archive 基础已经出现，但 `creative_advisory` 的完整领域写入、advisory epistemic validation、Human Lock/QA/Foreman boundary、前端投影和真实模型验收仍未闭环。实现后必须新增同步/异步 Idea CRUD、creative_advisory、项目隔离、revision fencing、archive/restore 和外部模型验收。当前不能把领域设计、提示词 fixture 或离线模型替身报告为真实 Creative Vision 能力。
+Creative Vision 的默认 Professor seed、静态 prompt、work-item/subscription domainType routing、Idea store/HTTP 和 Idea archive 基础已经出现，但当前 IdeaRecord 尚未把 domainType 作为一等字段。`creative_advisory` 的完整领域写入、advisory epistemic validation、Human Lock/QA/Foreman boundary、前端投影和真实模型验收仍未闭环。实现后必须新增同步/异步 Idea CRUD、Idea domainType host 解析、creative_advisory、项目隔离、revision fencing、archive/restore 和外部模型验收。当前不能把领域设计、提示词 fixture 或离线模型替身报告为真实 Creative Vision 能力。
 
 - 验收：`backend/tests/performance-review.test.ts#budget boundaries are inclusive and missing or invalid metrics cannot create a pass`
 - 验收：`backend/tests/performance-harness.test.ts#ACP grants a literal bound Perf operation once without exposing other commands`
